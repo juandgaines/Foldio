@@ -1,14 +1,14 @@
 # Dialogs, Bottom Sheets, Menus, and FABs
 
-Chirp provides modal and menu components for confirmations, selections, and floating actions.
+The design system provides modal and menu components for confirmations, selections, and floating actions.
 
-## ChirpAlertDialog — Confirmation Dialog
+## ConfirmationDialog — Confirmation Dialog
 
 Standard confirmation dialog for destructive or important user actions.
 
 ```kotlin
 @Composable
-fun ChirpAlertDialog(
+fun ConfirmationDialog(
     title: String,
     message: String,
     confirmText: String = "Confirm",
@@ -44,61 +44,61 @@ fun ChirpAlertDialog(
 }
 ```
 
-**Usage in ChatDetailScreen:**
+**Usage in ItemDetailScreen:**
 ```kotlin
-data class ChatDetailState(
+data class ItemDetailState(
     val showDeleteDialog: Boolean = false,
     // ... other state
 )
 
-sealed interface ChatDetailAction {
-    data object DeleteChatClick : ChatDetailAction
-    data object ConfirmDeleteChat : ChatDetailAction
-    data object DismissDeleteDialog : ChatDetailAction
+sealed interface ItemDetailAction {
+    data object DeleteItemClick : ItemDetailAction
+    data object ConfirmDeleteItem : ItemDetailAction
+    data object DismissDeleteDialog : ItemDetailAction
 }
 
 @Composable
-fun ChatDetailScreenRoot(
-    viewModel: ChatDetailViewModel = koinViewModel()
+fun ItemDetailScreenRoot(
+    viewModel: ItemDetailViewModel = koinViewModel()
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
 
-    ChatDetailScreen(
+    ItemDetailScreen(
         state = state,
         onAction = viewModel::onAction
     )
 }
 
 @Composable
-fun ChatDetailScreen(
-    state: ChatDetailState,
-    onAction: (ChatDetailAction) -> Unit
+fun ItemDetailScreen(
+    state: ItemDetailState,
+    onAction: (ItemDetailAction) -> Unit
 ) {
     if (state.showDeleteDialog) {
-        ChirpAlertDialog(
-            title = "Delete Chat",
+        ConfirmationDialog(
+            title = "Delete Item",
             message = "Are you sure? This action cannot be undone.",
             confirmText = "Delete",
             dismissText = "Cancel",
-            onConfirm = { onAction(ChatDetailAction.ConfirmDeleteChat) },
-            onDismiss = { onAction(ChatDetailAction.DismissDeleteDialog) },
+            onConfirm = { onAction(ItemDetailAction.ConfirmDeleteItem) },
+            onDismiss = { onAction(ItemDetailAction.DismissDeleteDialog) },
             isDestructive = true
         )
     }
 
-    ChirpSnackbarScaffold {
+    AppScaffold {
         // Screen content
     }
 }
 ```
 
-## ChirpBottomSheet — Modal Content
+## AppBottomSheet — Modal Content
 
 For larger multi-step actions or selections.
 
 ```kotlin
 @Composable
-fun ChirpBottomSheet(
+fun AppBottomSheet(
     isVisible: Boolean,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
@@ -121,28 +121,28 @@ fun ChirpBottomSheet(
 
 **Usage for group settings:**
 ```kotlin
-data class CreateChatState(
+data class CreateItemState(
     val showPrivacySheet: Boolean = false,
-    val selectedPrivacy: ChatPrivacy = ChatPrivacy.PUBLIC,
+    val selectedPrivacy: PrivacySetting = PrivacySetting.PUBLIC,
     // ... other state
 )
 
 @Composable
-fun CreateChatScreen(state: CreateChatState, onAction: (CreateChatAction) -> Unit) {
-    ChirpBottomSheet(
+fun CreateItemScreen(state: CreateItemState, onAction: (CreateItemAction) -> Unit) {
+    AppBottomSheet(
         isVisible = state.showPrivacySheet,
-        onDismiss = { onAction(CreateChatAction.DismissPrivacySheet) }
+        onDismiss = { onAction(CreateItemAction.DismissPrivacySheet) }
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(
                 "Privacy Settings",
                 style = MaterialTheme.typography.headlineSmall
             )
-            ChatPrivacy.entries.forEach { privacy ->
+            PrivacySetting.entries.forEach { privacy ->
                 PrivacyOption(
                     privacy = privacy,
                     isSelected = state.selectedPrivacy == privacy,
-                    onSelect = { onAction(CreateChatAction.PrivacySelected(it)) }
+                    onSelect = { onAction(CreateItemAction.PrivacySelected(it)) }
                 )
             }
         }
@@ -151,9 +151,9 @@ fun CreateChatScreen(state: CreateChatState, onAction: (CreateChatAction) -> Uni
 
 @Composable
 fun PrivacyOption(
-    privacy: ChatPrivacy,
+    privacy: PrivacySetting,
     isSelected: Boolean,
-    onSelect: (ChatPrivacy) -> Unit
+    onSelect: (PrivacySetting) -> Unit
 ) {
     Surface(
         modifier = Modifier
@@ -194,13 +194,13 @@ fun PrivacyOption(
 }
 ```
 
-## ChirpDropdownMenu — Selection Menu
+## AppDropdownMenu — Selection Menu
 
 For dropdown menus attached to buttons or UI elements.
 
 ```kotlin
 @Composable
-fun ChirpDropdownMenu(
+fun AppDropdownMenu(
     expanded: Boolean,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
@@ -224,24 +224,24 @@ fun ChirpDropdownMenu(
 }
 ```
 
-**Usage in ChatListItem:**
+**Usage in ListItem:**
 ```kotlin
-data class ChatListItemState(
-    val chat: Chat,
+data class ListItemMenuState(
+    val item: Item,
     val showMenu: Boolean = false
 )
 
 @Composable
-fun ChatListItemWithMenu(
-    state: ChatListItemState,
+fun ListItemWithMenu(
+    state: ListItemMenuState,
     onMenuItemClick: (String) -> Unit,
     onDismissMenu: () -> Unit,
     onToggleMenu: () -> Unit
 ) {
     Box(modifier = Modifier.fillMaxWidth()) {
-        ChatListItem(chat = state.chat)
+        ListItem(item = state.item)
 
-        ChirpDropdownMenu(
+        AppDropdownMenu(
             expanded = state.showMenu,
             onDismiss = onDismissMenu,
             items = listOf(
@@ -261,13 +261,13 @@ fun ChatListItemWithMenu(
 }
 ```
 
-## ChirpContextMenu — Right-Click Menu
+## AppContextMenu — Right-Click Menu
 
 For context menus on items (long-press on mobile).
 
 ```kotlin
 @Composable
-fun ChirpContextMenu(
+fun AppContextMenu(
     items: List<Pair<String, () -> Unit>>,
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit
@@ -276,7 +276,7 @@ fun ChirpContextMenu(
 
     Box(modifier = modifier) {
         content()
-        ChirpDropdownMenu(
+        AppDropdownMenu(
             expanded = expanded,
             onDismiss = { expanded = false },
             items = items
@@ -285,7 +285,7 @@ fun ChirpContextMenu(
 }
 
 // Usage
-ChirpContextMenu(
+AppContextMenu(
     items = listOf(
         "Reply" to { /* reply logic */ },
         "React" to { /* react logic */ },
@@ -293,17 +293,17 @@ ChirpContextMenu(
         "Delete" to { /* delete logic */ }
     )
 ) {
-    ChirpChatBubbleSent(message = message, timestamp = timestamp)
+    ContentCard(message = message, timestamp = timestamp)
 }
 ```
 
-## ChirpFloatingActionButton — FAB
+## AppFab — FAB
 
-Primary action button for important screen actions (compose message, create chat, etc.).
+Primary action button for important screen actions (compose message, create item, etc.).
 
 ```kotlin
 @Composable
-fun ChirpFloatingActionButton(
+fun AppFab(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
@@ -321,16 +321,16 @@ fun ChirpFloatingActionButton(
 }
 ```
 
-**Usage in ChatListScreen:**
+**Usage in ItemListScreen:**
 ```kotlin
 @Composable
-fun ChatListScreen(state: ChatListState, onAction: (ChatListAction) -> Unit) {
-    ChirpSnackbarScaffold(
+fun ItemListScreen(state: ItemListState, onAction: (ItemListAction) -> Unit) {
+    AppScaffold(
         floatingActionButton = {
-            ChirpFloatingActionButton(
-                onClick = { onAction(ChatListAction.CreateChatClick) }
+            AppFab(
+                onClick = { onAction(ItemListAction.CreateItemClick) }
             ) {
-                Icon(Icons.Default.Edit, contentDescription = "Create chat")
+                Icon(Icons.Default.Edit, contentDescription = "Create item")
             }
         }
     ) { paddingValues ->
@@ -339,8 +339,8 @@ fun ChatListScreen(state: ChatListState, onAction: (ChatListAction) -> Unit) {
                 .fillMaxSize()
                 .padding(paddingValues)
         ) {
-            items(state.chats) { chat ->
-                ChatListItem(chat = chat)
+            items(state.items) { item ->
+                ListItem(item = item)
             }
         }
     }
@@ -353,7 +353,7 @@ FAB with both icon and label for clarity.
 
 ```kotlin
 @Composable
-fun ExtendedChirpFloatingActionButton(
+fun ExtendedAppFab(
     onClick: () -> Unit,
     label: String,
     modifier: Modifier = Modifier,
@@ -372,16 +372,16 @@ fun ExtendedChirpFloatingActionButton(
 }
 
 // Usage
-ExtendedChirpFloatingActionButton(
-    onClick = { onAction(ChatListAction.CreateChatClick) },
-    label = "New Chat",
+ExtendedAppFab(
+    onClick = { onAction(ItemListAction.CreateItemClick) },
+    label = "New Item",
     icon = { Icon(Icons.Default.Edit, contentDescription = null) }
 )
 ```
 
 ## SnackbarMessage — Error/Success Feedback
 
-Use in combination with `ChirpSnackbarScaffold` for user feedback.
+Use in combination with `AppScaffold` for user feedback.
 
 ```kotlin
 // In ViewModel:
@@ -391,7 +391,7 @@ sealed interface Action {
 }
 
 // Display via Scaffold:
-ChirpSnackbarScaffold(
+AppScaffold(
     snackbarMessage = state.snackbarMessage,
     onSnackbarDismiss = { onAction(Action.SnackbarDismissed) }
 ) {
@@ -403,7 +403,7 @@ ChirpSnackbarScaffold(
 
 ### Delete Confirmation
 ```kotlin
-ChirpAlertDialog(
+ConfirmationDialog(
     title = "Delete Message",
     message = "This message will be permanently deleted.",
     confirmText = "Delete",
@@ -416,12 +416,12 @@ ChirpAlertDialog(
 
 ### Exit Confirmation
 ```kotlin
-ChirpAlertDialog(
-    title = "Leave Chat",
-    message = "You will no longer be a member of this chat.",
+ConfirmationDialog(
+    title = "Leave Group",
+    message = "You will no longer be a member of this group.",
     confirmText = "Leave",
     dismissText = "Stay",
-    onConfirm = { leaveChat() },
+    onConfirm = { leaveGroup() },
     onDismiss = { dismissDialog() },
     isDestructive = true
 )
@@ -429,12 +429,12 @@ ChirpAlertDialog(
 
 ### Success Confirmation
 ```kotlin
-ChirpAlertDialog(
-    title = "Chat Created",
-    message = "Your new chat group is ready!",
+ConfirmationDialog(
+    title = "Item Created",
+    message = "Your new item is ready!",
     confirmText = "Done",
     dismissText = null,
-    onConfirm = { navigateToChatDetail() },
+    onConfirm = { navigateToDetail() },
     onDismiss = { /* no-op */ },
     isDestructive = false
 )

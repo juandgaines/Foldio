@@ -49,9 +49,9 @@ core/
   designsystem/                      → Reusable Compose components, Material3 theme
     src/commonMain/kotlin/com/plcoding/core/designsystem/
       components/
-        ChirpButton.kt
-        ChirpTextField.kt
-        ChirpSnackbarScaffold.kt
+        PrimaryButton.kt
+        AppTextField.kt
+        AppScaffold.kt
       theme/
         Theme.kt
         Color.kt
@@ -322,7 +322,7 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "chirp"
+rootProject.name = "myapp"
 
 // Core modules
 include(":core:domain")

@@ -1,6 +1,6 @@
 ---
 name: kmp-design-system
-description: Shared Compose UI components, Material3 theming, and design tokens. Use when building buttons, text fields, dialogs, screen wrappers, chat UI, or theming in Android or Compose Multiplatform.
+description: Shared Compose UI components, Material3 theming, and design tokens. Use when building buttons, text fields, dialogs, screen wrappers, or theming in Android or Compose Multiplatform.
 ---
 
 # KMP Design System
@@ -16,13 +16,14 @@ Load only the example file relevant to your current task:
 | **Buttons** | `examples/buttons.md` | Building sign-in, confirmation, or action buttons |
 | **Text Input** | `examples/text-fields.md` | Creating forms, login screens, search fields |
 | **Screen Wrappers** | `examples/screen-wrappers.md` | Building new screens with scaffolds and layouts |
-| **Chat UI** | `examples/chat-components.md` | Building message bubbles, avatars, typing indicators |
 | **Dialogs & Menus** | `examples/dialogs-menus.md` | Building modals, confirmations, FABs, dropdowns |
 | **Theming** | `examples/theming.md` | Working with colors, dark/light mode, Material3 |
 
 Each component is **stateless** — receives state and callbacks, no ViewModel references. Components live in `core/designsystem/src/commonMain/kotlin/com/plcoding/core/designsystem/components/`.
 
 ## Core Patterns
+
+Adapt component names to your project's convention (e.g., `FoldioButton`, `AppButton`).
 
 ### Stateless Components
 
@@ -40,7 +41,7 @@ fun MyComponentRoot(
 
 @Composable
 fun MyComponent(state: MyState, onAction: (MyAction) -> Unit) {
-    ChirpButton(
+    PrimaryButton(
         text = "Click me",
         onClick = { onAction(MyAction.ButtonClicked) }
     )

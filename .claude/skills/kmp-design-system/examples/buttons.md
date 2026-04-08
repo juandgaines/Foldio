@@ -1,14 +1,14 @@
 # Button Components
 
-Chirp provides a unified button component system with multiple style variants. All buttons are stateless — they receive state and action callbacks, no ViewModel references.
+The design system provides a unified button component system with multiple style variants. All buttons are stateless — they receive state and action callbacks, no ViewModel references.
 
-## ChirpButton — Primary Style
+## PrimaryButton — Primary Style
 
 The standard action button, used for primary user interactions.
 
 ```kotlin
 @Composable
-fun ChirpButton(
+fun PrimaryButton(
     text: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -40,20 +40,20 @@ fun ChirpButton(
 
 **Usage:**
 ```kotlin
-ChirpButton(
+PrimaryButton(
     text = "Sign In",
     onClick = { viewModel.onAction(LoginAction.SignInClick) },
     isLoading = state.isLoading
 )
 ```
 
-## ChirpButton — Secondary Style
+## PrimaryButton — Secondary Style
 
 For secondary actions (Cancel, Skip, Back).
 
 ```kotlin
 @Composable
-fun ChirpSecondaryButton(
+fun SecondaryButton(
     text: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -75,19 +75,19 @@ fun ChirpSecondaryButton(
 
 **Usage:**
 ```kotlin
-ChirpSecondaryButton(
+SecondaryButton(
     text = "Cancel",
     onClick = { onNavigateAway() }
 )
 ```
 
-## ChirpButton — Destructive Style
+## PrimaryButton — Destructive Style
 
 For deletion, logout, or irreversible actions.
 
 ```kotlin
 @Composable
-fun ChirpDestructiveButton(
+fun DestructiveButton(
     text: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -108,19 +108,19 @@ fun ChirpDestructiveButton(
 
 **Usage:**
 ```kotlin
-ChirpDestructiveButton(
+DestructiveButton(
     text = "Delete Account",
     onClick = { viewModel.onAction(SettingsAction.DeleteAccountClick) }
 )
 ```
 
-## ChirpButton — Text (Tertiary) Style
+## PrimaryButton — Text (Tertiary) Style
 
 Minimal button for inline actions or low-priority options.
 
 ```kotlin
 @Composable
-fun ChirpTextButton(
+fun TertiaryButton(
     text: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
@@ -137,7 +137,7 @@ fun ChirpTextButton(
 
 **Usage:**
 ```kotlin
-ChirpTextButton(
+TertiaryButton(
     text = "Forgot password?",
     onClick = { viewModel.onAction(LoginAction.ForgotPasswordClick) }
 )
@@ -158,14 +158,14 @@ Always pass button state from the parent ViewModel:
 @Composable
 fun LoginScreenRoot(
     viewModel: LoginViewModel = koinViewModel(),
-    onNavigateToChat: () -> Unit
+    onNavigateToHome: () -> Unit
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
 
     LoginScreen(
         state = state,
         onAction = viewModel::onAction,
-        onNavigateToChat = onNavigateToChat
+        onNavigateToHome = onNavigateToHome
     )
 }
 
@@ -173,9 +173,9 @@ fun LoginScreenRoot(
 fun LoginScreen(
     state: LoginState,
     onAction: (LoginAction) -> Unit,
-    onNavigateToChat: () -> Unit
+    onNavigateToHome: () -> Unit
 ) {
-    ChirpButton(
+    PrimaryButton(
         text = "Sign In",
         onClick = { onAction(LoginAction.SignInClick) },
         enabled = state.email.isNotEmpty() && state.password.isNotEmpty(),

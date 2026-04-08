@@ -87,6 +87,8 @@ feature/
         UploadScreenViewModel.kt
 ```
 
+**Server-side progress:** After chunks are uploaded, the server may report processing progress (transcoding, indexing, etc.) via SSE events. See `kmp-background-task/examples/sse-progress-observation.md` for the complete integration pattern.
+
 ## See Also
 
 - **examples/upload-template.md** — Full UploadManager implementation with retry logic
@@ -94,5 +96,6 @@ feature/
 - **kmp-background-task** skill — WorkManager/BGTaskScheduler for uploads surviving app backgrounding
 - **kmp-api-service** skill — Ktor client setup and API call patterns
 - **kmp-dispatcher-provider** skill — Threading and coroutine dispatcher patterns
+- **kmp-sse-client** skill — Server-side progress reporting after chunks are received and processed
 - RFC 7578: Multipart Form Data (MIME types)
 - Resumable Upload Protocol concepts

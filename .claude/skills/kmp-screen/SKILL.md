@@ -43,7 +43,7 @@ Every screen consists of **5 files** plus DI and navigation wiring, living in a 
 - **kmp-navigation** — Wiring screens into navigation graphs
 - **kmp-error-handling** — Converting errors to UiText in ViewModels
 - **kmp-di-module** — Registering ViewModels with Koin
-- **kmp-design-system** — Using ChirpButton, ChirpTextField, and other UI components
+- **kmp-design-system** — Using PrimaryButton, AppTextField, and other UI components
 - **kmp-dispatcher-provider** — Controlling coroutine dispatchers in ViewModels
 
 ## Conventions

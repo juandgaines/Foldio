@@ -239,7 +239,7 @@ val chatDataModule = module {
     // Provide Room database
     single {
         Room.databaseBuilder<ChatDatabase>(
-            name = "chirp.db"
+            name = "app.db"
         )
             .build()
     }

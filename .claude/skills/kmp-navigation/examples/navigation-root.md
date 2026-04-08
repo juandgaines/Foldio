@@ -63,13 +63,13 @@ import androidx.compose.runtime.remember
 import androidx.navigation.compose.rememberNavController
 import com.plcoding.app.navigation.NavigationRoot
 import com.plcoding.auth.presentation.navigation.AuthGraphRoutes
-import com.plcoding.designsystem.theme.ChirpTheme
+import com.plcoding.designsystem.theme.AppTheme
 
 @Composable
 fun App() {
     val navController = rememberNavController()
     
-    ChirpTheme {
+    AppTheme {
         Surface {
             NavigationRoot(
                 navController = navController,
@@ -235,7 +235,7 @@ fun App(viewModel: AppViewModel = koinViewModel()) {
         }
     }
     
-    ChirpTheme {
+    AppTheme {
         Surface {
             NavigationRoot(
                 navController = navController,

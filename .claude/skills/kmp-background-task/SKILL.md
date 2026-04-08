@@ -122,10 +122,21 @@ core/
 | Android WorkManager implementation | `examples/android-workmanager.md` |
 | iOS BGTaskScheduler implementation | `examples/ios-bgtask.md` |
 | Desktop coroutine implementation | `examples/desktop-coroutine.md` |
+| SSE progress observation (upload → server processing) | `examples/sse-progress-observation.md` |
+
+## Integration: Upload + SSE Progress
+
+Background tasks commonly wrap chunked uploads. After the client uploads file chunks, the server processes the file and reports progress via SSE:
+
+1. **Background Task** schedules and manages the upload lifecycle (see `kmp-chunked-upload`)
+2. **Server** receives chunks, processes the file (transcoding, indexing, etc.)
+3. **SSE** reports server-side processing progress back to the client (see `kmp-sse-client`)
+4. **ViewModel** merges local upload progress + server processing progress into unified UI state
 
 ## Related Skills
 
 - **kmp-chunked-upload** — Upload logic that runs inside background workers
 - **kmp-dispatcher-provider** — Controlling coroutine execution context in background tasks
 - **kmp-platform-specific** — `expect`/`actual` pattern details for platform-specific schedulers
+- **kmp-sse-client** — Observe server-side processing progress reported via SSE after upload completes
 - **kmp-error-handling** — Custom `Result<D, E>` type used throughout

@@ -1,6 +1,6 @@
 # Theming and Colors
 
-Chirp uses Material3 with extended custom colors for brand identity. All colors automatically adapt to light and dark themes.
+The app uses Material3 with extended custom colors for brand identity. All colors automatically adapt to light and dark themes.
 
 ## Material3 Color Access
 
@@ -63,7 +63,7 @@ fun ThemedComponent() {
 
 ## Extended Custom Colors
 
-Beyond Material3, Chirp defines custom brand colors via an extension property. These are semantically grouped for messaging, UI accents, and brand identity.
+Beyond Material3, the app defines custom brand colors via an extension property. These are semantically grouped for UI accents and brand identity.
 
 ### Define Extended Colors
 
@@ -83,43 +83,27 @@ data class ExtendedColors(
     val accentBrandDark: Color,
 
     // Semantic feedback
-    val successLight: Color,
-    val warningLight: Color,
-    val infoLight: Color,
-
-    // Chat message colors
-    val bubbleReceived: Color,
-    val bubbleSent: Color,
-
-    // Cake/dessert theme (Chirp fun feature)
-    val cakePrimary: Color,
-    val cakeSecondary: Color
+    val success: Color,
+    val warning: Color,
+    val info: Color
 )
 
 // Light theme variant
 val lightExtendedColors = ExtendedColors(
     accentBrand = Color(0xFF6C5CE7),
     accentBrandDark = Color(0xFF5F3DC4),
-    successLight = Color(0xFFEBF5E9),
-    warningLight = Color(0xFFFFF3CD),
-    infoLight = Color(0xFFD1ECF1),
-    bubbleReceived = Color(0xFFE8E8E8),
-    bubbleSent = Color(0xFFDFF5FF),
-    cakePrimary = Color(0xFFFFA500),
-    cakeSecondary = Color(0xFFFFD700)
+    success = Color(0xFFEBF5E9),
+    warning = Color(0xFFFFF3CD),
+    info = Color(0xFFD1ECF1)
 )
 
 // Dark theme variant
 val darkExtendedColors = ExtendedColors(
     accentBrand = Color(0xFF8B7EEE),
     accentBrandDark = Color(0xFF6C5CE7),
-    successLight = Color(0xFF2D5016),
-    warningLight = Color(0xFF332701),
-    infoLight = Color(0xFF002B36),
-    bubbleReceived = Color(0xFF404040),
-    bubbleSent = Color(0xFF1A3A4D),
-    cakePrimary = Color(0xFFFF8C00),
-    cakeSecondary = Color(0xFFFFA500)
+    success = Color(0xFF2D5016),
+    warning = Color(0xFF332701),
+    info = Color(0xFF002B36)
 )
 ```
 
@@ -168,22 +152,13 @@ fun BrandButton(
 }
 
 @Composable
-fun ChatMessageBubble(
-    message: String,
-    isSent: Boolean
-) {
-    val bubbleColor = if (isSent) {
-        MaterialTheme.colorScheme.extended.bubbleSent
-    } else {
-        MaterialTheme.colorScheme.extended.bubbleReceived
-    }
-
+fun SuccessBanner(text: String) {
     Surface(
-        color = bubbleColor,
-        shape = RoundedCornerShape(12.dp)
+        color = MaterialTheme.colorScheme.extended.success,
+        shape = RoundedCornerShape(4.dp)
     ) {
         Text(
-            message,
+            text,
             modifier = Modifier.padding(8.dp),
             color = MaterialTheme.colorScheme.onSurface
         )
@@ -191,9 +166,23 @@ fun ChatMessageBubble(
 }
 
 @Composable
-fun SuccessMessage(text: String) {
+fun WarningBanner(text: String) {
     Surface(
-        color = MaterialTheme.colorScheme.extended.successLight,
+        color = MaterialTheme.colorScheme.extended.warning,
+        shape = RoundedCornerShape(4.dp)
+    ) {
+        Text(
+            text,
+            modifier = Modifier.padding(8.dp),
+            color = MaterialTheme.colorScheme.onSurface
+        )
+    }
+}
+
+@Composable
+fun InfoBanner(text: String) {
+    Surface(
+        color = MaterialTheme.colorScheme.extended.info,
         shape = RoundedCornerShape(4.dp)
     ) {
         Text(
@@ -339,11 +328,10 @@ All Material3 "on" colors are designed to ensure sufficient contrast with their 
 - `outlineVariant` — Subtle borders
 
 ### Extended Custom Colors
-- `accentBrand` — Chirp brand accent
-- `bubbleSent` — User's sent messages
-- `bubbleReceived` — Others' received messages
-- `successLight` — Success state backgrounds
-- `warningLight` — Warning state backgrounds
+- `accentBrand` — App brand accent
+- `success` — Success state backgrounds
+- `warning` — Warning state backgrounds
+- `info` — Informational state backgrounds
 
 ## Typography
 

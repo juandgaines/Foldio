@@ -1,16 +1,15 @@
 # Text Input Components
 
-Chirp provides text input components with built-in validation states and error messaging. All text fields are stateless — they receive value, callbacks, and state from the parent ViewModel.
+The design system provides text input components with built-in validation states and error messaging. All text fields use `TextFieldState` for state management — the composable holds its own text buffer, and the ViewModel observes changes via `snapshotFlow`.
 
-## ChirpTextField — Single-Line Input
+## AppTextField — Single-Line Input
 
 Standard text input for usernames, emails, search queries.
 
 ```kotlin
 @Composable
-fun ChirpTextField(
-    value: String,
-    onValueChange: (String) -> Unit,
+fun AppTextField(
+    state: TextFieldState,
     label: String,
     modifier: Modifier = Modifier,
     placeholder: String = "",
@@ -18,12 +17,12 @@ fun ChirpTextField(
     errorMessage: String = "",
     leadingIcon: @Composable (() -> Unit)? = null,
     trailingIcon: @Composable (() -> Unit)? = null,
-    keyboardType: KeyboardType = KeyboardType.Text
+    keyboardType: KeyboardType = KeyboardType.Text,
+    lineLimits: TextFieldLineLimits = TextFieldLineLimits.SingleLine
 ) {
     Column(modifier = modifier) {
         TextField(
-            value = value,
-            onValueChange = onValueChange,
+            state = state,
             label = { Text(label) },
             placeholder = { Text(placeholder) },
             isError = isError,
@@ -31,7 +30,7 @@ fun ChirpTextField(
             leadingIcon = leadingIcon,
             trailingIcon = trailingIcon,
             keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
-            singleLine = true,
+            lineLimits = lineLimits,
             colors = TextFieldDefaults.colors(
                 focusedContainerColor = MaterialTheme.colorScheme.surface,
                 unfocusedContainerColor = MaterialTheme.colorScheme.surface,
@@ -53,10 +52,13 @@ fun ChirpTextField(
 **Usage with validation:**
 ```kotlin
 @Composable
-fun LoginScreen(state: LoginState, onAction: (LoginAction) -> Unit) {
-    ChirpTextField(
-        value = state.email,
-        onValueChange = { onAction(LoginAction.EmailChanged(it)) },
+fun LoginScreen(
+    emailState: TextFieldState,
+    state: LoginState,
+    onAction: (LoginAction) -> Unit
+) {
+    AppTextField(
+        state = emailState,
         label = "Email",
         placeholder = "your@email.com",
         isError = state.emailError != null,
@@ -67,15 +69,14 @@ fun LoginScreen(state: LoginState, onAction: (LoginAction) -> Unit) {
 }
 ```
 
-## ChirpPasswordTextField — Secure Password Input
+## PasswordTextField — Secure Password Input
 
 Password field with visibility toggle and error states.
 
 ```kotlin
 @Composable
-fun ChirpPasswordTextField(
-    value: String,
-    onValueChange: (String) -> Unit,
+fun PasswordTextField(
+    state: TextFieldState,
     label: String,
     modifier: Modifier = Modifier,
     isError: Boolean = false,
@@ -85,8 +86,7 @@ fun ChirpPasswordTextField(
 
     Column(modifier = modifier) {
         TextField(
-            value = value,
-            onValueChange = onValueChange,
+            state = state,
             label = { Text(label) },
             modifier = Modifier.fillMaxWidth(),
             visualTransformation = if (isPasswordVisible) {
@@ -104,7 +104,7 @@ fun ChirpPasswordTextField(
                 }
             },
             isError = isError,
-            singleLine = true,
+            lineLimits = TextFieldLineLimits.SingleLine,
             colors = TextFieldDefaults.colors(
                 focusedContainerColor = MaterialTheme.colorScheme.surface,
                 unfocusedContainerColor = MaterialTheme.colorScheme.surface,
@@ -126,10 +126,13 @@ fun ChirpPasswordTextField(
 **Usage:**
 ```kotlin
 @Composable
-fun LoginScreen(state: LoginState, onAction: (LoginAction) -> Unit) {
-    ChirpPasswordTextField(
-        value = state.password,
-        onValueChange = { onAction(LoginAction.PasswordChanged(it)) },
+fun LoginScreen(
+    passwordState: TextFieldState,
+    state: LoginState,
+    onAction: (LoginAction) -> Unit
+) {
+    PasswordTextField(
+        state = passwordState,
         label = "Password",
         isError = state.passwordError != null,
         errorMessage = state.passwordError?.asString() ?: "",
@@ -138,30 +141,29 @@ fun LoginScreen(state: LoginState, onAction: (LoginAction) -> Unit) {
 }
 ```
 
-## ChirpMultiLineTextField — Expanded Text Area
+## MultiLineTextField — Expanded Text Area
 
 For messages, bios, descriptions, and multi-line input.
 
 ```kotlin
 @Composable
-fun ChirpMultiLineTextField(
-    value: String,
-    onValueChange: (String) -> Unit,
+fun MultiLineTextField(
+    state: TextFieldState,
     label: String,
     modifier: Modifier = Modifier,
     placeholder: String = "",
-    minLines: Int = 4,
-    maxLines: Int = 8,
-    isError: Boolean = false
+    isError: Boolean = false,
+    lineLimits: TextFieldLineLimits = TextFieldLineLimits.MultiLine(
+        minHeightInLines = 4,
+        maxHeightInLines = 8
+    )
 ) {
     TextField(
-        value = value,
-        onValueChange = onValueChange,
+        state = state,
         label = { Text(label) },
         placeholder = { Text(placeholder) },
         modifier = modifier.fillMaxWidth(),
-        minLines = minLines,
-        maxLines = maxLines,
+        lineLimits = lineLimits,
         isError = isError,
         colors = TextFieldDefaults.colors(
             focusedContainerColor = MaterialTheme.colorScheme.surface,
@@ -174,14 +176,19 @@ fun ChirpMultiLineTextField(
 **Usage:**
 ```kotlin
 @Composable
-fun CreateChatScreen(state: CreateChatState, onAction: (CreateChatAction) -> Unit) {
-    ChirpMultiLineTextField(
-        value = state.description,
-        onValueChange = { onAction(CreateChatAction.DescriptionChanged(it)) },
-        label = "Group description",
-        placeholder = "Tell members what this group is about...",
-        minLines = 3,
-        maxLines = 6,
+fun CreateItemScreen(
+    descriptionState: TextFieldState,
+    state: CreateItemState,
+    onAction: (CreateItemAction) -> Unit
+) {
+    MultiLineTextField(
+        state = descriptionState,
+        label = "Description",
+        placeholder = "Add a description...",
+        lineLimits = TextFieldLineLimits.MultiLine(
+            minHeightInLines = 3,
+            maxHeightInLines = 6
+        ),
         modifier = Modifier.padding(16.dp)
     )
 }
@@ -189,40 +196,26 @@ fun CreateChatScreen(state: CreateChatState, onAction: (CreateChatAction) -> Uni
 
 ## State Management Pattern
 
-Always manage text field state in the ViewModel, not in the Composable:
+Manage `TextFieldState` instances in the ViewModel and observe changes via `snapshotFlow`:
 
 ```kotlin
-sealed interface LoginAction {
-    data class EmailChanged(val value: String) : LoginAction
-    data class PasswordChanged(val value: String) : LoginAction
-    data object SignInClick : LoginAction
-}
-
-data class LoginState(
-    val email: String = "",
-    val password: String = "",
-    val emailError: UiText? = null,
-    val passwordError: UiText? = null,
-    val isLoading: Boolean = false
-)
-
 class LoginViewModel(
     private val authService: AuthService,
     private val emailValidator: EmailValidator
 ) : ViewModel() {
+    val emailState = TextFieldState()
+    val passwordState = TextFieldState()
+
     private val _state = MutableStateFlow(LoginState())
     val state = _state.asStateFlow()
 
-    fun onAction(action: LoginAction) {
-        when (action) {
-            is LoginAction.EmailChanged -> {
-                _state.update { it.copy(email = action.value) }
-                validateEmail(action.value)
-            }
-            is LoginAction.PasswordChanged -> {
-                _state.update { it.copy(password = action.value) }
-            }
-            LoginAction.SignInClick -> signIn()
+    init {
+        // Observe text changes for validation
+        viewModelScope.launch {
+            snapshotFlow { emailState.text }
+                .collect { text ->
+                    validateEmail(text.toString())
+                }
         }
     }
 
@@ -232,6 +225,12 @@ class LoginViewModel(
         }
     }
 }
+
+data class LoginState(
+    val emailError: UiText? = null,
+    val passwordError: UiText? = null,
+    val isLoading: Boolean = false
+)
 ```
 
 ## Validation Error Handling
@@ -261,21 +260,21 @@ fun AuthError.toUiText(): UiText = when (this) {
 Use `KeyboardType` to optimize mobile keyboards:
 
 ```kotlin
-ChirpTextField(
-    value = state.email,
-    onValueChange = { onAction(LoginAction.EmailChanged(it)) },
+AppTextField(
+    state = emailState,
+    label = "Email",
     keyboardType = KeyboardType.Email  // Shows @ on mobile
 )
 
-ChirpTextField(
-    value = state.phone,
-    onValueChange = { onAction(LoginAction.PhoneChanged(it)) },
+AppTextField(
+    state = phoneState,
+    label = "Phone",
     keyboardType = KeyboardType.Phone  // Shows numeric keyboard
 )
 
-ChirpTextField(
-    value = state.url,
-    onValueChange = { onAction(LoginAction.UrlChanged(it)) },
+AppTextField(
+    state = urlState,
+    label = "URL",
     keyboardType = KeyboardType.Uri  // Shows / and . on keyboard
 )
 ```

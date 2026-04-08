@@ -104,11 +104,17 @@ sync/                         # Feature module
     di/<name>DataModule.kt
 ```
 
+## Common Use Case: Upload Progress
+
+SSE is commonly used to report server-side processing progress after a file upload. The client uploads a file via chunked upload (`kmp-chunked-upload`), then subscribes to an SSE endpoint to receive progress updates as the server processes the file. See `kmp-background-task/examples/sse-progress-observation.md` for the complete integration pattern.
+
 ## Related Skills
 
 - **kmp-api-service** — HTTP client setup, Ktor configuration
 - **kmp-error-handling** — DataError types, Result pattern for network operations
 - **kmp-room-database** — Atomic writes, transaction patterns for event persistence
+- **kmp-background-task** — Schedule uploads/sync that report progress via SSE
+- **kmp-chunked-upload** — Upload files whose server-side processing status is reported via SSE
 
 ## See Also
 

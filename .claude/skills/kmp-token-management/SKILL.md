@@ -5,7 +5,7 @@ description: Manage JWT tokens, refresh flows, and session lifecycle with Ktor B
 
 # KMP Token Management & Session Lifecycle
 
-Patterns for secure token storage, refresh, and app-wide auth state in Kotlin Multiplatform (Chirp reference implementation).
+Patterns for secure token storage, refresh, and app-wide auth state in Kotlin Multiplatform (reference implementation).
 
 ## Token Storage Strategy
 
@@ -58,7 +58,7 @@ interface SessionStorage {
 
 ## Ktor Bearer Auth Plugin (Built-In)
 
-Chirp uses Ktor's native Auth plugin. No custom plugin needed:
+The app uses Ktor's native Auth plugin. No custom plugin needed:
 
 ```kotlin
 install(Auth) {

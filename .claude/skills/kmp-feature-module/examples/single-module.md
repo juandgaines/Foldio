@@ -35,8 +35,8 @@ src/
           DataErrorExt.kt
       designsystem/
         components/
-          ChirpButton.kt
-          ChirpTextField.kt
+          PrimaryButton.kt
+          AppTextField.kt
         theme/
           Theme.kt
           Color.kt
@@ -282,7 +282,7 @@ kotlin {
 }
 
 android {
-    namespace = "com.plcoding.chirp"
+    namespace = "com.plcoding.myapp"
     compileSdk = 36
     
     defaultConfig {
@@ -411,7 +411,7 @@ val appModule = module {
         Room.databaseBuilder(
             context = context,
             klass = AppDatabase::class.java,
-            name = "chirp.db"
+            name = "app.db"
         ).build()
     }
     

@@ -233,7 +233,7 @@ object DatabaseFactory {
     fun createDatabase(
         appContext: Any,
         secureKeyStore: SecureKeyStore,
-        dbName: String = "chirp.db"
+        dbName: String = "app.db"
     ): ChatDatabase {
         // Get the encryption passphrase from secure storage
         val passphrase = secureKeyStore.getDatabasePassphrase()
@@ -350,7 +350,7 @@ val chatDataModule = module {
         DatabaseFactory.createDatabase(
             appContext = androidContext(),
             secureKeyStore = secureKeyStore,
-            dbName = "chirp_encrypted.db"
+            dbName = "app_encrypted.db"
         )
     }
 

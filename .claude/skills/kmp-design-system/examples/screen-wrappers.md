@@ -1,14 +1,14 @@
 # Screen Wrapper and Layout Components
 
-Chirp provides layout wrapper components for consistent screen structure, insets, and snackbar handling across all platforms.
+The design system provides layout wrapper components for consistent screen structure, insets, and snackbar handling across all platforms.
 
-## ChirpSnackbarScaffold — Standard Screen Wrapper
+## AppScaffold — Standard Screen Wrapper
 
 Provides top/bottom insets, snackbar support, and standard spacing. Use this as the outermost composable for most screens.
 
 ```kotlin
 @Composable
-fun ChirpSnackbarScaffold(
+fun AppScaffold(
     modifier: Modifier = Modifier,
     snackbarMessage: String? = null,
     onSnackbarDismiss: () -> Unit = {},
@@ -45,12 +45,12 @@ fun ChirpSnackbarScaffold(
 @Composable
 fun LoginScreenRoot(
     viewModel: LoginViewModel = koinViewModel(),
-    onNavigateToChatList: () -> Unit
+    onNavigateToHome: () -> Unit
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     ObserveAsEvents(viewModel.events) { event ->
         when (event) {
-            LoginEvent.SignInSuccess -> onNavigateToChatList()
+            LoginEvent.SignInSuccess -> onNavigateToHome()
         }
     }
 
@@ -59,7 +59,7 @@ fun LoginScreenRoot(
 
 @Composable
 fun LoginScreen(state: LoginState, onAction: (LoginAction) -> Unit) {
-    ChirpSnackbarScaffold(
+    AppScaffold(
         snackbarMessage = (state.error as? UiText.Resource)?.stringResource(),
         onSnackbarDismiss = { onAction(LoginAction.ErrorDismissed) }
     ) { paddingValues ->
@@ -78,13 +78,13 @@ fun LoginScreen(state: LoginState, onAction: (LoginAction) -> Unit) {
 }
 ```
 
-## ChirpSurface — Two-Tone Layout with Header
+## TwoToneSurface — Two-Tone Layout with Header
 
 Provides a header section (with custom background color) and main content surface. Common pattern for auth and onboarding flows.
 
 ```kotlin
 @Composable
-fun ChirpSurface(
+fun TwoToneSurface(
     modifier: Modifier = Modifier,
     headerContent: @Composable () -> Unit = {},
     mainContent: @Composable () -> Unit
@@ -125,7 +125,7 @@ fun ChirpSurface(
 ```kotlin
 @Composable
 fun RegisterScreen(state: RegisterState, onAction: (RegisterAction) -> Unit) {
-    ChirpSurface(
+    TwoToneSurface(
         headerContent = {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -138,7 +138,7 @@ fun RegisterScreen(state: RegisterState, onAction: (RegisterAction) -> Unit) {
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    "Join Chirp today",
+                    "Get started today",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.7f)
                 )
@@ -151,17 +151,17 @@ fun RegisterScreen(state: RegisterState, onAction: (RegisterAction) -> Unit) {
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                ChirpTextField(
+                AppTextField(
                     value = state.email,
                     onValueChange = { onAction(RegisterAction.EmailChanged(it)) },
                     label = "Email"
                 )
-                ChirpPasswordTextField(
+                AppPasswordTextField(
                     value = state.password,
                     onValueChange = { onAction(RegisterAction.PasswordChanged(it)) },
                     label = "Password"
                 )
-                ChirpButton(
+                AppButton(
                     text = "Create Account",
                     onClick = { onAction(RegisterAction.RegisterClick) },
                     isLoading = state.isLoading
@@ -191,25 +191,25 @@ sealed interface ErrorAction {
     data class ShowError(val error: DataError) : ErrorAction
 }
 
-data class ChatListState(
-    val chats: List<Chat> = emptyList(),
+data class ItemListState(
+    val items: List<Item> = emptyList(),
     val error: UiText? = null,
     val isLoading: Boolean = false
 )
 
-class ChatListViewModel(private val chatService: ChatService) : ViewModel() {
-    private val _state = MutableStateFlow(ChatListState())
+class ItemListViewModel(private val itemService: ItemService) : ViewModel() {
+    private val _state = MutableStateFlow(ItemListState())
     val state = _state.asStateFlow()
 
     init {
-        loadChats()
+        loadItems()
     }
 
-    private fun loadChats() {
+    private fun loadItems() {
         viewModelScope.launch {
             _state.update { it.copy(isLoading = true) }
-            chatService.getChats().onSuccess { chats ->
-                _state.update { it.copy(chats = chats, isLoading = false) }
+            itemService.getItems().onSuccess { items ->
+                _state.update { it.copy(items = items, isLoading = false) }
             }.onFailure { error ->
                 _state.update {
                     it.copy(
@@ -223,16 +223,16 @@ class ChatListViewModel(private val chatService: ChatService) : ViewModel() {
 }
 
 @Composable
-fun ChatListScreen(state: ChatListState, onAction: (ChatListAction) -> Unit) {
-    ChirpSnackbarScaffold(
+fun ItemListScreen(state: ItemListState, onAction: (ItemListAction) -> Unit) {
+    AppScaffold(
         snackbarMessage = state.error?.asString(),
-        onSnackbarDismiss = { onAction(ChatListAction.ErrorDismissed) }
+        onSnackbarDismiss = { onAction(ItemListAction.ErrorDismissed) }
     ) { paddingValues ->
-        if (state.isLoading && state.chats.isEmpty()) {
+        if (state.isLoading && state.items.isEmpty()) {
             LoadingPlaceholder(modifier = Modifier.padding(paddingValues))
         } else {
-            ChatListContent(
-                chats = state.chats,
+            ItemListContent(
+                items = state.items,
                 onAction = onAction,
                 modifier = Modifier.padding(paddingValues)
             )
@@ -243,51 +243,51 @@ fun ChatListScreen(state: ChatListState, onAction: (ChatListAction) -> Unit) {
 
 ## Layout Helpers
 
-### ChirpSpacer
+### VerticalSpacer
 
 For consistent vertical spacing.
 
 ```kotlin
 @Composable
-fun ChirpSpacer(height: Dp = 8.dp) {
+fun VerticalSpacer(height: Dp = 8.dp) {
     Spacer(modifier = Modifier.height(height))
 }
 
 // Usage
 Column {
     Text("Title")
-    ChirpSpacer()  // 8.dp
+    VerticalSpacer()  // 8.dp
     Text("Content")
-    ChirpSpacer(height = 16.dp)  // 16.dp
+    VerticalSpacer(height = 16.dp)  // 16.dp
     Button(onClick = { })
 }
 ```
 
-### ChirpHorizontalSpacer
+### HorizontalSpacer
 
 For consistent horizontal spacing.
 
 ```kotlin
 @Composable
-fun ChirpHorizontalSpacer(width: Dp = 8.dp) {
+fun HorizontalSpacer(width: Dp = 8.dp) {
     Spacer(modifier = Modifier.width(width))
 }
 
 // Usage
 Row {
     Text("Label:")
-    ChirpHorizontalSpacer()
+    HorizontalSpacer()
     Text("Value")
 }
 ```
 
-### ChirpDivider
+### AppDivider
 
 Semantic divider using theme colors.
 
 ```kotlin
 @Composable
-fun ChirpDivider(modifier: Modifier = Modifier) {
+fun AppDivider(modifier: Modifier = Modifier) {
     HorizontalDivider(
         modifier = modifier,
         color = MaterialTheme.colorScheme.outlineVariant,
@@ -297,9 +297,9 @@ fun ChirpDivider(modifier: Modifier = Modifier) {
 
 // Usage
 Column {
-    ChatItem(chat)
-    ChirpDivider()
-    ChatItem(chat)
+    ListItem(item)
+    AppDivider()
+    ListItem(item)
 }
 ```
 
