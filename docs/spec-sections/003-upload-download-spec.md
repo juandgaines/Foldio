@@ -1,0 +1,95 @@
+# 3. Upload & Download
+
+## 3.1 Overview
+
+**Problem statement**
+Mobile file uploads are inherently unreliable. A user uploading a 600 MB video can lose all progress due to a tunnel, a dropped Wi-Fi signal, a phone call, or the OS killing the app to reclaim memory. Restarting from zero is not just frustrating — on metered connections it is a real cost. The system must treat interrupted uploads as a normal operating condition, not an error state.
+
+**Goals**
+- Support uploads up to 1 GB from gallery, camera, and file picker
+- Resume interrupted uploads from the last confirmed chunk
+- Survive app kill and device restart without losing progress
+- Show visible progress including when backgrounded
+- Allow cancellation at any point
+- Support download to local cache for offline access
+
+**Out of scope**
+- Uploads that originate while offline (no write queue in v1)
+- Parallel multi-file uploads (sequential queue in v1)
+- Direct client-to-storage transfer — all uploads go through the backend
+- Document scanner upload source (desirable but not required for v1)
+
+---
+
+## 3.2 Behavioral Requirements
+
+> **Why this matters:** Getting files into the cloud reliably is the app's primary job. An upload that restarts from zero after a dropped connection, or one that fails silently and leaves the user unaware, makes the product untrustworthy for anything important.
+
+- The system must allow users to upload files from the photo library or gallery
+- The system must allow users to upload files using the device file picker, supporting any file type
+- The system must allow users to capture a photo or video using the in-app camera and upload it directly without leaving the app
+- The system must support uploading files up to 1 GB in size
+- The system must allow the user to cancel an upload or download that is in progress at any point
+- Uploads must resume from where they left off when interrupted by connectivity loss or process termination — not from the beginning
+- The system must show the user progress feedback during an active upload
+- The system must show a progress notification for uploads running in the background, visible without the app being open
+- The system must make the uploaded file available in the correct folder immediately after the upload completes, without requiring a manual refresh
+
+---
+
+## 3.3 Acceptance Checklist
+
+**Successful upload**
+- [ ] A file selected from the gallery begins uploading and shows a progress indicator
+- [ ] A file selected via the file picker begins uploading and shows a progress indicator
+- [ ] A file captured via the in-app camera enters the upload flow without the system camera app opening
+- [ ] When an upload completes, the file appears in the correct folder immediately without a manual refresh
+- [ ] The file is accessible and previewable after upload completes
+
+**Background progress**
+- [ ] When the user navigates away during an active upload, a progress notification appears in the notification drawer
+- [ ] The notification updates with current progress while the upload continues
+- [ ] The notification shows completion when the upload finishes and clears after a short delay
+
+**Cancellation**
+- [ ] An in-progress upload can be cancelled at any point
+- [ ] After cancellation, the partially uploaded file does not appear in the file list
+- [ ] No error state is shown after a user-initiated cancellation
+
+**Resume after connectivity loss**
+- [ ] When the network drops during an upload, the upload pauses and shows a waiting state
+- [ ] When connectivity is restored, the upload resumes automatically
+- [ ] Progress continues from where it stopped, not from zero
+
+**Resume after app kill**
+- [ ] Force-killing the app during an upload and relaunching resumes the upload automatically
+- [ ] The user sees the upload still in progress and does not need to reinitiate it
+
+**Resume after device restart**
+- [ ] Restarting the device during an upload resumes the upload automatically in the background after boot
+- [ ] A background notification indicates the upload is resuming
+
+**Maximum retries**
+- [ ] After the maximum number of automatic retries are exhausted, the upload is marked as failed
+- [ ] A clear error message is shown with a manual retry option
+- [ ] Manual retry resumes from where the upload left off, not from the beginning
+
+**Session expiry**
+- [ ] When an upload session has expired, the system initiates a new session automatically
+- [ ] The user sees a restarting state, not an error
+
+**Wi-Fi-only setting**
+- [ ] When Wi-Fi-only is enabled and the device switches to mobile data mid-upload, the upload pauses
+- [ ] A "waiting for Wi-Fi" indicator is shown, not an error
+- [ ] When the device returns to Wi-Fi, the upload resumes automatically
+
+**Storage full**
+- [ ] When device storage fills during an upload, the upload pauses immediately
+- [ ] A storage-full warning is shown
+- [ ] The upload session is preserved; once space is freed, the user can resume manually
+
+---
+
+---
+
+---

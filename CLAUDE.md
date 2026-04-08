@@ -1,0 +1,151 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## Project Overview
+
+Foldio is a Kotlin Multiplatform (KMP) file management app targeting Android and iOS with shared Compose Multiplatform UI. Users upload, organize, preview, and sync files across devices with offline access, versioning, and conflict resolution.
+
+## Build Commands
+
+```bash
+# Android
+./gradlew :composeApp:assembleDebug          # Build shared library
+./gradlew :androidApp:installDebug           # Install on connected device/emulator
+./gradlew :androidApp:assembleRelease        # Release build
+
+# Tests
+./gradlew :composeApp:allTests               # Run all tests (common + platform)
+./gradlew :composeApp:testDebugUnitTest      # Android unit tests only
+
+# Checks
+./gradlew :composeApp:lint                   # Lint check
+./gradlew build                              # Full project build
+
+# iOS
+# Open iosApp/iosApp.xcodeproj in Xcode, then build/run
+```
+
+**After implementing a feature:** Always run `./gradlew :composeApp:assembleDebug` to verify compilation. If tests exist for the feature, run them before considering the task complete.
+
+## Module Structure
+
+```
+Foldio/
+  composeApp/          # Shared KMP library (commonMain, androidMain, iosMain)
+  androidApp/          # Android entry point (MainActivity, depends on :composeApp)
+  iosApp/              # iOS entry point (Xcode project, imports ComposeApp framework)
+```
+
+- **commonMain** — All shared business logic, domain models, data layer, and Compose UI
+- **androidMain** — Android-specific `actual` implementations (WorkManager, Keystore, etc.)
+- **iosMain** — iOS-specific `actual` implementations (BGTaskScheduler, Keychain, etc.)
+- **jvmCommonMain** — Shared JVM code for Android + Desktop (if added)
+
+## Key Configuration
+
+| Setting | Value |
+|---|---|
+| Kotlin | 2.3.20 |
+| Compose Multiplatform | 1.10.3 |
+| Android compileSdk / targetSdk | 36 |
+| Android minSdk | 29 |
+| Application ID | `com.plcoding.foldio` |
+| Gradle | 9.4.1 (configuration cache + build cache enabled) |
+
+## Architecture
+
+The project follows **Clean Architecture** with feature modules organized by layer:
+
+```
+feature/<name>/
+  domain/       # Interfaces, models, use cases (no platform deps)
+  data/         # Ktor services, DTOs, mappers, Room DAOs
+  presentation/ # Compose screens, ViewModels, State/Action/Event
+  database/     # Room entities, DAOs (shared AppDatabase)
+```
+
+Core modules provide shared infrastructure:
+- `core/domain` — Result type, DataError, DispatcherProvider interface
+- `core/data` — Networking (Ktor HttpClient, safeCall, platformSafeCall), SessionStorage
+- `core/presentation` — UiText, shared Compose utilities
+- `core/designsystem` — Reusable UI components, Material3 theme
+- `core/database` — Shared Room AppDatabase, migrations
+- `core/test` — TestDispatcherProvider, test utilities
+
+### Patterns
+
+- **MVVM** with `ViewModel` + `StateFlow<State>` + sealed `Action` + sealed `Event`
+- **Custom `Result<D, E>`** sealed interface (NOT `kotlin.Result`) with `.onSuccess()` / `.onFailure()`
+- **Koin** for dependency injection (constructor injection, `singleOf(::Impl) bind Interface::class`)
+- **Ktor** for HTTP with platform-specific error handling via `expect`/`actual` `platformSafeCall`
+- **Room** for local database (single shared AppDatabase, multi-feature entities)
+- **Jetbrains Compose Navigation** with `@Serializable` typed routes
+- **TextFieldState** for text input (modern Compose pattern, not value/onValueChange)
+
+## Spec Documents — Requirements & Acceptance Criteria
+
+Load the relevant spec document based on the feature being implemented:
+
+| Feature | Spec File | Priority |
+|---|---|---|
+| Authentication & Sessions | `docs/spec-sections/001-auth-sessions-spec.md` | Critical |
+| File & Folder Management | `docs/spec-sections/002-file-folder-management-spec.md` | Critical |
+| Upload & Download | `docs/spec-sections/003-upload-download-spec.md` | Critical |
+| File Preview | `docs/spec-sections/004-file-preview-spec.md` | Medium |
+| File Versioning | `docs/spec-sections/005-file-versioning-spec.md` | Important |
+| Multi-Device Sync (SSE) | `docs/spec-sections/006-multi-device-sync-spec.md` | Critical |
+| Conflict Resolution (OCC) | `docs/spec-sections/007-conflict-resolution-spec.md` | Critical |
+| Offline Access | `docs/spec-sections/008-offline-access-spec.md` | Important |
+| Storage Management | `docs/spec-sections/009-storage-management-spec.md` | Medium |
+| Camera Access | `docs/spec-sections/010-camera-access-spec.md` | Medium |
+| User Settings | `docs/spec-sections/011-user-settings-spec.md` | Medium |
+| Device Compatibility | `docs/spec-sections/012-device-compatibility-spec.md` | Important |
+| Performance | `docs/spec-sections/013-performance-spec.md` | Important |
+| Reliability | `docs/spec-sections/014-reliability-spec.md` | Critical |
+| Security | `docs/spec-sections/015-security-spec.md` | Critical |
+| Data Durability | `docs/spec-sections/016-data-durability-spec.md` | Critical |
+
+**When implementing a feature:** Read the relevant spec document first to understand the acceptance criteria. Cross-reference related specs (e.g., uploads touch reliability, security, and storage specs).
+
+## Skills — Implementation Patterns
+
+Local skills in `.claude/skills/` provide code patterns for specific tasks. Each skill has a lean SKILL.md with a routing table pointing to detailed examples. Load only what's relevant:
+
+| Task | Skill |
+|---|---|
+| Create API service (Ktor, DTOs, mappers) | `kmp-api-service` |
+| Schedule background work (WorkManager/BGTask) | `kmp-background-task` |
+| Upload files in chunks with resume | `kmp-chunked-upload` |
+| Encrypt data at rest (Room, SQLCipher) | `kmp-data-encryption` |
+| Build UI components (buttons, fields, dialogs) | `kmp-design-system` |
+| Set up Koin DI modules | `kmp-di-module` |
+| Inject coroutine dispatchers for testing | `kmp-dispatcher-provider` |
+| Platform secure storage (Keystore/Keychain) | `kmp-encryption` |
+| Error handling with Result types | `kmp-error-handling` |
+| Scaffold a new feature module | `kmp-feature-module` |
+| Offline-first sync with OCC | `kmp-file-sync` |
+| Compose Navigation with typed routes | `kmp-navigation` |
+| Paging 3 pagination | `kmp-pagination` |
+| expect/actual platform code | `kmp-platform-specific` |
+| Room database setup | `kmp-room-database` |
+| Create MVVM screens (5 files) | `kmp-screen` |
+| SSE real-time streaming | `kmp-sse-client` |
+| JWT token management & refresh | `kmp-token-management` |
+
+### Skill Combinations for Common Features
+
+- **Upload flow:** `kmp-chunked-upload` + `kmp-background-task` + `kmp-sse-client` (see `kmp-background-task/examples/sse-progress-observation.md` for integration)
+- **New feature from scratch:** `kmp-feature-module` → `kmp-screen` → `kmp-navigation` → `kmp-di-module` → `kmp-api-service`
+- **Secure local storage:** `kmp-room-database` + `kmp-data-encryption` + `kmp-encryption`
+- **Offline-first data:** `kmp-api-service` + `kmp-room-database` + `kmp-file-sync`
+
+## Cross-Cutting Requirements
+
+These apply to every feature — do not read separate specs for these, just follow them:
+
+- **Reliability:** Uploads survive app kill and device restart. Never show blank screen for previously loaded data. Surface failures with actionable recovery.
+- **Security:** All locally cached files encrypted at rest. Session tokens: short-lived in memory, long-lived encrypted on disk. No credentials in client code.
+- **Offline:** Previously downloaded files remain accessible. Folder structure visible offline. All writes blocked when offline (no offline write queue in v1).
+- **Data Durability:** Version history never auto-deleted from server. Local eviction removes cached bytes only (records retained). User-initiated deletion is the only permanent removal.
+- **Performance:** Jank-free scrolling on 100+ items. Thumbnails load with placeholders (no layout shift). UI never blocks during heavy operations.
