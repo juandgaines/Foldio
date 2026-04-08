@@ -149,3 +149,30 @@ These apply to every feature — do not read separate specs for these, just foll
 - **Offline:** Previously downloaded files remain accessible. Folder structure visible offline. All writes blocked when offline (no offline write queue in v1).
 - **Data Durability:** Version history never auto-deleted from server. Local eviction removes cached bytes only (records retained). User-initiated deletion is the only permanent removal.
 - **Performance:** Jank-free scrolling on 100+ items. Thumbnails load with placeholders (no layout shift). UI never blocks during heavy operations.
+
+## Knowledge Tracking
+
+Three systems work together — use the right one for each type of information:
+
+| System | What | Auto-loads? | Docs |
+|---|---|---|---|
+| **CLAUDE.md** (this file) | Permanent project rules, architecture, build commands | Yes, every session | [docs](https://docs.anthropic.com/en/docs/claude-code/settings#claude-md) |
+| **Auto Memory** (`/memory`) | Project status, session history, decision context | Yes, first 200 lines | [docs](https://docs.anthropic.com/en/docs/claude-code/settings#memory) |
+| **`docs/decisions/`** | Architecture Decision Records (ADRs) with full reasoning | No, load on demand | [ADR standard](https://adr.github.io/) |
+
+### Architecture Decisions
+
+Documented in `docs/decisions/` as numbered ADRs. Read when you need to understand WHY something was built a certain way. Create a new ADR when making significant architectural choices that affect multiple features or establish patterns.
+
+### Spec Deviations
+
+Tracked in `docs/deviations/` when implementation intentionally differs from spec documents in `docs/spec-sections/`.
+
+### Session Continuity
+
+Claude's auto-memory tracks project status and session history. At session end, when asked to summarize:
+
+1. Update the `project_status.md` memory with current state and next priorities
+2. Create a session memory file with decisions made and work completed
+3. Create ADRs in `docs/decisions/` for significant architectural decisions
+4. Create deviation records in `docs/deviations/` if implementation differs from spec

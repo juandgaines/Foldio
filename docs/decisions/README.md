@@ -1,0 +1,54 @@
+# Architecture Decision Records
+
+Numbered records of significant technical decisions. Read when you need to understand WHY something was built a certain way.
+
+## Decisions
+
+| # | Decision | Status | Specs |
+|---|---|---|---|
+| [001](001-knowledge-tracking-system.md) | Knowledge tracking uses Claude Code's official three-layer system | Accepted | N/A |
+
+## Spec Coverage
+
+| Spec | Topic | ADRs | Status |
+|---|---|---|---|
+| 001 | Authentication & Sessions | — | Not yet addressed |
+| 002 | File & Folder Management | — | Not yet addressed |
+| 003 | Upload & Download | — | Not yet addressed |
+| 004 | File Preview | — | Not yet addressed |
+| 005 | File Versioning | — | Not yet addressed |
+| 006 | Multi-Device Sync | — | Not yet addressed |
+| 007 | Conflict Resolution | — | Not yet addressed |
+| 008 | Offline Access | — | Not yet addressed |
+| 009 | Storage Management | — | Not yet addressed |
+| 010 | Camera Access | — | Not yet addressed |
+| 011 | User Settings | — | Not yet addressed |
+| 012 | Device Compatibility | — | Not yet addressed |
+| 013 | Performance | — | Not yet addressed |
+| 014 | Reliability | — | Not yet addressed |
+| 015 | Security | — | Not yet addressed |
+| 016 | Data Durability | — | Not yet addressed |
+
+## ADR Template
+
+Create `docs/decisions/NNN-short-name.md`:
+
+```markdown
+# ADR-NNN: Title
+
+**Date:** YYYY-MM-DD
+**Status:** Proposed | Accepted | Superseded by ADR-XXX
+**Specs:** List of spec numbers this relates to (e.g., 003, 006, 014)
+
+## Context
+What prompted this decision? What problem are we solving?
+
+## Decision
+What did we decide and why?
+
+## Alternatives Considered
+What else was on the table? Why was it rejected?
+
+## Consequences
+What changes as a result? What trade-offs are we accepting?
+```
