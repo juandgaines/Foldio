@@ -114,7 +114,7 @@ Fired when a file or folder is renamed, moved, or gets a new current version.
 
 **Triggered by:**
 - `PATCH /items/{id}` (rename/move)
-- `POST /items/batch-move` (batch move)
+- `POST /items/batch-move-async` (batch move)
 - `POST /content-items/{id}/versions/{vId}/restore` (version restore)
 
 **Client action:** Re-fetch the item via `GET /items/{id}` to get the latest state.
@@ -130,7 +130,7 @@ Fired when a file or folder is deleted.
 
 **Triggered by:**
 - `DELETE /items/{id}`
-- `POST /items/batch-delete`
+- `POST /items/batch-delete-async`
 
 **Client action:** Remove the item from local state/cache.
 

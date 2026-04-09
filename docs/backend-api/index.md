@@ -36,8 +36,6 @@
 | PATCH | `/items/{id}` | Yes | [Items](03-items.md) |
 | DELETE | `/items/{id}` | Yes | [Items](03-items.md) |
 | GET | `/items/recents` | Yes | [Items](03-items.md) |
-| POST | `/items/batch-delete` | Yes | [Items](03-items.md) |
-| POST | `/items/batch-move` | Yes | [Items](03-items.md) |
 | POST | `/items/batch-delete-async` | Yes | [Items](03-items.md) |
 | POST | `/items/batch-move-async` | Yes | [Items](03-items.md) |
 | GET | `/items/batch-delete-async/{operationId}` | Yes | [Items](03-items.md) |

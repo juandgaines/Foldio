@@ -159,49 +159,6 @@ Get recently accessed/modified items.
 
 ---
 
-## POST `/items/batch-delete`
-
-Delete multiple items synchronously. Max 100 items per request.
-
-- **Auth:** Required
-- **Status:** `204 No Content`
-
-**Request:**
-
-```json
-{
-  "itemIds": ["uuid-1", "uuid-2", "uuid-3"]
-}
-```
-
-- `itemIds` — Required. Max 100 items.
-
-**SSE events:** `ITEM_DELETED` for each item
-
----
-
-## POST `/items/batch-move`
-
-Move multiple items to a new parent folder synchronously. Max 100 items.
-
-- **Auth:** Required
-- **Status:** `204 No Content`
-
-**Request:**
-
-```json
-{
-  "itemIds": ["uuid-1", "uuid-2"],
-  "targetParentId": "destination-folder-uuid"
-}
-```
-
-- `targetParentId` — `null` to move to root.
-
-**SSE events:** `ITEM_UPDATED` for each item
-
----
-
 ## POST `/items/batch-delete-async`
 
 Start an asynchronous batch delete. Returns immediately with an operation ID for polling.
