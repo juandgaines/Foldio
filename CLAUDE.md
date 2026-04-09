@@ -108,6 +108,25 @@ Load the relevant spec document based on the feature being implemented:
 
 **When implementing a feature:** Read the relevant spec document first to understand the acceptance criteria. Cross-reference related specs (e.g., uploads touch reliability, security, and storage specs).
 
+## Backend API — Endpoint Reference
+
+API docs live in `docs/backend-api/`. When implementing an API service, read the index for the endpoint table, then load the relevant section:
+
+| Section | File | Endpoints |
+|---|---|---|
+| Overview (base URL, auth, errors, pagination) | `docs/backend-api/00-overview.md` | — |
+| Authentication | `docs/backend-api/01-authentication.md` | 6 |
+| Account | `docs/backend-api/02-account.md` | 2 |
+| Items (Files & Folders) | `docs/backend-api/03-items.md` | 12 |
+| File Upload Flow | `docs/backend-api/04-upload-flow.md` | 5 |
+| SSE Events | `docs/backend-api/05-sse-events.md` | 2 |
+| Version Management | `docs/backend-api/06-versions.md` | 7 |
+| Search | `docs/backend-api/07-search.md` | 1 |
+| Storage | `docs/backend-api/08-storage.md` | 1 |
+| Error Reference | `docs/backend-api/09-errors.md` | — |
+
+**When implementing an endpoint:** Read `docs/backend-api/index.md` for the full endpoint table, then load the specific section file for request/response details.
+
 ## Skills — Implementation Patterns
 
 Local skills in `.claude/skills/` provide code patterns for specific tasks. Each skill has a lean SKILL.md with a routing table pointing to detailed examples. Load only what's relevant:
