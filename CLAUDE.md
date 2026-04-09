@@ -55,33 +55,9 @@ Foldio/
 
 ## Architecture
 
-The project follows **Clean Architecture** with feature modules organized by layer:
+Clean Architecture with feature modules organized by layer (`domain/`, `data/`, `presentation/`, `database/`). Core modules (`core/domain`, `core/data`, `core/presentation`, `core/designsystem`, `core/database`, `core/test`) provide shared infrastructure.
 
-```
-feature/<name>/
-  domain/       # Interfaces, models, use cases (no platform deps)
-  data/         # Ktor services, DTOs, mappers, Room DAOs
-  presentation/ # Compose screens, ViewModels, State/Action/Event
-  database/     # Room entities, DAOs (shared AppDatabase)
-```
-
-Core modules provide shared infrastructure:
-- `core/domain` — Result type, DataError, DispatcherProvider interface
-- `core/data` — Networking (Ktor HttpClient, safeCall, platformSafeCall), SessionStorage
-- `core/presentation` — UiText, shared Compose utilities
-- `core/designsystem` — Reusable UI components, Material3 theme
-- `core/database` — Shared Room AppDatabase, migrations
-- `core/test` — TestDispatcherProvider, test utilities
-
-### Patterns
-
-- **MVVM** with `ViewModel` + `StateFlow<State>` + sealed `Action` + sealed `Event`
-- **Custom `Result<D, E>`** sealed interface (NOT `kotlin.Result`) with `.onSuccess()` / `.onFailure()`
-- **Koin** for dependency injection (constructor injection, `singleOf(::Impl) bind Interface::class`)
-- **Ktor** for HTTP with platform-specific error handling via `expect`/`actual` `platformSafeCall`
-- **Room** for local database (single shared AppDatabase, multi-feature entities)
-- **Jetbrains Compose Navigation** with `@Serializable` typed routes
-- **TextFieldState** for text input (modern Compose pattern, not value/onValueChange)
+**For full architecture rules, layer constraints, naming conventions, and patterns** → load the `kmp-architecture` skill.
 
 ## Spec Documents — Requirements & Acceptance Criteria
 
@@ -108,12 +84,32 @@ Load the relevant spec document based on the feature being implemented:
 
 **When implementing a feature:** Read the relevant spec document first to understand the acceptance criteria. Cross-reference related specs (e.g., uploads touch reliability, security, and storage specs).
 
+## Backend API — Endpoint Reference
+
+API docs live in `docs/backend-api/`. When implementing an API service, read the index for the endpoint table, then load the relevant section:
+
+| Section | File | Endpoints |
+|---|---|---|
+| Overview (base URL, auth, errors, pagination) | `docs/backend-api/00-overview.md` | — |
+| Authentication | `docs/backend-api/01-authentication.md` | 6 |
+| Account | `docs/backend-api/02-account.md` | 2 |
+| Items (Files & Folders) | `docs/backend-api/03-items.md` | 12 |
+| File Upload Flow | `docs/backend-api/04-upload-flow.md` | 5 |
+| SSE Events | `docs/backend-api/05-sse-events.md` | 2 |
+| Version Management | `docs/backend-api/06-versions.md` | 7 |
+| Search | `docs/backend-api/07-search.md` | 1 |
+| Storage | `docs/backend-api/08-storage.md` | 1 |
+| Error Reference | `docs/backend-api/09-errors.md` | — |
+
+**When implementing an endpoint:** Read `docs/backend-api/index.md` for the full endpoint table, then load the specific section file for request/response details.
+
 ## Skills — Implementation Patterns
 
 Local skills in `.claude/skills/` provide code patterns for specific tasks. Each skill has a lean SKILL.md with a routing table pointing to detailed examples. Load only what's relevant:
 
 | Task | Skill |
 |---|---|
+| Architecture rules, layer constraints, naming conventions | `kmp-architecture` |
 | Create API service (Ktor, DTOs, mappers) | `kmp-api-service` |
 | Schedule background work (WorkManager/BGTask) | `kmp-background-task` |
 | Upload files in chunks with resume | `kmp-chunked-upload` |
@@ -121,11 +117,13 @@ Local skills in `.claude/skills/` provide code patterns for specific tasks. Each
 | Build UI components (buttons, fields, dialogs) | `kmp-design-system` |
 | Set up Koin DI modules | `kmp-di-module` |
 | Inject coroutine dispatchers for testing | `kmp-dispatcher-provider` |
+| Coroutine patterns (cancellation, main-safety, scopes, async) | `kmp-coroutines` |
 | Platform secure storage (Keystore/Keychain) | `kmp-encryption` |
 | Error handling with Result types | `kmp-error-handling` |
 | Scaffold a new feature module | `kmp-feature-module` |
 | Offline-first sync with OCC | `kmp-file-sync` |
 | Compose Navigation with typed routes | `kmp-navigation` |
+| One-time UI events (ObserveAsEvents pattern) | `kmp-observe-events` |
 | Paging 3 pagination | `kmp-pagination` |
 | expect/actual platform code | `kmp-platform-specific` |
 | Room database setup | `kmp-room-database` |
@@ -139,6 +137,27 @@ Local skills in `.claude/skills/` provide code patterns for specific tasks. Each
 - **New feature from scratch:** `kmp-feature-module` → `kmp-screen` → `kmp-navigation` → `kmp-di-module` → `kmp-api-service`
 - **Secure local storage:** `kmp-room-database` + `kmp-data-encryption` + `kmp-encryption`
 - **Offline-first data:** `kmp-api-service` + `kmp-room-database` + `kmp-file-sync`
+
+## Agent Team — Parallel Development Pipeline
+
+8 agents in `.claude/agents/` form a 5-phase pipeline. Enable `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1` for full coordination. See ADR-002 for full rationale.
+
+| Agent | Model | Phase | Role |
+|---|---|---|---|
+| spec-analyzer | sonnet | 1-PLAN | Parse specs into testable acceptance checklists |
+| designer | opus | 2-DESIGN / 4-AUDIT | Create/update Figma screens from base file, write design cache, audit implementation |
+| shared-dev | opus | 3-CODE | Domain, data, DI, Room in commonMain; writes expect declarations |
+| android-dev | opus | 3-CODE | actual implementations in androidMain (WorkManager, Keystore) |
+| ios-dev | opus | 3-CODE | actual implementations in iosMain (BGTaskScheduler, Keychain) |
+| presentation-dev | opus | 3-CODE | Screens, ViewModels, navigation (reads design cache) |
+| code-reviewer | sonnet | 4-REVIEW | Architecture + pattern compliance |
+| acceptance-verifier | sonnet | 4-REVIEW | Spec criteria vs implementation mapping |
+
+**Pipeline:** PLAN → DESIGN → CODE (parallel) → REVIEW + AUDIT (parallel) → FIX (targeted loop)
+
+**Figma base file:** `https://www.figma.com/design/p3GmbWG5ZFgHFM4BzXHzCw/Foldio?node-id=9-353`
+
+**Design cache:** Designer writes `docs/design-cache/<feature>.md` with Figma screenshots as proof that designs are authored in Figma (not auto-generated). Devs read the cache + screenshots locally (zero Figma MCP calls). Figma MCP configured in `.mcp.json`.
 
 ## Cross-Cutting Requirements
 
