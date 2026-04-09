@@ -121,11 +121,13 @@ Local skills in `.claude/skills/` provide code patterns for specific tasks. Each
 | Build UI components (buttons, fields, dialogs) | `kmp-design-system` |
 | Set up Koin DI modules | `kmp-di-module` |
 | Inject coroutine dispatchers for testing | `kmp-dispatcher-provider` |
+| Coroutine patterns (cancellation, main-safety, scopes, async) | `kmp-coroutines` |
 | Platform secure storage (Keystore/Keychain) | `kmp-encryption` |
 | Error handling with Result types | `kmp-error-handling` |
 | Scaffold a new feature module | `kmp-feature-module` |
 | Offline-first sync with OCC | `kmp-file-sync` |
 | Compose Navigation with typed routes | `kmp-navigation` |
+| One-time UI events (ObserveAsEvents pattern) | `kmp-observe-events` |
 | Paging 3 pagination | `kmp-pagination` |
 | expect/actual platform code | `kmp-platform-specific` |
 | Room database setup | `kmp-room-database` |
@@ -139,6 +141,25 @@ Local skills in `.claude/skills/` provide code patterns for specific tasks. Each
 - **New feature from scratch:** `kmp-feature-module` → `kmp-screen` → `kmp-navigation` → `kmp-di-module` → `kmp-api-service`
 - **Secure local storage:** `kmp-room-database` + `kmp-data-encryption` + `kmp-encryption`
 - **Offline-first data:** `kmp-api-service` + `kmp-room-database` + `kmp-file-sync`
+
+## Agent Team — Parallel Development Pipeline
+
+8 agents in `.claude/agents/` form a 5-phase pipeline. Enable `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1` for full coordination. See ADR-002 for full rationale.
+
+| Agent | Model | Phase | Role |
+|---|---|---|---|
+| spec-analyzer | sonnet | 1-PLAN | Parse specs into testable acceptance checklists |
+| designer | opus | 2-DESIGN / 4-AUDIT | Create/update Figma screens from base file, write design cache, audit implementation |
+| shared-dev | opus | 3-CODE | Domain, data, DI, Room in commonMain; writes expect declarations |
+| android-dev | opus | 3-CODE | actual implementations in androidMain (WorkManager, Keystore) |
+| ios-dev | opus | 3-CODE | actual implementations in iosMain (BGTaskScheduler, Keychain) |
+| presentation-dev | opus | 3-CODE | Screens, ViewModels, navigation (reads design cache) |
+| code-reviewer | sonnet | 4-REVIEW | Architecture + pattern compliance |
+| acceptance-verifier | sonnet | 4-REVIEW | Spec criteria vs implementation mapping |
+
+**Pipeline:** PLAN → DESIGN → CODE (parallel) → REVIEW + AUDIT (parallel) → FIX (targeted loop)
+
+**Design cache:** Designer writes `docs/design-cache/<feature>.md` so devs read design specs locally (zero Figma MCP calls). Figma MCP configured in `.mcp.json`.
 
 ## Cross-Cutting Requirements
 
