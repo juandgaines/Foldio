@@ -56,8 +56,36 @@ Users overwrite files by accident. They also make changes they later want to und
 - [ ] Attempting to delete the current version is prevented with a clear explanatory message
 - [ ] Attempting to delete a pinned version is prevented with a message explaining it must be unpinned first
 
----
+**Bulk cleanup**
+- [ ] The user can trigger a bulk cleanup that deletes all non-current, non-pinned versions for a file
+- [ ] A confirmation dialog is shown before the cleanup executes (destructive action — user-initiated deletion is the only permanent removal mechanism)
+- [ ] After cleanup, only the current version and any pinned versions remain in the history
+- [ ] The UI reports how many versions were deleted (server returns `deletedCount`)
 
 ---
+
+## 5.4 Implementation Notes
+
+### API Endpoints
+
+All version endpoints are under `/api/v1/content-items/{contentItemId}/versions` and require authentication. See `docs/backend-api/06-versions.md` for full request/response details.
+
+| Endpoint | Method | Purpose |
+|---|---|---|
+| `/content-items/{id}/versions` | GET | List version history (paginated: `page`, `limit`) |
+| `/content-items/{id}/versions/{vId}/download-url` | GET | Get presigned download URL for preview/download of a specific version (15-min TTL) |
+| `/content-items/{id}/versions/{vId}/restore` | POST | Restore a past version as the new current version (creates a new version entry — copy-on-restore). Triggers SSE `ITEM_UPDATED` |
+| `/content-items/{id}/versions/{vId}` | PATCH | Pin or unpin a version (set `isPinned`). Pinned versions are protected from cleanup |
+| `/content-items/{id}/versions/{vId}` | DELETE | Delete a specific non-current, non-pinned version. Returns `409 VERSION_IS_CURRENT` or `409 VERSION_IS_PINNED` if constraints are violated |
+| `/content-items/{id}/versions/{vId}/fork` | POST | Fork a version into a new independent file in the same folder. Triggers SSE `ITEM_CREATED` |
+| `/content-items/{id}/versions/cleanup` | POST | Bulk delete all non-current, non-pinned versions for a file. Returns `deletedCount` |
+
+### Version DTO Fields
+
+Each version entry includes: `versionId`, `versionNumber`, `sizeBytes`, `deviceName`, `isPinned`, `isCurrent`, `createdAt`. These map to the version history UI (timestamp, file size, originating device per the behavioral requirements in 5.2).
+
+### Cleanup Endpoint
+
+The `POST /content-items/{id}/versions/cleanup` endpoint is a user-initiated bulk deletion of all non-current, non-pinned versions. This is consistent with the data durability cross-cutting requirement: user-initiated deletion is the only mechanism by which versions are permanently removed. The server never auto-deletes versions. The UI must show a confirmation dialog before calling this endpoint because the operation is irreversible.
 
 ---

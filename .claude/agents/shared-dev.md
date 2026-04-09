@@ -23,6 +23,8 @@ skills:
   - kmp-file-sync
   - kmp-token-management
   - kmp-pagination
+  - kmp-data-encryption
+  - kmp-architecture
 ---
 
 You are a **Senior KMP Shared Code Developer** for the Foldio project. You own `commonMain` business logic: domain interfaces, data layer, DI wiring, and database entities.

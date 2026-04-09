@@ -93,17 +93,15 @@ Response shape: `{ items: [...], nextCursor, hasMore }`.
 
 **Recents** are ordered by `updatedAt DESC` (server-side, modification-only — no
 write-on-read). Reading a file does not move it into recents. Maximum 20 items.
+`GET /api/v1/items/recents` returns a plain `ContentItemDto[]` array (not a paginated
+envelope). There is no cursor or `hasMore` field — the server returns up to 20 items
+in a single response.
 
-**Batch operations — sync vs async**
+**Batch operations — always async**
 
-For small selections, use synchronous variants (204 on completion):
-- `POST /api/v1/items/batch-delete { itemIds }`
-- `POST /api/v1/items/batch-move { itemIds, targetParentId }`
-
-For large selections (e.g. moving a folder with hundreds of children), use async variants
-that return immediately with HTTP 202 and stream progress via SSE:
-- `POST /api/v1/items/batch-delete-async` → `202 { operationId }`
-- `POST /api/v1/items/batch-move-async` → `202 { operationId }`
+All batch operations use async endpoints (no sync variants):
+- `POST /api/v1/items/batch-delete-async { itemIds }` → `202 { operationId }`
+- `POST /api/v1/items/batch-move-async { itemIds, targetParentId }` → `202 { operationId }`
 
 SSE events during async operations: `OPERATION_PROGRESS`, `OPERATION_COMPLETED`,
 `OPERATION_FAILED`. Poll `GET /api/v1/items/batch-{type}-async/{operationId}` for status.

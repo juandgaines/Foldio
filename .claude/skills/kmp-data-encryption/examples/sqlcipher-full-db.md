@@ -57,53 +57,98 @@ Derive and store the encryption key in secure platform storage.
 package com.plcoding.core.crypto
 
 import android.content.Context
-import androidx.security.crypto.EncryptedSharedPreferences
-import androidx.security.crypto.MasterKeys
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
 
+private val Context.secureDataStore: DataStore<Preferences> by preferencesDataStore(
+    name = "secure_key_store"
+)
+
 /**
- * Android: Store encryption key in AndroidKeystore.
- * Requires androidx.security:security-crypto dependency.
+ * Android: Store encryption key directly in Android Keystore (hardware-backed if available).
+ * The Keystore-managed key encrypts/decrypts the DB passphrase.
+ * Ciphertext + IV stored in DataStore (not SharedPreferences).
  */
 @OptIn(ExperimentalEncodingApi::class)
 class AndroidSecureKeyStore(private val context: Context) : SecureKeyStore {
 
     companion object {
-        private const val MASTER_KEY_ALIAS = "com.plcoding.db_master_key"
-        private const val PREFS_NAME = "com.plcoding.secure_prefs"
-        private const val KEY_DB_PASSPHRASE = "db_passphrase"
+        private const val KEYSTORE_ALIAS = "com.plcoding.db_master_key"
+        private const val ANDROID_KEYSTORE = "AndroidKeyStore"
+        private const val GCM_TAG_LENGTH = 128
+        private val KEY_PASSPHRASE_CIPHER = stringPreferencesKey("db_passphrase_cipher")
+        private val KEY_PASSPHRASE_IV = stringPreferencesKey("db_passphrase_iv")
     }
 
-    /**
-     * Get or create the database encryption passphrase.
-     * Stored in AndroidKeystore (hardware-backed if available).
-     */
-    override fun getDatabasePassphrase(): String {
-        val masterKeyAlias = MasterKeys.getOrCreate(MasterKeys.AES256_GCM_SPEC)
+    override suspend fun getDatabasePassphrase(): String {
+        val prefs = context.secureDataStore.data.first()
+        val existingCipher = prefs[KEY_PASSPHRASE_CIPHER]
+        val existingIv = prefs[KEY_PASSPHRASE_IV]
 
-        val encryptedPrefs = EncryptedSharedPreferences.create(
-            PREFS_NAME,
-            masterKeyAlias,
-            context,
-            EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
-            EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
-        )
-
-        // Check if passphrase already exists
-        val existing = encryptedPrefs.getString(KEY_DB_PASSPHRASE, null)
-        if (existing != null) {
-            return existing
+        if (existingCipher != null && existingIv != null) {
+            return decrypt(
+                cipherText = Base64.decode(existingCipher),
+                iv = Base64.decode(existingIv)
+            )
         }
 
-        // Generate new passphrase (must be ByteArray for SQLCipher)
         val passphrase = generateSecurePassphrase()
-        encryptedPrefs.edit().putString(KEY_DB_PASSPHRASE, passphrase).apply()
+        val (cipherText, iv) = encrypt(passphrase.encodeToByteArray())
+        context.secureDataStore.edit { mutablePrefs ->
+            mutablePrefs[KEY_PASSPHRASE_CIPHER] = Base64.encode(cipherText)
+            mutablePrefs[KEY_PASSPHRASE_IV] = Base64.encode(iv)
+        }
         return passphrase
     }
 
+    private fun getOrCreateKey(): SecretKey {
+        val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+        keyStore.getEntry(KEYSTORE_ALIAS, null)?.let {
+            return (it as KeyStore.SecretKeyEntry).secretKey
+        }
+        val keyGenerator = KeyGenerator.getInstance(
+            KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE
+        )
+        keyGenerator.init(
+            KeyGenParameterSpec.Builder(
+                KEYSTORE_ALIAS,
+                KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
+            )
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setKeySize(256)
+                .build()
+        )
+        return keyGenerator.generateKey()
+    }
+
+    private fun encrypt(data: ByteArray): Pair<ByteArray, ByteArray> {
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey())
+        return cipher.doFinal(data) to cipher.iv
+    }
+
+    private fun decrypt(cipherText: ByteArray, iv: ByteArray): String {
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, getOrCreateKey(), GCMParameterSpec(GCM_TAG_LENGTH, iv))
+        return cipher.doFinal(cipherText).decodeToString()
+    }
+
     private fun generateSecurePassphrase(): String {
-        // SQLCipher expects a 64-character hex string or 32-byte key
         val keyBytes = ByteArray(32)
         java.security.SecureRandom().nextBytes(keyBytes)
         return Base64.encode(keyBytes)

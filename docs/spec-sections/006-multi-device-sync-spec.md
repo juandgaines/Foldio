@@ -72,14 +72,15 @@ fresh valid access token.
 
 | Event type | When emitted | Key payload fields |
 |---|---|---|
-| `ITEM_CREATED` | File or folder created (upload complete or folder POST) | `itemId`, `userId`, `timestamp` |
-| `ITEM_UPDATED` | Rename, move, restore, pin change | `itemId`, `userId`, `timestamp` |
-| `ITEM_DELETED` | Single or batch delete | `itemId`, `userId`, `timestamp` |
+| `ITEM_CREATED` | File or folder created (upload complete or folder POST) | `itemId`, `timestamp` |
+| `ITEM_UPDATED` | Rename, move, restore, pin change | `itemId`, `timestamp` |
+| `ITEM_DELETED` | Single or batch delete | `itemId`, `timestamp` |
 | `UPLOAD_PROGRESS` | After each chunk accepted by the server | `uploadId`, `chunkIndex`, `totalChunks`, `fileName` |
-| `OPERATION_PROGRESS` | During async batch move / batch delete | `operationId`, `processedCount`, `totalCount` |
-| `OPERATION_COMPLETED` | Async batch operation finished successfully | `operationId`, `totalCount` |
-| `OPERATION_FAILED` | Async batch operation failed (partial or full) | `operationId`, `failedItems: [{ id, reason }]` |
+| `OPERATION_PROGRESS` | During async batch move / batch delete | `operationId`, `processed`, `failed`, `total` |
+| `OPERATION_COMPLETED` | Async batch operation finished successfully | `operationId`, `processed`, `total` |
+| `OPERATION_FAILED` | Async batch operation failed (partial or full) | `operationId`, `processed`, `failed`, `total`, `error` |
 | `FULL_SYNC_REQUIRED` | Client reconnected with an expired/unknown Last-Event-ID | — |
+| `SESSION_REVOKED` | User logged out (from any device) | — |
 
 **`UPLOAD_PROGRESS` note**: emitted on every device watching the account, not just
 the uploading device. Use it to show a real-time progress bar for uploads initiated
@@ -92,12 +93,24 @@ The server replays all persisted events after that ID (default retention: 5 minu
 If the ID is expired or unknown, `FULL_SYNC_REQUIRED` is sent — the client must then
 call `GET /api/v1/items` to rebuild its local state.
 
+**Session revocation**
+
+When `SESSION_REVOKED` is received, the client must immediately clear local auth state
+(tokens, session storage) and navigate to the login screen. The server closes the SSE
+connection after sending this event. This is triggered by `POST /auth/logout` from any
+device on the same account.
+
 **Sync status endpoint**
 
 ```
-GET /api/v1/sync/status
-→ { lastEventId, connectedDevices, serverTime }
+GET /api/v1/sync/status?afterEventId={lastEventId}
+→ { pendingEventCount, latestEventTimestamp, latestEventId }
 ```
+
+- `afterEventId` (optional query param) — count events after this ID; omit for full window stats
+- `pendingEventCount` — number of events pending since the given ID
+- `latestEventTimestamp` — ISO 8601 timestamp of the most recent event
+- `latestEventId` — the highest sequential event ID in the server's event store
 
 ---
 

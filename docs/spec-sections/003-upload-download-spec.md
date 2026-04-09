@@ -90,6 +90,29 @@ Mobile file uploads are inherently unreliable. A user uploading a 600 MB video c
 
 ---
 
----
+## 3.4 Implementation Notes
+
+**Chunk size constraints**
+
+Chunk sizes are server-dictated, not client-chosen. The `POST /api/v1/uploads/initiate`
+response includes a `chunkSize` field that the client must use. Constraints:
+
+| Constraint | Value |
+|-----------|-------|
+| Default chunk size | 5 MB (5,242,880 bytes) |
+| Minimum chunk size | 5 MB (except the last chunk, which may be smaller) |
+| Maximum chunk size | 10 MB (10,485,760 bytes) |
+
+Every chunk upload (`PUT /uploads/{uploadId}/chunks/{chunkIndex}`) must include an
+`X-Chunk-Checksum` header with the format `sha256:<hexstring>` containing the SHA-256
+hash of that chunk's binary data. The server rejects chunks with missing or mismatched
+checksums (`400 CHUNK_CHECKSUM_MISMATCH`).
+
+**Download URL TTL**
+
+`GET /api/v1/items/{id}/download` returns a presigned URL with a **15-minute TTL**
+(the `expiresAt` field indicates the exact expiry). The client must handle URL expiry
+gracefully for large or slow downloads — if the download has not completed before the
+URL expires, the client should request a fresh URL and resume or restart the download.
 
 ---

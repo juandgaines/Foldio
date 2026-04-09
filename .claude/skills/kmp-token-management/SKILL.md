@@ -106,7 +106,7 @@ core/
 
 ## Related Skills
 
-- **kmp-encryption** — Reference for encrypting sensitive data if additional security is needed
+- **kmp-encryption** — Required: tokens must be encrypted at rest via CryptoProvider before writing to DataStore (spec 015 mandates encrypted token storage)
 - **kmp-api-service** — HTTP API calls using the HttpClient with auth
 - **kmp-dispatcher-provider** — Coroutine context management
 

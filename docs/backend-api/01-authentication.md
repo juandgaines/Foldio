@@ -142,7 +142,7 @@ Reset password using the token received via email.
 }
 ```
 
-**Password rules:** Same as registration (min 8 chars, must contain uppercase, lowercase, digit).
+**Password rules:** Same as registration (min 9 chars, must contain uppercase, lowercase, digit, special character).
 
 **Errors:**
 - `400` — Invalid or expired reset token (`INVALID_RESET_TOKEN`)

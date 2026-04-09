@@ -71,7 +71,7 @@ Each platform (Android/iOS/Desktop) has its own `actual` implementation using di
 
 ## Error Handling
 
-Wrap DAO calls in `safeDatabaseCall()` helper (see examples) to convert exceptions into `Result<T, DataError.Local>`.
+Wrap DAO calls in `safeDatabaseUpdate()` helper (from `core/data/util/`) to convert exceptions into `Result<T, DataError.Local>`.
 
 ## See Also
 

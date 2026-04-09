@@ -130,6 +130,8 @@ Local skills in `.claude/skills/` provide code patterns for specific tasks. Each
 | Create MVVM screens (5 files) | `kmp-screen` |
 | SSE real-time streaming | `kmp-sse-client` |
 | JWT token management & refresh | `kmp-token-management` |
+| Generate implementation plans from specs (agent process) | `implementation-plan` |
+| Cross-reference docs for inconsistencies | `cross-reference-audit` |
 
 ### Skill Combinations for Common Features
 
@@ -168,6 +170,23 @@ These apply to every feature — do not read separate specs for these, just foll
 - **Offline:** Previously downloaded files remain accessible. Folder structure visible offline. All writes blocked when offline (no offline write queue in v1).
 - **Data Durability:** Version history never auto-deleted from server. Local eviction removes cached bytes only (records retained). User-initiated deletion is the only permanent removal.
 - **Performance:** Jank-free scrolling on 100+ items. Thumbnails load with placeholders (no layout shift). UI never blocks during heavy operations.
+
+## Implementation Plan
+
+The master plan lives in `docs/implementation-plan/` as split files for token efficiency:
+
+| File | When to Load |
+|---|---|
+| `README.md` | Overview, step summary table, dependency graph, risk register |
+| `wave-0-infrastructure.md` | Starting infra work (7 steps) |
+| `wave-1-auth.md` | Starting auth (5 steps) |
+| `wave-2-browse-sse.md` | Starting browse/sync (7 steps) |
+| `wave-3-upload-write.md` | Starting upload/write/camera (8 steps) |
+| `wave-4-version-conflict-preview.md` | Starting versioning/conflict/preview (7 steps) |
+| `wave-5-polish.md` | Starting settings/storage/compat/perf (5 steps) |
+| `appendices.md` | API coverage, platform work, spec-to-step mapping |
+
+**Load only the wave you're working on.** Each step = one reviewable PR (~400-600 lines).
 
 ## Knowledge Tracking
 

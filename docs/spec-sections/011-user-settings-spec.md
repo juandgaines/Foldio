@@ -38,6 +38,8 @@ Users need control over how the app behaves — specifically around account info
 - [ ] The user's current email address is visible in settings
 - [ ] The user can update their account information and the change is reflected immediately
 - [ ] The updated information is persisted on the server
+- [ ] Updating email or password requires the user to enter their current password for verification (the UI includes a "current password" confirmation field)
+- [ ] If the current password is omitted or incorrect, the API returns `403 INVALID_CURRENT_PASSWORD` and the UI shows a clear error message
 
 **Sync connectivity setting**
 - [ ] Enabling the Wi-Fi-only sync toggle pauses sync immediately when the device is on mobile data
@@ -48,6 +50,7 @@ Users need control over how the app behaves — specifically around account info
 **Manual sync**
 - [ ] Triggering a manual sync shows a visible progress indicator while sync runs
 - [ ] The completed state is shown when sync finishes
+- [ ] **Implementation note:** There is no dedicated `POST /sync/trigger` endpoint. "Manual sync" is implemented client-side as: (a) call `GET /sync/status` to check pending events, (b) disconnect and reconnect the SSE stream (`GET /sync/events`) to force re-sync via `Last-Event-ID` replay, or (c) if `FULL_SYNC_REQUIRED` is received, re-fetch the full item tree via `GET /items`. The progress indicator reflects the SSE reconnection and data re-fetch progress, not a server-side sync job.
 
 **Cache clearing**
 - [ ] Tapping "clear cache" in settings shows a confirmation step before any data is removed
@@ -61,6 +64,36 @@ Users need control over how the app behaves — specifically around account info
 
 ---
 
----
+## 11.4 Implementation Notes
+
+### Account API
+
+Account endpoints are under `/api/v1/account`. See `docs/backend-api/02-account.md` for full request/response details.
+
+| Endpoint | Method | Purpose |
+|---|---|---|
+| `/account` | GET | Get current account info (email, createdAt) |
+| `/account` | PATCH | Update email or password. Requires `currentPassword` field for verification |
+
+**PATCH /account request fields:**
+- `email` (optional) — new email, must be valid format
+- `newPassword` (optional) — new password, same rules as registration (min 9 chars, uppercase, lowercase, digit, special char)
+- `currentPassword` (required) — current password for verification
+
+At least one of `email` or `newPassword` must be provided alongside `currentPassword`.
+
+**Error codes:** `403 INVALID_CURRENT_PASSWORD`, `400 NO_FIELDS_TO_UPDATE`, `400 EMAIL_ALREADY_IN_USE`, `400 VALIDATION_ERROR`.
+
+### Manual Sync Mechanism
+
+There is no server-side sync trigger endpoint. The client implements manual sync by:
+
+1. **Check status:** `GET /sync/status` (optionally with `afterEventId` query param) to see if events are pending
+2. **Reconnect SSE:** Disconnect the existing SSE connection and reconnect to `GET /sync/events` with the `Last-Event-ID` header set to the last processed event ID. The server replays missed events.
+3. **Handle full sync:** If the server responds with a `FULL_SYNC_REQUIRED` event (events expired from the 5-minute retention window), fetch the full item tree via paginated `GET /items` calls.
+
+The progress indicator in the UI reflects steps 2 and 3 — SSE reconnection and data re-fetch — not a server-side job.
+
+See `docs/backend-api/05-sse-events.md` for SSE connection details, reconnection protocol, and event types.
 
 ---
