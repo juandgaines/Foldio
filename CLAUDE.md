@@ -55,33 +55,9 @@ Foldio/
 
 ## Architecture
 
-The project follows **Clean Architecture** with feature modules organized by layer:
+Clean Architecture with feature modules organized by layer (`domain/`, `data/`, `presentation/`, `database/`). Core modules (`core/domain`, `core/data`, `core/presentation`, `core/designsystem`, `core/database`, `core/test`) provide shared infrastructure.
 
-```
-feature/<name>/
-  domain/       # Interfaces, models, use cases (no platform deps)
-  data/         # Ktor services, DTOs, mappers, Room DAOs
-  presentation/ # Compose screens, ViewModels, State/Action/Event
-  database/     # Room entities, DAOs (shared AppDatabase)
-```
-
-Core modules provide shared infrastructure:
-- `core/domain` — Result type, DataError, DispatcherProvider interface
-- `core/data` — Networking (Ktor HttpClient, safeCall, platformSafeCall), SessionStorage
-- `core/presentation` — UiText, shared Compose utilities
-- `core/designsystem` — Reusable UI components, Material3 theme
-- `core/database` — Shared Room AppDatabase, migrations
-- `core/test` — TestDispatcherProvider, test utilities
-
-### Patterns
-
-- **MVVM** with `ViewModel` + `StateFlow<State>` + sealed `Action` + sealed `Event`
-- **Custom `Result<D, E>`** sealed interface (NOT `kotlin.Result`) with `.onSuccess()` / `.onFailure()`
-- **Koin** for dependency injection (constructor injection, `singleOf(::Impl) bind Interface::class`)
-- **Ktor** for HTTP with platform-specific error handling via `expect`/`actual` `platformSafeCall`
-- **Room** for local database (single shared AppDatabase, multi-feature entities)
-- **Jetbrains Compose Navigation** with `@Serializable` typed routes
-- **TextFieldState** for text input (modern Compose pattern, not value/onValueChange)
+**For full architecture rules, layer constraints, naming conventions, and patterns** → load the `kmp-architecture` skill.
 
 ## Spec Documents — Requirements & Acceptance Criteria
 
@@ -133,6 +109,7 @@ Local skills in `.claude/skills/` provide code patterns for specific tasks. Each
 
 | Task | Skill |
 |---|---|
+| Architecture rules, layer constraints, naming conventions | `kmp-architecture` |
 | Create API service (Ktor, DTOs, mappers) | `kmp-api-service` |
 | Schedule background work (WorkManager/BGTask) | `kmp-background-task` |
 | Upload files in chunks with resume | `kmp-chunked-upload` |
