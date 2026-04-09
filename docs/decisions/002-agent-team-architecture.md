@@ -35,7 +35,9 @@ Define 8 custom subagents in `.claude/agents/` organized into a 5-phase pipeline
 
 ### Design Cache Strategy
 
-The designer writes `docs/design-cache/<feature>.md` after creating Figma designs. Dev agents read this cache instead of calling Figma MCP, avoiding redundant API calls and token consumption. Cache includes: design tokens, screen specs, component specs, interaction flows. Invalidated when designer modifies Figma during audit.
+**Figma base file:** `https://www.figma.com/design/p3GmbWG5ZFgHFM4BzXHzCw/Foldio?node-id=9-353`
+
+The designer writes `docs/design-cache/<feature>.md` after creating Figma designs. Dev agents read this cache instead of calling Figma MCP, avoiding redundant API calls and token consumption. Cache includes: design tokens, screen specs, component specs, interaction flows, and **Figma screenshots** (`docs/design-cache/screenshots/<feature>/`) captured via `get_screenshot` as proof that designs are human-authored in Figma, not auto-generated. Each screen section includes the screenshot reference and a deep link to its Figma frame. Invalidated when designer modifies Figma during audit (screenshots are recaptured).
 
 ### Parallelism Strategy
 

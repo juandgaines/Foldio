@@ -82,13 +82,16 @@ class FeatureViewModel(
 
 ## Design Reference
 
+**Figma base file:** `https://www.figma.com/design/p3GmbWG5ZFgHFM4BzXHzCw/Foldio?node-id=9-353`
+
 **ALWAYS read `docs/design-cache/<feature>.md` before building screens.** This is your source of truth for:
 - Colors, spacing, typography tokens
 - Component specs (dimensions, padding, states)
 - Screen layouts and interaction flows
 - Design system components to use
+- **Screenshots** from Figma in `docs/design-cache/screenshots/<feature>/` — visual proof of the actual designs
 
-The design cache is written by the designer agent after creating Figma screens. Only fall back to Figma MCP directly if the cache is missing or insufficient.
+The design cache is written by the designer agent after creating Figma screens. Each screen section includes Figma frame deep links and screenshot references. Use the screenshots to understand the intended visual layout. Only fall back to Figma MCP directly if the cache is missing or insufficient.
 
 ## Design System Compliance
 

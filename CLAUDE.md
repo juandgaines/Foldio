@@ -155,7 +155,9 @@ Local skills in `.claude/skills/` provide code patterns for specific tasks. Each
 
 **Pipeline:** PLAN → DESIGN → CODE (parallel) → REVIEW + AUDIT (parallel) → FIX (targeted loop)
 
-**Design cache:** Designer writes `docs/design-cache/<feature>.md` so devs read design specs locally (zero Figma MCP calls). Figma MCP configured in `.mcp.json`.
+**Figma base file:** `https://www.figma.com/design/p3GmbWG5ZFgHFM4BzXHzCw/Foldio?node-id=9-353`
+
+**Design cache:** Designer writes `docs/design-cache/<feature>.md` with Figma screenshots as proof that designs are authored in Figma (not auto-generated). Devs read the cache + screenshots locally (zero Figma MCP calls). Figma MCP configured in `.mcp.json`.
 
 ## Cross-Cutting Requirements
 

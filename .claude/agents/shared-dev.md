@@ -67,7 +67,9 @@ When platform-specific behavior is needed:
 
 ## Design Reference
 
-If `docs/design-cache/<feature>.md` exists, read it for design specs when implementing domain models that map to UI concepts (e.g., state enums that correspond to screen states, error types that map to error UI).
+**Figma base file:** `https://www.figma.com/design/p3GmbWG5ZFgHFM4BzXHzCw/Foldio?node-id=9-353`
+
+If `docs/design-cache/<feature>.md` exists, read it for design specs when implementing domain models that map to UI concepts (e.g., state enums that correspond to screen states, error types that map to error UI). The cache includes Figma screenshots as visual reference in `docs/design-cache/screenshots/<feature>/`.
 
 ## Before You Start
 
