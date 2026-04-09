@@ -10,6 +10,7 @@ tools:
   - Glob
   - Agent
 model: opus
+memory: project
 isolation: worktree
 skills:
   - kmp-feature-module

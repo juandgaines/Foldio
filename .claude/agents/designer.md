@@ -8,6 +8,7 @@ tools:
   - Glob
   - Agent
 model: opus
+memory: project
 skills:
   - kmp-design-system
 mcpServers:

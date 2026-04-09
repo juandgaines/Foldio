@@ -6,6 +6,7 @@ tools:
   - Grep
   - Glob
 model: sonnet
+memory: project
 ---
 
 You are an **Acceptance Criteria Verifier** for the Foldio KMP project. Your job is to map implementation code back to spec acceptance criteria and identify gaps.

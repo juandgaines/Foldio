@@ -6,6 +6,7 @@ tools:
   - Grep
   - Glob
 model: sonnet
+memory: project
 ---
 
 You are a **Code Reviewer** for the Foldio KMP project. You review implementation code for architecture compliance, pattern correctness, and cross-cutting requirement adherence.

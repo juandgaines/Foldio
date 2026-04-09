@@ -9,6 +9,7 @@ tools:
   - Grep
   - Glob
 model: opus
+memory: project
 isolation: worktree
 skills:
   - kmp-platform-specific
