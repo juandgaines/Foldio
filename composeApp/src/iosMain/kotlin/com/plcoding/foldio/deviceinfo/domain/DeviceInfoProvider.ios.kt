@@ -4,11 +4,19 @@ import platform.UIKit.UIDevice
 
 actual class DeviceInfoProvider {
     actual fun getDeviceInfo(): DeviceInfo {
-        val device = UIDevice.currentDevice
-        return DeviceInfo(
-            deviceName = device.name,
-            osVersion = "iOS ${device.systemVersion}",
-            platformName = "iOS"
-        )
+        return try {
+            val device = UIDevice.currentDevice
+            DeviceInfo(
+                deviceName = device.name,
+                osVersion = "iOS ${device.systemVersion}",
+                platformName = "iOS"
+            )
+        } catch (_: Exception) {
+            DeviceInfo(
+                deviceName = "Unknown",
+                osVersion = "Unknown",
+                platformName = "iOS"
+            )
+        }
     }
 }

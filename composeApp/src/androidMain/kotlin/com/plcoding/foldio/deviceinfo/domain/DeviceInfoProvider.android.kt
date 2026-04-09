@@ -4,9 +4,18 @@ import android.os.Build
 
 actual class DeviceInfoProvider {
     actual fun getDeviceInfo(): DeviceInfo {
+        val manufacturer = Build.MANUFACTURER.orEmpty().trim()
+        val model = Build.MODEL.orEmpty().trim()
+        val deviceName = listOf(manufacturer, model)
+            .filter { it.isNotEmpty() }
+            .joinToString(" ")
+            .ifEmpty { "Unknown" }
+
+        val release = Build.VERSION.RELEASE.orEmpty().ifEmpty { "Unknown" }
+
         return DeviceInfo(
-            deviceName = "${Build.MANUFACTURER} ${Build.MODEL}",
-            osVersion = "Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})",
+            deviceName = deviceName,
+            osVersion = "Android $release (API ${Build.VERSION.SDK_INT})",
             platformName = "Android"
         )
     }
