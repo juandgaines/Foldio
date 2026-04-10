@@ -17,4 +17,75 @@
     <string name="error_local_unknown">An unexpected local error occurred.</string>
     <string name="error_not_connected">Not connected to the server.</string>
     <string name="error_message_send_failed">Failed to send message.</string>
+
+    <!-- Auth: validation errors -->
+    <string name="error_invalid_email">Please enter a valid email address.</string>
+    <string name="error_password_requirements">Password must be at least 9 characters and include uppercase, lowercase, digit, and special character.</string>
+    <string name="error_passwords_dont_match">Passwords don\'t match.</string>
+    <string name="error_email_already_registered">An account with this email already exists.</string>
+    <string name="error_invalid_credentials">Incorrect email or password. Please try again.</string>
+
+    <!-- Auth: labels and buttons (uppercase per Figma auth field-label spec) -->
+    <string name="login_title">Sign In</string>
+    <string name="register_title">Create Account</string>
+    <string name="email_label">EMAIL</string>
+    <string name="password_label">PASSWORD</string>
+    <string name="confirm_password_label">CONFIRM PASSWORD</string>
+    <string name="login_button">Sign In</string>
+    <string name="register_button">Create Account</string>
+    <string name="forgot_password">Forgot password?</string>
+    <string name="dont_have_account">Don\'t have an account? Register</string>
+    <string name="already_have_account">Already have an account? Sign In</string>
+    <string name="app_name">Foldio</string>
+
+    <!-- Auth: segmented toggle tab labels -->
+    <string name="auth_tab_sign_in">Sign In</string>
+    <string name="auth_tab_create_account">Create Account</string>
+
+    <!-- Auth: password rules checklist (Register + Reset Password) -->
+    <string name="password_rule_min_length">At least 9 characters</string>
+    <string name="password_rule_lowercase">At least one lowercase letter</string>
+    <string name="password_rule_uppercase">At least one uppercase letter</string>
+    <string name="password_rule_digit">At least one digit</string>
+    <string name="password_rule_special">At least one special character</string>
+
+    <!-- Auth: password match indicator (Reset Password) -->
+    <string name="passwords_match">Passwords match</string>
+    <string name="passwords_do_not_match">Passwords do not match</string>
+
+    <!-- Auth: onboarding -->
+    <string name="onboarding_welcome_title">Your files, everywhere</string>
+    <string name="onboarding_welcome_description">Sync seamlessly across all your devices, automatically.</string>
+    <string name="onboarding_features_title">Always available</string>
+    <string name="onboarding_features_description">Access your files even without an internet connection.</string>
+    <string name="onboarding_privacy_title">Private by default</string>
+    <string name="onboarding_privacy_description">End-to-end encrypted. Your data stays yours.</string>
+    <string name="onboarding_get_started">Get Started</string>
+    <string name="onboarding_skip">Skip</string>
+    <string name="onboarding_next">Next</string>
+
+    <!-- Auth: forgot password -->
+    <string name="forgot_password_title">Reset your password</string>
+    <string name="forgot_password_description">Enter your email and we\'ll send you a reset link.</string>
+    <string name="forgot_password_send_link">Send reset link</string>
+    <string name="forgot_password_email_sent_title">Check your email</string>
+    <string name="forgot_password_email_sent_description">We sent a reset link to %1$s. It may take a few minutes.</string>
+    <string name="forgot_password_back_to_login">Back to sign in</string>
+
+    <!-- Auth: reset password -->
+    <string name="reset_password_title">Set new password</string>
+    <string name="reset_password_body">Enter your new password below.</string>
+    <string name="reset_password_new_password_label">NEW PASSWORD</string>
+    <string name="reset_password_confirm_password_label">CONFIRM PASSWORD</string>
+    <string name="reset_password_submit">Reset Password</string>
+    <string name="reset_password_success_title">Password updated</string>
+    <string name="reset_password_success_description">Your password has been reset. Please sign in with your new password.</string>
+    <string name="reset_password_success_go_to_login">Go to sign in</string>
+    <string name="reset_password_invalid_token_title">Link expired</string>
+    <string name="reset_password_invalid_token_description">This reset link has expired or is invalid. Please request a new one.</string>
+    <string name="reset_password_request_new_link">Request new link</string>
+
+    <!-- Offline + retry affordances -->
+    <string name="offline_banner">You\'re offline. Connect to the internet to continue.</string>
+    <string name="action_retry">Retry</string>
 </resources>

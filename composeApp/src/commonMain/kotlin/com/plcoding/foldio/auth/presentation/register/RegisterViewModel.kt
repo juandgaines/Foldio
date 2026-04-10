@@ -1,0 +1,154 @@
+package com.plcoding.foldio.auth.presentation.register
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.plcoding.foldio.auth.domain.AuthRepository
+import com.plcoding.foldio.auth.domain.AuthValidator
+import com.plcoding.foldio.core.data.network.NetworkObserver
+import com.plcoding.foldio.core.domain.util.DataError
+import com.plcoding.foldio.core.domain.util.Result
+import com.plcoding.foldio.core.presentation.util.UiText
+import com.plcoding.foldio.core.presentation.util.isRetryable
+import com.plcoding.foldio.core.presentation.util.toUiText
+import foldio.composeapp.generated.resources.Res
+import foldio.composeapp.generated.resources.error_email_already_registered
+import foldio.composeapp.generated.resources.error_invalid_email
+import foldio.composeapp.generated.resources.error_password_requirements
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+class RegisterViewModel(
+    private val authRepository: AuthRepository,
+    networkObserver: NetworkObserver,
+) : ViewModel() {
+
+    private val _state = MutableStateFlow(RegisterState())
+    val state = _state.asStateFlow()
+
+    private val eventChannel = Channel<RegisterEvent>()
+    val events = eventChannel.receiveAsFlow()
+
+    init {
+        // AC-001-053: block submissions when offline.
+        networkObserver.isConnected
+            .onEach { connected ->
+                _state.update { it.copy(isOffline = !connected) }
+            }
+            .launchIn(viewModelScope)
+    }
+
+    fun onAction(action: RegisterAction) {
+        when (action) {
+            is RegisterAction.OnEmailChange -> {
+                _state.update {
+                    it.copy(
+                        email = action.email,
+                        emailError = null,
+                    )
+                }
+            }
+
+            is RegisterAction.OnPasswordChange -> {
+                // REG-RULES-1: recompute the 5-rule checklist on every keystroke
+                // so the UI can re-render in place. The rules list is the single
+                // source of truth for whether the CTA is enabled (REG-CTA-1).
+                _state.update {
+                    it.copy(
+                        password = action.password,
+                        passwordError = null,
+                        passwordRules = AuthValidator.evaluatePasswordRules(action.password),
+                    )
+                }
+            }
+
+            RegisterAction.OnTogglePasswordVisibility -> {
+                _state.update { it.copy(isPasswordVisible = !it.isPasswordVisible) }
+            }
+
+            RegisterAction.OnRegisterClick -> register()
+
+            RegisterAction.OnLoginClick -> {
+                viewModelScope.launch {
+                    eventChannel.send(RegisterEvent.NavigateToLogin)
+                }
+            }
+        }
+    }
+
+    private fun register() {
+        val currentState = _state.value
+
+        // Defense-in-depth — the CTA is already disabled by isFormValid.
+        if (!currentState.isFormValid) return
+
+        val emailValid = AuthValidator.validateEmail(currentState.email)
+        val passwordValid = currentState.passwordRules.all { it.passed }
+
+        if (!emailValid || !passwordValid) {
+            _state.update {
+                it.copy(
+                    emailError = if (!emailValid) {
+                        UiText.Resource(Res.string.error_invalid_email)
+                    } else null,
+                    passwordError = if (!passwordValid) {
+                        UiText.Resource(Res.string.error_password_requirements)
+                    } else null,
+                )
+            }
+            return
+        }
+
+        viewModelScope.launch {
+            _state.update {
+                it.copy(
+                    isLoading = true,
+                    emailError = null,
+                    passwordError = null,
+                )
+            }
+
+            val result = authRepository.register(
+                email = currentState.email.trim(),
+                password = currentState.password,
+            )
+
+            _state.update { it.copy(isLoading = false) }
+
+            when (result) {
+                is Result.Success -> {
+                    eventChannel.send(RegisterEvent.RegisterSuccess)
+                }
+
+                is Result.Failure -> {
+                    when (result.error) {
+                        DataError.Remote.CONFLICT -> {
+                            // 409 -- show email field-level error (AC-001-009)
+                            _state.update {
+                                it.copy(
+                                    emailError = UiText.Resource(
+                                        Res.string.error_email_already_registered
+                                    )
+                                )
+                            }
+                        }
+
+                        else -> {
+                            eventChannel.send(
+                                RegisterEvent.ShowError(
+                                    error = result.error.toUiText(),
+                                    isRetryable = result.error.isRetryable(),
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

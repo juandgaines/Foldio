@@ -20,7 +20,15 @@ data object RegisterRoute
 data object OnboardingRoute
 
 @Serializable
-data object PasswordResetRoute
+data object ForgotPasswordRoute
+
+/**
+ * Reset-password route reached via deep link from the reset email.
+ * [token] is nullable — a missing or malformed deep link lands on the screen with
+ * `token == null`, which surfaces the invalid-token state immediately (AC-001-051).
+ */
+@Serializable
+data class ResetPasswordRoute(val token: String? = null)
 
 // Home screen routes
 @Serializable
