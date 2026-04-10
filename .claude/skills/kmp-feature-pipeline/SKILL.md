@@ -93,6 +93,7 @@ Not every unit of work needs all 7 phases. Skip or collapse when the scope genui
 
 ## Related skills
 
+- `git-commit-flow` — **universal** git + commit discipline: branch-first, Conventional Commits, atomic splitting, merge strategies, never/always rules. Load this BEFORE every feature pipeline run; it's the base layer that this pipeline's `git-flow.md` builds on.
 - `implementation-plan` — higher-level, generates the master plan that feeds this pipeline
 - `cross-reference-audit` — run when specs/API docs/plan drift out of sync
 - `kmp-architecture` — the rules code-reviewer checks against

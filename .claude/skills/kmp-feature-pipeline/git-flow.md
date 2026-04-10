@@ -1,6 +1,8 @@
 # Git flow for the KMP feature pipeline
 
-Complements `team-protocol.md` (inter-agent comms) and `scope-boundaries.md` (file ownership) by answering one question: **how does agent-produced code get onto `main` safely?**
+**See also: the standalone `git-commit-flow` skill** for universal git rules that apply to any coding session regardless of project. This file layers the Foldio-specific pipeline concerns (agent worktrees, `TeamCreate` integration, phase-scoped cleanup, the Wave 1 incident retros) on top of that universal baseline. If you haven't loaded `git-commit-flow` yet, do that first — it has the canonical rules for branching, Conventional Commits, atomic splitting, merge strategies, and the never/always list. This file does not repeat them.
+
+Complements `team-protocol.md` (inter-agent comms) and `scope-boundaries.md` (file ownership) by answering one question: **how does agent-produced code get onto `main` safely, specifically when the agents involved are the Foldio pipeline team?**
 
 This file is required reading before the first commit of any unit of work, and at the end of every pipeline phase when worktree cleanup is due.
 
