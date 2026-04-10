@@ -1,5 +1,7 @@
 package com.plcoding.foldio.core.di
 
+import com.plcoding.foldio.auth.data.token.SecureTokenStorage
+import com.plcoding.foldio.auth.data.token.SecureTokenStore
 import com.plcoding.foldio.core.data.encryption.CryptoProvider
 import com.plcoding.foldio.core.data.network.NetworkObserver
 import com.plcoding.foldio.core.data.network.NetworkObserverImpl
@@ -15,6 +17,12 @@ actual val platformModule: Module = module {
     single { DatabaseFactory() }
     single { NetworkObserverImpl() } bind NetworkObserver::class
     single { CryptoProvider() }
+
+    // iOS SecureTokenStorage uses Keychain directly — no DataStore or CryptoProvider
+    // needed, since Keychain entries are already encrypted at rest by the OS.
+    single {
+        SecureTokenStorage(dispatchers = get<DispatcherProvider>())
+    } bind SecureTokenStore::class
 
     // Onboarding flag is device-local (AC-001-059). NSUserDefaults is scoped to the
     // app bundle and cleared on uninstall, satisfying AC-001-060.

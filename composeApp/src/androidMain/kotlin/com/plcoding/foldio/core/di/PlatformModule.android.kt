@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
+import com.plcoding.foldio.auth.data.token.SecureTokenStorage
+import com.plcoding.foldio.auth.data.token.SecureTokenStore
 import com.plcoding.foldio.core.data.encryption.CryptoProvider
 import com.plcoding.foldio.core.data.network.NetworkObserver
 import com.plcoding.foldio.core.data.network.NetworkObserverImpl
@@ -20,9 +22,10 @@ import org.koin.dsl.module
 private const val SESSION_DATASTORE_FILE = "foldio_session.preferences_pb"
 
 /**
- * Creates the app-wide [DataStore] used by preferences and (in a later commit) by
- * secure token storage. The file lives in the app's private files directory so it is
- * sandboxed to Foldio and wiped on uninstall.
+ * Creates the app-wide [DataStore] that [SecureTokenStorage] writes encrypted tokens
+ * to. The file lives in the app's private files directory so it is sandboxed to
+ * Foldio; the data stored there is additionally AES-256 encrypted via
+ * [CryptoProvider] before being written.
  */
 private fun provideSessionDataStore(context: Context): DataStore<Preferences> {
     return PreferenceDataStoreFactory.createWithPath(
@@ -42,9 +45,17 @@ actual val platformModule: Module = module {
 
     single<DataStore<Preferences>> { provideSessionDataStore(androidContext()) }
 
-    // Onboarding flag is device-local (AC-001-059). Reuses the session DataStore
-    // file — Preferences DataStore is keyed by String, so the unencrypted boolean
-    // onboarding flag cannot collide with other entries.
+    single {
+        SecureTokenStorage(
+            dataStore = get(),
+            cryptoProvider = get(),
+            dispatchers = get<DispatcherProvider>(),
+        )
+    } bind SecureTokenStore::class
+
+    // Onboarding flag is device-local (AC-001-059). Reuses the existing session
+    // DataStore file — Preferences DataStore is keyed by String, so the unencrypted
+    // boolean onboarding flag cannot collide with the encrypted token entries.
     single {
         OnboardingPreferencesImpl(
             dataStore = get(),
