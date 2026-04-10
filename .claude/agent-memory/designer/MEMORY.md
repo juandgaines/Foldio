@@ -1,0 +1,2 @@
+- [Design System Cache Status](project_design_system_cache.md) — VERIFIED cache at docs/design-cache/design-system.md; Figma tokens extracted, major deviations found
+- [Design System Deviations](project_deviations_found.md) — CRITICAL: entire color palette wrong, typography mismatched, button shape wrong; blocking feature work

@@ -1,0 +1,148 @@
+package com.plcoding.foldio.core.designsystem.theme
+
+import androidx.compose.material3.ColorScheme
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.graphics.Color
+
+// Figma semantic accent colors
+val FoldioPrimary = Color(0xFF4F8EF7)
+val FoldioSuccess = Color(0xFF23C55E)
+val FoldioWarning = Color(0xFFF5A623)
+val FoldioError = Color(0xFFF24D4D)
+val FoldioAccent = Color(0xFF9B6FEB)
+val FoldioOffline = Color(0xFF6B7280)
+
+// Light theme surfaces & text (from Figma)
+private val BackgroundLight = Color(0xFFF8F8FA)
+private val SurfaceLight = Color(0xFFFFFFFF)
+private val SurfaceVariantLight = Color(0xFFF0F0F5)
+private val OnBackgroundLight = Color(0xFF0F0F11)
+private val OnSurfaceLight = Color(0xFF0F0F11)
+private val OnSurfaceVariantLight = Color(0xFF6B6B7A)
+private val OutlineLight = Color(0xFFE4E4EA)
+private val OutlineVariantLight = Color(0xFFE4E4EA)
+
+// Dark theme surfaces & text (from Figma)
+private val BackgroundDark = Color(0xFF0F0F11)
+private val SurfaceDark = Color(0xFF1A1A1F)
+private val SurfaceVariantDark = Color(0xFF222228)
+private val OnBackgroundDark = Color(0xFFF2F2F7)
+private val OnSurfaceDark = Color(0xFFF2F2F7)
+private val OnSurfaceVariantDark = Color(0xFF8E8E9A)
+private val OutlineDark = Color(0xFF2A2A32)
+private val OutlineVariantDark = Color(0xFF2A2A32)
+
+// Derived container colors (tinted from Figma accents)
+private val PrimaryContainerLight = Color(0xFFD7E5FD)
+private val OnPrimaryContainerLight = Color(0xFF1A3866)
+private val SecondaryContainerLight = Color(0xFFE4E4EA)
+private val OnSecondaryContainerLight = Color(0xFF0F0F11)
+private val TertiaryContainerLight = Color(0xFFEDE5FD)
+private val OnTertiaryContainerLight = Color(0xFF3D1E7A)
+private val ErrorContainerLight = Color(0xFFFDE8E8)
+private val OnErrorContainerLight = Color(0xFF7A1A1A)
+
+private val PrimaryContainerDark = Color(0xFF1A3866)
+private val OnPrimaryContainerDark = Color(0xFFD7E5FD)
+private val SecondaryContainerDark = Color(0xFF2A2A32)
+private val OnSecondaryContainerDark = Color(0xFFF2F2F7)
+private val TertiaryContainerDark = Color(0xFF3D1E7A)
+private val OnTertiaryContainerDark = Color(0xFFEDE5FD)
+private val ErrorContainerDark = Color(0xFF7A1A1A)
+private val OnErrorContainerDark = Color(0xFFFDE8E8)
+
+val FoldioLightColorScheme = lightColorScheme(
+    primary = FoldioPrimary,
+    onPrimary = Color.White,
+    primaryContainer = PrimaryContainerLight,
+    onPrimaryContainer = OnPrimaryContainerLight,
+    secondary = OnSurfaceVariantLight,
+    onSecondary = Color.White,
+    secondaryContainer = SecondaryContainerLight,
+    onSecondaryContainer = OnSecondaryContainerLight,
+    tertiary = FoldioAccent,
+    onTertiary = Color.White,
+    tertiaryContainer = TertiaryContainerLight,
+    onTertiaryContainer = OnTertiaryContainerLight,
+    error = FoldioError,
+    onError = Color.White,
+    errorContainer = ErrorContainerLight,
+    onErrorContainer = OnErrorContainerLight,
+    background = BackgroundLight,
+    onBackground = OnBackgroundLight,
+    surface = SurfaceLight,
+    onSurface = OnSurfaceLight,
+    surfaceVariant = SurfaceVariantLight,
+    onSurfaceVariant = OnSurfaceVariantLight,
+    outline = OutlineLight,
+    outlineVariant = OutlineVariantLight
+)
+
+val FoldioDarkColorScheme = darkColorScheme(
+    primary = FoldioPrimary,
+    onPrimary = Color.White,
+    primaryContainer = PrimaryContainerDark,
+    onPrimaryContainer = OnPrimaryContainerDark,
+    secondary = OnSurfaceVariantDark,
+    onSecondary = BackgroundDark,
+    secondaryContainer = SecondaryContainerDark,
+    onSecondaryContainer = OnSecondaryContainerDark,
+    tertiary = FoldioAccent,
+    onTertiary = BackgroundDark,
+    tertiaryContainer = TertiaryContainerDark,
+    onTertiaryContainer = OnTertiaryContainerDark,
+    error = FoldioError,
+    onError = Color.White,
+    errorContainer = ErrorContainerDark,
+    onErrorContainer = OnErrorContainerDark,
+    background = BackgroundDark,
+    onBackground = OnBackgroundDark,
+    surface = SurfaceDark,
+    onSurface = OnSurfaceDark,
+    surfaceVariant = SurfaceVariantDark,
+    onSurfaceVariant = OnSurfaceVariantDark,
+    outline = OutlineDark,
+    outlineVariant = OutlineVariantDark
+)
+
+// Extended colors not covered by M3 ColorScheme.
+// Dark variants are placeholder-identical until designer provides Figma dark adaptations.
+@Immutable
+data class FoldioExtendedColors(
+    val success: Color,
+    val onSuccess: Color,
+    val warning: Color,
+    val onWarning: Color,
+    val offline: Color,
+    val onOffline: Color
+)
+
+val LightExtendedColors = FoldioExtendedColors(
+    success = FoldioSuccess,
+    onSuccess = Color.White,
+    warning = FoldioWarning,
+    onWarning = Color.White,
+    offline = FoldioOffline,
+    onOffline = Color.White
+)
+
+val DarkExtendedColors = FoldioExtendedColors(
+    success = FoldioSuccess,
+    onSuccess = Color.White,
+    warning = FoldioWarning,
+    onWarning = Color.White,
+    offline = FoldioOffline,
+    onOffline = Color.White
+)
+
+val LocalFoldioExtendedColors = staticCompositionLocalOf { LightExtendedColors }
+
+val ColorScheme.extended: FoldioExtendedColors
+    @ReadOnlyComposable
+    @Composable
+    get() = LocalFoldioExtendedColors.current
