@@ -1,48 +1,52 @@
 package com.plcoding.foldio
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.safeContentPadding
-import androidx.compose.material3.Button
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
-import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Scaffold
+import com.plcoding.foldio.core.designsystem.theme.FoldioTheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.tooling.preview.Preview
-import org.jetbrains.compose.resources.painterResource
-
-import foldio.composeapp.generated.resources.Res
-import foldio.composeapp.generated.resources.compose_multiplatform
+import androidx.navigation.NavDestination.Companion.hasRoute
+import androidx.navigation.NavDestination.Companion.hierarchy
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import com.plcoding.foldio.navigation.AuthGraph
+import com.plcoding.foldio.navigation.FoldioBottomBar
+import com.plcoding.foldio.navigation.FileBrowserRoute
+import com.plcoding.foldio.navigation.HomeGraph
+import com.plcoding.foldio.navigation.RecentsRoute
+import com.plcoding.foldio.navigation.SettingsRoute
+import com.plcoding.foldio.navigation.authNavGraph
+import com.plcoding.foldio.navigation.homeNavGraph
 
 @Composable
-@Preview
 fun App() {
-    MaterialTheme {
-        var showContent by remember { mutableStateOf(false) }
-        Column(
-            modifier = Modifier
-                .background(MaterialTheme.colorScheme.primaryContainer)
-                .safeContentPadding()
-                .fillMaxSize(),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Button(onClick = { showContent = !showContent }) {
-                Text("Click me!")
-            }
-            AnimatedVisibility(showContent) {
-                val greeting = remember { Greeting().greet() }
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Image(painterResource(Res.drawable.compose_multiplatform), null)
-                    Text("Compose: $greeting")
+    FoldioTheme {
+        val navController = rememberNavController()
+        val navBackStackEntry by navController.currentBackStackEntryAsState()
+        val currentDestination = navBackStackEntry?.destination
+
+        val showBottomBar = currentDestination?.hierarchy?.any {
+            it.hasRoute(FileBrowserRoute::class) ||
+                it.hasRoute(RecentsRoute::class) ||
+                it.hasRoute(SettingsRoute::class)
+        } == true
+
+        Scaffold(
+            bottomBar = {
+                if (showBottomBar) {
+                    FoldioBottomBar(navController = navController)
                 }
+            }
+        ) { innerPadding ->
+            NavHost(
+                navController = navController,
+                startDestination = HomeGraph,
+                modifier = Modifier.padding(innerPadding)
+            ) {
+                authNavGraph(navController = navController)
+                homeNavGraph(navController = navController)
             }
         }
     }
