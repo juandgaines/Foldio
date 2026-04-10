@@ -1,0 +1,1 @@
+- [Wave 1 Auth Verification](wave1_auth_verification.md) — FINAL: 49 PASS, 0 FAIL, 8 DEFERRED; all 5 original FAILs resolved; Wave 1 cleared for merge
