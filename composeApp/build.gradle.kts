@@ -90,6 +90,9 @@ kotlin {
 
             // DataStore
             implementation(libs.androidx.datastore.preferences.core)
+
+            // Kermit — KMP logger (Logcat on Android, print on iOS)
+            implementation(libs.kermit)
         }
         iosMain.dependencies {
             // Ktor iOS engine
