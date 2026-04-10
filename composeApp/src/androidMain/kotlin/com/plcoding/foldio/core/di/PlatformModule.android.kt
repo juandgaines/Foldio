@@ -1,16 +1,54 @@
 package com.plcoding.foldio.core.di
 
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.datastore.preferences.core.Preferences
 import com.plcoding.foldio.core.data.encryption.CryptoProvider
 import com.plcoding.foldio.core.data.network.NetworkObserver
 import com.plcoding.foldio.core.data.network.NetworkObserverImpl
 import com.plcoding.foldio.core.database.DatabaseFactory
+import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
+import com.plcoding.foldio.core.preferences.OnboardingPreferences
+import com.plcoding.foldio.core.preferences.OnboardingPreferencesImpl
+import okio.Path.Companion.toPath
 import org.koin.android.ext.koin.androidContext
 import org.koin.core.module.Module
 import org.koin.dsl.bind
 import org.koin.dsl.module
 
+private const val SESSION_DATASTORE_FILE = "foldio_session.preferences_pb"
+
+/**
+ * Creates the app-wide [DataStore] used by preferences and (in a later commit) by
+ * secure token storage. The file lives in the app's private files directory so it is
+ * sandboxed to Foldio and wiped on uninstall.
+ */
+private fun provideSessionDataStore(context: Context): DataStore<Preferences> {
+    return PreferenceDataStoreFactory.createWithPath(
+        produceFile = {
+            context.filesDir
+                .resolve(SESSION_DATASTORE_FILE)
+                .absolutePath
+                .toPath()
+        },
+    )
+}
+
 actual val platformModule: Module = module {
     single { DatabaseFactory(androidContext()) }
     single { NetworkObserverImpl(androidContext()) } bind NetworkObserver::class
     single { CryptoProvider() }
+
+    single<DataStore<Preferences>> { provideSessionDataStore(androidContext()) }
+
+    // Onboarding flag is device-local (AC-001-059). Reuses the session DataStore
+    // file — Preferences DataStore is keyed by String, so the unencrypted boolean
+    // onboarding flag cannot collide with other entries.
+    single {
+        OnboardingPreferencesImpl(
+            dataStore = get(),
+            dispatchers = get<DispatcherProvider>(),
+        )
+    } bind OnboardingPreferences::class
 }
