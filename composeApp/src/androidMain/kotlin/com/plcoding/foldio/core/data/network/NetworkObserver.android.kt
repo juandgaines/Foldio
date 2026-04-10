@@ -10,13 +10,20 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
-actual class NetworkObserver(
+/**
+ * Android implementation of [NetworkObserver] backed by [ConnectivityManager] and a
+ * [ConnectivityManager.NetworkCallback].
+ *
+ * Wired in [com.plcoding.foldio.core.di.platformModule]; call sites depend on the
+ * [NetworkObserver] interface so they can be tested without a platform [Context].
+ */
+class NetworkObserverImpl(
     context: Context
-) {
+) : NetworkObserver {
     private val connectivityManager = context.getSystemService<ConnectivityManager>()
 
     private val _isConnected = MutableStateFlow(getCurrentConnectivity())
-    actual val isConnected: StateFlow<Boolean> = _isConnected.asStateFlow()
+    override val isConnected: StateFlow<Boolean> = _isConnected.asStateFlow()
 
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {

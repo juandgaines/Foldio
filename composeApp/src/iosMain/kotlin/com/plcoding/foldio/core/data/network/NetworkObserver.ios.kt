@@ -15,9 +15,12 @@ import platform.Network.nw_path_status_satisfied
 import platform.darwin.dispatch_get_global_queue
 import platform.darwin.DISPATCH_QUEUE_PRIORITY_DEFAULT
 
-actual class NetworkObserver {
+/**
+ * iOS implementation of [NetworkObserver] using [NWPathMonitor].
+ */
+class NetworkObserverImpl : NetworkObserver {
     private val _isConnected = MutableStateFlow(true)
-    actual val isConnected: StateFlow<Boolean> = _isConnected.asStateFlow()
+    override val isConnected: StateFlow<Boolean> = _isConnected.asStateFlow()
 
     private val monitor = nw_path_monitor_create()
 
