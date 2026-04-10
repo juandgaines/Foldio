@@ -161,6 +161,13 @@ Local skills in `.claude/skills/` provide code patterns for specific tasks. Each
 
 **Design cache:** Designer writes `docs/design-cache/<feature>.md` with Figma screenshots as proof that designs are authored in Figma (not auto-generated). Devs read the cache + screenshots locally (zero Figma MCP calls). Figma MCP configured in `.mcp.json`.
 
+### Pending Designer Tasks
+
+| Task | File | Blocker |
+|------|------|---------|
+| Fix 5 auth spec gaps in Figma (loading states, network errors, reset password screen, lowercase rule, email validation) | `docs/design-cache/auth-figma-pending-tasks.md` | Figma edit access for `juandavidgaines@gmail.com` |
+| Provide light/dark variants for extended colors (success, warning, offline) | `docs/design-cache/extended-colors-pending-task.md` | Designer input needed |
+
 ## Cross-Cutting Requirements
 
 These apply to every feature — do not read separate specs for these, just follow them:

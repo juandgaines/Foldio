@@ -8,6 +8,7 @@
   - Typography: `5:269` (section "02 -- TYPOGRAPHY")
   - Shape Language & Spacing: `5:437` (section "03 -- SHAPE LANGUAGE & SPACING")
 - **App Screen Pages:**
+  - Splash, Onboarding & Auth: `1:705` (login, register, onboarding, password reset, passphrase, permissions)
   - Home Screen: `7:2`
   - Files Browser: `8:2`
   - Search: `9:2`
