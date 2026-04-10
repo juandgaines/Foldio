@@ -1,0 +1,391 @@
+package com.plcoding.foldio.auth.data.token
+
+import com.plcoding.foldio.auth.data.AuthApiService
+import com.plcoding.foldio.auth.data.SessionManagerImpl
+import com.plcoding.foldio.auth.data.dto.TokenResponseDto
+import com.plcoding.foldio.auth.domain.AuthInfo
+import com.plcoding.foldio.auth.test.FakeSecureTokenStorage
+import com.plcoding.foldio.core.domain.util.DataError
+import com.plcoding.foldio.core.domain.util.Result
+import com.plcoding.foldio.core.test.TestDispatcherProvider
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.respond
+import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
+import io.ktor.client.request.HttpRequestData
+import io.ktor.client.request.get
+import io.ktor.client.request.post
+import io.ktor.client.statement.HttpResponse
+import io.ktor.http.ContentType
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.headersOf
+import io.ktor.serialization.kotlinx.json.json
+import io.ktor.utils.io.ByteReadChannel
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/**
+ * Unit tests for [installTokenInterceptor] — the highest-risk component in the auth
+ * flow. Pins:
+ *   - Happy path (no refresh when request succeeds)
+ *   - Single-401 refresh + retry
+ *   - Concurrent-401 coalescing (N requests, 1 refresh)
+ *   - Refresh failure -> session cleared + original 401 propagates
+ *   - Auth routes skip the Bearer header
+ *   - The interceptor never recurses on /auth/refresh
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+class TokenInterceptorTest {
+
+    @Test
+    fun `happy path - request succeeds without refresh`() = runTest {
+        val (storage, sessionManager) = buildSessionManager(
+            initialAccess = "valid-access",
+            initialRefresh = "valid-refresh",
+            scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler)),
+        )
+        val fakeApi = FakeRefreshService(
+            nextResult = Result.Failure(DataError.Remote.UNKNOWN), // should never be called
+        )
+        val tracker = RequestTracker()
+
+        val client = clientWithInterceptor(
+            sessionManager = sessionManager,
+            apiProvider = { fakeApi },
+            engine = MockEngine { request ->
+                tracker.record(request)
+                respond(
+                    content = """{"ok":true}""",
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()),
+                )
+            },
+        )
+
+        val response: HttpResponse = client.get("https://example.com/api/v1/files")
+
+        assertEquals(HttpStatusCode.OK, response.status)
+        assertEquals(0, fakeApi.callCount)
+        assertEquals(1, tracker.requestsTo("https://example.com/api/v1/files"))
+        assertEquals("valid-access", tracker.lastAuthTokenFor("https://example.com/api/v1/files"))
+        assertEquals("valid-access", storage.accessToken) // unchanged
+    }
+
+    @Test
+    fun `401 triggers single refresh and request retry succeeds`() = runTest {
+        val (storage, sessionManager) = buildSessionManager(
+            initialAccess = "stale-access",
+            initialRefresh = "valid-refresh",
+            scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler)),
+        )
+        val fakeApi = FakeRefreshService(
+            nextResult = Result.Success(
+                TokenResponseDto(
+                    userId = "user-1",
+                    accessToken = "new-access",
+                    refreshToken = "new-refresh",
+                ),
+            ),
+        )
+        val tracker = RequestTracker()
+
+        val client = clientWithInterceptor(
+            sessionManager = sessionManager,
+            apiProvider = { fakeApi },
+            engine = MockEngine { request ->
+                tracker.record(request)
+                val requestsToFiles =
+                    tracker.requestsTo("https://example.com/api/v1/files")
+                if (requestsToFiles == 1) {
+                    respond(
+                        content = """{"error":"expired"}""",
+                        status = HttpStatusCode.Unauthorized,
+                        headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()),
+                    )
+                } else {
+                    respond(
+                        content = """{"ok":true}""",
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()),
+                    )
+                }
+            },
+        )
+
+        val response: HttpResponse = client.get("https://example.com/api/v1/files")
+
+        assertEquals(HttpStatusCode.OK, response.status)
+        // Exactly one refresh.
+        assertEquals(1, fakeApi.callCount)
+        assertEquals("valid-refresh", fakeApi.lastRefreshToken)
+        // Two hits to the target endpoint: initial 401 + retry.
+        assertEquals(2, tracker.requestsTo("https://example.com/api/v1/files"))
+        // Session was updated with the refreshed tokens.
+        assertEquals("new-access", storage.accessToken)
+        assertEquals("new-refresh", storage.refreshToken)
+    }
+
+    @Test
+    fun `concurrent 401s trigger only one refresh call`() = runTest {
+        val scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler))
+        val (_, sessionManager) = buildSessionManager(
+            initialAccess = "stale-access",
+            initialRefresh = "valid-refresh",
+            scope = scope,
+        )
+        val fakeApi = FakeRefreshService(
+            nextResult = Result.Success(
+                TokenResponseDto(
+                    userId = "user-1",
+                    accessToken = "new-access",
+                    refreshToken = "new-refresh",
+                ),
+            ),
+        )
+        val tracker = RequestTracker()
+
+        val client = clientWithInterceptor(
+            sessionManager = sessionManager,
+            apiProvider = { fakeApi },
+            engine = MockEngine { request ->
+                tracker.record(request)
+                // Every request with the stale access token returns 401; any other
+                // request (i.e. after refresh) returns 200.
+                val auth = request.headers[HttpHeaders.Authorization]
+                if (auth == "Bearer stale-access") {
+                    respond(
+                        content = """{"error":"expired"}""",
+                        status = HttpStatusCode.Unauthorized,
+                        headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()),
+                    )
+                } else {
+                    respond(
+                        content = """{"ok":true}""",
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()),
+                    )
+                }
+            },
+        )
+
+        val deferred = listOf(
+            async { client.get("https://example.com/api/v1/files") },
+            async { client.get("https://example.com/api/v1/folders") },
+        )
+        val responses = deferred.awaitAll()
+
+        // Both eventually succeed.
+        responses.forEach { assertEquals(HttpStatusCode.OK, it.status) }
+        // Only a SINGLE refresh happened — the second waiter sees the refreshed token
+        // via the mutex + "current token differs" check.
+        assertEquals(1, fakeApi.callCount)
+    }
+
+    @Test
+    fun `refresh failure clears session and propagates original 401`() = runTest {
+        val (storage, sessionManager) = buildSessionManager(
+            initialAccess = "stale-access",
+            initialRefresh = "dead-refresh",
+            scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler)),
+        )
+        val fakeApi = FakeRefreshService(
+            nextResult = Result.Failure(DataError.Remote.UNAUTHORIZED),
+        )
+
+        val client = clientWithInterceptor(
+            sessionManager = sessionManager,
+            apiProvider = { fakeApi },
+            engine = MockEngine { _ ->
+                respond(
+                    content = """{"error":"expired"}""",
+                    status = HttpStatusCode.Unauthorized,
+                    headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()),
+                )
+            },
+        )
+
+        val response: HttpResponse = client.get("https://example.com/api/v1/files")
+
+        assertEquals(HttpStatusCode.Unauthorized, response.status)
+        assertEquals(1, fakeApi.callCount)
+        // Session must be cleared on refresh failure so the UI can route to login.
+        assertNull(storage.accessToken)
+        assertNull(storage.refreshToken)
+    }
+
+    @Test
+    fun `auth routes do not carry a Bearer header`() = runTest {
+        val (_, sessionManager) = buildSessionManager(
+            initialAccess = "valid-access",
+            initialRefresh = "valid-refresh",
+            scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler)),
+        )
+        val fakeApi = FakeRefreshService(
+            nextResult = Result.Failure(DataError.Remote.UNKNOWN),
+        )
+        val tracker = RequestTracker()
+
+        val client = clientWithInterceptor(
+            sessionManager = sessionManager,
+            apiProvider = { fakeApi },
+            engine = MockEngine { request ->
+                tracker.record(request)
+                respond(
+                    content = "{}",
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()),
+                )
+            },
+        )
+
+        // Exercise all 5 public auth endpoints.
+        client.post("https://example.com/api/v1/auth/login")
+        client.post("https://example.com/api/v1/auth/register")
+        client.post("https://example.com/api/v1/auth/refresh")
+        client.post("https://example.com/api/v1/auth/password-reset/request")
+        client.post("https://example.com/api/v1/auth/password-reset/confirm")
+
+        // None of the auth-prefixed routes should carry an Authorization header,
+        // because sendWithoutRequest returns false for paths containing "/auth/".
+        assertNull(tracker.lastAuthTokenFor("https://example.com/api/v1/auth/login"))
+        assertNull(tracker.lastAuthTokenFor("https://example.com/api/v1/auth/register"))
+        assertNull(tracker.lastAuthTokenFor("https://example.com/api/v1/auth/refresh"))
+        assertNull(tracker.lastAuthTokenFor("https://example.com/api/v1/auth/password-reset/request"))
+        assertNull(tracker.lastAuthTokenFor("https://example.com/api/v1/auth/password-reset/confirm"))
+    }
+
+    @Test
+    fun `refresh endpoint 401 does not trigger recursive refresh`() = runTest {
+        val (_, sessionManager) = buildSessionManager(
+            initialAccess = "valid-access",
+            initialRefresh = "valid-refresh",
+            scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler)),
+        )
+        val fakeApi = FakeRefreshService(
+            nextResult = Result.Failure(DataError.Remote.UNKNOWN),
+        )
+        val tracker = RequestTracker()
+
+        val client = clientWithInterceptor(
+            sessionManager = sessionManager,
+            apiProvider = { fakeApi },
+            engine = MockEngine { request ->
+                tracker.record(request)
+                respond(
+                    content = """{"error":"expired"}""",
+                    status = HttpStatusCode.Unauthorized,
+                    headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()),
+                )
+            },
+        )
+
+        val response: HttpResponse = client.post("https://example.com/api/v1/auth/refresh")
+
+        // 401 from /auth/refresh must propagate as-is. The interceptor returns null
+        // from refreshTokens for /auth/ paths — the critical invariant is that NO
+        // recursive refresh attempt is made (fakeApi.callCount stays at 0). Ktor's
+        // Auth plugin may still issue one extra retry of the original request when
+        // refreshTokens returns null; that is an implementation detail we don't
+        // pin here. What matters is the absence of recursion.
+        assertEquals(HttpStatusCode.Unauthorized, response.status)
+        assertEquals(0, fakeApi.callCount)
+    }
+
+    // region test helpers
+
+    private fun buildSessionManager(
+        initialAccess: String?,
+        initialRefresh: String?,
+        scope: CoroutineScope,
+    ): Pair<FakeSecureTokenStorage, SessionManagerImpl> {
+        val storage = FakeSecureTokenStorage().apply {
+            if (initialAccess != null && initialRefresh != null) {
+                seed(initialAccess, initialRefresh, "user-1")
+            }
+        }
+        val sessionManager = SessionManagerImpl(
+            secureTokenStorage = storage,
+            applicationScope = scope,
+        )
+        return storage to sessionManager
+    }
+
+    private fun clientWithInterceptor(
+        sessionManager: SessionManagerImpl,
+        apiProvider: () -> AuthApiService,
+        engine: MockEngine,
+    ): HttpClient = HttpClient(engine) {
+        install(ContentNegotiation) {
+            json(Json { ignoreUnknownKeys = true })
+        }
+        installTokenInterceptor(
+            sessionManager = sessionManager,
+            authApiServiceProvider = apiProvider,
+        )
+    }
+
+    /**
+     * Subclass of [AuthApiService] that overrides only [refreshToken]. The unused
+     * constructor args (HttpClient, dispatchers) are supplied as dummies.
+     */
+    private class FakeRefreshService(
+        private val nextResult: Result<TokenResponseDto, DataError.Remote>,
+    ) : AuthApiService(
+        httpClient = HttpClient(MockEngine { _ ->
+            respond("", HttpStatusCode.OK, headersOf())
+        }),
+        dispatchers = TestDispatcherProvider(),
+    ) {
+        var callCount: Int = 0
+            private set
+        var lastRefreshToken: String? = null
+            private set
+
+        override suspend fun refreshToken(
+            refreshToken: String,
+        ): Result<TokenResponseDto, DataError.Remote> {
+            callCount++
+            lastRefreshToken = refreshToken
+            return nextResult
+        }
+    }
+
+    /** Tracks every request that the MockEngine handler processes. */
+    private class RequestTracker {
+        private val requests = mutableListOf<RecordedRequest>()
+
+        fun record(request: HttpRequestData) {
+            requests.add(
+                RecordedRequest(
+                    url = request.url.toString(),
+                    authorization = request.headers[HttpHeaders.Authorization],
+                ),
+            )
+        }
+
+        fun requestsTo(url: String): Int = requests.count { it.url == url }
+
+        fun lastAuthTokenFor(url: String): String? {
+            val entry = requests.lastOrNull { it.url == url } ?: return null
+            val auth = entry.authorization ?: return null
+            return if (auth.startsWith("Bearer ")) auth.removePrefix("Bearer ") else null
+        }
+    }
+
+    private data class RecordedRequest(
+        val url: String,
+        val authorization: String?,
+    )
+
+    // endregion test helpers
+}
