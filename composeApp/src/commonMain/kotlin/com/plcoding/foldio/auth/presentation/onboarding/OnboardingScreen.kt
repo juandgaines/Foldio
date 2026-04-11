@@ -90,11 +90,11 @@ fun OnboardingScreenRoot(
     val pagerState = rememberPagerState(pageCount = { 3 })
 
     // Keep ViewModel state in sync with user-driven pager swipes.
+    // `snapshotFlow` only emits on distinct changes, so no guard is needed —
+    // and adding one would stale-capture `state.currentPage` at launch time.
     LaunchedEffect(pagerState) {
         snapshotFlow { pagerState.currentPage }.collect { page ->
-            if (page != state.currentPage) {
-                viewModel.onAction(OnboardingAction.OnPageChange(page))
-            }
+            viewModel.onAction(OnboardingAction.OnPageChange(page))
         }
     }
 
