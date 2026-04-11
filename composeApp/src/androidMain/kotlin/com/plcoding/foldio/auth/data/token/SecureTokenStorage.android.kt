@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import com.plcoding.foldio.core.data.encryption.CryptoProvider
 import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import kotlin.io.encoding.Base64
@@ -68,10 +69,14 @@ actual class SecureTokenStorage(
     private suspend fun readAndDecrypt(key: Preferences.Key<String>): String? {
         val encoded = dataStore.data.first()[key] ?: return null
         return withContext(dispatchers.default) {
-            runCatching {
+            try {
                 val cipherBytes = Base64.decode(encoded)
                 cryptoProvider.decrypt(cipherBytes).decodeToString()
-            }.getOrNull()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                null
+            }
         }
     }
 
