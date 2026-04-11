@@ -144,6 +144,7 @@ class FakeSessionManager(
     initialAccessToken: String? = null,
     initialRefreshToken: String? = null,
     initialUserId: String? = null,
+    initialIsHydrated: Boolean = true,
 ) : SessionManager {
 
     private val _currentToken = MutableStateFlow(initialAccessToken)
@@ -152,9 +153,28 @@ class FakeSessionManager(
     private val _isLoggedIn = MutableStateFlow(initialAccessToken != null)
     override val isLoggedIn: StateFlow<Boolean> = _isLoggedIn.asStateFlow()
 
-    // Fakes are hydrated immediately for simplicity — tests that care about hydration
-    // timing would construct a real SessionManagerImpl instead.
-    override val isHydrated: StateFlow<Boolean> = MutableStateFlow(true).asStateFlow()
+    // Fakes are hydrated immediately by default — tests that need to exercise the
+    // pre-hydration loading state (e.g. MainViewModelTest) can pass
+    // `initialIsHydrated = false` and flip it later via [setHydrated].
+    private val _isHydrated = MutableStateFlow(initialIsHydrated)
+    override val isHydrated: StateFlow<Boolean> = _isHydrated.asStateFlow()
+
+    /**
+     * Flips the `isHydrated` flag from a test. Used to simulate the moment a real
+     * SessionManagerImpl finishes its init-block read of encrypted storage.
+     */
+    fun setHydrated(value: Boolean) {
+        _isHydrated.value = value
+    }
+
+    /**
+     * Flips the `isLoggedIn` flag without going through [setSession] / [clearSession].
+     * Used by tests that need to simulate a session-state change without also moving
+     * the stored access token (e.g. MainViewModelTest's logged-in-to-logged-out test).
+     */
+    fun setLoggedIn(value: Boolean) {
+        _isLoggedIn.value = value
+    }
 
     private var storedAccessToken: String? = initialAccessToken
     private var storedRefreshToken: String? = initialRefreshToken

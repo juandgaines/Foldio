@@ -1,5 +1,6 @@
 package com.plcoding.foldio.auth.di
 
+import com.plcoding.foldio.MainViewModel
 import com.plcoding.foldio.auth.data.AuthApiService
 import com.plcoding.foldio.auth.data.AuthRepositoryImpl
 import com.plcoding.foldio.auth.data.SessionManagerImpl
@@ -54,6 +55,9 @@ val authModule = module {
     }
 
     // Presentation layer
+    // MainViewModel — root session gate, lives here alongside auth for DI convenience.
+    // Move to a dedicated appModule if Wave 2 adds more root-level state.
+    viewModelOf(::MainViewModel)
     viewModelOf(::LoginViewModel)
     viewModelOf(::RegisterViewModel)
     viewModelOf(::OnboardingViewModel)
