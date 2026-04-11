@@ -10,11 +10,22 @@ import com.plcoding.foldio.auth.presentation.onboarding.OnboardingViewModel
 import com.plcoding.foldio.auth.presentation.passwordreset.ForgotPasswordViewModel
 import com.plcoding.foldio.auth.presentation.passwordreset.ResetPasswordViewModel
 import com.plcoding.foldio.auth.presentation.register.RegisterViewModel
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import org.koin.core.qualifier.named
 import org.koin.core.module.dsl.singleOf
 import org.koin.core.module.dsl.viewModel
 import org.koin.core.module.dsl.viewModelOf
 import org.koin.dsl.bind
 import org.koin.dsl.module
+
+/**
+ * Koin qualifier for an application-lifetime [CoroutineScope] used to launch work that
+ * MUST outlive the caller's coroutine scope — e.g. logout, which otherwise gets
+ * cancelled mid-flight when navigation tears down the ViewModel's scope.
+ */
+val ApplicationScopeQualifier = named("ApplicationScope")
 
 /**
  * Koin module for the authentication feature (Steps 1.1 + 1.2 + 1.3).
@@ -24,10 +35,23 @@ import org.koin.dsl.module
  * only) — see `core/di/PlatformModule.android.kt` and `PlatformModule.ios.kt`.
  */
 val authModule = module {
+    // Application-lifetime scope for fire-and-forget-style work that must not be
+    // cancelled by caller scope teardown (logout). SupervisorJob so a failure in one
+    // launched job doesn't cancel siblings.
+    single<CoroutineScope>(qualifier = ApplicationScopeQualifier) {
+        CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    }
+
     // Data layer
     singleOf(::SessionManagerImpl) bind SessionManager::class
     singleOf(::AuthApiService)
-    singleOf(::AuthRepositoryImpl) bind AuthRepository::class
+    single<AuthRepository> {
+        AuthRepositoryImpl(
+            authApiService = get(),
+            sessionManager = get(),
+            applicationScope = get(qualifier = ApplicationScopeQualifier),
+        )
+    }
 
     // Presentation layer
     viewModelOf(::LoginViewModel)
