@@ -37,7 +37,7 @@ private val ktorKermitLogger: Logger = object : Logger {
 /**
  * Creates the shared Ktor [HttpClient] configured with:
  * - JSON content negotiation via kotlinx.serialization
- * - Request/response logging via Kermit (level depends on [isDebug])
+ * - Request/response logging via Kermit at [LogLevel.HEADERS] only
  * - Default base URL and content type headers
  *
  * Callers (e.g. the auth DI module) can supply [extraConfig] to install feature-level
@@ -46,16 +46,19 @@ private val ktorKermitLogger: Logger = object : Logger {
  * All feature API services use this single HttpClient instance (registered as a
  * singleton in Koin).
  *
- * @param isDebug When true, HTTP bodies are logged (useful for debugging locally).
- *                When false (release builds), only headers are logged to protect
- *                credentials per AC-001-042 / spec 015. The flag is sourced from each
+ * @param isDebug Retained for future build-variant behavior. Previously gated log-body
+ *                level; logging is now unconditional per AC-001-042 so this parameter
+ *                is currently unused by the logging config. The flag is sourced from each
  *                platform entry point: `BuildConfig.DEBUG` on Android, `Platform.isDebugBinary`
  *                on iOS.
  */
+@Suppress("UNUSED_PARAMETER")
 fun createHttpClient(
     isDebug: Boolean,
     extraConfig: HttpClientConfig<*>.() -> Unit = {},
 ): HttpClient {
+    // isDebug retained for future build-variant behavior; logging is now unconditional
+    // per AC-001-042.
     return HttpClient(createPlatformEngine()) {
         install(ContentNegotiation) {
             json(
@@ -71,15 +74,14 @@ fun createHttpClient(
             // stdout on iOS (captured by Xcode's debug console).
             logger = ktorKermitLogger
 
-            // SECURITY (spec 015 / AC-001-042): LogLevel.BODY logs request/response bodies
-            // which on /auth/login and /auth/register would include plaintext email +
-            // password. Ktor's Authorization-header redaction does NOT cover request
-            // bodies. So we split based on the build:
-            //   - debug: LogLevel.ALL (bodies visible for local debugging)
-            //   - release: LogLevel.HEADERS (safe for production)
-            // The `isDebug` flag is sourced from the platform entry point and injected
-            // via Koin, so release APKs can NEVER accidentally log credentials.
-            level = if (isDebug) LogLevel.ALL else LogLevel.HEADERS
+            // SECURITY (spec 015 / AC-001-042): LogLevel.HEADERS always — never log
+            // request/response bodies. Auth endpoints include plaintext email/password
+            // in request bodies; Ktor does not redact request bodies, only the
+            // Authorization header. AC-001-042: "No credentials appear in logs" applies
+            // to ALL builds, not release-only. Keeping this unconditional guarantees a
+            // debug build (or a future release configured with isDebug=true by mistake)
+            // cannot leak credentials.
+            level = LogLevel.HEADERS
         }
         defaultRequest {
             url("$BASE_URL_HTTP/")
