@@ -13,14 +13,14 @@ The numbering is monotonically increasing per kind. Check this index before star
 
 | ID | Kind | Title | Track | Status | Phase 1 doc |
 |---|---|---|---|---|---|
-| BUG-001 | BUG | Root session gate uses koinInject inside composable instead of hoisted MainViewModel | Bugfix (P2, SPEC_VIOLATION) | Phase 3 | [BUG-001-main-viewmodel-root-gate.md](BUG-001-main-viewmodel-root-gate.md) |
-| DSM-001 | DSM | Apply Figma light theme to code (2 WCAG contrast overrides + DS token cleanup) | DS Migration | Phase 3 | [DSM-001-light-theme-code-application.md](DSM-001-light-theme-code-application.md) |
+| DSM-002 | DSM | Auth light-mode migration (rewire AuthTheme + 5 auth screens + onboarding illustrations off auth-palette constants) | DS Migration | Phase 0 | _(pending Phase 1)_ |
 
 ## Recently closed
 
-| ID | Kind | Title | Closed | Resolved deviations |
+| ID | Kind | Title | Closed | Notes |
 |---|---|---|---|---|
-| (none yet) | | | | |
+| DSM-001 | DSM | Light-theme code application (non-auth scope: WCAG overrides + DS tokens) | 2026-04-11 | Acceptance PASS 6/6, but scope was incomplete — auth flow was excluded as SPECIAL_CASE and reopened as DSM-002 after runtime test on Android revealed auth renders dark in light mode. Pipeline lesson: static analysis missed that the Figma light-theme cache includes a light-mode auth page (`309:2`). |
+| BUG-001 | BUG | Root session gate uses koinInject inside composable instead of hoisted MainViewModel | 2026-04-11 | Closed pre-DSM work |
 
 ## Conventions
 
