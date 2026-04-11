@@ -14,6 +14,7 @@ The numbering is monotonically increasing per kind. Check this index before star
 | ID | Kind | Title | Track | Status | Phase 1 doc |
 |---|---|---|---|---|---|
 | BUG-001 | BUG | Root session gate uses koinInject inside composable instead of hoisted MainViewModel | Bugfix (P2, SPEC_VIOLATION) | Phase 3 | [BUG-001-main-viewmodel-root-gate.md](BUG-001-main-viewmodel-root-gate.md) |
+| DSM-001 | DSM | Apply Figma light theme to code (2 WCAG contrast overrides + DS token cleanup) | DS Migration | Phase 3 | [DSM-001-light-theme-code-application.md](DSM-001-light-theme-code-application.md) |
 
 ## Recently closed
 
