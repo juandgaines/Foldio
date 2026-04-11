@@ -11,7 +11,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.plcoding.foldio.core.designsystem.theme.FoldioTheme
 
@@ -23,7 +22,7 @@ fun FoldioPrimaryButton(
     isLoading: Boolean = false,
     modifier: Modifier = Modifier
 ) {
-    // Figma disabled style: primary blue at 0.4 opacity with 60%-alpha white text,
+    // Figma disabled style: primary blue at 0.4 opacity with 60%-alpha `onPrimary` text,
     // NOT Material's default `onSurface @ 12%` grey. See delta cross-cutting #5.
     Button(
         onClick = onClick,
@@ -32,15 +31,15 @@ fun FoldioPrimaryButton(
         shape = FoldioTheme.shapes.buttonShape,
         colors = ButtonDefaults.buttonColors(
             containerColor = MaterialTheme.colorScheme.primary,
-            contentColor = Color.White,
+            contentColor = MaterialTheme.colorScheme.onPrimary,
             disabledContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.4f),
-            disabledContentColor = Color.White.copy(alpha = 0.6f),
+            disabledContentColor = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.6f),
         )
     ) {
         if (isLoading) {
             CircularProgressIndicator(
                 modifier = Modifier.size(20.dp),
-                color = Color.White,
+                color = MaterialTheme.colorScheme.onPrimary,
                 strokeWidth = 2.dp
             )
         } else {
