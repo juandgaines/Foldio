@@ -1,5 +1,8 @@
 package com.plcoding.foldio.core.di
 
+import com.plcoding.foldio.auth.data.AuthApiService
+import com.plcoding.foldio.auth.data.token.installTokenInterceptor
+import com.plcoding.foldio.auth.domain.SessionManager
 import com.plcoding.foldio.core.data.coroutines.StandardDispatcherProvider
 import com.plcoding.foldio.core.data.network.createHttpClient
 import com.plcoding.foldio.core.database.DatabaseFactory
@@ -8,12 +11,26 @@ import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
 import io.ktor.client.HttpClient
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
+import org.koin.core.qualifier.named
 import org.koin.dsl.module
+
+/** Koin qualifier for the platform-provided "is this a debug build" flag. */
+val IsDebugBuildQualifier = named("isDebugBuild")
 
 val coreModule = module {
     single<DispatcherProvider> { StandardDispatcherProvider }
 
-    single<HttpClient> { createHttpClient() }
+    // The shared authenticated HttpClient. The auth feature contributes SessionManager
+    // and AuthApiService; the interceptor resolves AuthApiService lazily to break the
+    // HttpClient -> AuthApiService -> HttpClient cycle.
+    single<HttpClient> {
+        createHttpClient(isDebug = get(IsDebugBuildQualifier)) {
+            installTokenInterceptor(
+                sessionManager = get<SessionManager>(),
+                authApiServiceProvider = { get<AuthApiService>() },
+            )
+        }
+    }
 
     single<FoldioDatabase> { get<DatabaseFactory>().create().build() }
 

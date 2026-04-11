@@ -1,6 +1,8 @@
 package com.plcoding.foldio.core.designsystem.theme
 
 import androidx.compose.material3.Typography
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
@@ -8,6 +10,10 @@ import androidx.compose.ui.unit.sp
 // Sizes and weights from Figma design system.
 // Figma specifies Inter (UI) + JetBrains Mono (code/paths).
 // Custom font families will be bundled as compose resources in a follow-up.
+//
+// NOTE: Body text (bodyLarge / bodyMedium) uses FontWeight.Normal to match
+// Figma. Figma uses Inter Regular for body copy and reserves Medium for
+// labels/links. See docs/design-cache/auth-pixel-delta.md cross-cutting #4.
 
 val FoldioTypography = Typography(
     displayLarge = TextStyle(
@@ -65,13 +71,15 @@ val FoldioTypography = Typography(
         letterSpacing = 0.sp
     ),
     bodyLarge = TextStyle(
-        fontWeight = FontWeight.Medium,
+        // Inter Regular 15sp per Figma.
+        fontWeight = FontWeight.Normal,
         fontSize = 15.sp,
         lineHeight = 22.sp,
         letterSpacing = 0.sp
     ),
     bodyMedium = TextStyle(
-        fontWeight = FontWeight.Medium,
+        // Inter Regular 14sp per Figma.
+        fontWeight = FontWeight.Normal,
         fontSize = 14.sp,
         lineHeight = 20.sp,
         letterSpacing = 0.sp
@@ -101,3 +109,48 @@ val FoldioTypography = Typography(
         letterSpacing = 0.sp
     )
 )
+
+// Auth-specific typography tokens (not part of M3 Typography because they
+// don't map cleanly onto display/headline/title/body/label slots). Access
+// via FoldioTheme.authTypography (see FoldioTheme.kt).
+// Source: docs/design-cache/auth-pixel-delta.md "Required new design system tokens".
+@Immutable
+data class FoldioAuthTypography(
+    // Uppercase field label above text fields — Inter Medium 12sp, 0.5sp tracking.
+    val fieldLabel: TextStyle = TextStyle(
+        fontWeight = FontWeight.Medium,
+        fontSize = 12.sp,
+        lineHeight = 16.sp,
+        letterSpacing = 0.5.sp
+    ),
+    // Text inside a filled FoldioTextField — Inter Regular 15sp.
+    val fieldInput: TextStyle = TextStyle(
+        fontWeight = FontWeight.Normal,
+        fontSize = 15.sp,
+        lineHeight = 22.sp,
+        letterSpacing = 0.sp
+    ),
+    // Password-rules checklist item — Inter Regular 12sp.
+    val ruleItem: TextStyle = TextStyle(
+        fontWeight = FontWeight.Normal,
+        fontSize = 12.sp,
+        lineHeight = 16.sp,
+        letterSpacing = 0.sp
+    ),
+    // Segmented toggle tab label — Inter SemiBold 14sp.
+    val tabLabel: TextStyle = TextStyle(
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 14.sp,
+        lineHeight = 20.sp,
+        letterSpacing = 0.sp
+    ),
+    // Inline link ("Forgot password?") — Inter Medium 13sp.
+    val inlineLink: TextStyle = TextStyle(
+        fontWeight = FontWeight.Medium,
+        fontSize = 13.sp,
+        lineHeight = 18.sp,
+        letterSpacing = 0.sp
+    )
+)
+
+val LocalFoldioAuthTypography = staticCompositionLocalOf { FoldioAuthTypography() }

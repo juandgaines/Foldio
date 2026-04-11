@@ -17,6 +17,11 @@ android {
         versionCode = 1
         versionName = "1.0"
     }
+    // Required so `BuildConfig.DEBUG` is generated and readable from FoldioApplication.
+    // AGP 8+ disables BuildConfig generation by default to speed up builds.
+    buildFeatures {
+        buildConfig = true
+    }
     packaging {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"

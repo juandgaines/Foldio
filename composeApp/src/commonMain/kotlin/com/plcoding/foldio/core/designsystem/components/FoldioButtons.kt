@@ -3,7 +3,6 @@ package com.plcoding.foldio.core.designsystem.components
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -12,9 +11,9 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
-
-private val ButtonShape = RoundedCornerShape(12.dp)
+import com.plcoding.foldio.core.designsystem.theme.FoldioTheme
 
 @Composable
 fun FoldioPrimaryButton(
@@ -24,19 +23,24 @@ fun FoldioPrimaryButton(
     isLoading: Boolean = false,
     modifier: Modifier = Modifier
 ) {
+    // Figma disabled style: primary blue at 0.4 opacity with 60%-alpha white text,
+    // NOT Material's default `onSurface @ 12%` grey. See delta cross-cutting #5.
     Button(
         onClick = onClick,
         modifier = modifier.heightIn(min = 48.dp),
         enabled = enabled && !isLoading,
-        shape = ButtonShape,
+        shape = FoldioTheme.shapes.buttonShape,
         colors = ButtonDefaults.buttonColors(
-            containerColor = MaterialTheme.colorScheme.primary
+            containerColor = MaterialTheme.colorScheme.primary,
+            contentColor = Color.White,
+            disabledContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.4f),
+            disabledContentColor = Color.White.copy(alpha = 0.6f),
         )
     ) {
         if (isLoading) {
             CircularProgressIndicator(
                 modifier = Modifier.size(20.dp),
-                color = MaterialTheme.colorScheme.onPrimary,
+                color = Color.White,
                 strokeWidth = 2.dp
             )
         } else {
@@ -56,7 +60,7 @@ fun FoldioSecondaryButton(
         onClick = onClick,
         modifier = modifier.heightIn(min = 48.dp),
         enabled = enabled,
-        shape = ButtonShape,
+        shape = FoldioTheme.shapes.buttonShape,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
         colors = ButtonDefaults.outlinedButtonColors(
             contentColor = MaterialTheme.colorScheme.primary
@@ -77,7 +81,7 @@ fun FoldioDestructiveButton(
         onClick = onClick,
         modifier = modifier.heightIn(min = 48.dp),
         enabled = enabled,
-        shape = ButtonShape,
+        shape = FoldioTheme.shapes.buttonShape,
         colors = ButtonDefaults.buttonColors(
             containerColor = MaterialTheme.colorScheme.error
         )

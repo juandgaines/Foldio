@@ -4,6 +4,22 @@ description: Recurring issues and confirmed good patterns found during design sy
 type: feedback
 ---
 
+## Wave 1 Auth Review (2026-04-10) — confirmed patterns and issues
+
+**LogLevel.BODY is a credential-logging risk**
+`HttpClientFactory.kt` uses `LogLevel.BODY`, which logs full request bodies. Auth endpoints (`/auth/login`, `/auth/register`) contain plaintext passwords in the request body. Always use `LogLevel.HEADERS` or a filter that excludes `/auth/` paths.
+
+**Dead domain field from DTO mapping**
+`AuthInfo.onboardingCompleted` was mapped from `TokenResponseDto` into the domain model but is never consumed by any routing or business logic. The device-local `OnboardingPreferences` is the correct source of truth. Dead fields that look like they might be the authoritative source of truth are a future-developer trap — flag and remove.
+
+**`viewModel { params -> }` pattern for runtime token injection**
+`ResetPasswordViewModel` correctly uses `viewModel { params -> ... }` in Koin for a ViewModel that requires a deep-link token at runtime. This is the approved pattern; do not flag.
+
+**Double-refresh prevention pattern**
+The correct pattern is: acquire mutex, re-read current token, compare against `oldTokens?.accessToken` — if already refreshed by a prior waiter, return the new token directly without making a network call. Flag any implementation that skips this comparison.
+
+---
+
 ## Design System Review (2026-04-09) — confirmed patterns
 
 **TextFieldState contract not yet implemented in FoldioTextFields.kt**

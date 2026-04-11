@@ -17,3 +17,8 @@ captures
 !*.xcworkspace/contents.xcworkspacedata
 **/xcshareddata/WorkspaceSettings.xcsettings
 node_modules/
+
+# Claude Code harness — agent worktrees are transient; never commit them.
+# Agent-memory, skills, and agent definitions are INTENTIONALLY tracked.
+.claude/worktrees/
+.claude/settings.local.json

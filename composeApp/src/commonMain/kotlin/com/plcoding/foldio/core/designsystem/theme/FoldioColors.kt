@@ -17,6 +17,19 @@ val FoldioError = Color(0xFFF24D4D)
 val FoldioAccent = Color(0xFF9B6FEB)
 val FoldioOffline = Color(0xFF6B7280)
 
+// Auth-specific neutral palette (Figma dark auth flow).
+// These tokens are referenced directly by auth-only components when the
+// Material ColorScheme slot does not express the exact surface we need.
+// The auth flow is dark-mode-only (see AuthTheme in FoldioTheme.kt), so a
+// single literal per token is sufficient.
+// Source: docs/design-cache/auth-pixel-delta.md "Required new design system tokens".
+val FoldioNearBlack = Color(0xFF0F0F11)          // auth background
+val FoldioDarkCharcoal = Color(0xFF1A1A1F)       // filled text-field bg, segmented toggle container
+val FoldioElevatedCharcoal = Color(0xFF222228)   // active segmented-tab background
+val FoldioSubtleDark = Color(0xFF2A2A32)         // default text-field border, inactive onboarding dots
+val FoldioMutedGray = Color(0xFF8E8E9A)          // labels, placeholder, inactive tab text, Skip button
+val FoldioNearWhite = Color(0xFFF2F2F7)          // primary foreground on dark auth
+
 // Light theme surfaces & text (from Figma)
 private val BackgroundLight = Color(0xFFF8F8FA)
 private val SurfaceLight = Color(0xFFFFFFFF)
