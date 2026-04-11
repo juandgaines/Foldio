@@ -11,6 +11,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavDestination.Companion.hasRoute
@@ -52,6 +53,13 @@ fun App() {
             initialValue = false
         )
 
+        // `isHydrated` flips to true after SessionManagerImpl finishes its init-block
+        // read of encrypted storage (whether or not a session was found). Without
+        // gating on this, a cold start with a persisted refresh token briefly shows
+        // the Login screen because `isLoggedIn` starts at `false` until hydration
+        // resolves.
+        val isHydrated by sessionManager.isHydrated.collectAsStateWithLifecycle()
+
         // One-shot async read. Null means "not yet resolved" — we render a loading
         // indicator until it flips to true/false so the UI never flashes the wrong
         // start destination on cold start.
@@ -61,80 +69,86 @@ fun App() {
         }
 
         val onboardingState = isOnboardingComplete
-        if (onboardingState == null) {
-            Box(modifier = Modifier.fillMaxSize()) {
+        if (onboardingState == null || !isHydrated) {
+            // Loading branch — both async gates (onboarding flag + session hydration)
+            // must resolve before we can pick the right start destination. Keeping this
+            // inside the same composition scope as the NavHost branch (if/else instead
+            // of early return) avoids discarding downstream state on recomposition.
+            Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.Center,
+            ) {
                 FoldioLoadingIndicator()
             }
-            return@FoldioTheme
-        }
+        } else {
+            // Root NavHost only navigates between TOP-LEVEL graphs. OnboardingRoute and
+            // LoginRoute are both nested inside AuthGraph — see `authNavGraph`. We tell
+            // the nested graph which inner destination to start at via [authStartDestination]
+            // so a NavGraph can always resolve its startDestination against its own
+            // children.
+            val rootStartDestination: Any = if (isLoggedIn) HomeGraph else AuthGraph
+            val authStartDestination: Any = if (!onboardingState) OnboardingRoute else LoginRoute
 
-        // Root NavHost only navigates between TOP-LEVEL graphs. OnboardingRoute and
-        // LoginRoute are both nested inside AuthGraph — see `authNavGraph`. We tell
-        // the nested graph which inner destination to start at via [authStartDestination]
-        // so a NavGraph can always resolve its startDestination against its own
-        // children.
-        val rootStartDestination: Any = if (isLoggedIn) HomeGraph else AuthGraph
-        val authStartDestination: Any = if (!onboardingState) OnboardingRoute else LoginRoute
+            val navController = rememberNavController()
+            val navBackStackEntry by navController.currentBackStackEntryAsState()
+            val currentDestination = navBackStackEntry?.destination
 
-        val navController = rememberNavController()
-        val navBackStackEntry by navController.currentBackStackEntryAsState()
-        val currentDestination = navBackStackEntry?.destination
+            val showBottomBar = currentDestination?.hierarchy?.any {
+                it.hasRoute(FileBrowserRoute::class) ||
+                    it.hasRoute(RecentsRoute::class) ||
+                    it.hasRoute(SettingsRoute::class)
+            } == true
 
-        val showBottomBar = currentDestination?.hierarchy?.any {
-            it.hasRoute(FileBrowserRoute::class) ||
-                it.hasRoute(RecentsRoute::class) ||
-                it.hasRoute(SettingsRoute::class)
-        } == true
-
-        // SESSION_REVOKED handling (AC-001-022): the navigation reaction below is the
-        // single point where UI responds to session loss. Wave 2's SSE client will call
-        // sessionManager.clearSession() on SESSION_REVOKED events, which will trip this
-        // flow and route the user to login just like logout does. The same collector
-        // also handles the positive case — a successful login (or register) flips
-        // isLoggedIn to true and we jump into HomeGraph, popping the entire auth stack.
-        //
-        // We use snapshotFlow { isLoggedIn }.drop(1) so the initial emission (which
-        // matches the startDestination computed above) does NOT trigger a redundant
-        // navigation on first composition.
-        LaunchedEffect(navController) {
-            snapshotFlow { isLoggedIn }
-                .drop(1)
-                .collect { loggedIn ->
-                    if (loggedIn) {
-                        navController.navigate(HomeGraph) {
-                            popUpTo(AuthGraph) { inclusive = true }
-                            launchSingleTop = true
-                        }
-                    } else {
-                        // On session loss, re-enter the AuthGraph (which will pick up
-                        // LoginRoute as its inner start destination at this point —
-                        // onboarding has already been completed if we ever got to
-                        // HomeGraph). Pop HomeGraph off the stack so Back exits.
-                        navController.navigate(AuthGraph) {
-                            popUpTo(HomeGraph) { inclusive = true }
-                            launchSingleTop = true
+            // SESSION_REVOKED handling (AC-001-022): the navigation reaction below is the
+            // single point where UI responds to session loss. Wave 2's SSE client will call
+            // sessionManager.clearSession() on SESSION_REVOKED events, which will trip this
+            // flow and route the user to login just like logout does. The same collector
+            // also handles the positive case — a successful login (or register) flips
+            // isLoggedIn to true and we jump into HomeGraph, popping the entire auth stack.
+            //
+            // We use snapshotFlow { isLoggedIn }.drop(1) so the initial emission (which
+            // matches the startDestination computed above) does NOT trigger a redundant
+            // navigation on first composition.
+            LaunchedEffect(navController) {
+                snapshotFlow { isLoggedIn }
+                    .drop(1)
+                    .collect { loggedIn ->
+                        if (loggedIn) {
+                            navController.navigate(HomeGraph) {
+                                popUpTo(AuthGraph) { inclusive = true }
+                                launchSingleTop = true
+                            }
+                        } else {
+                            // On session loss, re-enter the AuthGraph (which will pick up
+                            // LoginRoute as its inner start destination at this point —
+                            // onboarding has already been completed if we ever got to
+                            // HomeGraph). Pop HomeGraph off the stack so Back exits.
+                            navController.navigate(AuthGraph) {
+                                popUpTo(HomeGraph) { inclusive = true }
+                                launchSingleTop = true
+                            }
                         }
                     }
-                }
-        }
-
-        Scaffold(
-            bottomBar = {
-                if (showBottomBar) {
-                    FoldioBottomBar(navController = navController)
-                }
             }
-        ) { innerPadding ->
-            NavHost(
-                navController = navController,
-                startDestination = rootStartDestination,
-                modifier = Modifier.padding(innerPadding)
-            ) {
-                authNavGraph(
+
+            Scaffold(
+                bottomBar = {
+                    if (showBottomBar) {
+                        FoldioBottomBar(navController = navController)
+                    }
+                }
+            ) { innerPadding ->
+                NavHost(
                     navController = navController,
-                    startDestination = authStartDestination,
-                )
-                homeNavGraph(navController = navController)
+                    startDestination = rootStartDestination,
+                    modifier = Modifier.padding(innerPadding)
+                ) {
+                    authNavGraph(
+                        navController = navController,
+                        startDestination = authStartDestination,
+                    )
+                    homeNavGraph(navController = navController)
+                }
             }
         }
     }
