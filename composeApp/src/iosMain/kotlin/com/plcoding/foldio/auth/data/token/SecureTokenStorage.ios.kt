@@ -1,5 +1,6 @@
 package com.plcoding.foldio.auth.data.token
 
+import co.touchlab.kermit.Logger
 import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
 import kotlinx.cinterop.BetaInteropApi
 import kotlinx.cinterop.ExperimentalForeignApi
@@ -12,8 +13,11 @@ import kotlinx.cinterop.value
 import kotlinx.coroutines.withContext
 import platform.CoreFoundation.CFDictionaryCreateMutable
 import platform.CoreFoundation.CFDictionarySetValue
+import platform.CoreFoundation.CFRelease
 import platform.CoreFoundation.CFTypeRefVar
 import platform.CoreFoundation.kCFBooleanTrue
+import platform.CoreFoundation.kCFTypeDictionaryKeyCallBacks
+import platform.CoreFoundation.kCFTypeDictionaryValueCallBacks
 import platform.Foundation.CFBridgingRelease
 import platform.Foundation.CFBridgingRetain
 import platform.Foundation.NSData
@@ -24,6 +28,7 @@ import platform.Foundation.dataUsingEncoding
 import platform.Security.SecItemAdd
 import platform.Security.SecItemCopyMatching
 import platform.Security.SecItemDelete
+import platform.Security.errSecItemNotFound
 import platform.Security.errSecSuccess
 import platform.Security.kSecAttrAccessible
 import platform.Security.kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
@@ -51,11 +56,24 @@ import platform.Security.kSecValueData
  *
  * All Keychain calls are C interop and synchronous. We wrap them on
  * [DispatcherProvider.io] so callers can treat this class as main-safe.
+ *
+ * Memory management notes:
+ * - `CFDictionaryCreateMutable` is called with `kCFTypeDictionaryKeyCallBacks` /
+ *   `kCFTypeDictionaryValueCallBacks` so Core Foundation retains/releases every
+ *   value we insert. Each `CFBridgingRetain` is paired with an immediate
+ *   `CFBridgingRelease` after insertion to drop our extra +1, and every mutable
+ *   dictionary is released via `CFRelease` once we're done with it.
+ * - Every `SecItem*` call has its `OSStatus` inspected. Writes (`SecItemAdd`) that
+ *   fail for anything other than the expected "already exists" race are logged
+ *   and thrown so the caller surfaces the failure instead of silently returning
+ *   a broken session. Reads treat `errSecItemNotFound` as "no token persisted".
  */
 @OptIn(ExperimentalForeignApi::class, BetaInteropApi::class)
 actual class SecureTokenStorage(
     private val dispatchers: DispatcherProvider,
 ) : SecureTokenStore {
+
+    private val logger = Logger.withTag("SecureTokenStorage")
 
     actual override suspend fun saveTokens(
         accessToken: String,
@@ -85,58 +103,133 @@ actual class SecureTokenStorage(
         deleteItem(ACCOUNT_USER_ID)
     }
 
-    private fun cfString(value: String) = CFBridgingRetain(NSString.create(string = value))
-
     private fun setItem(account: String, value: String) {
         // Delete any existing entry so we can always write the latest value.
         deleteItem(account)
 
         val nsString = NSString.create(string = value)
-        val nsData = nsString.dataUsingEncoding(NSUTF8StringEncoding) ?: return
+        val nsData = nsString.dataUsingEncoding(NSUTF8StringEncoding)
+            ?: error("Failed to encode Keychain value for $account as UTF-8 data")
 
-        val query = CFDictionaryCreateMutable(null, 5, null, null)
-        CFDictionarySetValue(query, kSecClass, kSecClassGenericPassword)
-        CFDictionarySetValue(query, kSecAttrService, cfString(KEYCHAIN_SERVICE))
-        CFDictionarySetValue(query, kSecAttrAccount, cfString(account))
-        CFDictionarySetValue(query, kSecValueData, CFBridgingRetain(nsData))
-        CFDictionarySetValue(
-            query,
-            kSecAttrAccessible,
-            kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
-        )
+        memScoped {
+            val query = CFDictionaryCreateMutable(
+                allocator = null,
+                capacity = 5,
+                keyCallBacks = kCFTypeDictionaryKeyCallBacks.ptr,
+                valueCallBacks = kCFTypeDictionaryValueCallBacks.ptr,
+            )
+            // Each CFBridgingRetain returns a +1 CFTypeRef. After CFDictionarySetValue
+            // has retained it (via the managed value callbacks), we drop our +1 with
+            // CFBridgingRelease so the only remaining retain is the dictionary's.
+            val serviceRef = CFBridgingRetain(NSString.create(string = KEYCHAIN_SERVICE))
+            val accountRef = CFBridgingRetain(NSString.create(string = account))
+            val dataRef = CFBridgingRetain(nsData)
+            try {
+                CFDictionarySetValue(query, kSecClass, kSecClassGenericPassword)
+                CFDictionarySetValue(query, kSecAttrService, serviceRef)
+                CFDictionarySetValue(query, kSecAttrAccount, accountRef)
+                CFDictionarySetValue(query, kSecValueData, dataRef)
+                CFDictionarySetValue(
+                    query,
+                    kSecAttrAccessible,
+                    kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
+                )
 
-        SecItemAdd(query, null)
+                val status = SecItemAdd(query, null)
+                if (status != errSecSuccess) {
+                    logger.e {
+                        "SecItemAdd failed for account=$account (OSStatus=$status)"
+                    }
+                    throw IllegalStateException(
+                        "Keychain write failed for $account: OSStatus=$status",
+                    )
+                }
+            } finally {
+                CFBridgingRelease(serviceRef)
+                CFBridgingRelease(accountRef)
+                CFBridgingRelease(dataRef)
+                CFRelease(query)
+            }
+        }
     }
 
     private fun getItem(account: String): String? = memScoped {
-        val query = CFDictionaryCreateMutable(null, 5, null, null)
-        CFDictionarySetValue(query, kSecClass, kSecClassGenericPassword)
-        CFDictionarySetValue(query, kSecAttrService, cfString(KEYCHAIN_SERVICE))
-        CFDictionarySetValue(query, kSecAttrAccount, cfString(account))
-        CFDictionarySetValue(query, kSecMatchLimit, kSecMatchLimitOne)
-        CFDictionarySetValue(query, kSecReturnData, kCFBooleanTrue)
+        val query = CFDictionaryCreateMutable(
+            allocator = null,
+            capacity = 5,
+            keyCallBacks = kCFTypeDictionaryKeyCallBacks.ptr,
+            valueCallBacks = kCFTypeDictionaryValueCallBacks.ptr,
+        )
+        val serviceRef = CFBridgingRetain(NSString.create(string = KEYCHAIN_SERVICE))
+        val accountRef = CFBridgingRetain(NSString.create(string = account))
+        try {
+            CFDictionarySetValue(query, kSecClass, kSecClassGenericPassword)
+            CFDictionarySetValue(query, kSecAttrService, serviceRef)
+            CFDictionarySetValue(query, kSecAttrAccount, accountRef)
+            CFDictionarySetValue(query, kSecMatchLimit, kSecMatchLimitOne)
+            CFDictionarySetValue(query, kSecReturnData, kCFBooleanTrue)
 
-        val result = alloc<CFTypeRefVar>()
-        val status = SecItemCopyMatching(query, result.ptr)
-        if (status != errSecSuccess) return@memScoped null
+            val result = alloc<CFTypeRefVar>()
+            val status = SecItemCopyMatching(query, result.ptr)
+            when (status) {
+                errSecSuccess -> Unit
+                errSecItemNotFound -> return@memScoped null
+                else -> {
+                    logger.e {
+                        "SecItemCopyMatching failed for account=$account (OSStatus=$status)"
+                    }
+                    return@memScoped null
+                }
+            }
 
-        val nsData = CFBridgingRelease(result.value) as? NSData ?: return@memScoped null
-        val length = nsData.length.toInt()
-        if (length == 0) return@memScoped ""
+            val nsData = CFBridgingRelease(result.value) as? NSData
+                ?: return@memScoped null
+            val length = nsData.length.toInt()
+            if (length == 0) return@memScoped ""
 
-        val bytes = ByteArray(length)
-        bytes.usePinned { pinned ->
-            platform.posix.memcpy(pinned.addressOf(0), nsData.bytes, length.toULong())
+            val bytes = ByteArray(length)
+            bytes.usePinned { pinned ->
+                platform.posix.memcpy(pinned.addressOf(0), nsData.bytes, length.toULong())
+            }
+            bytes.decodeToString()
+        } finally {
+            CFBridgingRelease(serviceRef)
+            CFBridgingRelease(accountRef)
+            CFRelease(query)
         }
-        bytes.decodeToString()
     }
 
     private fun deleteItem(account: String) {
-        val query = CFDictionaryCreateMutable(null, 3, null, null)
-        CFDictionarySetValue(query, kSecClass, kSecClassGenericPassword)
-        CFDictionarySetValue(query, kSecAttrService, cfString(KEYCHAIN_SERVICE))
-        CFDictionarySetValue(query, kSecAttrAccount, cfString(account))
-        SecItemDelete(query)
+        memScoped {
+            val query = CFDictionaryCreateMutable(
+                allocator = null,
+                capacity = 3,
+                keyCallBacks = kCFTypeDictionaryKeyCallBacks.ptr,
+                valueCallBacks = kCFTypeDictionaryValueCallBacks.ptr,
+            )
+            val serviceRef = CFBridgingRetain(NSString.create(string = KEYCHAIN_SERVICE))
+            val accountRef = CFBridgingRetain(NSString.create(string = account))
+            try {
+                CFDictionarySetValue(query, kSecClass, kSecClassGenericPassword)
+                CFDictionarySetValue(query, kSecAttrService, serviceRef)
+                CFDictionarySetValue(query, kSecAttrAccount, accountRef)
+
+                val status = SecItemDelete(query)
+                // errSecItemNotFound is expected when no prior value exists — treat as success.
+                if (status != errSecSuccess && status != errSecItemNotFound) {
+                    logger.e {
+                        "SecItemDelete failed for account=$account (OSStatus=$status)"
+                    }
+                    throw IllegalStateException(
+                        "Keychain delete failed for $account: OSStatus=$status",
+                    )
+                }
+            } finally {
+                CFBridgingRelease(serviceRef)
+                CFBridgingRelease(accountRef)
+                CFRelease(query)
+            }
+        }
     }
 
     private companion object {
