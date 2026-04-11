@@ -1,0 +1,42 @@
+# Improvement runs
+
+Index of improvement-pipeline Phase 1 artifacts. Each entry is a triage / audit / delta report produced at the start of an improvement run via the `kmp-improvement-pipeline` skill.
+
+**Three kinds of improvements:**
+- **BUG-NNN** — bugfix triage reports (Bugfix / Hotfix tracks)
+- **DSM-NNN** — design-system migration code-delta inventories (DS Migration track)
+- **UPG-NNN** — feature upgrade delta + regression risk lists (Upgrade track)
+
+The numbering is monotonically increasing per kind. Check this index before starting a new run to pick the next available number.
+
+## Active improvements
+
+| ID | Kind | Title | Track | Status | Phase 1 doc |
+|---|---|---|---|---|---|
+| BUG-001 | BUG | Root session gate uses koinInject inside composable instead of hoisted MainViewModel | Bugfix (P2, SPEC_VIOLATION) | Phase 3 | [BUG-001-main-viewmodel-root-gate.md](BUG-001-main-viewmodel-root-gate.md) |
+
+## Recently closed
+
+| ID | Kind | Title | Closed | Resolved deviations |
+|---|---|---|---|---|
+| (none yet) | | | | |
+
+## Conventions
+
+- **Filename format:** `<KIND>-<NNN>-<kebab-slug>.md` (e.g., `BUG-001-login-crash-empty-email.md`, `DSM-001-light-theme-code-application.md`, `UPG-001-auth-2fa-addition.md`)
+- **Frontmatter is required** — see `.claude/skills/kmp-improvement-pipeline/triage-protocol.md` (for BUG) and `.claude/skills/kmp-improvement-pipeline/examples/phase-dispatches.md` § Upgrade Phase 1 (for UPG). DSM deltas follow a lighter format, also documented in the phase dispatches file.
+- **`resolves:` frontmatter field** — when an improvement closes one or more `DEV-NNN` deviations, list them here. The deviation-resolution workflow in `.claude/skills/kmp-improvement-pipeline/deviation-resolution.md` uses this field to trace closure.
+- **Never delete a closed entry.** Closed improvements move from "Active" to "Recently closed" above; the file on disk stays. Historical traceability matters more than table brevity.
+
+## Not tracked here
+
+- **Trivial fixes** (typos, version bumps, log-level tweaks) — these don't run the pipeline and don't get an entry.
+- **Net-new features** — those run through `kmp-feature-pipeline` and produce entries in `docs/acceptance-criteria/` instead.
+- **Deviations themselves** — those live in `docs/deviations/`. Improvements REFERENCE deviation IDs in their `resolves:` frontmatter; they don't duplicate the deviation content.
+
+## Related files
+
+- `.claude/skills/kmp-improvement-pipeline/SKILL.md` — the pipeline that produces these documents
+- `docs/deviations/README.md` — the deferral index that improvements draw down
+- `docs/acceptance-criteria/` — existing feature AC baselines that Upgrade track must preserve
+- `docs/reviews/` — where code review and acceptance reports for improvement runs land
