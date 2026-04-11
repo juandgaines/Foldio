@@ -8,6 +8,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -15,9 +16,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.plcoding.foldio.auth.domain.PasswordRule
 import com.plcoding.foldio.auth.domain.PasswordRuleResult
-import com.plcoding.foldio.core.designsystem.theme.FoldioError
-import com.plcoding.foldio.core.designsystem.theme.FoldioSuccess
 import com.plcoding.foldio.core.designsystem.theme.FoldioTheme
+import com.plcoding.foldio.core.designsystem.theme.extended
 import foldio.composeapp.generated.resources.Res
 import foldio.composeapp.generated.resources.password_rule_digit
 import foldio.composeapp.generated.resources.password_rule_lowercase
@@ -33,8 +33,8 @@ import org.jetbrains.compose.resources.stringResource
  * - 5dp vertical spacing between rows
  * - Each row: 13dp Material check/close icon + Inter Regular 12sp label,
  *   6dp gap between icon and label
- * - Passed rule → [FoldioSuccess] (green)
- * - Failed rule → [FoldioError] (red)
+ * - Passed rule → `colorScheme.extended.success` (green)
+ * - Failed rule → `colorScheme.error` (red)
  *
  * The component is stateless. The ViewModel calls
  * [com.plcoding.foldio.auth.domain.AuthValidator.evaluatePasswordRules] and
@@ -58,7 +58,11 @@ fun FoldioPasswordRulesChecklist(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                val tint = if (result.passed) FoldioSuccess else FoldioError
+                val tint = if (result.passed) {
+                    MaterialTheme.colorScheme.extended.success
+                } else {
+                    MaterialTheme.colorScheme.error
+                }
                 Icon(
                     imageVector = if (result.passed) Icons.Default.Check else Icons.Default.Close,
                     contentDescription = null,

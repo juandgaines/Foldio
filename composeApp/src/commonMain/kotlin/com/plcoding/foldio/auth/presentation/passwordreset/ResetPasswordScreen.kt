@@ -35,11 +35,10 @@ import com.plcoding.foldio.core.designsystem.components.FoldioPasswordTextField
 import com.plcoding.foldio.core.designsystem.components.FoldioPrimaryButton
 import com.plcoding.foldio.core.designsystem.components.FoldioScaffold
 import com.plcoding.foldio.core.designsystem.components.VerticalSpacer
-import com.plcoding.foldio.core.designsystem.theme.FoldioError
 import com.plcoding.foldio.core.designsystem.theme.FoldioMutedGray
 import com.plcoding.foldio.core.designsystem.theme.FoldioNearWhite
-import com.plcoding.foldio.core.designsystem.theme.FoldioSuccess
 import com.plcoding.foldio.core.designsystem.theme.FoldioTheme
+import com.plcoding.foldio.core.designsystem.theme.extended
 import com.plcoding.foldio.core.presentation.util.ObserveAsEvents
 import foldio.composeapp.generated.resources.Res
 import foldio.composeapp.generated.resources.passwords_do_not_match
@@ -235,7 +234,11 @@ fun ResetPasswordScreen(
 
 @Composable
 private fun PasswordMatchIndicator(matches: Boolean) {
-    val tint = if (matches) FoldioSuccess else FoldioError
+    val tint = if (matches) {
+        MaterialTheme.colorScheme.extended.success
+    } else {
+        MaterialTheme.colorScheme.error
+    }
     val label = if (matches) {
         stringResource(Res.string.passwords_match)
     } else {

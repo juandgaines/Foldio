@@ -20,7 +20,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
-import com.plcoding.foldio.core.designsystem.theme.FoldioNearWhite
 import com.plcoding.foldio.core.designsystem.theme.FoldioTheme
 
 /**
@@ -33,7 +32,7 @@ import com.plcoding.foldio.core.designsystem.theme.FoldioTheme
  * - Fill: `error.copy(alpha = 0.10f)`
  * - Border: 1dp `error.copy(alpha = 0.30f)`, 12dp radius
  * - Text: Inter Regular 13sp (`bodySmall`), `error` colour, left-aligned
- * - Close icon: 18dp `Icons.Default.Close`, `FoldioNearWhite` tint, right-aligned
+ * - Close icon: 18dp `Icons.Default.Close`, `colorScheme.onError` tint, right-aligned
  */
 @Composable
 fun FoldioInlineErrorBanner(
@@ -68,7 +67,7 @@ fun FoldioInlineErrorBanner(
         Icon(
             imageVector = Icons.Default.Close,
             contentDescription = "Dismiss error",
-            tint = FoldioNearWhite,
+            tint = MaterialTheme.colorScheme.onError,
             modifier = Modifier
                 .size(18.dp)
                 .clickable(
