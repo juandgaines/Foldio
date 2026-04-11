@@ -44,14 +44,28 @@ internal class SessionManagerImpl(
             initialValue = false,
         )
 
+    private val _isHydrated = MutableStateFlow(false)
+
+    /**
+     * Starts as `false` and flips to `true` after the init-block hydration attempt from
+     * [SecureTokenStore] completes, regardless of whether storage was empty. This signals
+     * "we've tried to read persisted tokens", NOT "the user is logged in". `App.kt` gates
+     * the NavHost on this so the login screen doesn't briefly flash during a cold start
+     * with a persisted session.
+     */
+    override val isHydrated: StateFlow<Boolean> = _isHydrated.asStateFlow()
+
     init {
         // Hydrate from disk on startup. The interceptor and observers that key off
         // currentToken will react automatically once the stored token is loaded.
+        // _isHydrated flips to true at the end of this launch even when storage is
+        // empty — hydration completion is orthogonal to login status.
         applicationScope.launch {
             val storedAccess = secureTokenStorage.getAccessToken()
             if (storedAccess != null) {
                 _currentToken.value = storedAccess
             }
+            _isHydrated.value = true
         }
     }
 
@@ -75,8 +89,9 @@ internal class SessionManagerImpl(
 
     override suspend fun getAccessToken(): String? {
         // Prefer the in-memory cached value so the Ktor interceptor doesn't hit disk
-        // on every request. Fall back to storage if the cache hasn't been hydrated
-        // yet (e.g. called before the init-block coroutine has completed).
+        // on every request. MutableStateFlow.value is atomic, so the fast path needs
+        // no mutex. Fall back to storage if the cache hasn't been hydrated yet (e.g.
+        // called before the init-block coroutine has completed).
         _currentToken.value?.let { return it }
         val fromDisk = secureTokenStorage.getAccessToken()
         if (fromDisk != null) {
@@ -85,7 +100,16 @@ internal class SessionManagerImpl(
         return fromDisk
     }
 
-    override suspend fun getRefreshToken(): String? = secureTokenStorage.getRefreshToken()
+    // Reads are serialized against writes via [writeMutex] so concurrent callers
+    // cannot observe a partially-written session. On iOS, SecureTokenStorage.saveTokens
+    // writes 3 sequential Keychain items, so an unguarded read can otherwise see a new
+    // access token alongside a stale refresh token. Same mutex as writes — the goal is
+    // reader/writer exclusion, not a separate read lock.
+    override suspend fun getRefreshToken(): String? = writeMutex.withLock {
+        secureTokenStorage.getRefreshToken()
+    }
 
-    override suspend fun getUserId(): String? = secureTokenStorage.getUserId()
+    override suspend fun getUserId(): String? = writeMutex.withLock {
+        secureTokenStorage.getUserId()
+    }
 }

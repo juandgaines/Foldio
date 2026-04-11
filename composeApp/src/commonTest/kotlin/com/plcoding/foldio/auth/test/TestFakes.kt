@@ -152,6 +152,10 @@ class FakeSessionManager(
     private val _isLoggedIn = MutableStateFlow(initialAccessToken != null)
     override val isLoggedIn: StateFlow<Boolean> = _isLoggedIn.asStateFlow()
 
+    // Fakes are hydrated immediately for simplicity — tests that care about hydration
+    // timing would construct a real SessionManagerImpl instead.
+    override val isHydrated: StateFlow<Boolean> = MutableStateFlow(true).asStateFlow()
+
     private var storedAccessToken: String? = initialAccessToken
     private var storedRefreshToken: String? = initialRefreshToken
     private var storedUserId: String? = initialUserId

@@ -22,6 +22,16 @@ interface SessionManager {
     val isLoggedIn: StateFlow<Boolean>
 
     /**
+     * Emits `false` until the implementation has attempted to load persisted tokens
+     * from secure storage on startup, then flips to `true` — regardless of whether the
+     * user is logged in. Consumers (e.g. `App.kt`'s root NavHost gate) should wait for
+     * this to become `true` before making routing decisions based on [isLoggedIn], so
+     * the login screen doesn't briefly flash during a cold start with a persisted
+     * session.
+     */
+    val isHydrated: StateFlow<Boolean>
+
+    /**
      * Persists the given [authInfo] (encrypted) and publishes the new access token on
      * [currentToken]. Called on login, register, and every successful token refresh.
      */
