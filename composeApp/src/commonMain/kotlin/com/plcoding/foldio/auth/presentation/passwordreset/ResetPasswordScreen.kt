@@ -35,8 +35,6 @@ import com.plcoding.foldio.core.designsystem.components.FoldioPasswordTextField
 import com.plcoding.foldio.core.designsystem.components.FoldioPrimaryButton
 import com.plcoding.foldio.core.designsystem.components.FoldioScaffold
 import com.plcoding.foldio.core.designsystem.components.VerticalSpacer
-import com.plcoding.foldio.core.designsystem.theme.FoldioMutedGray
-import com.plcoding.foldio.core.designsystem.theme.FoldioNearWhite
 import com.plcoding.foldio.core.designsystem.theme.FoldioTheme
 import com.plcoding.foldio.core.designsystem.theme.extended
 import com.plcoding.foldio.core.presentation.util.ObserveAsEvents
@@ -106,7 +104,7 @@ fun ResetPasswordScreen(
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                     contentDescription = "Back",
-                    tint = FoldioNearWhite,
+                    tint = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.size(22.dp),
                 )
             }
@@ -129,7 +127,7 @@ fun ResetPasswordScreen(
                 style = MaterialTheme.typography.bodyMedium.copy(
                     fontWeight = FontWeight.Normal,
                 ),
-                color = FoldioMutedGray,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
 
             VerticalSpacer(height = spacing.lg)
