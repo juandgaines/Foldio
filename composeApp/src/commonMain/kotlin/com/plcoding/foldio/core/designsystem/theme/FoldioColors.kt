@@ -36,7 +36,9 @@ private val SurfaceLight = Color(0xFFFFFFFF)
 private val SurfaceVariantLight = Color(0xFFF0F0F5)
 private val OnBackgroundLight = Color(0xFF0F0F11)
 private val OnSurfaceLight = Color(0xFF0F0F11)
-private val OnSurfaceVariantLight = Color(0xFF6B6B7A)
+// WCAG AA fix: #5A5A68 on #F0F0F5 (surfaceVariant) = 5.34:1; previous #6B6B7A = 4.21:1 (fail). Light-only; dark uses OnSurfaceVariantDark.
+private val OnSurfaceVariantLight = Color(0xFF5A5A68)
+private val SecondaryLight = Color(0xFF6B6B7A)
 private val OutlineLight = Color(0xFFE4E4EA)
 private val OutlineVariantLight = Color(0xFFE4E4EA)
 
@@ -71,10 +73,11 @@ private val OnErrorContainerDark = Color(0xFFFDE8E8)
 
 val FoldioLightColorScheme = lightColorScheme(
     primary = FoldioPrimary,
-    onPrimary = Color.White,
+    // WCAG AA fix: #0F0F11 on #4F8EF7 (primary) = 6.45:1; Color.White on primary = 3.29:1 (fail). Light-only; dark still uses Color.White at :101.
+    onPrimary = Color(0xFF0F0F11),
     primaryContainer = PrimaryContainerLight,
     onPrimaryContainer = OnPrimaryContainerLight,
-    secondary = OnSurfaceVariantLight,
+    secondary = SecondaryLight,
     onSecondary = Color.White,
     secondaryContainer = SecondaryContainerLight,
     onSecondaryContainer = OnSecondaryContainerLight,
