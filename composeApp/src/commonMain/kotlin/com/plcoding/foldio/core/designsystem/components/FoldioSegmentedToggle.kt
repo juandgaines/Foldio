@@ -22,17 +22,23 @@ import com.plcoding.foldio.core.designsystem.theme.FoldioNearWhite
 import com.plcoding.foldio.core.designsystem.theme.FoldioTheme
 
 /**
- * Figma segmented toggle for auth flows (Sign In / Create Account).
+ * Auth-only segmented toggle used inside `AuthTheme`.
  *
- * Container: full-width × 45dp, [FoldioDarkCharcoal] background, 12dp radius,
- * 4dp inner padding. Each option expands with equal weight × 37dp height.
- * Active tab: [FoldioElevatedCharcoal] fill, 9dp radius, label [FoldioNearWhite]
- * Inter SemiBold 14sp. Inactive tab: transparent fill, label [FoldioMutedGray].
+ * This component intentionally uses the auth palette constants
+ * ([FoldioDarkCharcoal], [FoldioElevatedCharcoal], [FoldioNearWhite],
+ * [FoldioMutedGray]) because the auth flow is dark-forced by design
+ * (see `AuthTheme` in `FoldioTheme.kt`). **Do not use this component
+ * outside of `AuthTheme`** — its visual contract assumes the auth dark
+ * palette and will look wrong on any other surface.
+ *
+ * Figma spec (LOGIN-TAB-1): full-width × 45dp container with 12dp radius
+ * and 4dp inner padding. Each option expands with equal weight × 37dp
+ * height. Active tab: [FoldioElevatedCharcoal] fill, 9dp radius, label
+ * [FoldioNearWhite] Inter SemiBold 14sp. Inactive tab: transparent fill,
+ * label [FoldioMutedGray].
  *
  * The component is stateless — all selection state lives in the ViewModel
  * and is passed in via [selectedIndex] + [onSelect].
- *
- * See docs/design-cache/auth-pixel-delta.md finding LOGIN-TAB-1.
  */
 @Composable
 fun FoldioSegmentedToggle(

@@ -40,11 +40,19 @@ import com.plcoding.foldio.core.designsystem.theme.FoldioSubtleDark
 import com.plcoding.foldio.core.designsystem.theme.FoldioTheme
 
 /**
- * Filled, externally-labelled text field matching the Figma auth spec.
+ * Auth-only filled text field used inside `AuthTheme`.
  *
- * Layout: an uppercase label above the field (Inter Medium 12sp mutedGray),
- * a filled 48dp field (`darkCharcoal` bg, 1dp border, 12dp radius), and an
- * optional error helper row 6dp below the field (13dp red icon + red 12sp text).
+ * This component intentionally uses the auth palette constants
+ * ([FoldioDarkCharcoal], [FoldioSubtleDark], [FoldioMutedGray],
+ * [FoldioNearWhite]) because the auth flow is dark-forced by design
+ * (see `AuthTheme` in `FoldioTheme.kt`). **Do not use this component
+ * outside of `AuthTheme`** — its visual contract assumes the auth dark
+ * palette and will look wrong on any other surface.
+ *
+ * Layout: an uppercase label above the field (Inter Medium 12sp
+ * [FoldioMutedGray]), a filled 48dp field ([FoldioDarkCharcoal] bg, 1dp
+ * border, 12dp radius), and an optional error helper row 6dp below the
+ * field (13dp red icon + red 12sp text).
  *
  * Border color:
  * - default  -> [FoldioSubtleDark]
@@ -180,9 +188,17 @@ fun FoldioTextField(
 }
 
 /**
- * Password variant of [FoldioTextField] with an 18dp visibility toggle trailing
- * icon. The icon colour matches the rest of the hint chrome ([FoldioMutedGray])
- * per Figma (LOGIN-PWICON-1).
+ * Auth-only password variant of [FoldioTextField] used inside `AuthTheme`.
+ *
+ * This component intentionally uses the auth palette ([FoldioMutedGray]) for
+ * the visibility-toggle trailing icon because the auth flow is dark-forced
+ * by design (see `AuthTheme` in `FoldioTheme.kt`). **Do not use this
+ * component outside of `AuthTheme`** — it inherits the same auth dark
+ * palette contract as [FoldioTextField].
+ *
+ * The icon uses an 18dp visibility toggle trailing icon. Figma spec
+ * LOGIN-PWICON-1 tints the icon [FoldioMutedGray] to match the rest of
+ * the hint chrome.
  */
 @Composable
 fun FoldioPasswordTextField(
