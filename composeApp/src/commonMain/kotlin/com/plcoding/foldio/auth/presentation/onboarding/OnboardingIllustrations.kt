@@ -17,12 +17,7 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.dp
 import com.plcoding.foldio.core.designsystem.theme.FoldioAccent
-import com.plcoding.foldio.core.designsystem.theme.FoldioDarkCharcoal
-import com.plcoding.foldio.core.designsystem.theme.FoldioElevatedCharcoal
-import com.plcoding.foldio.core.designsystem.theme.FoldioMutedGray
-import com.plcoding.foldio.core.designsystem.theme.FoldioNearWhite
 import com.plcoding.foldio.core.designsystem.theme.FoldioPrimary
-import com.plcoding.foldio.core.designsystem.theme.FoldioSubtleDark
 import com.plcoding.foldio.core.designsystem.theme.FoldioSuccess
 
 /**
@@ -33,12 +28,28 @@ import com.plcoding.foldio.core.designsystem.theme.FoldioSuccess
  *
  * Delta-report finding: `ONB-ILLUS-1` (MUST FIX). Until real assets are
  * available, these three composables at least make each onboarding page
- * visually distinct and cohesive with the auth flow's brand palette.
+ * visually distinct and cohesive with the brand palette.
  *
- * All three illustrations share the same canvas footprint (260dp square), are
- * rendered on a transparent background (the caller places them on the
- * `#0F0F11` auth background), and use tokens from `FoldioColors.kt`.
+ * All three illustrations share the same canvas footprint (260dp square) and
+ * are rendered on a transparent background. They are decorative tiles with
+ * their own internal contrast — NOT theme-adaptive — and render correctly on
+ * both light and dark screen backgrounds because each tile starts with its
+ * own disc backdrop. The brand references (`FoldioPrimary`, `FoldioAccent`,
+ * `FoldioSuccess`) come from the shared brand palette; the remaining
+ * neutrals live as file-private constants below because the auth-palette
+ * constants they used to consume were deleted in DSM-002.
  */
+
+// File-private illustration palette. Decorative tiles with their own internal
+// contrast — NOT theme-adaptive. The tiles render correctly on both light and
+// dark backgrounds because each starts with its own disc backdrop. Figma art
+// uses raster PNGs so these hex values are authoritative for the code version.
+// See Figma 309:33/309:54/309:75 (light raster) and 1:721/1:749/1:775 (dark).
+private val IllustrationTileBackground = Color(0xFF1A1A1F) // disc backdrop
+private val IllustrationElevatedChip = Color(0xFF222228)   // phone / laptop chips
+private val IllustrationMutedDetail = Color(0xFF2A2A32)    // laptop base bar
+private val IllustrationHighlight = Color(0xFFF2F2F7)      // file-line highlights, keyhole
+private val IllustrationSignal = Color(0xFF8E8E9A)         // dashed signal arcs
 
 private val IllustrationSize = 260.dp
 
@@ -60,7 +71,7 @@ fun OnboardingFilesIllustration(modifier: Modifier = Modifier) {
 
             // Background disc — subtle charcoal to separate from screen bg.
             drawRoundRect(
-                color = FoldioDarkCharcoal,
+                color = IllustrationTileBackground,
                 topLeft = Offset(x = 0f, y = 0f),
                 size = Size(w, h),
                 cornerRadius = CornerRadius(w * 0.18f, w * 0.18f),
@@ -78,7 +89,7 @@ fun OnboardingFilesIllustration(modifier: Modifier = Modifier) {
                 cornerRadius = CornerRadius(w * 0.04f, w * 0.04f),
             )
             // Card 1 lines (file contents).
-            drawFileLines(card1, lineColor = FoldioNearWhite.copy(alpha = 0.85f))
+            drawFileLines(card1, lineColor = IllustrationHighlight.copy(alpha = 0.85f))
 
             // Card 2 (front): primary blue file card, offset down-right.
             val card2 = Rect(
@@ -91,7 +102,7 @@ fun OnboardingFilesIllustration(modifier: Modifier = Modifier) {
                 size = card2.size,
                 cornerRadius = CornerRadius(w * 0.04f, w * 0.04f),
             )
-            drawFileLines(card2, lineColor = FoldioNearWhite.copy(alpha = 0.85f))
+            drawFileLines(card2, lineColor = IllustrationHighlight.copy(alpha = 0.85f))
 
             // Phone chip (top-left): small vertical rounded rect.
             val phone = Rect(
@@ -99,7 +110,7 @@ fun OnboardingFilesIllustration(modifier: Modifier = Modifier) {
                 size = Size(w * 0.14f, h * 0.22f),
             )
             drawRoundRect(
-                color = FoldioElevatedCharcoal,
+                color = IllustrationElevatedChip,
                 topLeft = phone.topLeft,
                 size = phone.size,
                 cornerRadius = CornerRadius(w * 0.025f, w * 0.025f),
@@ -117,7 +128,7 @@ fun OnboardingFilesIllustration(modifier: Modifier = Modifier) {
                 size = Size(w * 0.28f, h * 0.18f),
             )
             drawRoundRect(
-                color = FoldioElevatedCharcoal,
+                color = IllustrationElevatedChip,
                 topLeft = laptopBody.topLeft,
                 size = laptopBody.size,
                 cornerRadius = CornerRadius(w * 0.02f, w * 0.02f),
@@ -130,7 +141,7 @@ fun OnboardingFilesIllustration(modifier: Modifier = Modifier) {
             )
             // Laptop base bar.
             drawRoundRect(
-                color = FoldioSubtleDark,
+                color = IllustrationMutedDetail,
                 topLeft = Offset(laptopBody.left - w * 0.02f, laptopBody.bottom + h * 0.005f),
                 size = Size(laptopBody.width + w * 0.04f, h * 0.012f),
                 cornerRadius = CornerRadius(w * 0.005f, w * 0.005f),
@@ -173,7 +184,7 @@ fun OnboardingCloudIllustration(modifier: Modifier = Modifier) {
 
             // Background disc.
             drawRoundRect(
-                color = FoldioDarkCharcoal,
+                color = IllustrationTileBackground,
                 topLeft = Offset(x = 0f, y = 0f),
                 size = Size(w, h),
                 cornerRadius = CornerRadius(w * 0.18f, w * 0.18f),
@@ -225,7 +236,7 @@ fun OnboardingCloudIllustration(modifier: Modifier = Modifier) {
 
             // Signal arcs above the cloud — 2 dashed arcs suggesting wi-fi waves.
             drawCircle(
-                color = FoldioMutedGray.copy(alpha = 0.6f),
+                color = IllustrationSignal.copy(alpha = 0.6f),
                 radius = baseR * 3.0f,
                 center = Offset(cloudCenter.x, cloudCenter.y + baseR * 0.4f),
                 style = Stroke(
@@ -257,7 +268,7 @@ fun OnboardingLockIllustration(modifier: Modifier = Modifier) {
 
             // Background disc.
             drawRoundRect(
-                color = FoldioDarkCharcoal,
+                color = IllustrationTileBackground,
                 topLeft = Offset(x = 0f, y = 0f),
                 size = Size(w, h),
                 cornerRadius = CornerRadius(w * 0.18f, w * 0.18f),
@@ -306,12 +317,12 @@ fun OnboardingLockIllustration(modifier: Modifier = Modifier) {
             // Keyhole — small dot + slot in the lock body.
             val keyholeCenter = Offset(w * 0.50f, h * 0.56f)
             drawCircle(
-                color = FoldioNearWhite,
+                color = IllustrationHighlight,
                 radius = w * 0.020f,
                 center = keyholeCenter,
             )
             drawRoundRect(
-                color = FoldioNearWhite,
+                color = IllustrationHighlight,
                 topLeft = Offset(keyholeCenter.x - w * 0.010f, keyholeCenter.y),
                 size = Size(w * 0.020f, h * 0.050f),
                 cornerRadius = CornerRadius(w * 0.005f, w * 0.005f),

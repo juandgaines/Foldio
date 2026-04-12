@@ -33,21 +33,22 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
-import com.plcoding.foldio.core.designsystem.theme.FoldioDarkCharcoal
-import com.plcoding.foldio.core.designsystem.theme.FoldioMutedGray
-import com.plcoding.foldio.core.designsystem.theme.FoldioNearWhite
-import com.plcoding.foldio.core.designsystem.theme.FoldioSubtleDark
 import com.plcoding.foldio.core.designsystem.theme.FoldioTheme
 
 /**
- * Filled, externally-labelled text field matching the Figma auth spec.
+ * Auth filled text field. Adapts to light/dark via `MaterialTheme.colorScheme`.
  *
- * Layout: an uppercase label above the field (Inter Medium 12sp mutedGray),
- * a filled 48dp field (`darkCharcoal` bg, 1dp border, 12dp radius), and an
- * optional error helper row 6dp below the field (13dp red icon + red 12sp text).
+ * Filled `surface` background with `outline` default border transitioning to
+ * `primary` on focus and `error` on invalid. Uppercase `onSurfaceVariant`
+ * label above the field. Figma ref `309:99-102` (light).
+ *
+ * Layout: an uppercase label above the field (Inter Medium 12sp
+ * `onSurfaceVariant`), a filled 48dp field (`surface` bg, 1dp border,
+ * 12dp radius), and an optional error helper row 6dp below the field
+ * (13dp red icon + red 12sp text).
  *
  * Border color:
- * - default  -> [FoldioSubtleDark]
+ * - default  -> `colorScheme.outline`
  * - focused  -> `colorScheme.primary`
  * - error    -> `colorScheme.error` (wins over focus)
  *
@@ -80,7 +81,7 @@ fun FoldioTextField(
     val borderColor = when {
         error != null -> MaterialTheme.colorScheme.error
         isFocused -> MaterialTheme.colorScheme.primary
-        else -> FoldioSubtleDark
+        else -> MaterialTheme.colorScheme.outline
     }
 
     Column(modifier = modifier) {
@@ -88,7 +89,7 @@ fun FoldioTextField(
         Text(
             text = label,
             style = authTypography.fieldLabel,
-            color = FoldioMutedGray,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
 
         VerticalSpacer(height = 6.dp)
@@ -104,7 +105,7 @@ fun FoldioTextField(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(shapes.fieldShape)
-                .background(FoldioDarkCharcoal)
+                .background(MaterialTheme.colorScheme.surface)
                 .border(
                     width = 1.dp,
                     color = borderColor,
@@ -120,7 +121,7 @@ fun FoldioTextField(
                     Text(
                         text = placeholder,
                         style = authTypography.fieldInput,
-                        color = FoldioMutedGray,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             } else null,
@@ -129,7 +130,7 @@ fun FoldioTextField(
                     Icon(
                         imageVector = leadingIcon,
                         contentDescription = null,
-                        tint = FoldioMutedGray,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(18.dp),
                     )
                 }
@@ -144,16 +145,16 @@ fun FoldioTextField(
                 unfocusedIndicatorColor = Color.Transparent,
                 disabledIndicatorColor = Color.Transparent,
                 errorIndicatorColor = Color.Transparent,
-                focusedTextColor = FoldioNearWhite,
-                unfocusedTextColor = FoldioNearWhite,
-                disabledTextColor = FoldioNearWhite.copy(alpha = 0.5f),
-                errorTextColor = FoldioNearWhite,
+                focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+                disabledTextColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f),
+                errorTextColor = MaterialTheme.colorScheme.onSurface,
                 cursorColor = MaterialTheme.colorScheme.primary,
                 errorCursorColor = MaterialTheme.colorScheme.error,
-                focusedPlaceholderColor = FoldioMutedGray,
-                unfocusedPlaceholderColor = FoldioMutedGray,
-                disabledPlaceholderColor = FoldioMutedGray,
-                errorPlaceholderColor = FoldioMutedGray,
+                focusedPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                unfocusedPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                disabledPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                errorPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant,
             ),
         )
 
@@ -180,9 +181,10 @@ fun FoldioTextField(
 }
 
 /**
- * Password variant of [FoldioTextField] with an 18dp visibility toggle trailing
- * icon. The icon colour matches the rest of the hint chrome ([FoldioMutedGray])
- * per Figma (LOGIN-PWICON-1).
+ * Password variant of [FoldioTextField]. Visibility-toggle icon tint follows
+ * `onSurfaceVariant`. Figma ref `309:334-335` (light visibility_off).
+ *
+ * The icon uses an 18dp visibility toggle trailing icon.
  */
 @Composable
 fun FoldioPasswordTextField(
@@ -221,7 +223,7 @@ fun FoldioPasswordTextField(
                 } else {
                     "Show password"
                 },
-                tint = FoldioMutedGray,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier
                     .padding(end = 8.dp)
                     .size(18.dp)

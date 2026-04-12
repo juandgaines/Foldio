@@ -34,7 +34,6 @@ import com.plcoding.foldio.core.designsystem.components.FoldioScaffold
 import com.plcoding.foldio.core.designsystem.components.FoldioSegmentedToggle
 import com.plcoding.foldio.core.designsystem.components.FoldioTextField
 import com.plcoding.foldio.core.designsystem.components.VerticalSpacer
-import com.plcoding.foldio.core.designsystem.theme.FoldioAccent
 import com.plcoding.foldio.core.designsystem.theme.FoldioTheme
 import com.plcoding.foldio.core.presentation.util.ObserveAsEvents
 import foldio.composeapp.generated.resources.Res
@@ -122,7 +121,7 @@ fun LoginScreen(
             Icon(
                 imageVector = Icons.Default.Folder,
                 contentDescription = null,
-                tint = FoldioAccent,
+                tint = MaterialTheme.colorScheme.tertiary,
                 modifier = Modifier.size(44.dp),
             )
 

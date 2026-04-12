@@ -17,26 +17,15 @@ val FoldioError = Color(0xFFF24D4D)
 val FoldioAccent = Color(0xFF9B6FEB)
 val FoldioOffline = Color(0xFF6B7280)
 
-// Auth-specific neutral palette (Figma dark auth flow).
-// These tokens are referenced directly by auth-only components when the
-// Material ColorScheme slot does not express the exact surface we need.
-// The auth flow is dark-mode-only (see AuthTheme in FoldioTheme.kt), so a
-// single literal per token is sufficient.
-// Source: docs/design-cache/auth-pixel-delta.md "Required new design system tokens".
-val FoldioNearBlack = Color(0xFF0F0F11)          // auth background
-val FoldioDarkCharcoal = Color(0xFF1A1A1F)       // filled text-field bg, segmented toggle container
-val FoldioElevatedCharcoal = Color(0xFF222228)   // active segmented-tab background
-val FoldioSubtleDark = Color(0xFF2A2A32)         // default text-field border, inactive onboarding dots
-val FoldioMutedGray = Color(0xFF8E8E9A)          // labels, placeholder, inactive tab text, Skip button
-val FoldioNearWhite = Color(0xFFF2F2F7)          // primary foreground on dark auth
-
 // Light theme surfaces & text (from Figma)
 private val BackgroundLight = Color(0xFFF8F8FA)
 private val SurfaceLight = Color(0xFFFFFFFF)
 private val SurfaceVariantLight = Color(0xFFF0F0F5)
 private val OnBackgroundLight = Color(0xFF0F0F11)
 private val OnSurfaceLight = Color(0xFF0F0F11)
-private val OnSurfaceVariantLight = Color(0xFF6B6B7A)
+// WCAG AA fix: #5A5A68 on #F0F0F5 (surfaceVariant) = 5.34:1; previous #6B6B7A = 4.21:1 (fail). Light-only; dark uses OnSurfaceVariantDark.
+private val OnSurfaceVariantLight = Color(0xFF5A5A68)
+private val SecondaryLight = Color(0xFF6B6B7A)
 private val OutlineLight = Color(0xFFE4E4EA)
 private val OutlineVariantLight = Color(0xFFE4E4EA)
 
@@ -71,10 +60,11 @@ private val OnErrorContainerDark = Color(0xFFFDE8E8)
 
 val FoldioLightColorScheme = lightColorScheme(
     primary = FoldioPrimary,
-    onPrimary = Color.White,
+    // WCAG AA fix: #0F0F11 on #4F8EF7 (primary) = 6.45:1; Color.White on primary = 3.29:1 (fail). Light-only; dark FoldioDarkColorScheme.onPrimary still uses Color.White.
+    onPrimary = Color(0xFF0F0F11),
     primaryContainer = PrimaryContainerLight,
     onPrimaryContainer = OnPrimaryContainerLight,
-    secondary = OnSurfaceVariantLight,
+    secondary = SecondaryLight,
     onSecondary = Color.White,
     secondaryContainer = SecondaryContainerLight,
     onSecondaryContainer = OnSecondaryContainerLight,

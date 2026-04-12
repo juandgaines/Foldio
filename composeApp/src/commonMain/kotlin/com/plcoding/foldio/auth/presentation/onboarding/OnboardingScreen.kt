@@ -32,9 +32,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.plcoding.foldio.core.designsystem.components.FoldioPrimaryButton
 import com.plcoding.foldio.core.designsystem.components.FoldioScaffold
 import com.plcoding.foldio.core.designsystem.components.VerticalSpacer
-import com.plcoding.foldio.core.designsystem.theme.FoldioMutedGray
 import com.plcoding.foldio.core.designsystem.theme.FoldioPrimary
-import com.plcoding.foldio.core.designsystem.theme.FoldioSubtleDark
 import com.plcoding.foldio.core.designsystem.theme.FoldioTheme
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
@@ -141,7 +139,7 @@ fun OnboardingScreen(
                             style = MaterialTheme.typography.bodyMedium.copy(
                                 fontWeight = FontWeight.Medium,
                             ),
-                            color = FoldioMutedGray,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                 } else {
@@ -195,7 +193,7 @@ fun OnboardingScreen(
                 style = MaterialTheme.typography.bodyLarge.copy(
                     fontWeight = FontWeight.Normal,
                 ),
-                color = FoldioMutedGray,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -244,7 +242,7 @@ private fun PageIndicator(
                     .clip(CircleShape)
                     .background(
                         if (isActive) FoldioPrimary
-                        else FoldioSubtleDark
+                        else MaterialTheme.colorScheme.outline
                     ),
             )
         }

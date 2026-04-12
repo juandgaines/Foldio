@@ -44,19 +44,3 @@ fun FoldioTheme(
         )
     }
 }
-
-/**
- * Wrapper theme that forces the auth flow into dark mode regardless of
- * system setting. Per Figma, every auth screen (Onboarding, Login, Register,
- * ForgotPassword, ResetPassword) always renders on [FoldioNearBlack] with
- * [FoldioNearWhite] text. Wrap the auth nav graph (or individual auth screens)
- * in this composable rather than calling `FoldioTheme(darkTheme = true)` so
- * intent is obvious at the call site and so any auth-only overrides can be
- * added here later without touching feature code.
- *
- * See docs/design-cache/auth-pixel-delta.md cross-cutting finding #1.
- */
-@Composable
-fun AuthTheme(content: @Composable () -> Unit) {
-    FoldioTheme(darkTheme = true, content = content)
-}

@@ -41,8 +41,6 @@ import com.plcoding.foldio.core.designsystem.components.FoldioPrimaryButton
 import com.plcoding.foldio.core.designsystem.components.FoldioScaffold
 import com.plcoding.foldio.core.designsystem.components.FoldioTextField
 import com.plcoding.foldio.core.designsystem.components.VerticalSpacer
-import com.plcoding.foldio.core.designsystem.theme.FoldioMutedGray
-import com.plcoding.foldio.core.designsystem.theme.FoldioNearWhite
 import com.plcoding.foldio.core.designsystem.theme.FoldioTheme
 import com.plcoding.foldio.core.presentation.util.ObserveAsEvents
 import foldio.composeapp.generated.resources.Res
@@ -122,7 +120,7 @@ fun ForgotPasswordScreen(
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                     contentDescription = "Back",
-                    tint = FoldioNearWhite,
+                    tint = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.size(22.dp),
                 )
             }
@@ -172,7 +170,7 @@ private fun RequestResetContent(
             style = MaterialTheme.typography.bodyMedium.copy(
                 fontWeight = FontWeight.Normal,
             ),
-            color = FoldioMutedGray,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
 
         VerticalSpacer(height = spacing.xl)
@@ -269,7 +267,7 @@ private fun EmailSentContent(
             style = MaterialTheme.typography.bodyMedium.copy(
                 fontWeight = FontWeight.Normal,
             ),
-            color = FoldioMutedGray,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
             modifier = Modifier.padding(horizontal = spacing.md),
         )
