@@ -37,6 +37,8 @@ android {
         sourceCompatibility = JavaVersion.VERSION_11
         targetCompatibility = JavaVersion.VERSION_11
     }
+    // Required BOTH here AND in gradle.properties — the plugin needs the global
+    // flag to apply and the module-level flag to create the screenshotTest source set.
     experimentalProperties["android.experimental.enableScreenshotTest"] = true
 }
 
