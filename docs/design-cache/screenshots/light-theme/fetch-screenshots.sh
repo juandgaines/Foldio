@@ -37,8 +37,6 @@ declare -a NODES=(
   "318:2:file-preview-detail"
 )
 
-IDS=$(IFS=,; printf '%s' "${NODES[*]%%:*}")
-# IDS will be like 309:2,310:2,... built more carefully below:
 IDS=""
 for entry in "${NODES[@]}"; do
   node_id="${entry%%:*}:${entry#*:}"

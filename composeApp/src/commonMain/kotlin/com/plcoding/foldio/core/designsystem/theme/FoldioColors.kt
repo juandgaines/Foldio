@@ -60,7 +60,7 @@ private val OnErrorContainerDark = Color(0xFFFDE8E8)
 
 val FoldioLightColorScheme = lightColorScheme(
     primary = FoldioPrimary,
-    // WCAG AA fix: #0F0F11 on #4F8EF7 (primary) = 6.45:1; Color.White on primary = 3.29:1 (fail). Light-only; dark still uses Color.White at :101.
+    // WCAG AA fix: #0F0F11 on #4F8EF7 (primary) = 6.45:1; Color.White on primary = 3.29:1 (fail). Light-only; dark FoldioDarkColorScheme.onPrimary still uses Color.White.
     onPrimary = Color(0xFF0F0F11),
     primaryContainer = PrimaryContainerLight,
     onPrimaryContainer = OnPrimaryContainerLight,
