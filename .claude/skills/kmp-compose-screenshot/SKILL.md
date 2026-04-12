@@ -115,20 +115,58 @@ After implementing a new screen or making visual changes:
 3. Commit the goldens alongside the code changes
 4. Note in the Phase 3 report: "Screenshot goldens recorded for N screens in light + dark"
 
-### designer (Phase 6 — design audit)
+### designer (Phase 6 — Figma vs Code visual comparison)
 
-During design audit of a UI-touching change:
-1. Run `./gradlew :androidApp:validateDebugScreenshotTest`
-2. If PASS — note "Screenshot validation passed (N tests)" in the audit report
-3. If FAIL — read the HTML report at `androidApp/build/reports/screenshotTest/preview/debug/index.html`. Each failing test shows expected vs actual vs diff. Cite the specific failures in the audit report with delta IDs.
-4. Compare the golden PNGs against Figma screenshots (Read the PNGs from disk — they're at `androidApp/src/screenshotTestDebug/reference/...`)
+This is the **primary visual verification step** that closes the DSM-001 gap. The designer uses Claude's multimodal vision to compare Figma designs against code screenshots side-by-side.
+
+**Step 1 — Capture Figma screenshots.** For each screen being reviewed, capture the Figma frame via MCP:
+- Load `figma:figma-use` skill first (mandatory)
+- Call `mcp__figma__get_screenshot` with the node ID from `docs/design-cache/<feature>.md`
+- The MCP response contains the rendered Figma frame as an image — you can see it directly
+
+**Step 2 — Read the code screenshot.** Use the `Read` tool on the corresponding golden PNG:
+```
+Read("androidApp/src/screenshotTestDebug/reference/.../LoginScreenLightPreview_Login - Light_....png")
+```
+The Read tool presents the PNG visually — you see the actual rendered Compose output.
+
+**Step 3 — Compare both images using your own vision.** You are a multimodal LLM. You can see both the Figma frame and the code screenshot. Compare them across these dimensions:
+
+| Dimension | What to check |
+|---|---|
+| **Layout structure** | Same component hierarchy? Header, form, buttons in same order? |
+| **Colors** | Background, text, button fills, borders match the Figma tokens? |
+| **Typography** | Font size, weight, line height look correct? |
+| **Spacing** | Padding, margins, gaps between elements consistent? |
+| **Component states** | Default/focused/error/disabled states match? |
+| **Content** | Placeholder text, labels, button text match? |
+
+**Step 4 — Document the comparison.** For each screen, add a row to the audit:
+
+```markdown
+## Figma vs Code visual comparison
+
+| Screen | Theme | Figma node | Code golden | Verdict | Findings |
+|---|---|---|---|---|---|
+| Login | Light | `309:91` | `LoginScreenLightPreview_...png` | MATCH | Layout, colors, typography all consistent |
+| Login | Dark | `1:830` | `LoginScreenDarkPreview_...png` | MATCH | — |
+| Register | Light | `309:126` | `RegisterScreenLightPreview_...png` | MISMATCH | Button padding 4dp wider than Figma; text field label is uppercase in code but sentence-case in Figma |
+```
+
+**Step 5 — Run automated validation too.** As a cross-check:
+```
+./gradlew :androidApp:validateDebugScreenshotTest
+```
+If PASS, the code hasn't drifted from its own golden baseline. If FAIL, something changed since the goldens were recorded — read the HTML diff report.
 
 ### acceptance-verifier (Phase 7)
 
 During acceptance verification:
 1. Run `./gradlew :androidApp:validateDebugScreenshotTest`
 2. Cite the result: "Screenshot test suite: N/N passed" as evidence alongside the existing grep-based checks
-3. If any tests fail, mark the corresponding acceptance check as FAIL with the HTML report location
+3. **Read the designer's Phase 6 Figma-vs-code comparison table.** If the designer flagged any MISMATCH items, verify whether they were addressed in a fix loop or documented as accepted deviations.
+4. **Spot-check 2-3 screens yourself.** Read both the Figma screenshot (via MCP `get_screenshot` or from the design cache) and the code golden PNG. Confirm the designer's MATCH/MISMATCH assessment is accurate — this is the independent verification layer.
+5. If any tests fail, mark the corresponding acceptance check as FAIL with the HTML report location
 
 ### code-reviewer (Phase 6 — code review)
 
