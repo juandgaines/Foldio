@@ -28,6 +28,7 @@ google-material = "1.12.0"
 material3 = "1.10.0-alpha05"
 sqlcipher = "4.6.1"
 kermit = "2.0.4"
+screenshot = "0.0.1-alpha14"
 
 [libraries]
 kotlin-test = { module = "org.jetbrains.kotlin:kotlin-test", version.ref = "kotlin" }
@@ -92,6 +93,9 @@ androidx-datastore-preferences-core = { module = "androidx.datastore:datastore-p
 # Kermit — KMP logger (writes to Logcat on Android, print on iOS, Console.app on macOS)
 kermit = { module = "co.touchlab:kermit", version.ref = "kermit" }
 
+# Screenshot testing
+screenshot-validation-api = { group = "com.android.tools.screenshot", name = "screenshot-validation-api", version.ref = "screenshot" }
+
 [plugins]
 androidApplication = { id = "com.android.application", version.ref = "agp" }
 androidLibrary = { id = "com.android.library", version.ref = "agp" }
@@ -102,3 +106,4 @@ kotlinMultiplatform = { id = "org.jetbrains.kotlin.multiplatform", version.ref =
 kotlinxSerialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "kotlin" }
 ksp = { id = "com.google.devtools.ksp", version.ref = "ksp" }
 room = { id = "androidx.room", version.ref = "androidx-room" }
+screenshot = { id = "com.android.compose.screenshot", version.ref = "screenshot" }

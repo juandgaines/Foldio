@@ -4,6 +4,7 @@ plugins {
     alias(libs.plugins.androidApplication)
     alias(libs.plugins.composeMultiplatform)
     alias(libs.plugins.composeCompiler)
+    alias(libs.plugins.screenshot)
 }
 
 android {
@@ -36,6 +37,9 @@ android {
         sourceCompatibility = JavaVersion.VERSION_11
         targetCompatibility = JavaVersion.VERSION_11
     }
+    // Required BOTH here AND in gradle.properties — the plugin needs the global
+    // flag to apply and the module-level flag to create the screenshotTest source set.
+    experimentalProperties["android.experimental.enableScreenshotTest"] = true
 }
 
 dependencies {
@@ -44,4 +48,10 @@ dependencies {
     implementation(libs.koin.android)
     implementation(libs.google.material)
     debugImplementation(libs.compose.uiTooling)
+    screenshotTestImplementation(libs.screenshot.validation.api)
+    screenshotTestImplementation(libs.compose.uiTooling)
+    screenshotTestImplementation(projects.composeApp)
+    screenshotTestImplementation(libs.compose.material3)
+    screenshotTestImplementation(libs.compose.foundation)
+    screenshotTestImplementation(libs.compose.ui)
 }

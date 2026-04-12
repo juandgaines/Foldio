@@ -134,6 +134,7 @@ Local skills in `.claude/skills/` provide code patterns for specific tasks. Each
 | Cross-reference docs for inconsistencies | `cross-reference-audit` |
 | Orchestrate the 8-agent team for a net-new feature / wave | `kmp-feature-pipeline` |
 | Orchestrate the 8-agent team for bug fixes / DS migrations / feature upgrades | `kmp-improvement-pipeline` |
+| Capture + verify Compose UI screenshots against golden references | `kmp-compose-screenshot` |
 
 ### Skill Combinations for Common Features
 

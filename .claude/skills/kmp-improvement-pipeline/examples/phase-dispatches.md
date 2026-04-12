@@ -280,7 +280,7 @@ Agent({
     subagent_type: "designer",
     team_name: "<slug>-dsm-review-team",
     name: "designer-dsm",
-    description: "Pixel re-audit for DSM-<NNN>",
+    description: "Figma vs Code visual audit for DSM-<NNN>",
     prompt: `Re-audit the <slug> implementation against the Figma source of truth. This is the Phase 6 design audit for the DS Migration track.
 
 Inputs:
@@ -292,12 +292,32 @@ Inputs:
 MANDATORY: Load \`figma:figma-use\` BEFORE any \`mcp__figma__use_figma\` tool call.
 MANDATORY: re-read the current file content before flagging any delta item as "not applied" — do not rely on stale reads. (Lesson from Wave 1 LOGIN-ERR-2 false positive.)
 
-For each delta item in § 1-4 of the code-delta doc, mark status: APPLIED / PARTIAL / NOT APPLIED. For each screen in § 3, capture a Figma screenshot and compare against the implementation; report pixel-level divergences.
+## Part 1 — Static delta verification
+For each delta item in § 1-4 of the code-delta doc, mark status: APPLIED / PARTIAL / NOT APPLIED with file:line evidence.
+
+## Part 2 — Figma vs Code visual comparison (load kmp-compose-screenshot skill for the full workflow)
+For each screen that was touched by the migration, perform a side-by-side visual comparison:
+
+1. **Capture Figma screenshot.** Call \`mcp__figma__get_screenshot\` with the screen's node ID from the design cache. You will see the Figma frame directly.
+2. **Read the code screenshot.** Use the Read tool on the corresponding golden PNG under \`androidApp/src/screenshotTestDebug/reference/\`. The Read tool presents PNGs visually — you will see the rendered Compose output.
+3. **Compare both images using your own multimodal vision.** Check: layout structure, colors, typography, spacing, component states, content text. You are seeing BOTH images — describe what matches and what diverges.
+4. **Document the comparison** in a Figma vs Code table:
+
+| Screen | Theme | Figma node | Code golden | Verdict | Findings |
+|---|---|---|---|---|---|
+| Login | Light | \`309:91\` | \`LoginScreenLightPreview_...png\` | MATCH / MISMATCH | <specific findings> |
+
+This visual comparison is the primary evidence that the code matches the design intent. Static grep alone cannot catch rendering issues — this is the lesson from DSM-001.
+
+## Part 3 — Automated validation cross-check
+Run: \`./gradlew :androidApp:validateDebugScreenshotTest\`
+If PASS: the code hasn't drifted from its own golden baseline. If FAIL: something changed — read the HTML diff report.
 
 Output: \`docs/design-cache/<slug>-code-audit.md\` with:
 - Summary: X/Y delta items applied, N screens matching, M divergences
-- Per-delta-item table
-- Per-screen divergence table (if any)
+- Per-delta-item table (Part 1)
+- Figma vs Code visual comparison table (Part 2) — THIS IS THE KEY DELIVERABLE
+- Automated validation result (Part 3)
 - Verdict: APPLIED / INCOMPLETE
 
 Do NOT edit Figma. Do NOT edit source code.`,
