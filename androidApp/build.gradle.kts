@@ -48,4 +48,8 @@ dependencies {
     debugImplementation(libs.compose.uiTooling)
     screenshotTestImplementation(libs.screenshot.validation.api)
     screenshotTestImplementation(libs.compose.uiTooling)
+    screenshotTestImplementation(projects.composeApp)
+    screenshotTestImplementation(libs.compose.material3)
+    screenshotTestImplementation(libs.compose.foundation)
+    screenshotTestImplementation(libs.compose.ui)
 }
