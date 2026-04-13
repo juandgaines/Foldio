@@ -1,16 +1,18 @@
-# Wave 5 -- Settings + Storage + Compatibility + Performance (Specs 011, 009, 012, 013)
+# Wave 6 -- Settings + Storage + Compatibility + Performance (Specs 011, 009, 012, 013)
 
 **Goal:** Polish wave. Settings screen, storage management, adaptive layouts for tablets, performance audit.
-**Steps:** 5 code + 1 review
+**Steps:** 4 code + 1 review
 **All four tracks run fully in parallel.**
 
 ---
 
-## Step 5.1 -- User Settings
+## Step 6.1 -- User Settings
 
 **Agents:** spec-analyzer (checklist), designer (Figma), shared-dev, presentation-dev
 **Scope:** `settings/` feature
-**Parallel with:** Steps 5.2, 5.3
+**Depends on:** Step 1.2 (auth tokens), Step 3.1 (SSE sync control)
+**Parallel with:** Steps 6.2, 6.3
+**Size:** S (~400 lines)
 
 **Deliverables:**
 - Acceptance checklist AC-011-xxx
@@ -18,7 +20,7 @@
 - `SettingsState/Action/Event/ViewModel/Screen`
 - Account info display + edit (email, password via `PATCH /account`)
 - Wi-Fi-only sync toggle (DataStore, consumed by upload + SSE)
-- Manual sync trigger (visible progress -> completed)
+- Manual sync trigger (visible progress → completed)
 - Cache clear (confirmation, cloud unaffected)
 - Logout (server invalidation via `POST /auth/logout`, local clear, navigate to auth)
 
@@ -26,11 +28,13 @@
 
 ---
 
-## Step 5.2 -- Storage Management
+## Step 6.2 -- Storage Management
 
 **Agents:** spec-analyzer (checklist), designer (Figma), shared-dev, android-dev, ios-dev, presentation-dev
 **Scope:** `storage/` feature
-**Parallel with:** Steps 5.1, 5.3
+**Depends on:** Step 4.2 (upload cache)
+**Parallel with:** Steps 6.1, 6.3
+**Size:** M (~500 lines)
 
 **Deliverables:**
 - Acceptance checklist AC-009-xxx
@@ -48,11 +52,13 @@
 
 ---
 
-## Step 5.3 -- Device Compatibility / Adaptive Layouts
+## Step 6.3 -- Device Compatibility / Adaptive Layouts
 
 **Agents:** spec-analyzer (checklist), presentation-dev
 **Scope:** Cross-cutting layout changes
-**Parallel with:** Steps 5.1, 5.2
+**Depends on:** Step 2.2 (file browser), Step 5.5 (preview)
+**Parallel with:** Steps 6.1, 6.2
+**Size:** S (~350 lines)
 
 **Deliverables:**
 - Acceptance checklist AC-012-xxx
@@ -65,10 +71,12 @@
 
 ---
 
-## Step 5.4 -- Performance Audit
+## Step 6.4 -- Performance Audit
 
 **Agents:** code-reviewer, acceptance-verifier
 **Scope:** Read-only audit across entire codebase
+**Depends on:** All prior waves
+**Size:** -- (audit only)
 
 **Deliverables:**
 - Acceptance checklist AC-013-xxx
@@ -81,12 +89,12 @@
 
 ---
 
-## Step 5.R -- Wave 5 Final Review
+## Step 6.R -- Wave 6 Final Review
 
 **Agents:** code-reviewer, acceptance-verifier, designer (audit)
-**Scope:** All Wave 5 code + full-app audit
+**Scope:** All Wave 6 code + full-app audit
 
-**Checklist:**
+**Architecture & code checklist:**
 - [ ] Settings: Wi-Fi toggle consumed by upload + SSE correctly
 - [ ] Storage: 5 categories accurate, clear doesn't affect cloud
 - [ ] Adaptive layouts: tablet two-pane, rotation safe
@@ -94,3 +102,18 @@
 - [ ] Designer audit: all screens match Figma designs
 - [ ] AC-009, AC-011, AC-012, AC-013 full mapping
 - [ ] Full cross-cutting compliance: Reliability (014), Security (015), Offline (008), Data Durability (016)
+
+**Human verification checklist (ordered test script):**
+
+> Test on both phone and tablet if possible.
+
+1. **Settings screen** — Navigate to settings → see account info, sync toggle, cache clear, logout
+2. **Wi-Fi toggle** — Enable Wi-Fi-only → verify uploads + SSE respect it
+3. **Manual sync** — Tap "Sync now" → progress → "Up to date"
+4. **Cache clear** — Clear downloaded files → open previously cached file → triggers re-download
+5. **Logout** — Tap logout → navigated to login → other devices get SESSION_REVOKED
+6. **Storage breakdown** — See 5 categories with accurate numbers
+7. **Low storage** — Fill device near capacity → warning before upload attempt
+8. **Tablet layout** — Rotate tablet → NavigationRail + two-pane layout (browser + preview)
+9. **Phone rotation** — Rotate phone → no state lost, no reload
+10. **Performance** — Scroll 100+ items → smooth, no jank → search → fast results

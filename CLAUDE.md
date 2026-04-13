@@ -197,12 +197,13 @@ The master plan lives in `docs/implementation-plan/` as split files for token ef
 | File | When to Load |
 |---|---|
 | `README.md` | Overview, step summary table, dependency graph, risk register |
-| `wave-0-infrastructure.md` | Starting infra work (7 steps) |
+| `wave-0-infrastructure.md` | Starting infra work (9 steps) |
 | `wave-1-auth.md` | Starting auth (5 steps) |
-| `wave-2-browse-sse.md` | Starting browse/sync (7 steps) |
-| `wave-3-upload-write.md` | Starting upload/write/camera (8 steps) |
-| `wave-4-version-conflict-preview.md` | Starting versioning/conflict/preview (7 steps) |
-| `wave-5-polish.md` | Starting settings/storage/compat/perf (5 steps) |
+| `wave-2-file-management.md` | Starting file CRUD + browse (5 steps) |
+| `wave-3-sse-sync.md` | Starting real-time sync (3 steps) |
+| `wave-4-upload-batch-camera.md` | Starting upload/batch/camera (7 steps) |
+| `wave-5-version-conflict-preview.md` | Starting versioning/conflict/preview (6 steps) |
+| `wave-6-polish.md` | Starting settings/storage/compat/perf (4 steps) |
 | `appendices.md` | API coverage, platform work, spec-to-step mapping |
 
 **Load only the wave you're working on.** Each step = one reviewable PR (~400-600 lines).

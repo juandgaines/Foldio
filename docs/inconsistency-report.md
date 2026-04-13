@@ -501,7 +501,7 @@ The `kmp-chunked-upload` skill was written against a completely different upload
 7. **INC-H06** -- Move UiText to step 0.1 or remove it from step 0.7's FoldioTextField
 
 ### Must fix before Wave 1 starts:
-8. **INC-E10** -- Add currentPassword requirement to spec 011 or plan step 5.1
+8. **INC-E10** -- Add currentPassword requirement to spec 011 or plan step 6.1
 9. **INC-G01** -- Fix password validation (min 9 + special char)
 10. **INC-I01, INC-I02** -- Add missing skills to agent definitions
 
