@@ -223,7 +223,143 @@ If a future harness version adds new directories under `.claude/`, decide tracke
 - Attribute co-authorship only when the user explicitly asks. Recent Foldio history has no trailers — default to no trailer.
 - Cleanup worktrees at the end of each phase (§ 3 above).
 
-## 6. Handling in-progress worktrees during a commit sequence
+## 6. Stacked PRs — splitting large steps for human review
+
+**Hard rule: no PR exceeds ~400 lines of production code.** Human reviewers (staff peers) review every PR. A 400-line PR is reviewable in one sitting; an 800-line PR gets rubber-stamped. When a step projects >400 lines, split it into stacked PRs *before writing code*.
+
+### When to stack
+
+Check the step's estimated size in the plan (S/M/L column in README):
+
+| Size | Estimated lines | PRs |
+|------|----------------|-----|
+| S | ~200-350 | 1 |
+| M | ~400-500 | 1-2 |
+| L | ~600-800 | 2-3 |
+
+If a step has 6+ deliverables or spans 3+ layers (domain + data + Room + UI), it almost certainly needs stacking. Count deliverables × ~80 lines each as a quick estimate.
+
+### How to split
+
+Split by **layer or concern**, not by file count. Each stacked PR should be a self-contained, compilable slice:
+
+| Split strategy | When to use | Example for step 2.1 (File domain, ~600L) |
+|---|---|---|
+| **By layer** | Step crosses domain → data → persistence | PR1: domain models + interfaces (~200L), PR2: API service + DTOs (~200L), PR3: Room entities + DAO + repo impl (~200L) |
+| **By read/write** | Step has both read and write paths | PR1: read-only domain + API + Room (~350L), PR2: write operations + error handling (~250L) |
+| **By concern** | Step has independent subsystems | PR1: file items system (~300L), PR2: storage usage system (~150L) |
+
+**Rule: each stacked PR must compile and pass tests on its own.** A PR that adds interfaces without implementations is fine (the impl comes in the next PR). A PR that references classes from a not-yet-merged PR is not fine — that's an uncompilable intermediate state.
+
+### Branch naming
+
+Use descriptive kebab-case that makes the stacking order obvious:
+
+```
+# Single-PR step (≤400 lines) — one branch
+feature/wave-2-browser-ui
+
+# Stacked step (>400 lines) — ordered branches
+feature/wave-2-file-domain          ← PR1: models + interfaces + use cases
+feature/wave-2-file-api             ← PR2: API service + DTOs (stacks on file-domain)
+feature/wave-2-file-persistence     ← PR3: Room + repo impl (stacks on file-api)
+```
+
+Names should describe content, not numbers. A reviewer reading `feature/wave-2-file-api` knows immediately what the PR contains. Avoid `part-1`, `part-2` — they tell the reviewer nothing about what's inside.
+
+### PR creation flow
+
+```bash
+# PR1: base layer
+git checkout main && git pull origin main
+git checkout -b feature/wave-2-file-domain
+# ... write code, commit atomically ...
+git push -u origin feature/wave-2-file-domain
+gh pr create --base main --title "feat(filemanagement): add domain models and repository interface" --body "..."
+
+# PR2: stacks on PR1
+git checkout feature/wave-2-file-domain
+git checkout -b feature/wave-2-file-api
+# ... write code ...
+git push -u origin feature/wave-2-file-api
+gh pr create --base feature/wave-2-file-domain --title "feat(filemanagement): add items API service and DTOs" --body "..."
+
+# PR3: stacks on PR2
+git checkout feature/wave-2-file-api
+git checkout -b feature/wave-2-file-persistence
+# ... write code ...
+git push -u origin feature/wave-2-file-persistence
+gh pr create --base feature/wave-2-file-api --title "feat(filemanagement): add Room entities, DAO, and repository impl" --body "..."
+```
+
+Each PR's `--base` targets the previous branch, not main. GitHub shows only the diff between that branch and its base — so reviewers see ~400 lines, not the accumulated total.
+
+### Human review flow
+
+1. **Reviewers start from the bottom** — review PR1 first (it has no dependencies above it)
+2. **Collect all feedback on PR1** before merging. Fix review findings on the `feature/wave-2-file-domain` branch and push.
+3. **After PR1 feedback is addressed and approved** → merge PR1 into main.
+4. **GitHub auto-retargets PR2** to main (since its base branch was just merged). The diff now shows only PR2's changes.
+5. **Review PR2** → fix → merge → PR3 retargets → repeat.
+
+### Handling review feedback on a base PR
+
+When a reviewer requests changes to PR1 and PR2/PR3 already exist:
+
+```bash
+# Fix the issue on the base branch
+git checkout feature/wave-2-file-domain
+# ... make fixes, commit ...
+git push origin feature/wave-2-file-domain
+
+# Rebase child branches onto the updated base
+git checkout feature/wave-2-file-api
+git rebase feature/wave-2-file-domain
+git push --force-with-lease origin feature/wave-2-file-api    # safe — only you work on this branch
+
+git checkout feature/wave-2-file-persistence
+git rebase feature/wave-2-file-api
+git push --force-with-lease origin feature/wave-2-file-persistence
+```
+
+Use `--force-with-lease` (not `--force`) to prevent overwriting someone else's push.
+
+### Integration with the pipeline
+
+Stacked PRs are a **Phase 3 (CODE) concern** — they structure how code gets reviewed by humans. The agent pipeline phases still work the same:
+
+- **Phase 3 (CODE):** agents write code. The team lead splits the output into stacked branches/PRs.
+- **Phase 4 (BUILD):** verify each PR compiles independently: `git checkout feature/wave-2-file-domain && ./gradlew :composeApp:assembleDebug`, then same for each child branch.
+- **Phase 5 (TEST):** tests run on the full stack (checkout the topmost branch which includes all changes).
+- **Phase 6 (REVIEW):** agent review runs on the full codebase. Human peer review runs per-PR (~400 lines each).
+- **Phase 7 (ACCEPTANCE):** runs after all stacked PRs for the step are merged.
+
+### PR body template for stacked PRs
+
+Include a stack overview in each PR body so reviewers see the full picture:
+
+```markdown
+## Stack
+
+This is PR **2 of 3** for step 2.1 (File Management Domain & API):
+1. ✅ #8 — Domain models and repository interface (merged)
+2. 👉 **#9 — API service and DTOs** (this PR)
+3. ⏳ #10 — Room entities, DAO, and repository impl (waiting)
+
+## Summary
+- ...
+
+## Test plan
+- ...
+```
+
+### What NOT to stack
+
+- **Steps that are already ≤400 lines.** Stacking adds overhead (branch management, rebase churn). Don't over-split.
+- **Tightly coupled code that can't compile independently.** If splitting would require stub files or fake imports just to compile, keep it in one PR and accept the larger size.
+- **Test-only PRs.** Tests should live in the same PR as the code they test (or in the next PR in the stack if the test infrastructure doesn't exist yet).
+
+## 7. Handling in-progress worktrees during a commit sequence (formerly § 6)
 
 **Rule:** never start committing on `main` while an agent is still writing in a worktree. Finish the agent (shutdown via `SendMessage({type: "shutdown_request"})`) or abort it (`git worktree remove --force`) first. `git status` must be free of worktree-originated surprises before you begin splitting commits.
 
@@ -231,7 +367,7 @@ If a future harness version adds new directories under `.claude/`, decide tracke
 
 **Collision between two worktrees on the same file:** resolve by hand, commit by commit. If it happens more than once between the same pair of agents, file an entry in `.claude/agent-memory/team-lead/` and tighten `scope-boundaries.md` before the next session so it doesn't happen again.
 
-## 7. Case study: the Wave 1 `FoldioColors.kt` collision (2026-04-10)
+## 8. Case study: the Wave 1 `FoldioColors.kt` collision (2026-04-10)
 
 **What happened.** Phase 3 of the Wave 1 auth pixel-perfect pass was dispatched with 4 `Agent` tool calls in a single message — but no `TeamCreate` call first. The agents were siblings, not teammates. They couldn't see each other's writes, share a task list, or peer-DM each other.
 

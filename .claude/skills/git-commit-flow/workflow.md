@@ -464,3 +464,65 @@ git push -u origin feature/<name>
 - Ask whether to push or hold.
 - If the user says "push", push the feature branch only — never main.
 - If the user says "hold", stop. Do not preemptively push to "save time."
+
+## 10. Stacked PRs — splitting large features for human review
+
+When a feature projects >400 lines of production code, split it into **stacked branches** so each PR stays reviewable in one sitting (~400 lines).
+
+### The pattern
+
+```bash
+# PR1: foundational layer
+git checkout main && git pull origin main
+git checkout -b feature/my-feature-domain
+# ... write code, commit ...
+git push -u origin feature/my-feature-domain
+gh pr create --base main --title "feat(feature): add domain models" --body "..."
+
+# PR2: builds on PR1
+git checkout feature/my-feature-domain
+git checkout -b feature/my-feature-api
+# ... write code ...
+git push -u origin feature/my-feature-api
+gh pr create --base feature/my-feature-domain --title "feat(feature): add API service" --body "..."
+```
+
+Each PR targets the **previous branch** (not main). GitHub shows only the incremental diff, keeping reviews focused.
+
+### Review and merge order
+
+1. Reviewers review **bottom-up**: PR1 first, then PR2, etc.
+2. Merge PR1 into main → GitHub auto-retargets PR2 to main.
+3. Review + merge PR2 → repeat until stack is done.
+
+### When a reviewer requests changes to a base PR
+
+Fix on the base branch, push, then rebase all child branches:
+
+```bash
+git checkout feature/my-feature-domain    # fix the base
+# ... make fixes, commit, push ...
+git checkout feature/my-feature-api       # rebase child
+git rebase feature/my-feature-domain
+git push --force-with-lease origin feature/my-feature-api
+```
+
+Use `--force-with-lease` (never bare `--force`) to avoid overwriting others' work.
+
+### Natural split points
+
+| Split by | When | Example |
+|---|---|---|
+| **Layer** | Feature crosses domain → data → UI | PR1: domain models, PR2: API + persistence, PR3: UI |
+| **Read / write** | Feature has both read and write paths | PR1: read path, PR2: write operations |
+| **Concern** | Feature has independent subsystems | PR1: items system, PR2: storage usage |
+
+**Each stacked PR must compile on its own.** Adding interfaces without implementations is fine; referencing classes from an unmerged PR is not.
+
+### When NOT to stack
+
+- The feature is ≤400 lines — stacking adds overhead.
+- The code is tightly coupled and can't compile in slices — accept a larger PR.
+- It would require stub files just to make an intermediate slice compile — keep it together.
+
+For project-specific stacking rules (pipeline integration, PR body templates, branch naming conventions), see `kmp-feature-pipeline/git-flow.md` § 6.
