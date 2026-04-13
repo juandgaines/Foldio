@@ -7,7 +7,7 @@ type: project
 Final verification of 63 criteria in AC-001-auth-sessions.md completed 2026-04-10.
 
 Reports:
-- Initial: `docs/reviews/wave-1-acceptance-verification.md` (2026-04-09)
+- Initial: `docs/archived-reviews/wave-1-acceptance-verification-iteration1.md` (2026-04-09)
 - Final: `docs/reviews/wave-1-acceptance-verification-final.md` (2026-04-10)
 
 **Result:** PASS WITH DEFERRALS — 49 PASS, 8 DEFERRED/AMBIGUOUS, 6 NOT_TESTABLE_STATICALLY, 0 FAIL

@@ -4,7 +4,7 @@ description: Structured acceptance checklist for Wave 1 Authentication produced 
 type: project
 ---
 
-Checklist written to `docs/acceptance/AC-001-auth-sessions.md`.
+Checklist written to `docs/acceptance-criteria/AC-001-auth-sessions.md`.
 
 **Why:** Wave 1 is the critical path blocker for all other waves; acceptance criteria needed before shared-dev, android-dev, ios-dev, and presentation-dev can start coding.
 

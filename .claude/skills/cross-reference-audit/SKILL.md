@@ -11,7 +11,8 @@ Systematic process to find inconsistencies across project documents. Run before 
 
 | What to audit | File |
 |---|---|
-| Full audit checklist (all 5 audit types) | `examples/audit-checklist.md` |
+| Full audit checklist (all 6 audit types) | `examples/audit-checklist.md` |
+| Session-end hygiene only (Audit 6) | `examples/audit-checklist.md` § 6 |
 | Previous audit results (30 resolved issues) | `docs/inconsistency-report.md` |
 
 ## When to Run
@@ -21,6 +22,7 @@ Systematic process to find inconsistencies across project documents. Run before 
 - After updating API docs
 - After adding or modifying a skill
 - After changing agent definitions
+- At session end (context hygiene — remove stale memory, fix broken refs, archive completed artifacts)
 
 ## Audit Types
 
@@ -48,6 +50,13 @@ Cross-reference `.claude/agents/*.md` against plan assignments and skill availab
 Cross-reference all encryption-related content across skills, specs, plan, and agents.
 
 **Check:** algorithm consistency, key storage, no deprecated APIs (EncryptedSharedPreferences, MasterKeys), token encryption mandatory.
+
+### 6. Context Hygiene
+Audit auto-memory, agent memory, and docs for clutter that wastes context tokens or causes stale references.
+
+**Check:** duplicate files across `docs/` subdirs, session memory older than 2 waves, broken file references in MEMORY.md, acceptance dir duplicates, orphaned design-cache files for completed waves, archived review iterations vs final-only retention.
+
+**Run at:** session end and before each new wave.
 
 ## Severity Classification
 

@@ -2,7 +2,7 @@
 
 **Phase:** 7 (kmp-improvement-pipeline Bugfix track)
 **Bug doc:** docs/improvements/BUG-001-main-viewmodel-root-gate.md
-**Prior wave-1 report:** docs/reviews/wave-1-acceptance-verification-post-fixloop1b.md
+**Prior wave-1 report:** docs/archived-reviews/wave-1-acceptance-verification-iteration2.md
 **Phase 6 code review:** docs/reviews/bug-001-code-review.md (PASS)
 **Test suite:** ./gradlew :composeApp:allTests — confirmed PASS by Phase 5 regression test run and Phase 6 code-reviewer; no source code changed between Phase 6 PASS and this Phase 7 verification.
 

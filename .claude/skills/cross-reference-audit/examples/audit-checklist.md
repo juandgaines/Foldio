@@ -116,15 +116,70 @@ grep -r "AES.*GCM" docs/implementation-plan/ .claude/skills/kmp-encryption/ --in
 
 ---
 
+---
+
+## 6. Context Hygiene
+
+Run at **session end** and **before each new wave**. Goal: keep auto-memory and docs focused so context tokens aren't wasted on stale or duplicated content.
+
+### Auto-memory (`/memory/`)
+
+| Check | How |
+|-------|-----|
+| Session files older than 2 waves | List session_*.md files; delete any more than 2 waves behind current — actionable outcomes are already in docs |
+| Broken MEMORY.md links | For every `[Title](file.md)` entry, confirm the file exists |
+| Duplicate topics | Scan for memory files whose descriptions cover the same subject; merge or remove the older one |
+| Stale project task files | `project_designer_task_*.md` or similar tracking files for completed/unblocked work — archive or delete |
+
+**Session retention policy:** Keep the two most recent session files (current + prior sprint). Delete older ones; their outcomes live in docs, skills, and ADRs.
+
+**How to delete safely:**
+1. Remove the line from `MEMORY.md`
+2. Delete the file
+3. Fix any references in agent-memory files that point to the deleted path
+
+### Agent memory (`.claude/agent-memory/*/`)
+
+| Check | How |
+|-------|-----|
+| Completed-wave snapshots | `project_*.md` files describing Wave N work when Wave N is merged — archive to `agent-memory/archived/` |
+| Stale deviation/audit files | Files marked "initial-audit" or "deviations-found" that predate the most recent fix cycle |
+| MEMORY.md index accurate | Each agent's `MEMORY.md` lists only files that still exist in that agent's memory dir |
+
+### Docs (`docs/`)
+
+| Check | How |
+|-------|-----|
+| Duplicate acceptance dirs | Verify only `docs/acceptance-criteria/` exists — no `docs/acceptance/` shadow |
+| Review iteration files | Keep only the `-final.md` version in `docs/reviews/`; move earlier iterations to `docs/archived-reviews/` |
+| Design-cache for completed waves | After a wave merges, move wave-specific design-cache files to `docs/design-cache/archived/wave-N/` |
+| Blocked task files | `docs/design-cache/*-pending-tasks.md` with status BLOCKED — move to `docs/blocked-tasks/` so they don't pollute the active cache |
+| Orphaned screenshots | `.b64` files in `docs/design-cache/screenshots/` for features already shipped — move to wave subdirectory |
+| `docs/inconsistency-report.md` | Append new audit results (never overwrite); mark resolved issues with ✓ |
+
+### Cross-location reference integrity
+
+| Check | How |
+|-------|-----|
+| Agent memory paths match actual files | Grep agent-memory `*.md` for `docs/` paths; verify each path exists |
+| CLAUDE.md skill table up to date | Every skill in `.claude/skills/` should appear in the CLAUDE.md skill routing table |
+| Spec-vs-Figma gap report committed | `docs/design-cache/spec-vs-figma-gap-report.md` (if present) should be committed, not left untracked |
+
+---
+
 ## Running the Audit
 
 ### Full audit (before a new wave):
 
-Deploy 5 parallel agents, one per audit type. Each agent reads the relevant files and reports mismatches using the INC-XX format.
+Deploy 6 parallel agents, one per audit type. Each agent reads the relevant files and reports mismatches using the INC-XX format.
 
 ### Quick audit (after a single doc change):
 
 Run only the relevant audit type. For example, after editing spec 006, run only "Specs vs API Docs" for that spec.
+
+### Session-end hygiene (after completing any wave or improvement):
+
+Run only **Audit 6 — Context Hygiene**. Takes under 5 minutes and keeps memory lean for the next session.
 
 ### Post-audit:
 
