@@ -7,6 +7,7 @@ import com.plcoding.foldio.core.data.coroutines.StandardDispatcherProvider
 import com.plcoding.foldio.core.data.network.createHttpClient
 import com.plcoding.foldio.core.database.DatabaseFactory
 import com.plcoding.foldio.core.database.FoldioDatabase
+import com.plcoding.foldio.core.database.MIGRATION_1_2
 import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
 import io.ktor.client.HttpClient
 import kotlinx.coroutines.CoroutineScope
@@ -32,7 +33,11 @@ val coreModule = module {
         }
     }
 
-    single<FoldioDatabase> { get<DatabaseFactory>().create().build() }
+    single<FoldioDatabase> {
+        get<DatabaseFactory>().create()
+            .addMigrations(MIGRATION_1_2)
+            .build()
+    }
 
     single { get<FoldioDatabase>().remoteKeysDao() }
 
