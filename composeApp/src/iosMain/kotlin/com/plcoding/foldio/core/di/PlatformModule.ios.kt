@@ -6,6 +6,7 @@ import com.plcoding.foldio.core.data.encryption.CryptoProvider
 import com.plcoding.foldio.core.data.network.NetworkObserver
 import com.plcoding.foldio.core.data.network.NetworkObserverImpl
 import com.plcoding.foldio.core.database.DatabaseFactory
+import com.plcoding.foldio.core.database.DatabasePassphraseProvider
 import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
 import com.plcoding.foldio.core.preferences.OnboardingPreferences
 import com.plcoding.foldio.core.preferences.OnboardingPreferencesImpl
@@ -14,9 +15,10 @@ import org.koin.dsl.bind
 import org.koin.dsl.module
 
 actual val platformModule: Module = module {
-    single { DatabaseFactory() }
-    single { NetworkObserverImpl() } bind NetworkObserver::class
     single { CryptoProvider() }
+    single { DatabasePassphraseProvider(get()) }
+    single { DatabaseFactory(get()) }
+    single { NetworkObserverImpl() } bind NetworkObserver::class
 
     // iOS SecureTokenStorage uses Keychain directly — no DataStore or CryptoProvider
     // needed, since Keychain entries are already encrypted at rest by the OS.
