@@ -19,7 +19,11 @@ import foldio.composeapp.generated.resources.error_server
 import foldio.composeapp.generated.resources.error_service_unavailable
 import foldio.composeapp.generated.resources.error_too_many_requests
 import foldio.composeapp.generated.resources.error_unauthorized
+import foldio.composeapp.generated.resources.error_active_upload
+import foldio.composeapp.generated.resources.error_circular_move
+import foldio.composeapp.generated.resources.error_duplicate_name
 import foldio.composeapp.generated.resources.error_unknown
+import foldio.composeapp.generated.resources.error_version_conflict
 
 fun DataError.toUiText(): UiText {
     return when (this) {
@@ -41,5 +45,9 @@ fun DataError.toUiText(): UiText {
         DataError.Local.UNKNOWN -> UiText.Resource(Res.string.error_local_unknown)
         DataError.Connection.NOT_CONNECTED -> UiText.Resource(Res.string.error_not_connected)
         DataError.Connection.MESSAGE_SEND_FAILED -> UiText.Resource(Res.string.error_message_send_failed)
+        DataError.ItemConflict.DuplicateName -> UiText.Resource(Res.string.error_duplicate_name)
+        DataError.ItemConflict.CircularMove -> UiText.Resource(Res.string.error_circular_move)
+        is DataError.ItemConflict.VersionConflict -> UiText.Resource(Res.string.error_version_conflict)
+        DataError.ItemConflict.ActiveUpload -> UiText.Resource(Res.string.error_active_upload)
     }
 }

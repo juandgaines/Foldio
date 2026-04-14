@@ -28,4 +28,11 @@ sealed interface DataError : Error {
         NOT_CONNECTED,
         MESSAGE_SEND_FAILED
     }
+
+    sealed interface ItemConflict : DataError {
+        data object DuplicateName : ItemConflict
+        data object CircularMove : ItemConflict
+        data class VersionConflict(val currentVersionId: String) : ItemConflict
+        data object ActiveUpload : ItemConflict
+    }
 }
