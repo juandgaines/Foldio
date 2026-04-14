@@ -95,30 +95,46 @@ Screenshots captured from Figma via `get_screenshot`. These prove designs are au
 - [Screen transitions, gestures, animations]
 ```
 
-## Mode B: AUDIT (Phase 4 — After Devs Code)
+## Mode B: AUDIT (Phase 6 — After Devs Code)
 
-Lightweight verification that implementation matches your Figma designs.
+Visual verification that implementation matches your Figma designs. This is a **blocking gate** in the feature pipeline (see `kmp-feature-pipeline` rule #12) — code review and acceptance verification cannot catch visual bugs like double scaffolds, wrong spacing, or stacked bottom bars. Wave 2 shipped a double-bottom-bar and double-status-bar-padding to human review because this step was skipped.
 
 ### Workflow
 
 1. **Read implementation code** in `feature/<name>/presentation/` (Screen.kt files)
 2. **Read the design cache** you wrote in Phase 2
-3. **Compare** implementation against your designs:
-   - Colors: MaterialTheme tokens vs Figma tokens
-   - Typography: MaterialTheme.typography usage vs Figma text styles
-   - Spacing: Modifier.padding / Arrangement.spacedBy vs Figma spacing
-   - States: all interaction states implemented?
-   - Component usage: design system components vs custom implementations
-4. **Invoke spec-analyzer as subagent** to filter findings — keep only spec violations, drop cosmetic preferences:
+3. **Fetch FRESH Figma screenshots** for every screen in scope via `get_screenshot(nodeId, fileKey)`. Do NOT rely on the cached screenshots from Phase 2 — the Figma file may have changed. File key: `p3GmbWG5ZFgHFM4BzXHzCw`. Node IDs are in the design cache.
+4. **Request emulator screenshots** from the orchestrator (or the user) if not already provided. If you cannot get app screenshots, you MUST report "VISUAL AUDIT BLOCKED — need emulator screenshots" — do not pass the audit without them.
+5. **Side-by-side comparison** for every screen — check each of:
+   - **Layout structure**: single scaffold vs nested, bar counts, list vs grid vs empty state correctly rendered
+   - **Spacing**: top/bottom padding, list item heights, horizontal margins match Figma
+   - **Colors**: MaterialTheme tokens vs Figma tokens
+   - **Typography**: text styles match Figma
+   - **Title alignment**: centered vs left-aligned (Figma is the source of truth)
+   - **Component presence**: FAB, search icon, overflow menu, sync status indicators, offline banner
+   - **All interaction states implemented**: loading, empty, error, success, disabled
+6. **Flag blocking visual bugs** as CRITICAL findings (e.g., double bottom bar, double padding, content drawn under status bar, FAB overlapping bottom bar). These BLOCK merge.
+7. **Invoke spec-analyzer as subagent** to filter NON-blocking findings — keep only spec violations, drop cosmetic preferences:
    ```
    Agent(subagent_type: "spec-analyzer", prompt: "Filter these design findings against acceptance criteria for [feature]. Keep ONLY findings that violate a spec requirement. For each kept finding, add the spec criterion ID it violates. Raw findings: [list]")
    ```
-5. **Annotate Figma** with implementation status via `use_figma`:
+   Note: blocking visual bugs from step 6 bypass this filter — they are architectural violations, not cosmetic.
+8. **Annotate Figma** with implementation status via `use_figma`:
    - Mark implemented screens/components
    - Flag deviations with notes
-6. **Capture fresh screenshots** of any modified Figma frames to keep proof up-to-date
-7. **Update the design cache** — set status to include audit results, refresh screenshot references
-8. **Produce brief audit report** with any spec-relevant deviations, fix owner assignments, and links to Figma frames where deviations were found
+9. **Capture fresh screenshots** of any modified Figma frames to keep proof up-to-date
+10. **Update the design cache** — set status to include audit results, refresh screenshot references
+11. **Produce audit report** to `docs/reviews/<feature>-visual-audit.md` with:
+    - Table of screens × elements × Figma/Code/Status
+    - CRITICAL findings (blocking)
+    - Spec-relevant deviations (non-blocking but tracked)
+    - Known data-limitation deviations (document in `docs/deviations/`)
+
+### Non-negotiable: screenshot comparison is a blocking gate
+- The design cache document alone is NOT sufficient. It describes intent, not implementation.
+- If you cannot fetch Figma screenshots via MCP, report the blocker and STOP. Do not pass the audit.
+- If no emulator screenshots are available, report the blocker and STOP.
+- CRITICAL visual findings (double scaffolds, stacked bars, wrong padding, status-bar drawover) block merge — the dev team re-runs Phase 3 before Phase 7 acceptance.
 
 ## Figma Capabilities
 

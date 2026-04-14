@@ -3,3 +3,4 @@
 - [Auth Screens Audit](project_auth_screens_audit.md) — Auth screens exist at node 1:705 (16 screens); 5 spec gaps found; design caches written
 - [Figma Read-Only](feedback_figma_readonly.md) — Cannot write to Figma file; document specs in design cache markdown instead
 - [Re-audits Must Read Files](feedback_reaudit_read_files_directly.md) — When re-auditing, Read implementation lines directly; grep alone misses sibling fields in the same copy() block
+- [File Management Design](project_file_management_design.md) — Wave 2 design cache at docs/design-cache/file-management.md; 15 screens, 9 new DS components, dark+light

@@ -40,6 +40,22 @@ Both are valid M3 patterns. The implementation choice (CompositionLocal) is argu
 
 ---
 
+## Wave 2 File Management Review (2026-04-13) — confirmed patterns and issues
+
+**Side effect in composable body — LoadMore sentinel pattern**
+Calling `onAction(LoadMore)` directly in a composable body (inside a lazy list `item` block) fires during composition rather than as a side effect. This triggers repeated action dispatches on each recomposition. Always use `LaunchedEffect(Unit)` for one-shot composition-triggered side effects. Flag any direct `onAction(...)` call outside of event handlers (click lambdas, etc.) at composition time.
+
+**`rememberModalBottomSheetState()` inside DS component breaks stateless contract**
+`FoldioBottomSheet` creates its own `SheetState` via `rememberModalBottomSheetState()`, preventing callers from programmatically controlling dismiss. DS components must expose state as parameters with sensible defaults. This pattern will be needed when async confirm actions need to hide the sheet. Fix: expose `sheetState` as a defaulted parameter.
+
+**Cache fallback paths defined but never invoked**
+`FileRepository` correctly defines `getCachedItems`, `getCachedRecents`, `searchCached`. But no ViewModel calls them on network failure. The reliability requirement "never show blank screen for previously loaded data" requires calling cached variants either as stale-while-revalidate or as a fallback. Flag in future waves if any screen that loads data from the repository skips the cache-fallback path.
+
+**Raw UUID displayed as location hint in search results**
+`SearchScreen` shows `item.parentId` (a UUID) as the folder location text. The domain `Item` only carries the parent ID, not the parent name. Until `Item` includes a resolved `parentFolderName`, the subtitle should be suppressed rather than showing a raw ID to the user.
+
+---
+
 **`FoldioSpacing` missing `@Stable` or `@Immutable`**
 `FoldioSpacing` is a `data class` passed via CompositionLocal but lacks `@Stable`/`@Immutable`. In practice `staticCompositionLocalOf` only triggers recomposition when the reference changes (never in practice, since a new instance is provided once at root), so this is LOW severity.
 

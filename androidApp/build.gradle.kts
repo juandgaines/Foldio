@@ -54,4 +54,6 @@ dependencies {
     screenshotTestImplementation(libs.compose.material3)
     screenshotTestImplementation(libs.compose.foundation)
     screenshotTestImplementation(libs.compose.ui)
+    screenshotTestImplementation(libs.paging.common)
+    screenshotTestImplementation(libs.paging.compose)
 }

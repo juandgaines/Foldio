@@ -8,7 +8,7 @@ plugins {
     alias(libs.plugins.kotlinxSerialization)
     alias(libs.plugins.ksp)
     alias(libs.plugins.room)
-    id("org.jetbrains.kotlin.native.cocoapods")
+    alias(libs.plugins.kotlinNativeCocoapods)
 }
 
 kotlin {

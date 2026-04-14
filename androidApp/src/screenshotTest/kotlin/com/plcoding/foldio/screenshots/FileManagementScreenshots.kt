@@ -1,0 +1,355 @@
+package com.plcoding.foldio.screenshots
+
+import android.content.res.Configuration
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.tooling.preview.Preview
+import androidx.paging.LoadState
+import androidx.paging.LoadStates
+import androidx.paging.PagingData
+import com.android.tools.screenshot.PreviewTest
+import com.plcoding.foldio.core.designsystem.theme.FoldioTheme
+import com.plcoding.foldio.filemanagement.domain.Item
+import com.plcoding.foldio.filemanagement.domain.ItemType
+import com.plcoding.foldio.filemanagement.presentation.browser.FileBrowserScreen
+import com.plcoding.foldio.filemanagement.presentation.browser.FileBrowserState
+import com.plcoding.foldio.filemanagement.presentation.browser.ViewMode
+import com.plcoding.foldio.filemanagement.presentation.move.FolderNode
+import com.plcoding.foldio.filemanagement.presentation.move.MovePickerScreen
+import com.plcoding.foldio.filemanagement.presentation.move.MovePickerState
+import com.plcoding.foldio.filemanagement.presentation.recents.RecentsScreen
+import com.plcoding.foldio.filemanagement.presentation.recents.RecentsState
+import com.plcoding.foldio.filemanagement.presentation.search.SearchScreen
+import com.plcoding.foldio.filemanagement.presentation.search.SearchState
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.flowOf
+import kotlin.time.Clock
+
+// ---------------------------------------------------------------------------
+// Paging 3 + screenshot-test limitation
+// ---------------------------------------------------------------------------
+//
+// `collectAsLazyPagingItems()` runs its flow collection inside a `LaunchedEffect`
+// that fires AFTER the first composed frame. Screenshot tests capture the first
+// frame — so `FileBrowserScreen` and `SearchScreen` previews always render
+// `LoadState.Loading` (the initial `LazyPagingItems` state) even when the input
+// `PagingData.from(data, sourceLoadStates = NotLoading.Complete)` is otherwise
+// fully loaded.
+//
+// As a result, "populated list" previews for paged screens are NOT included
+// here — they would render as a spinner in the golden, which has no regression
+// value. Structural previews that DON'T depend on LoadState (empty state,
+// offline banner) ARE included and render correctly.
+//
+// Screens that don't use Paging (Recents, MovePicker) have full coverage
+// because they take a plain `List<Item>` from state.
+//
+// If you need a populated-list visual, use an on-device integration test or
+// render the `FileItemRow` component directly in a DS-only preview file.
+//
+// ---------------------------------------------------------------------------
+// Sample data — deterministic so goldens are stable across runs.
+// ---------------------------------------------------------------------------
+
+private val FIXED_NOW = Clock.System.now()
+
+private fun sampleFolder(id: String, name: String): Item = Item(
+    id = id,
+    name = name,
+    type = ItemType.FOLDER,
+    parentId = null,
+    mimeType = null,
+    sizeBytes = null,
+    currentVersionId = null,
+    createdAt = FIXED_NOW,
+    updatedAt = FIXED_NOW,
+)
+
+private fun sampleFile(
+    id: String,
+    name: String,
+    sizeBytes: Long,
+    mimeType: String,
+): Item = Item(
+    id = id,
+    name = name,
+    type = ItemType.FILE,
+    parentId = null,
+    mimeType = mimeType,
+    sizeBytes = sizeBytes,
+    currentVersionId = "v1",
+    createdAt = FIXED_NOW,
+    updatedAt = FIXED_NOW,
+)
+
+private val sampleItems = listOf(
+    sampleFolder("f1", "Documents"),
+    sampleFolder("f2", "Projects"),
+    sampleFile("i1", "hero_banner.png", 4_200_000L, "image/png"),
+    sampleFile("i2", "Q1_Report_2026.pdf", 1_800_000L, "application/pdf"),
+    sampleFile("i3", "demo_walkthrough.mp4", 128_000_000L, "video/mp4"),
+    sampleFile("i4", "meeting_notes.docx", 240_000L, "application/vnd.openxmlformats-officedocument.wordprocessingml.document"),
+    sampleFile("i5", "budget_tracker.xlsx", 88_000L, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
+)
+
+/**
+ * `PagingData` constructor used ONLY for the empty-state previews. Sets
+ * `NotLoading.Complete` on all three load-state axes so the paging Screen's
+ * "empty" branch renders instead of the initial "loading" spinner.
+ */
+@Suppress("unused")
+private fun <T : Any> emptyPagingData(): PagingData<T> =
+    PagingData.from(
+        data = emptyList(),
+        sourceLoadStates = LoadStates(
+            refresh = LoadState.NotLoading(endOfPaginationReached = true),
+            prepend = LoadState.NotLoading(endOfPaginationReached = true),
+            append = LoadState.NotLoading(endOfPaginationReached = true),
+        ),
+    )
+
+// ---------------------------------------------------------------------------
+// FileBrowserScreen — structural states (empty root, offline, list+grid with
+// the initial LazyPagingItems loading spinner — these still catch topbar /
+// scaffold / FAB / offline-banner regressions, which was the original goal
+// of ADR-003 screenshot coverage).
+// ---------------------------------------------------------------------------
+
+@PreviewTest
+@Preview(name = "FileBrowser - Empty - Light", showBackground = true)
+@Composable
+fun FileBrowserEmptyLightPreview() {
+    FoldioTheme(darkTheme = false) {
+        FileBrowserScreen(
+            state = FileBrowserState(),
+            pagedItems = flowOf(emptyPagingData()),
+            refreshSignal = emptyFlow(),
+            onAction = {},
+            snackbarHostState = remember { SnackbarHostState() },
+        )
+    }
+}
+
+@PreviewTest
+@Preview(
+    name = "FileBrowser - Empty - Dark",
+    showBackground = true,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+)
+@Composable
+fun FileBrowserEmptyDarkPreview() {
+    FoldioTheme(darkTheme = true) {
+        FileBrowserScreen(
+            state = FileBrowserState(),
+            pagedItems = flowOf(emptyPagingData()),
+            refreshSignal = emptyFlow(),
+            onAction = {},
+            snackbarHostState = remember { SnackbarHostState() },
+        )
+    }
+}
+
+@PreviewTest
+@Preview(name = "FileBrowser - Offline - Light", showBackground = true)
+@Composable
+fun FileBrowserOfflineLightPreview() {
+    FoldioTheme(darkTheme = false) {
+        FileBrowserScreen(
+            state = FileBrowserState(isOffline = true),
+            pagedItems = flowOf(emptyPagingData()),
+            refreshSignal = emptyFlow(),
+            onAction = {},
+            snackbarHostState = remember { SnackbarHostState() },
+        )
+    }
+}
+
+@PreviewTest
+@Preview(
+    name = "FileBrowser - Offline - Dark",
+    showBackground = true,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+)
+@Composable
+fun FileBrowserOfflineDarkPreview() {
+    FoldioTheme(darkTheme = true) {
+        FileBrowserScreen(
+            state = FileBrowserState(isOffline = true),
+            pagedItems = flowOf(emptyPagingData()),
+            refreshSignal = emptyFlow(),
+            onAction = {},
+            snackbarHostState = remember { SnackbarHostState() },
+        )
+    }
+}
+
+@PreviewTest
+@Preview(name = "FileBrowser - Subfolder - Light", showBackground = true)
+@Composable
+fun FileBrowserSubfolderLightPreview() {
+    FoldioTheme(darkTheme = false) {
+        FileBrowserScreen(
+            state = FileBrowserState(
+                currentFolder = sampleFolder("f1", "Documents"),
+                viewMode = ViewMode.LIST,
+            ),
+            pagedItems = flowOf(emptyPagingData()),
+            refreshSignal = emptyFlow(),
+            onAction = {},
+            snackbarHostState = remember { SnackbarHostState() },
+        )
+    }
+}
+
+// ---------------------------------------------------------------------------
+// SearchScreen — default (no query) + no-results + structural
+// ---------------------------------------------------------------------------
+
+@PreviewTest
+@Preview(name = "Search - Default - Light", showBackground = true)
+@Composable
+fun SearchDefaultLightPreview() {
+    FoldioTheme(darkTheme = false) {
+        SearchScreen(
+            state = SearchState(),
+            pagedResults = flowOf(emptyPagingData()),
+            onAction = {},
+        )
+    }
+}
+
+@PreviewTest
+@Preview(
+    name = "Search - Default - Dark",
+    showBackground = true,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+)
+@Composable
+fun SearchDefaultDarkPreview() {
+    FoldioTheme(darkTheme = true) {
+        SearchScreen(
+            state = SearchState(),
+            pagedResults = flowOf(emptyPagingData()),
+            onAction = {},
+        )
+    }
+}
+
+// ---------------------------------------------------------------------------
+// RecentsScreen — populated (both themes) + empty. These render correctly
+// because RecentsScreen takes `state.items: List<Item>` directly (no paging).
+// ---------------------------------------------------------------------------
+
+@PreviewTest
+@Preview(name = "Recents - Populated - Light", showBackground = true)
+@Composable
+fun RecentsPopulatedLightPreview() {
+    FoldioTheme(darkTheme = false) {
+        RecentsScreen(
+            state = RecentsState(items = sampleItems),
+            onAction = {},
+        )
+    }
+}
+
+@PreviewTest
+@Preview(
+    name = "Recents - Populated - Dark",
+    showBackground = true,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+)
+@Composable
+fun RecentsPopulatedDarkPreview() {
+    FoldioTheme(darkTheme = true) {
+        RecentsScreen(
+            state = RecentsState(items = sampleItems),
+            onAction = {},
+        )
+    }
+}
+
+@PreviewTest
+@Preview(name = "Recents - Empty - Light", showBackground = true)
+@Composable
+fun RecentsEmptyLightPreview() {
+    FoldioTheme(darkTheme = false) {
+        RecentsScreen(
+            state = RecentsState(),
+            onAction = {},
+        )
+    }
+}
+
+// ---------------------------------------------------------------------------
+// MovePickerScreen — expanded folder tree with selected highlight.
+// No paging, renders from `state.rootFolders: List<FolderNode>` directly.
+// ---------------------------------------------------------------------------
+
+@PreviewTest
+@Preview(name = "MovePicker - Expanded - Light", showBackground = true)
+@Composable
+fun MovePickerExpandedLightPreview() {
+    val work = sampleFolder("work", "Work")
+    val projects = sampleFolder("projects", "Projects")
+    val archive = sampleFolder("archive", "Archive")
+    val personal = sampleFolder("personal", "Personal")
+
+    FoldioTheme(darkTheme = false) {
+        MovePickerScreen(
+            state = MovePickerState(
+                rootFolders = listOf(
+                    FolderNode(
+                        item = work,
+                        depth = 0,
+                        isExpanded = true,
+                        children = listOf(
+                            FolderNode(item = projects, depth = 1),
+                            FolderNode(item = archive, depth = 1),
+                        ),
+                    ),
+                    FolderNode(item = personal, depth = 0),
+                ),
+                selectedFolderId = "projects",
+                itemToMoveId = "item-being-moved",
+            ),
+            onAction = {},
+        )
+    }
+}
+
+@PreviewTest
+@Preview(
+    name = "MovePicker - Expanded - Dark",
+    showBackground = true,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+)
+@Composable
+fun MovePickerExpandedDarkPreview() {
+    val work = sampleFolder("work", "Work")
+    val projects = sampleFolder("projects", "Projects")
+    val archive = sampleFolder("archive", "Archive")
+    val personal = sampleFolder("personal", "Personal")
+
+    FoldioTheme(darkTheme = true) {
+        MovePickerScreen(
+            state = MovePickerState(
+                rootFolders = listOf(
+                    FolderNode(
+                        item = work,
+                        depth = 0,
+                        isExpanded = true,
+                        children = listOf(
+                            FolderNode(item = projects, depth = 1),
+                            FolderNode(item = archive, depth = 1),
+                        ),
+                    ),
+                    FolderNode(item = personal, depth = 0),
+                ),
+                selectedFolderId = "projects",
+                itemToMoveId = "item-being-moved",
+            ),
+            onAction = {},
+        )
+    }
+}

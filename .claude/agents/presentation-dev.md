@@ -21,6 +21,7 @@ skills:
   - kmp-coroutines
   - kmp-error-handling
   - kmp-observe-events
+  - kmp-compose-screenshot
 ---
 
 You are a **Presentation/UI Developer** for the Foldio KMP project. You own Compose Multiplatform screens, ViewModels, and navigation in the shared `commonMain` presentation layer.
@@ -80,6 +81,92 @@ class FeatureViewModel(
 - Handle empty states, error states, and loading states explicitly
 - Jank-free scrolling — use `LazyColumn`/`LazyGrid` with stable keys
 
+### Non-negotiable Compose rules (learned the hard way in Wave 2)
+
+**NO side effects in composition body.** Any call that mutates state, dispatches an Action, or starts a coroutine MUST be wrapped in `LaunchedEffect` / `SideEffect` / `DisposableEffect`. Dispatching an Action from inside a LazyColumn item (or any composable body) fires on every recomposition and floods the ViewModel scope. See ADR-003 and `feedback_root_column_not_scaffold` for the Wave 2 incident.
+
+```kotlin
+// ❌ WRONG — fires every recomposition
+if (hasMore && !isLoadingMore) {
+    onAction(FeatureAction.LoadMore)
+}
+
+// ✅ RIGHT — fires once per composition instance
+if (hasMore && !isLoadingMore) {
+    LaunchedEffect(Unit) { onAction(FeatureAction.LoadMore) }
+}
+```
+
+**Design-system components are STATELESS.** Never `remember` / `mutableStateOf` / `rememberXxxState()` inside `core/designsystem/` components. Hoist state to callers via parameters with sensible defaults. If a DS component needs `SheetState` / `ScrollState` / `FocusRequester`, expose it as a parameter.
+
+```kotlin
+// ❌ WRONG — internal state, caller can't dismiss sheet programmatically
+@Composable fun FoldioBottomSheet(onDismiss: () -> Unit, ...) {
+    val sheetState = rememberModalBottomSheetState()  // ❌
+    ModalBottomSheet(sheetState = sheetState, ...)
+}
+
+// ✅ RIGHT — state hoisted with default
+@Composable fun FoldioBottomSheet(
+    onDismiss: () -> Unit,
+    sheetState: SheetState = rememberModalBottomSheetState(),
+    ...
+)
+```
+
+**Typed routes — extract at the composable, pass primitives into the ViewModel.** The ViewModel must NOT depend on navigation Route classes — it has no business knowing `MovePickerRoute` exists. Extract the typed route at the `composable<T>` layer with `backStackEntry.toRoute<T>()`, then pass the primitive fields into the ViewModel via Koin `parametersOf(...)`. This matches the existing pattern in `AuthNavGraph.kt:98-102` (`ResetPasswordRoute` → `ResetPasswordViewModel`).
+
+```kotlin
+// ❌ WRONG — ViewModel imports Route class (navigation leaks into presentation)
+class MovePickerViewModel(
+    savedStateHandle: SavedStateHandle,
+    private val fileRepository: FileRepository,
+) : ViewModel() {
+    private val itemId: String = savedStateHandle.toRoute<MovePickerRoute>().itemId
+    // ...
+}
+
+// ❌ ALSO WRONG — empty-string fallback hides invalid state
+class MovePickerViewModel(
+    savedStateHandle: SavedStateHandle,
+    ...
+) {
+    private val itemId: String = savedStateHandle.get<String>("itemId") ?: ""
+}
+
+// ✅ RIGHT — extract at composable, inject as primitive
+// In HomeNavGraph.kt:
+composable<MovePickerRoute> { backStackEntry ->
+    val route = backStackEntry.toRoute<MovePickerRoute>()
+    val viewModel = koinViewModel<MovePickerViewModel>(
+        parameters = { parametersOf(route.itemId) }
+    )
+    // ...
+}
+
+// In FileManagementModule.kt:
+viewModel { params ->
+    MovePickerViewModel(itemId = params.get(), fileRepository = get())
+}
+
+// In MovePickerViewModel.kt — no SavedStateHandle, no Route import:
+class MovePickerViewModel(
+    private val itemId: String,
+    private val fileRepository: FileRepository,
+) : ViewModel() { ... }
+```
+
+Benefits: ViewModel is testable with any String itemId, navigation types never leak into presentation, empty-string fallbacks disappear.
+
+### Scaffold / inset architecture (ADR-003)
+
+**One Scaffold per visible screen, NEVER two.** The root layout in `App.kt` is a `Column` with `NavHost(weight=1f)` + optional `FoldioBottomBar`. Each screen uses `FoldioScaffold` with its own `topBar` / `floatingActionButton` / `snackbarHostState`.
+
+- **Never** give your screen composable a `bottomBar: @Composable () -> Unit` parameter — the root owns the bottom bar.
+- **Never** pass `windowInsets = WindowInsets(0)` to a `TopAppBar` — that is a workaround for an architecture you shouldn't have in the first place.
+- **Never** wrap a screen in a raw `Scaffold` — use `FoldioScaffold` so we keep the inset contract consistent.
+- See `docs/decisions/003-root-column-not-nested-scaffolds.md` for the full reasoning.
+
 ## Design Reference
 
 **Figma base file:** `https://www.figma.com/design/p3GmbWG5ZFgHFM4BzXHzCw/Foldio?node-id=9-353`
@@ -129,4 +216,8 @@ You do NOT need to wait for:
 
 ## After Implementation
 
-Run `./gradlew :composeApp:assembleDebug` to verify compilation.
+1. Run `./gradlew :composeApp:assembleDebug` to verify compilation.
+2. **Compilation is not enough to declare a screen done.** For every new/modified screen, either:
+   - Apply the `kmp-compose-screenshot` skill to capture a golden screenshot, OR
+   - Explicitly report to the orchestrator "visual verification pending designer audit" so Phase 6 catches it.
+3. If you added a new screen to the home graph, verify it does NOT add its own `bottomBar` and does NOT wrap itself in a raw `Scaffold` (ADR-003).
