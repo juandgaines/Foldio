@@ -76,6 +76,7 @@ kotlin {
 
             // Room
             implementation(libs.androidx.room.runtime)
+            implementation(libs.androidx.room.paging)
 
             // Kotlinx
             implementation(libs.kotlinx.serialization.json)
@@ -87,6 +88,10 @@ kotlin {
 
             // Navigation
             implementation(libs.navigation.compose)
+
+            // Paging 3
+            implementation(libs.paging.common)
+            implementation(libs.paging.compose)
 
             // DataStore
             implementation(libs.androidx.datastore.preferences.core)

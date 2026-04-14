@@ -26,6 +26,7 @@ ksp = "2.3.6"
 ktor = "3.4.2"
 google-material = "1.12.0"
 material3 = "1.10.0-alpha05"
+paging = "3.4.2"
 sqlcipher = "4.6.1"
 kermit = "2.0.4"
 screenshot = "0.0.1-alpha14"
@@ -67,6 +68,7 @@ ktor-client-mock = { module = "io.ktor:ktor-client-mock", version.ref = "ktor" }
 # Room
 androidx-room-runtime = { module = "androidx.room:room-runtime", version.ref = "androidx-room" }
 androidx-room-compiler = { module = "androidx.room:room-compiler", version.ref = "androidx-room" }
+androidx-room-paging = { module = "androidx.room:room-paging", version.ref = "androidx-room" }
 androidx-sqlite-bundled = { module = "androidx.sqlite:sqlite-bundled", version.ref = "androidx-sqlite" }
 
 # Kotlinx
@@ -86,6 +88,10 @@ androidx-work-runtime-ktx = { module = "androidx.work:work-runtime-ktx", version
 
 # Navigation
 navigation-compose = { module = "org.jetbrains.androidx.navigation:navigation-compose", version.ref = "androidx-navigation" }
+
+# Paging 3 — KMP-compatible via androidx.paging:paging-common (no Android runtime in commonMain)
+paging-common = { module = "androidx.paging:paging-common", version.ref = "paging" }
+paging-compose = { module = "androidx.paging:paging-compose", version.ref = "paging" }
 
 # DataStore
 androidx-datastore-preferences-core = { module = "androidx.datastore:datastore-preferences-core", version.ref = "androidx-datastore" }
