@@ -39,3 +39,9 @@ data object RecentsRoute
 
 @Serializable
 data object SettingsRoute
+
+@Serializable
+data object SearchRoute
+
+@Serializable
+data class MovePickerRoute(val itemId: String)
