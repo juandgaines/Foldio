@@ -89,7 +89,7 @@ androidx-work-runtime-ktx = { module = "androidx.work:work-runtime-ktx", version
 # Navigation
 navigation-compose = { module = "org.jetbrains.androidx.navigation:navigation-compose", version.ref = "androidx-navigation" }
 
-# Paging 3 — KMP-compatible via androidx.paging:paging-common (no Android runtime in commonMain)
+# Paging 3 - KMP-compatible via androidx.paging:paging-common (no Android runtime in commonMain)
 paging-common = { module = "androidx.paging:paging-common", version.ref = "paging" }
 paging-compose = { module = "androidx.paging:paging-compose", version.ref = "paging" }
 
