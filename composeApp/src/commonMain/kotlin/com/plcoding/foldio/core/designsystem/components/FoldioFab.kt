@@ -9,18 +9,25 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.plcoding.foldio.core.designsystem.theme.FoldioTheme
+import foldio.composeapp.generated.resources.Res
+import foldio.composeapp.generated.resources.action_add
+import org.jetbrains.compose.resources.stringResource
 
 @Composable
 fun FoldioFab(
     onClick: () -> Unit,
-    enabled: Boolean = true,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
     icon: @Composable () -> Unit = {
         Icon(
             imageVector = Icons.Default.Add,
-            contentDescription = "Add",
+            contentDescription = stringResource(Res.string.action_add),
             tint = if (enabled) {
                 MaterialTheme.colorScheme.onPrimary
             } else {
@@ -31,7 +38,12 @@ fun FoldioFab(
 ) {
     FloatingActionButton(
         onClick = { if (enabled) onClick() },
-        modifier = modifier.size(56.dp),
+        modifier = modifier
+            .size(56.dp)
+            .semantics {
+                role = Role.Button
+                if (!enabled) disabled()
+            },
         shape = FoldioTheme.shapes.fabShape,
         containerColor = if (enabled) {
             MaterialTheme.colorScheme.primary

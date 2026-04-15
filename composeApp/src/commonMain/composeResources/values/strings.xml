@@ -120,6 +120,13 @@
     <string name="action_download">Download</string>
     <string name="action_share">Share</string>
     <string name="action_delete">Delete</string>
+    <string name="action_more_options">More options</string>
+    <string name="action_add">Add</string>
+
+    <!-- Sync status badge (screen reader) -->
+    <string name="sync_status_synced">Synced</string>
+    <string name="sync_status_syncing">Syncing</string>
+    <string name="sync_status_conflict">Conflict</string>
 
     <!-- File management: move picker -->
     <string name="move_to_title">Move to</string>
