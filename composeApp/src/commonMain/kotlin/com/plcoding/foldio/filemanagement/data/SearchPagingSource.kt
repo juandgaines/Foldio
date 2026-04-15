@@ -2,6 +2,7 @@ package com.plcoding.foldio.filemanagement.data
 
 import androidx.paging.PagingSource
 import androidx.paging.PagingState
+import com.plcoding.foldio.core.data.paging.DataErrorException
 import com.plcoding.foldio.core.domain.util.Result
 import com.plcoding.foldio.filemanagement.domain.Item
 
@@ -51,9 +52,7 @@ internal class SearchPagingSource(
                 )
             }
 
-            is Result.Failure -> LoadResult.Error(
-                IllegalStateException("search API failure: ${apiResult.error}")
-            )
+            is Result.Failure -> LoadResult.Error(DataErrorException(apiResult.error))
         }
     }
 }

@@ -6,6 +6,7 @@ import androidx.paging.PagingState
 import androidx.paging.RemoteMediator
 import androidx.room.immediateTransaction
 import androidx.room.useWriterConnection
+import com.plcoding.foldio.core.data.paging.DataErrorException
 import com.plcoding.foldio.core.database.FoldioDatabase
 import com.plcoding.foldio.core.database.pagination.RemoteKeysDao
 import com.plcoding.foldio.core.database.pagination.RemoteKeysEntity
@@ -94,9 +95,7 @@ internal class ItemsRemoteMediator(
                 MediatorResult.Success(endOfPaginationReached = endOfPagination)
             }
 
-            is Result.Failure -> MediatorResult.Error(
-                IllegalStateException("items API failure: ${apiResult.error}")
-            )
+            is Result.Failure -> MediatorResult.Error(DataErrorException(apiResult.error))
         }
     }
 }

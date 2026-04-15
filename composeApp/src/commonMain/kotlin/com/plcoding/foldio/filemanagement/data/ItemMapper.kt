@@ -13,10 +13,7 @@ import kotlin.time.Instant
 internal fun ContentItemDto.toDomain(): Item = Item(
     id = id,
     name = name,
-    type = when (type) {
-        "FOLDER" -> ItemType.FOLDER
-        else -> ItemType.FILE
-    },
+    type = parseItemType(type),
     parentId = parentId,
     mimeType = mimeType,
     sizeBytes = sizeBytes,
@@ -46,10 +43,7 @@ internal fun Item.toEntity(): ItemEntity = ItemEntity(
 internal fun ItemEntity.toDomain(): Item = Item(
     id = id,
     name = name,
-    type = when (type) {
-        "FOLDER" -> ItemType.FOLDER
-        else -> ItemType.FILE
-    },
+    type = parseItemType(type),
     parentId = parentId,
     mimeType = mimeType,
     sizeBytes = sizeBytes,
@@ -57,6 +51,16 @@ internal fun ItemEntity.toDomain(): Item = Item(
     createdAt = Instant.fromEpochMilliseconds(createdAt),
     updatedAt = Instant.fromEpochMilliseconds(updatedAt),
 )
+
+/**
+ * Single source of truth for `String → ItemType` resolution — both the DTO
+ * and the Room entity carry the type as a raw string, so keep the mapping
+ * centralized. An unknown value (e.g. a backend adding SHORTCUT/LINK later)
+ * falls back to FILE explicitly; if we ever want this to be a fatal
+ * signal instead, flip the `else` to `error(...)` here and callers see it.
+ */
+private fun parseItemType(raw: String): ItemType =
+    runCatching { ItemType.valueOf(raw) }.getOrDefault(ItemType.FILE)
 
 internal fun StorageUsageDto.toDomain(): StorageUsage = StorageUsage(
     totalBytes = totalBytes,

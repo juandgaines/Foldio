@@ -43,4 +43,13 @@ interface RemoteKeysDao {
             "(SELECT id FROM items WHERE parentId IS :parentId)"
     )
     suspend fun clearByParent(parentId: String?)
+
+    /**
+     * Deletes the remote-keys row for a single item. Called from repository
+     * delete/move flows so cursors don't point at an item that no longer
+     * belongs to its original parent (see PR #12 review — orphaned keys
+     * interfere with paging when items are re-created/reused).
+     */
+    @Query("DELETE FROM remote_keys WHERE itemId = :itemId")
+    suspend fun deleteById(itemId: String)
 }

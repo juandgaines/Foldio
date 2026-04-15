@@ -20,7 +20,9 @@ val fileManagementModule = module {
     singleOf(::StorageApiService)
     singleOf(::FileRepositoryImpl) bind FileRepository::class
     single { get<FoldioDatabase>().itemDao() }
-    single { get<FoldioDatabase>().remoteKeysDao() }
+    // NB: remoteKeysDao is registered in coreModule (it's a core-level DAO used
+    // by Paging infrastructure). Do NOT re-register here — Koin with duplicate
+    // definition checking would throw at startup (flagged in PR #12 review).
 
     viewModelOf(::FileBrowserViewModel)
     viewModel { params -> MovePickerViewModel(itemId = params.get(), fileRepository = get()) }

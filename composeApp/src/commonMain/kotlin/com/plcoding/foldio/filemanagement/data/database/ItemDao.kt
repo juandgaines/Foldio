@@ -41,13 +41,11 @@ interface ItemDao {
     @Query("DELETE FROM items WHERE id = :id")
     suspend fun deleteById(id: String)
 
-    @Query("DELETE FROM items WHERE parentId = :parentId")
-    suspend fun deleteByParentId(parentId: String)
-
     /**
      * Paging refresh helper — clears all items at the given parent level so
      * `ItemsRemoteMediator.load(REFRESH)` can repopulate atomically without
-     * stale entries leaking through. Handles root (NULL parentId) via IS comparison.
+     * stale entries leaking through. Handles root (NULL parentId) via IS comparison;
+     * covers both root-level and nested-folder REFRESH scoping.
      */
     @Query("DELETE FROM items WHERE parentId IS :parentId")
     suspend fun clearByParent(parentId: String?)

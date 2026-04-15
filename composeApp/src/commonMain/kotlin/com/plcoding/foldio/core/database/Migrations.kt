@@ -23,3 +23,19 @@ val MIGRATION_1_2 = object : Migration(1, 2) {
         )
     }
 }
+
+/**
+ * Adds the indices flagged during PR #12 review — every paging query / JOIN /
+ * REFRESH scope filters by `parentId`, and `getRecents` orders by `updatedAt`.
+ * Without these indices SQLite full-scans the `items` table for every operation.
+ */
+val MIGRATION_2_3 = object : Migration(2, 3) {
+    override fun migrate(connection: SQLiteConnection) {
+        connection.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_items_parentId` ON `items` (`parentId`)"
+        )
+        connection.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_items_updatedAt` ON `items` (`updatedAt`)"
+        )
+    }
+}
