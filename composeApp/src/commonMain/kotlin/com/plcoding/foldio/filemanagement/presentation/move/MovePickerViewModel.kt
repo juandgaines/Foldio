@@ -2,6 +2,7 @@ package com.plcoding.foldio.filemanagement.presentation.move
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.plcoding.foldio.core.domain.util.map
 import com.plcoding.foldio.core.domain.util.onFailure
 import com.plcoding.foldio.core.domain.util.onSuccess
 import com.plcoding.foldio.core.presentation.util.toUiText
@@ -25,7 +26,17 @@ class MovePickerViewModel(
     private val eventChannel = Channel<MovePickerEvent>()
     val events = eventChannel.receiveAsFlow()
 
-    init {
+    private var started = false
+
+    /**
+     * Called from the screen via `LaunchedEffect(Unit) { viewModel.onStart() }`.
+     * Keeps load timing under the UI's lifecycle instead of construction time
+     * — tests don't implicitly run the network, and the load re-triggers on
+     * re-subscription (PR #13 review).
+     */
+    fun onStart() {
+        if (started) return
+        started = true
         loadRootFolders()
     }
 
@@ -61,9 +72,12 @@ class MovePickerViewModel(
 
     private fun toggleFolder(folderId: String) {
         viewModelScope.launch {
-            _state.update { current ->
-                current.copy(rootFolders = toggleInList(current.rootFolders, folderId))
-            }
+            // Resolve the new tree OUTSIDE the `update { }` lambda — MutableStateFlow.update
+            // is a non-suspend CAS-retry loop; calling suspend work inside it fires the
+            // network request multiple times on contention and doesn't compile in the
+            // first place (PR #13 review).
+            val newTree = toggleInList(_state.value.rootFolders, folderId)
+            _state.update { it.copy(rootFolders = newTree) }
         }
     }
 
@@ -90,15 +104,18 @@ class MovePickerViewModel(
     }
 
     private suspend fun loadChildren(parentId: String, depth: Int): List<FolderNode> {
-        val result = fileRepository.getItems(parentId = parentId, cursor = null, limit = 100)
-        return when (result) {
-            is com.plcoding.foldio.core.domain.util.Result.Success -> {
-                result.data.items
+        return fileRepository.getItems(parentId = parentId, cursor = null, limit = 100)
+            .map { paginated ->
+                paginated.items
                     .filter { it.type == ItemType.FOLDER && it.id != itemId }
                     .map { FolderNode(item = it, depth = depth) }
             }
-            is com.plcoding.foldio.core.domain.util.Result.Failure -> emptyList()
-        }
+            .let { result ->
+                when (result) {
+                    is com.plcoding.foldio.core.domain.util.Result.Success -> result.data
+                    is com.plcoding.foldio.core.domain.util.Result.Failure -> emptyList()
+                }
+            }
     }
 
     private fun confirmMove() {

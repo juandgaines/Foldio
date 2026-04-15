@@ -4,11 +4,11 @@ import com.plcoding.foldio.core.presentation.util.UiText
 import com.plcoding.foldio.filemanagement.domain.Item
 
 data class MovePickerState(
+    val itemToMoveId: String,
     val rootFolders: List<FolderNode> = emptyList(),
     val isLoading: Boolean = false,
     val error: UiText? = null,
     val selectedFolderId: String? = null,
-    val itemToMoveId: String = "",
 )
 
 data class FolderNode(

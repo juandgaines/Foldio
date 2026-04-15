@@ -53,7 +53,16 @@ fun formatRelativeTime(instant: Instant): String {
         diff.inWholeHours < 24 -> "${diff.inWholeHours} hrs ago"
         diff.inWholeHours < 48 -> {
             val local = instant.toLocalDateTime(TimeZone.currentSystemDefault())
-            "Yesterday ${local.hour}:${local.minute.toString().padStart(2, '0')} ${if (local.hour < 12) "AM" else "PM"}"
+            // Convert 24-hour to 12-hour. Without this, "Yesterday 18:30 PM"
+            // and "Yesterday 00:15 AM" would render as-is (flagged in PR #13).
+            val hour12 = when {
+                local.hour == 0 -> 12
+                local.hour > 12 -> local.hour - 12
+                else -> local.hour
+            }
+            val suffix = if (local.hour < 12) "AM" else "PM"
+            val minute = local.minute.toString().padStart(2, '0')
+            "Yesterday $hour12:$minute $suffix"
         }
         else -> formatDate(instant)
     }

@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlin.time.Duration.Companion.milliseconds
 
 @OptIn(FlowPreview::class, kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class SearchViewModel(
@@ -44,7 +45,7 @@ class SearchViewModel(
      */
     val pagedResults: Flow<PagingData<Item>> = _state
         .map { it.query }
-        .debounce(DEBOUNCE_MS)
+        .debounce(DEBOUNCE)
         .flatMapLatest { query ->
             if (query.isBlank()) flowOf(PagingData.empty())
             else fileRepository.searchPaged(query)
@@ -81,6 +82,6 @@ class SearchViewModel(
     }
 
     private companion object {
-        const val DEBOUNCE_MS = 300L
+        val DEBOUNCE = 300.milliseconds
     }
 }

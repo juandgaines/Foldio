@@ -8,10 +8,13 @@ import com.plcoding.foldio.core.data.network.NetworkObserver
 import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.onFailure
 import com.plcoding.foldio.core.domain.util.onSuccess
+import com.plcoding.foldio.core.presentation.util.UiText
 import com.plcoding.foldio.core.presentation.util.toUiText
+import com.plcoding.foldio.filemanagement.domain.FileManagementError
 import com.plcoding.foldio.filemanagement.domain.FileRepository
 import com.plcoding.foldio.filemanagement.domain.Item
 import com.plcoding.foldio.filemanagement.domain.ItemType
+import com.plcoding.foldio.filemanagement.presentation.util.toUiText as toFileManagementUiText
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
@@ -21,7 +24,6 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.launchIn
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
@@ -30,7 +32,7 @@ import kotlinx.coroutines.launch
 @OptIn(ExperimentalCoroutinesApi::class)
 class FileBrowserViewModel(
     private val fileRepository: FileRepository,
-    networkObserver: NetworkObserver,
+    private val networkObserver: NetworkObserver,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(FileBrowserState())
@@ -39,32 +41,27 @@ class FileBrowserViewModel(
     private val eventChannel = Channel<FileBrowserEvent>()
     val events = eventChannel.receiveAsFlow()
 
-    /**
-     * Drives the paged items flow. When the user navigates into a folder or
-     * back out, we update this StateFlow and `flatMapLatest` swaps the active
-     * `Pager` so `LazyPagingItems` auto-refreshes to the new parent's contents.
-     */
     private val parentIdFlow = MutableStateFlow<String?>(null)
 
-    /**
-     * Screen refresh trigger. Emits `Unit` from pull-to-refresh; the screen
-     * observes via [refreshSignal] and calls `LazyPagingItems.refresh()`.
-     * Using a SharedFlow (not StateFlow) so repeated refreshes always deliver.
-     */
     private val _refreshSignal = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     val refreshSignal = _refreshSignal.asSharedFlow()
 
-    /**
-     * The paged items stream. Changes parent → new Pager → new PagingData.
-     * Offline-first via `ItemsRemoteMediator` writing to Room; the UI always
-     * renders from Room, so cached rows appear immediately even if the API
-     * is unreachable.
-     */
     val pagedItems: Flow<PagingData<Item>> = parentIdFlow
         .flatMapLatest { parentId -> fileRepository.pagedItems(parentId) }
         .cachedIn(viewModelScope)
 
-    init {
+    private var started = false
+
+    /**
+     * Called once from `LaunchedEffect(Unit) { viewModel.onStart() }` in the
+     * route composable. Construction-time loading ties network calls to DI
+     * wiring — bad for tests and it doesn't restart across re-subscription.
+     * Keeping it here gives the screen authority over when to load.
+     */
+    fun onStart() {
+        if (started) return
+        started = true
+
         networkObserver.isConnected
             .onEach { connected ->
                 _state.update { it.copy(isOffline = !connected) }
@@ -78,6 +75,7 @@ class FileBrowserViewModel(
         when (action) {
             is FileBrowserAction.NavigateToFolder -> navigateToFolder(action.folder)
             FileBrowserAction.NavigateUp -> navigateUp()
+            FileBrowserAction.NavigateToRoot -> navigateToRoot()
             FileBrowserAction.ToggleViewMode -> toggleViewMode()
             FileBrowserAction.Refresh -> refresh()
             is FileBrowserAction.OnItemClick -> onItemClick(action.item)
@@ -132,6 +130,17 @@ class FileBrowserViewModel(
             it.copy(currentFolder = parentFolder, folderStack = newStack)
         }
         parentIdFlow.value = parentFolder?.id
+    }
+
+    /**
+     * Jumps directly to root, clearing the entire folder stack atomically.
+     * Replaces the synchronous while-NavigateUp loop in the breadcrumb lambda
+     * which spun forever on a stale state snapshot (PR #13 review).
+     */
+    private fun navigateToRoot() {
+        if (_state.value.folderStack.isEmpty() && _state.value.currentFolder == null) return
+        _state.update { it.copy(currentFolder = null, folderStack = emptyList()) }
+        parentIdFlow.value = null
     }
 
     private fun toggleViewMode() {
@@ -195,7 +204,7 @@ class FileBrowserViewModel(
                     _state.update {
                         it.copy(
                             isDialogLoading = false,
-                            dialogError = error.toUiText(),
+                            dialogError = error.toDispatchedUiText(),
                         )
                     }
                 }
@@ -228,7 +237,7 @@ class FileBrowserViewModel(
                     _state.update {
                         it.copy(
                             isDialogLoading = false,
-                            dialogError = error.toUiText(),
+                            dialogError = error.toDispatchedUiText(),
                         )
                     }
                 }
@@ -248,7 +257,7 @@ class FileBrowserViewModel(
                         // Item already gone server-side — treat as success (AC-002-044).
                         _refreshSignal.emit(Unit)
                     } else {
-                        eventChannel.send(FileBrowserEvent.ShowError(error.toUiText()))
+                        eventChannel.send(FileBrowserEvent.ShowError(error.toDispatchedUiText()))
                     }
                 }
         }
@@ -267,7 +276,7 @@ class FileBrowserViewModel(
                     _refreshSignal.emit(Unit)
                 }
                 .onFailure { error ->
-                    eventChannel.send(FileBrowserEvent.ShowError(error.toUiText()))
+                    eventChannel.send(FileBrowserEvent.ShowError(error.toDispatchedUiText()))
                 }
         }
     }
@@ -284,5 +293,16 @@ class FileBrowserViewModel(
                 isDialogLoading = false,
             )
         }
+    }
+
+    /**
+     * Dispatches to the feature-specific mapping for FileManagementError
+     * (DuplicateName / CircularMove / etc.) and falls back to the core
+     * DataError mapping otherwise. Avoids routing feature conflicts through
+     * the core catch-all "Unknown error" bucket.
+     */
+    private fun DataError.toDispatchedUiText(): UiText = when (this) {
+        is FileManagementError -> toFileManagementUiText()
+        else -> toUiText()
     }
 }

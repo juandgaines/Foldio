@@ -41,5 +41,10 @@ fun DataError.toUiText(): UiText {
         DataError.Local.UNKNOWN -> UiText.Resource(Res.string.error_local_unknown)
         DataError.Connection.NOT_CONNECTED -> UiText.Resource(Res.string.error_not_connected)
         DataError.Connection.MESSAGE_SEND_FAILED -> UiText.Resource(Res.string.error_message_send_failed)
+        // Feature-specific DataError subtypes (e.g. FileManagementError) are expected
+        // to route through the feature's own presentation-layer mapping before falling
+        // back here. Keeping DataError sealed means we get compile-time exhaustiveness
+        // for core cases; the else covers anything feature modules add.
+        else -> UiText.Resource(Res.string.error_unknown)
     }
 }

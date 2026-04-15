@@ -23,7 +23,11 @@ class RecentsViewModel(
     private val eventChannel = Channel<RecentsEvent>()
     val events = eventChannel.receiveAsFlow()
 
-    init {
+    private var started = false
+
+    fun onStart() {
+        if (started) return
+        started = true
         loadRecents()
     }
 

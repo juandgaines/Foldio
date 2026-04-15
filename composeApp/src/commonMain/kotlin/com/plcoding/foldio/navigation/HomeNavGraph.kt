@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -38,11 +39,18 @@ fun NavGraphBuilder.homeNavGraph(navController: NavController) {
             val state by viewModel.state.collectAsStateWithLifecycle()
             val snackbarHostState = remember { SnackbarHostState() }
 
-            // Read move result from MovePicker when returning
+            LaunchedEffect(Unit) { viewModel.onStart() }
+
+            // Read move result from MovePicker when returning. This is a side
+            // effect (reads + mutates savedStateHandle, dispatches a VM action)
+            // that must run exactly once per return — wrap in LaunchedEffect
+            // keyed to the handle instead of firing it during composition,
+            // which could re-fire on recomposition (PR #13 review).
             val savedStateHandle = navController.currentBackStackEntry?.savedStateHandle
-            val moveTargetParentId = savedStateHandle
-                ?.get<String>("moveTargetParentId")
-            if (moveTargetParentId != null) {
+            LaunchedEffect(savedStateHandle) {
+                val moveTargetParentId = savedStateHandle
+                    ?.get<String>("moveTargetParentId")
+                    ?: return@LaunchedEffect
                 savedStateHandle.remove<String>("moveTargetParentId")
                 viewModel.onAction(FileBrowserAction.MoveItem(moveTargetParentId))
             }
@@ -77,6 +85,8 @@ fun NavGraphBuilder.homeNavGraph(navController: NavController) {
         composable<RecentsRoute> {
             val viewModel = koinViewModel<RecentsViewModel>()
             val state by viewModel.state.collectAsStateWithLifecycle()
+
+            LaunchedEffect(Unit) { viewModel.onStart() }
 
             ObserveAsEvents(viewModel.events) { event ->
                 when (event) {
@@ -133,6 +143,8 @@ fun NavGraphBuilder.homeNavGraph(navController: NavController) {
                 parameters = { parametersOf(route.itemId) }
             )
             val state by viewModel.state.collectAsStateWithLifecycle()
+
+            LaunchedEffect(Unit) { viewModel.onStart() }
 
             ObserveAsEvents(viewModel.events) { event ->
                 when (event) {

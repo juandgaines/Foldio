@@ -5,6 +5,7 @@ import com.plcoding.foldio.filemanagement.domain.Item
 sealed interface FileBrowserAction {
     data class NavigateToFolder(val folder: Item) : FileBrowserAction
     data object NavigateUp : FileBrowserAction
+    data object NavigateToRoot : FileBrowserAction
     data object ToggleViewMode : FileBrowserAction
     data object Refresh : FileBrowserAction
     data class OnItemClick(val item: Item) : FileBrowserAction

@@ -126,10 +126,13 @@ fun FileBrowserScreen(
             FoldioBreadcrumb(
                 path = breadcrumbPath,
                 onItemClick = { folderId ->
+                    // `state` in this lambda is the snapshot from the last composition;
+                    // a synchronous while-loop here would never see the updated
+                    // currentFolder and would spin-fire NavigateUp until the UI freezes
+                    // (PR #13 review). Collapse the whole traversal into one ViewModel
+                    // action that clears stack + currentFolder atomically.
                     if (folderId == null) {
-                        while (state.currentFolder != null) {
-                            onAction(FileBrowserAction.NavigateUp)
-                        }
+                        onAction(FileBrowserAction.NavigateToRoot)
                     }
                 },
             )
@@ -226,10 +229,11 @@ private fun FileBrowserContent(
             // which re-runs RemoteMediator.load(REFRESH) for the current parent.
             PullToRefreshBox(
                 isRefreshing = refresh is LoadState.Loading && items.itemCount > 0,
-                onRefresh = {
-                    items.refresh()
-                    onAction(FileBrowserAction.Refresh)
-                },
+                // VM owns the refresh: Refresh action -> _refreshSignal -> the
+                // LaunchedEffect above calls items.refresh(), and VM also refreshes
+                // storage usage. Calling items.refresh() directly here would fire
+                // the mediator REFRESH twice (PR #13 review).
+                onRefresh = { onAction(FileBrowserAction.Refresh) },
                 modifier = Modifier.fillMaxSize(),
             ) {
                 when (state.viewMode) {
