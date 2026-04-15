@@ -87,5 +87,69 @@
 
     <!-- Offline + retry affordances -->
     <string name="offline_banner">You\'re offline. Connect to the internet to continue.</string>
+    <string name="offline_banner_cached">You\'re offline — showing cached files</string>
     <string name="action_retry">Retry</string>
+
+    <!-- File management: browser -->
+    <string name="files_title">Files</string>
+    <string name="empty_folder_title">This folder is empty</string>
+    <string name="empty_folder_subtitle">Add files using the + button below</string>
+    <string name="empty_root_title">No files yet</string>
+    <string name="empty_root_subtitle">Create a folder to get started</string>
+    <string name="empty_root_action">Create folder</string>
+    <string name="error_load_files">Couldn\'t load files</string>
+    <string name="error_load_files_subtitle">Check your connection and try again</string>
+
+    <!-- File management: dialogs -->
+    <string name="new_folder_title">New Folder</string>
+    <string name="folder_name_label">FOLDER NAME</string>
+    <string name="folder_name_placeholder">Assets</string>
+    <string name="create_button">Create</string>
+    <string name="cancel_button">Cancel</string>
+    <string name="rename_title">Rename</string>
+    <string name="rename_button">Rename</string>
+    <string name="delete_button">Delete</string>
+    <string name="delete_file_title">Delete %1$s?</string>
+    <string name="delete_file_body">This file will be permanently deleted and cannot be recovered.</string>
+    <string name="delete_folder_body">This folder and all its contents will be permanently deleted and cannot be recovered.</string>
+
+    <!-- File management: context menu -->
+    <string name="action_rename">Rename</string>
+    <string name="action_move">Move</string>
+    <string name="action_copy">Copy</string>
+    <string name="action_download">Download</string>
+    <string name="action_share">Share</string>
+    <string name="action_delete">Delete</string>
+    <string name="action_more_options">More options</string>
+    <string name="action_add">Add</string>
+
+    <!-- Sync status badge (screen reader) -->
+    <string name="sync_status_synced">Synced</string>
+    <string name="sync_status_syncing">Syncing</string>
+    <string name="sync_status_conflict">Conflict</string>
+
+    <!-- File management: move picker -->
+    <string name="move_to_title">Move to</string>
+    <string name="move_here_button">Move here</string>
+
+    <!-- File management: search -->
+    <string name="search_placeholder">Search files…</string>
+    <string name="search_start_typing">Start typing to search</string>
+    <string name="search_no_results">No results for \'%1$s\'</string>
+    <string name="search_scope_in_folder">Searching in %1$s</string>
+    <string name="search_scope_everywhere">Search everywhere</string>
+
+    <!-- File management: recents -->
+    <string name="recents_title">Recents</string>
+    <string name="recents_empty">No recent files yet</string>
+    <string name="recents_section_today">TODAY</string>
+    <string name="recents_section_yesterday">YESTERDAY</string>
+    <string name="recents_section_this_week">THIS WEEK</string>
+    <string name="recents_section_earlier">EARLIER</string>
+
+    <!-- File management: item conflict errors -->
+    <string name="error_duplicate_name">A file or folder with this name already exists</string>
+    <string name="error_circular_move">Cannot move a folder into one of its subfolders</string>
+    <string name="error_version_conflict">This item was modified elsewhere. Please refresh and try again.</string>
+    <string name="error_active_upload">An upload is in progress — this action is not available</string>
 </resources>

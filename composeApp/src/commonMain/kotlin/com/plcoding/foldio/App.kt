@@ -1,9 +1,9 @@
 package com.plcoding.foldio
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Scaffold
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -127,23 +127,31 @@ fun App() {
                         }
                 }
 
-                Scaffold(
-                    bottomBar = {
-                        if (showBottomBar) {
-                            FoldioBottomBar(navController = navController)
-                        }
-                    }
-                ) { innerPadding ->
+                // Architecture (Option B from inset research):
+                //   Replace the root Scaffold with a plain Column so each screen's
+                //   FoldioScaffold owns its full inset chain (status bar via TopAppBar +
+                //   IME + content). The bottom bar is a sibling of the NavHost, not a
+                //   Scaffold slot — this avoids the double-padding bug we hit in Wave 2
+                //   where root Scaffold's innerPadding stacked with each screen's
+                //   TopAppBar status-bar inset. NavigationBar (used by FoldioBottomBar)
+                //   already consumes the navigation-bar inset on its own, so gesture
+                //   nav still has the correct bottom clearance.
+                Column(modifier = Modifier.fillMaxSize()) {
                     NavHost(
                         navController = navController,
                         startDestination = rootStartDestination,
-                        modifier = Modifier.padding(innerPadding)
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
                     ) {
                         authNavGraph(
                             navController = navController,
                             startDestination = authStartDestination,
                         )
                         homeNavGraph(navController = navController)
+                    }
+                    if (showBottomBar) {
+                        FoldioBottomBar(navController = navController)
                     }
                 }
             }

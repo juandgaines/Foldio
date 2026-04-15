@@ -2,6 +2,7 @@ package com.plcoding.foldio.core.di
 
 import com.plcoding.foldio.auth.di.authModule
 import com.plcoding.foldio.deviceinfo.di.deviceInfoModule
+import com.plcoding.foldio.filemanagement.di.fileManagementModule
 import org.koin.core.context.startKoin
 import org.koin.dsl.KoinAppDeclaration
 import org.koin.dsl.module
@@ -46,6 +47,7 @@ fun initKoin(
             platformModule,
             deviceInfoModule,
             authModule,
+            fileManagementModule,
         )
     }
 }

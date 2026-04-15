@@ -10,6 +10,7 @@ import com.plcoding.foldio.core.data.encryption.CryptoProvider
 import com.plcoding.foldio.core.data.network.NetworkObserver
 import com.plcoding.foldio.core.data.network.NetworkObserverImpl
 import com.plcoding.foldio.core.database.DatabaseFactory
+import com.plcoding.foldio.core.database.DatabasePassphraseProvider
 import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
 import com.plcoding.foldio.core.preferences.OnboardingPreferences
 import com.plcoding.foldio.core.preferences.OnboardingPreferencesImpl
@@ -39,9 +40,10 @@ private fun provideSessionDataStore(context: Context): DataStore<Preferences> {
 }
 
 actual val platformModule: Module = module {
-    single { DatabaseFactory(androidContext()) }
-    single { NetworkObserverImpl(androidContext()) } bind NetworkObserver::class
     single { CryptoProvider() }
+    single { DatabasePassphraseProvider(androidContext(), get()) }
+    single { DatabaseFactory(androidContext(), get()) }
+    single { NetworkObserverImpl(androidContext()) } bind NetworkObserver::class
 
     single<DataStore<Preferences>> { provideSessionDataStore(androidContext()) }
 

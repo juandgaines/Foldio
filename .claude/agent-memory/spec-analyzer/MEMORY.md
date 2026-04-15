@@ -2,3 +2,4 @@
 
 - [Project Spec Overview](project_spec_overview.md) — All 16 specs read, dependency map and implementation phases produced
 - [AC-001 Auth Sessions](ac001_auth_sessions.md) — 48 AC items for Wave 1 auth; 4 spec gaps flagged; output at docs/acceptance-criteria/AC-001-auth-sessions.md
+- [AC-002 File Management](ac002_file_management.md) — 101 AC items for Wave 2 file management; 1 ambiguous item flagged; output at docs/acceptance-criteria/AC-002-file-management.md

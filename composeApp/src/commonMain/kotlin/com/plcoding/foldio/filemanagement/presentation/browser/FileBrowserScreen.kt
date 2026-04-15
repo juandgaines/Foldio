@@ -1,0 +1,620 @@
+package com.plcoding.foldio.filemanagement.presentation.browser
+
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.CloudOff
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.automirrored.filled.DriveFileMove
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.automirrored.filled.ViewList
+import androidx.compose.material.icons.filled.WifiOff
+import androidx.compose.material3.CenterAlignedTopAppBar
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.paging.LoadState
+import androidx.paging.PagingData
+import androidx.paging.compose.LazyPagingItems
+import androidx.paging.compose.collectAsLazyPagingItems
+import androidx.paging.compose.itemKey
+import com.plcoding.foldio.core.designsystem.components.BottomSheetAction
+import com.plcoding.foldio.core.designsystem.components.BreadcrumbItem
+import com.plcoding.foldio.core.designsystem.components.FileItemRow
+import com.plcoding.foldio.core.designsystem.components.FileTypeIcon
+import com.plcoding.foldio.core.designsystem.components.FoldioBottomSheet
+import com.plcoding.foldio.core.designsystem.components.FoldioBreadcrumb
+import com.plcoding.foldio.core.designsystem.components.FoldioDialog
+import com.plcoding.foldio.core.designsystem.components.FoldioEmptyState
+import com.plcoding.foldio.core.designsystem.components.FoldioErrorState
+import com.plcoding.foldio.core.designsystem.components.FoldioFab
+import com.plcoding.foldio.core.designsystem.components.FoldioLoadingIndicator
+import com.plcoding.foldio.core.designsystem.components.FoldioScaffold
+import com.plcoding.foldio.core.designsystem.components.FoldioTextField
+import com.plcoding.foldio.core.designsystem.theme.FoldioTheme
+import com.plcoding.foldio.core.designsystem.theme.extended
+import com.plcoding.foldio.filemanagement.domain.Item
+import com.plcoding.foldio.filemanagement.domain.ItemType
+import com.plcoding.foldio.filemanagement.presentation.util.formatFileMetadata
+import kotlinx.coroutines.flow.Flow
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun FileBrowserScreen(
+    state: FileBrowserState,
+    pagedItems: Flow<PagingData<Item>>,
+    refreshSignal: Flow<Unit>,
+    onAction: (FileBrowserAction) -> Unit,
+    modifier: Modifier = Modifier,
+    snackbarHostState: SnackbarHostState? = null,
+) {
+    val items: LazyPagingItems<Item> = pagedItems.collectAsLazyPagingItems()
+
+    // VM-initiated refresh (pull-to-refresh action, post-CRUD). Paging listens to
+    // Room changes automatically, so most CRUDs refresh without this — but some
+    // ops (refresh button, create/rename/move/delete) explicitly emit to force
+    // a RemoteMediator REFRESH and re-sync cursors.
+    LaunchedEffect(items) {
+        refreshSignal.collect { items.refresh() }
+    }
+
+    FoldioScaffold(
+        modifier = modifier,
+        snackbarHostState = snackbarHostState,
+        topBar = {
+            FileBrowserTopBar(
+                title = state.currentFolder?.name ?: "Files",
+                showBackArrow = state.currentFolder != null,
+                viewMode = state.viewMode,
+                onBackClick = { onAction(FileBrowserAction.NavigateUp) },
+                onSearchClick = { onAction(FileBrowserAction.OnSearchClick) },
+                onViewModeToggle = { onAction(FileBrowserAction.ToggleViewMode) },
+            )
+        },
+        floatingActionButton = {
+            FoldioFab(
+                onClick = { onAction(FileBrowserAction.OnFabClick) },
+                enabled = !state.isOffline,
+            )
+        },
+    ) { padding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding),
+        ) {
+            if (state.isOffline) OfflineBanner()
+
+            val breadcrumbPath = buildBreadcrumbPath(state.folderStack, state.currentFolder)
+            FoldioBreadcrumb(
+                path = breadcrumbPath,
+                onItemClick = { folderId ->
+                    // `state` in this lambda is the snapshot from the last composition;
+                    // a synchronous while-loop here would never see the updated
+                    // currentFolder and would spin-fire NavigateUp until the UI freezes
+                    // (PR #13 review). Collapse the whole traversal into one ViewModel
+                    // action that clears stack + currentFolder atomically.
+                    if (folderId == null) {
+                        onAction(FileBrowserAction.NavigateToRoot)
+                    }
+                },
+            )
+
+            FileBrowserContent(
+                items = items,
+                state = state,
+                onAction = onAction,
+            )
+        }
+    }
+
+    if (state.selectedItem != null && !state.showRenameDialog && !state.showDeleteDialog) {
+        FileContextMenu(
+            item = state.selectedItem,
+            isOffline = state.isOffline,
+            onDismiss = { onAction(FileBrowserAction.DismissDialog) },
+            onRename = { onAction(FileBrowserAction.ShowRenameDialog(state.selectedItem)) },
+            onMove = { onAction(FileBrowserAction.ShowMovePicker(state.selectedItem)) },
+            onDelete = { onAction(FileBrowserAction.ShowDeleteDialog(state.selectedItem)) },
+        )
+    }
+
+    if (state.showCreateFolderDialog) {
+        CreateFolderDialog(
+            isLoading = state.isDialogLoading,
+            error = state.dialogError?.asString(),
+            onConfirm = { name -> onAction(FileBrowserAction.CreateFolder(name)) },
+            onCancel = { onAction(FileBrowserAction.DismissDialog) },
+        )
+    }
+
+    if (state.showRenameDialog && state.selectedItem != null) {
+        RenameDialog(
+            currentName = state.selectedItem.name,
+            isLoading = state.isDialogLoading,
+            error = state.dialogError?.asString(),
+            onConfirm = { newName -> onAction(FileBrowserAction.RenameItem(newName)) },
+            onCancel = { onAction(FileBrowserAction.DismissDialog) },
+        )
+    }
+
+    if (state.showDeleteDialog && state.selectedItem != null) {
+        DeleteConfirmationDialog(
+            item = state.selectedItem,
+            onConfirm = { onAction(FileBrowserAction.ConfirmDelete(state.selectedItem)) },
+            onCancel = { onAction(FileBrowserAction.DismissDialog) },
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun FileBrowserContent(
+    items: LazyPagingItems<Item>,
+    state: FileBrowserState,
+    onAction: (FileBrowserAction) -> Unit,
+) {
+    val refresh = items.loadState.refresh
+    val isInitialLoading = refresh is LoadState.Loading && items.itemCount == 0
+    val isInitialError = refresh is LoadState.Error && items.itemCount == 0
+    val isEmptyAfterLoad = refresh is LoadState.NotLoading && items.itemCount == 0
+
+    when {
+        isInitialLoading -> FoldioLoadingIndicator()
+
+        isInitialError -> FoldioErrorState(
+            message = "Couldn't load files",
+            subtitle = "Check your connection and try again",
+            icon = Icons.Default.CloudOff,
+            onRetry = { items.retry() },
+        )
+
+        isEmptyAfterLoad -> {
+            if (state.currentFolder == null) {
+                FoldioEmptyState(
+                    message = "No files yet",
+                    subtitle = "Create a folder to get started",
+                    icon = Icons.Default.FolderOpen,
+                    actionText = "Create folder",
+                    onAction = { onAction(FileBrowserAction.ShowCreateFolderDialog) },
+                )
+            } else {
+                FoldioEmptyState(
+                    message = "This folder is empty",
+                    subtitle = "Add files using the + button below",
+                    icon = Icons.Default.FolderOpen,
+                )
+            }
+        }
+
+        else -> {
+            // Pull-to-refresh triggers a full REFRESH on the LazyPagingItems,
+            // which re-runs RemoteMediator.load(REFRESH) for the current parent.
+            PullToRefreshBox(
+                isRefreshing = refresh is LoadState.Loading && items.itemCount > 0,
+                // VM owns the refresh: Refresh action -> _refreshSignal -> the
+                // LaunchedEffect above calls items.refresh(), and VM also refreshes
+                // storage usage. Calling items.refresh() directly here would fire
+                // the mediator REFRESH twice (PR #13 review).
+                onRefresh = { onAction(FileBrowserAction.Refresh) },
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                when (state.viewMode) {
+                    ViewMode.LIST -> FileListContent(items = items, onAction = onAction)
+                    ViewMode.GRID -> FileGridContent(items = items, onAction = onAction)
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun FileBrowserTopBar(
+    title: String,
+    showBackArrow: Boolean,
+    viewMode: ViewMode,
+    onBackClick: () -> Unit,
+    onSearchClick: () -> Unit,
+    onViewModeToggle: () -> Unit,
+) {
+    CenterAlignedTopAppBar(
+        title = {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleLarge,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        },
+        navigationIcon = {
+            if (showBackArrow) {
+                IconButton(onClick = onBackClick) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Default.ArrowBack,
+                        contentDescription = "Navigate up",
+                    )
+                }
+            }
+        },
+        actions = {
+            IconButton(onClick = onSearchClick) {
+                Icon(
+                    imageVector = Icons.Default.Search,
+                    contentDescription = "Search",
+                )
+            }
+            IconButton(onClick = onViewModeToggle) {
+                Icon(
+                    imageVector = when (viewMode) {
+                        ViewMode.LIST -> Icons.Default.GridView
+                        ViewMode.GRID -> Icons.AutoMirrored.Default.ViewList
+                    },
+                    contentDescription = "Toggle view",
+                )
+            }
+        },
+        colors = TopAppBarDefaults.topAppBarColors(
+            containerColor = MaterialTheme.colorScheme.surface,
+            titleContentColor = MaterialTheme.colorScheme.onSurface,
+            actionIconContentColor = MaterialTheme.colorScheme.onSurface,
+            navigationIconContentColor = MaterialTheme.colorScheme.onSurface,
+        ),
+    )
+}
+
+@Composable
+private fun OfflineBanner() {
+    val warningColor = MaterialTheme.colorScheme.extended.warning
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(warningColor.copy(alpha = 0.15f))
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            imageVector = Icons.Default.WifiOff,
+            contentDescription = null,
+            tint = warningColor,
+            modifier = Modifier.size(20.dp),
+        )
+        Text(
+            text = "You're offline \u2014 showing cached files",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.padding(start = 8.dp),
+        )
+    }
+}
+
+@Composable
+private fun FileListContent(
+    items: LazyPagingItems<Item>,
+    onAction: (FileBrowserAction) -> Unit,
+) {
+    LazyColumn(modifier = Modifier.fillMaxSize()) {
+        items(
+            count = items.itemCount,
+            key = items.itemKey { it.id },
+        ) { index ->
+            val item = items[index] ?: return@items
+            FileItemRow(
+                icon = {
+                    FileTypeIcon(
+                        isFolder = item.type == ItemType.FOLDER,
+                        extension = item.name.substringAfterLast('.', ""),
+                    )
+                },
+                name = item.name,
+                metadata = formatFileMetadata(item),
+                onClick = { onAction(FileBrowserAction.OnItemClick(item)) },
+                onOverflowClick = { onAction(FileBrowserAction.OnItemLongPress(item)) },
+                onLongPress = { onAction(FileBrowserAction.OnItemLongPress(item)) },
+            )
+        }
+        appendLoadStateItem(items.loadState.append)
+    }
+}
+
+@Composable
+private fun FileGridContent(
+    items: LazyPagingItems<Item>,
+    onAction: (FileBrowserAction) -> Unit,
+) {
+    LazyVerticalGrid(
+        columns = GridCells.Fixed(2),
+        modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        items(
+            count = items.itemCount,
+            key = items.itemKey { it.id },
+        ) { index ->
+            val item = items[index] ?: return@items
+            FileGridCard(
+                item = item,
+                onClick = { onAction(FileBrowserAction.OnItemClick(item)) },
+                onLongPress = { onAction(FileBrowserAction.OnItemLongPress(item)) },
+            )
+        }
+        if (items.loadState.append is LoadState.Loading) {
+            item(key = "append_spinner") { AppendSpinner() }
+        }
+    }
+}
+
+private fun androidx.compose.foundation.lazy.LazyListScope.appendLoadStateItem(
+    appendState: LoadState,
+) {
+    if (appendState is LoadState.Loading) {
+        item(key = "append_spinner") { AppendSpinner() }
+    }
+}
+
+@Composable
+private fun AppendSpinner() {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(16.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        CircularProgressIndicator(
+            modifier = Modifier.size(24.dp),
+            color = MaterialTheme.colorScheme.primary,
+            strokeWidth = 2.dp,
+        )
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun FileGridCard(
+    item: Item,
+    onClick: () -> Unit,
+    onLongPress: () -> Unit,
+) {
+    val shapes = FoldioTheme.shapes
+
+    Column(
+        modifier = Modifier
+            .clip(shapes.cardShape)
+            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongPress,
+            ),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(1f)
+                .padding(4.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            FileTypeIcon(
+                isFolder = item.type == ItemType.FOLDER,
+                extension = item.name.substringAfterLast('.', ""),
+                modifier = Modifier.size(48.dp),
+            )
+        }
+        Text(
+            text = item.name,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun FileContextMenu(
+    item: Item,
+    isOffline: Boolean,
+    onDismiss: () -> Unit,
+    onRename: () -> Unit,
+    onMove: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    FoldioBottomSheet(
+        onDismiss = onDismiss,
+        header = {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                FileTypeIcon(
+                    isFolder = item.type == ItemType.FOLDER,
+                    extension = item.name.substringAfterLast('.', ""),
+                )
+                Column(modifier = Modifier.padding(start = 12.dp)) {
+                    Text(
+                        text = item.name,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = formatFileMetadata(item),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        },
+        actions = listOf(
+            BottomSheetAction(
+                icon = Icons.Default.Edit,
+                label = "Rename",
+                enabled = !isOffline,
+                onClick = onRename,
+            ),
+            BottomSheetAction(
+                icon = Icons.AutoMirrored.Default.DriveFileMove,
+                label = "Move",
+                enabled = !isOffline,
+                onClick = onMove,
+            ),
+            BottomSheetAction(
+                icon = Icons.Default.ContentCopy,
+                label = "Copy",
+                enabled = !isOffline,
+                onClick = { /* Future wave */ },
+            ),
+            BottomSheetAction(
+                icon = Icons.Default.Download,
+                label = "Download",
+                onClick = { /* Future wave */ },
+            ),
+            BottomSheetAction(
+                icon = Icons.Default.Share,
+                label = "Share",
+                onClick = { /* Future wave */ },
+            ),
+            BottomSheetAction(
+                icon = Icons.Default.Delete,
+                label = "Delete",
+                isDestructive = true,
+                enabled = !isOffline,
+                onClick = onDelete,
+            ),
+        ),
+    )
+}
+
+@Composable
+private fun CreateFolderDialog(
+    isLoading: Boolean,
+    error: String?,
+    onConfirm: (String) -> Unit,
+    onCancel: () -> Unit,
+) {
+    var folderName by rememberSaveable { mutableStateOf("") }
+
+    FoldioDialog(
+        title = "New Folder",
+        confirmText = "Create",
+        onConfirm = { onConfirm(folderName) },
+        onCancel = onCancel,
+        isConfirmLoading = isLoading,
+        isConfirmEnabled = folderName.isNotBlank(),
+        content = {
+            FoldioTextField(
+                value = folderName,
+                onValueChange = { folderName = it },
+                label = "FOLDER NAME",
+                placeholder = "Assets",
+                error = error,
+            )
+        },
+    )
+}
+
+@Composable
+private fun RenameDialog(
+    currentName: String,
+    isLoading: Boolean,
+    error: String?,
+    onConfirm: (String) -> Unit,
+    onCancel: () -> Unit,
+) {
+    var name by rememberSaveable { mutableStateOf(currentName) }
+
+    FoldioDialog(
+        title = "Rename",
+        confirmText = "Rename",
+        onConfirm = { onConfirm(name) },
+        onCancel = onCancel,
+        isConfirmLoading = isLoading,
+        isConfirmEnabled = name.isNotBlank() && name != currentName,
+        content = {
+            FoldioTextField(
+                value = name,
+                onValueChange = { name = it },
+                label = "NAME",
+                error = error,
+            )
+        },
+    )
+}
+
+@Composable
+private fun DeleteConfirmationDialog(
+    item: Item,
+    onConfirm: () -> Unit,
+    onCancel: () -> Unit,
+) {
+    val body = if (item.type == ItemType.FOLDER) {
+        "This folder and all its contents will be permanently deleted and cannot be recovered."
+    } else {
+        "This file will be permanently deleted and cannot be recovered."
+    }
+
+    FoldioDialog(
+        title = "Delete ${item.name}?",
+        body = body,
+        confirmText = "Delete",
+        onConfirm = onConfirm,
+        onCancel = onCancel,
+        isDestructive = true,
+    )
+}
+
+private fun buildBreadcrumbPath(
+    folderStack: List<Item>,
+    currentFolder: Item?,
+): List<BreadcrumbItem> {
+    if (currentFolder == null) return emptyList()
+
+    val path = mutableListOf(BreadcrumbItem(id = null, name = "Root"))
+    folderStack.forEach { folder ->
+        path.add(BreadcrumbItem(id = folder.id, name = folder.name))
+    }
+    path.add(BreadcrumbItem(id = currentFolder.id, name = currentFolder.name))
+    return path
+}

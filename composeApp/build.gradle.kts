@@ -8,6 +8,7 @@ plugins {
     alias(libs.plugins.kotlinxSerialization)
     alias(libs.plugins.ksp)
     alias(libs.plugins.room)
+    alias(libs.plugins.kotlinNativeCocoapods)
 }
 
 kotlin {
@@ -27,13 +28,21 @@ kotlin {
         freeCompilerArgs.add("-Xexpect-actual-classes")
     }
 
-    listOf(
-        iosArm64(),
-        iosSimulatorArm64()
-    ).forEach { iosTarget ->
-        iosTarget.binaries.framework {
+    iosArm64()
+    iosSimulatorArm64()
+
+    cocoapods {
+        summary = "Shared KMP code for Foldio"
+        homepage = "https://github.com/PL-Coding-GmbH/Foldio"
+        version = "1.0.0"
+        ios.deploymentTarget = "18.2"
+        podfile = project.file("../iosApp/Podfile")
+        framework {
             baseName = "ComposeApp"
             isStatic = true
+        }
+        pod("SQLCipher") {
+            version = libs.versions.sqlcipher.get()
         }
     }
 
@@ -76,6 +85,7 @@ kotlin {
 
             // Room
             implementation(libs.androidx.room.runtime)
+            implementation(libs.androidx.room.paging)
 
             // Kotlinx
             implementation(libs.kotlinx.serialization.json)
@@ -87,6 +97,10 @@ kotlin {
 
             // Navigation
             implementation(libs.navigation.compose)
+
+            // Paging 3
+            implementation(libs.paging.common)
+            implementation(libs.paging.compose)
 
             // DataStore
             implementation(libs.androidx.datastore.preferences.core)

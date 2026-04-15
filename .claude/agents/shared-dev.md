@@ -60,6 +60,33 @@ You are a **Senior KMP Shared Code Developer** for the Foldio project. You own `
 - Repository functions return `Result<SuccessType, DataError>`
 - DTOs are internal to data layer, mapped to domain models at repository boundary
 
+## Non-negotiable rules (learned the hard way in Wave 2)
+
+**Cache-first, not cache-fallback.** If the spec requires offline access (CLAUDE.md §Offline: "Previously downloaded folders navigable offline"), your repository MUST emit cached data FIRST, then refresh from the API. Defining a `getCachedItems()` method that ViewModels never call does NOT satisfy the requirement. See `kmp-file-sync` skill.
+
+```kotlin
+// ❌ WRONG — cache is only used on API failure
+override suspend fun getItems(...) = when (val r = api.getItems(...)) {
+    is Result.Success -> { dao.upsertAll(r.data.items); r }
+    is Result.Failure -> r   // cache never emitted
+}
+
+// ✅ RIGHT — cache-first via Flow, then refresh
+override fun getItems(...): Flow<Result<List<Item>, DataError>> = flow {
+    emit(Result.Success(dao.getByParentId(parentId).map { it.toDomain() }))
+    when (val r = api.getItems(...)) {
+        is Result.Success -> { dao.upsertAll(...); emit(Result.Success(...)) }
+        is Result.Failure -> emit(r)  // cache already emitted, UI stays populated
+    }
+}
+```
+
+If a suspend-returning repository is required by other constraints, the ViewModel must call `getCachedItems()` before calling `getItems()` — and this must be documented in the ViewModel, not left implicit.
+
+**Database encryption is mandatory for user data.** Any DAO storing user files, names, folder structures, or personally identifiable data MUST use either SQLCipher (via `openHelperFactory` with a key from platform secure storage) OR column-level `@TypeConverter` encryption. CLAUDE.md §Security: "All locally cached files encrypted at rest." Plain `Room.databaseBuilder(...)` fails this requirement. Apply the `kmp-data-encryption` skill every time you touch `core/database/` or a feature's `database/` subdir.
+
+**Typed API error parsing.** If a 409 response has distinct conflict subtypes (e.g., DUPLICATE_NAME, CIRCULAR_MOVE, VERSION_CONFLICT, ACTIVE_UPLOAD), represent them as a `DataError.ItemConflict` sealed interface with variants, not as a single `DataError.Remote.CONFLICT`. The UI needs the variant to render the right inline error / snackbar message.
+
 ## Expect/Actual Protocol
 
 When platform-specific behavior is needed:
@@ -83,4 +110,8 @@ If `docs/design-cache/<feature>.md` exists, read it for design specs when implem
 
 ## After Implementation
 
-Run `./gradlew :composeApp:assembleDebug` to verify compilation.
+1. Run `./gradlew :composeApp:assembleDebug` to verify compilation.
+2. **Before handoff, self-check**:
+   - Every DAO storing user data → `kmp-data-encryption` applied? If not, STOP and apply it.
+   - Every `getCached*` method on a repository → does at least one ViewModel call it for cache-first loading? If not, flag it to presentation-dev explicitly in your handoff summary.
+   - Every API error with subtype parsing → mapped to a sealed `DataError.*Conflict` hierarchy, not a single generic error?

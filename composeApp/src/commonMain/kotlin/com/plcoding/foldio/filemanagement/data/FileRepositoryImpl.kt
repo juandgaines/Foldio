@@ -1,0 +1,193 @@
+package com.plcoding.foldio.filemanagement.data
+
+import androidx.paging.ExperimentalPagingApi
+import androidx.paging.Pager
+import androidx.paging.PagingConfig
+import androidx.paging.PagingData
+import androidx.paging.map
+import com.plcoding.foldio.core.database.FoldioDatabase
+import com.plcoding.foldio.core.database.pagination.RemoteKeysDao
+import com.plcoding.foldio.core.domain.util.DataError
+import com.plcoding.foldio.core.domain.util.EmptyResult
+import com.plcoding.foldio.core.domain.util.Result
+import com.plcoding.foldio.core.domain.util.map
+import com.plcoding.foldio.core.domain.util.onSuccess
+import com.plcoding.foldio.filemanagement.data.database.ItemDao
+import com.plcoding.foldio.filemanagement.data.dto.CreateItemRequest
+import com.plcoding.foldio.filemanagement.data.dto.UpdateItemRequest
+import com.plcoding.foldio.filemanagement.domain.FileRepository
+import com.plcoding.foldio.filemanagement.domain.Item
+import com.plcoding.foldio.filemanagement.domain.PaginatedItems
+import com.plcoding.foldio.filemanagement.domain.StorageUsage
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+
+internal class FileRepositoryImpl(
+    private val itemsApiService: ItemsApiService,
+    private val storageApiService: StorageApiService,
+    private val itemDao: ItemDao,
+    private val remoteKeysDao: RemoteKeysDao,
+    private val database: FoldioDatabase,
+) : FileRepository {
+
+    // --- Paged reads (Paging 3) ---
+
+    @OptIn(ExperimentalPagingApi::class)
+    override fun pagedItems(parentId: String?): Flow<PagingData<Item>> {
+        return Pager(
+            config = PagingConfig(
+                pageSize = PAGE_SIZE,
+                prefetchDistance = 5,
+                initialLoadSize = PAGE_SIZE * 2,
+                enablePlaceholders = false,
+            ),
+            remoteMediator = ItemsRemoteMediator(
+                parentId = parentId,
+                itemsApiService = itemsApiService,
+                database = database,
+                itemDao = itemDao,
+                remoteKeysDao = remoteKeysDao,
+            ),
+            pagingSourceFactory = { itemDao.pagingSource(parentId) },
+        ).flow.map { pagingData ->
+            pagingData.map { entity -> entity.toDomain() }
+        }
+    }
+
+    override fun searchPaged(query: String): Flow<PagingData<Item>> {
+        return Pager(
+            config = PagingConfig(
+                pageSize = SEARCH_PAGE_SIZE,
+                prefetchDistance = 5,
+                initialLoadSize = SEARCH_PAGE_SIZE,
+                enablePlaceholders = false,
+            ),
+            pagingSourceFactory = { SearchPagingSource(query, itemsApiService) },
+        ).flow
+    }
+
+    // --- Non-paged reads ---
+    //
+    // No withContext wrappers: Ktor suspend calls manage their own threading,
+    // and Room KMP DAOs are main-safe for suspend queries. Wrapping in
+    // `dispatchers.io` here is a context switch for nothing (flagged in
+    // PR #12 review).
+
+    override suspend fun getItems(
+        parentId: String?,
+        cursor: String?,
+        limit: Int,
+    ): Result<PaginatedItems, DataError> {
+        return itemsApiService.getItems(parentId, cursor, limit)
+            .map { it.toDomain() }
+            .onSuccess { paginated ->
+                itemDao.upsertAll(paginated.items.map { it.toEntity() })
+            }
+    }
+
+    override suspend fun getItem(
+        id: String,
+    ): Result<Item, DataError> {
+        return when (val apiResult = itemsApiService.getItem(id)) {
+            is Result.Success -> {
+                val item = apiResult.data.toDomain()
+                itemDao.upsert(item.toEntity())
+                Result.Success(item)
+            }
+            is Result.Failure -> {
+                // Cache fallback — offline read should return the last-known
+                // state instead of an error if we have it.
+                val cached = itemDao.getById(id)
+                if (cached != null) {
+                    Result.Success(cached.toDomain())
+                } else {
+                    apiResult
+                }
+            }
+        }
+    }
+
+    override suspend fun getRecents(
+        limit: Int,
+    ): Result<List<Item>, DataError> {
+        return itemsApiService.getRecents(limit)
+            .map { list -> list.map { it.toDomain() } }
+            .onSuccess { items ->
+                itemDao.upsertAll(items.map { it.toEntity() })
+            }
+    }
+
+    override suspend fun getStorageUsage(): Result<StorageUsage, DataError> {
+        return storageApiService.getStorageUsage().map { it.toDomain() }
+    }
+
+    // --- Write operations ---
+
+    override suspend fun createFolder(
+        name: String,
+        parentId: String?,
+    ): Result<Item, DataError> {
+        val request = CreateItemRequest(
+            name = name,
+            type = "FOLDER",
+            parentId = parentId,
+        )
+        return itemsApiService.createItem(request)
+            .map { it.toDomain() }
+            .onSuccess { item -> itemDao.upsert(item.toEntity()) }
+    }
+
+    override suspend fun renameItem(
+        id: String,
+        name: String,
+        baseVersionId: String?,
+    ): Result<Item, DataError> {
+        val request = UpdateItemRequest(
+            name = name,
+            baseVersionId = baseVersionId,
+        )
+        return itemsApiService.updateItem(id, request)
+            .map { it.toDomain() }
+            .onSuccess { item -> itemDao.upsert(item.toEntity()) }
+    }
+
+    override suspend fun moveItem(
+        id: String,
+        targetParentId: String,
+        baseVersionId: String?,
+    ): Result<Item, DataError> {
+        val request = UpdateItemRequest(
+            parentId = targetParentId,
+            baseVersionId = baseVersionId,
+        )
+        return itemsApiService.updateItem(id, request)
+            .map { it.toDomain() }
+            .onSuccess { item ->
+                itemDao.upsert(item.toEntity())
+                // Drop the item's remote-keys row: after a move, the RemoteKeysDao
+                // JOIN-on-parentId would let the old parent's cursor history bleed
+                // into the new parent's paging (PR #12 review).
+                remoteKeysDao.deleteById(id)
+            }
+    }
+
+    override suspend fun deleteItem(
+        id: String,
+    ): EmptyResult<DataError> {
+        return when (val apiResult = itemsApiService.deleteItem(id)) {
+            is Result.Success -> {
+                itemDao.deleteById(id)
+                // Clear the corresponding remote_keys row so orphans don't
+                // accumulate / interfere with paging if the id is reused.
+                remoteKeysDao.deleteById(id)
+                Result.Success(Unit)
+            }
+            is Result.Failure -> apiResult
+        }
+    }
+
+    private companion object {
+        const val PAGE_SIZE = 20
+        const val SEARCH_PAGE_SIZE = 30
+    }
+}

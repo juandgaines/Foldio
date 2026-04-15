@@ -1,0 +1,28 @@
+PODS:
+  - composeApp (1.0.0):
+    - SQLCipher (= 4.6.1)
+  - SQLCipher (4.6.1):
+    - SQLCipher/standard (= 4.6.1)
+  - SQLCipher/common (4.6.1)
+  - SQLCipher/standard (4.6.1):
+    - SQLCipher/common
+
+DEPENDENCIES:
+  - composeApp (from `../composeApp`)
+  - SQLCipher (~> 4.6.1)
+
+SPEC REPOS:
+  trunk:
+    - SQLCipher
+
+EXTERNAL SOURCES:
+  composeApp:
+    :path: "../composeApp"
+
+SPEC CHECKSUMS:
+  composeApp: 5bcc6a9fc7c7a834e1238501bf3d8cdd12c8e33a
+  SQLCipher: 77fbe633cd84db04b07876dd50766b4924b57d61
+
+PODFILE CHECKSUM: fc85c9e4387987b5373d4a035d559e23244c7012
+
+COCOAPODS: 1.16.2

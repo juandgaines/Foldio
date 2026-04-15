@@ -18,6 +18,13 @@ captures
 **/xcshareddata/WorkspaceSettings.xcsettings
 node_modules/
 
+# CocoaPods — Podfile + Podfile.lock pin versions; Pods/, the generated
+# xcworkspace, and the kotlin-cocoapods-generated podspec are all regenerated
+# by `pod install` / `:composeApp:podInstall`.
+iosApp/Pods/
+iosApp/iosApp.xcworkspace/
+composeApp/composeApp.podspec
+
 # Claude Code harness — agent worktrees are transient; never commit them.
 # Agent-memory, skills, and agent definitions are INTENTIONALLY tracked.
 .claude/worktrees/
