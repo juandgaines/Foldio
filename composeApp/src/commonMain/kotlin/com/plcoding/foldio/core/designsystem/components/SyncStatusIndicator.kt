@@ -11,21 +11,38 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.plcoding.foldio.core.designsystem.theme.extended
+import foldio.composeapp.generated.resources.Res
+import foldio.composeapp.generated.resources.sync_status_conflict
+import foldio.composeapp.generated.resources.sync_status_synced
+import foldio.composeapp.generated.resources.sync_status_syncing
+import org.jetbrains.compose.resources.stringResource
 
 @Composable
 fun SyncStatusIndicator(
     syncStatus: SyncStatus,
     modifier: Modifier = Modifier,
 ) {
-    val (icon, tint) = when (syncStatus) {
-        SyncStatus.SYNCED -> Icons.Default.Check to MaterialTheme.colorScheme.extended.success
-        SyncStatus.SYNCING -> Icons.Default.Sync to MaterialTheme.colorScheme.primary
-        SyncStatus.CONFLICT -> Icons.Default.Warning to MaterialTheme.colorScheme.extended.warning
+    val (icon, tint, descriptionRes) = when (syncStatus) {
+        SyncStatus.SYNCED -> Triple(
+            Icons.Default.Check,
+            MaterialTheme.colorScheme.extended.success,
+            Res.string.sync_status_synced,
+        )
+        SyncStatus.SYNCING -> Triple(
+            Icons.Default.Sync,
+            MaterialTheme.colorScheme.primary,
+            Res.string.sync_status_syncing,
+        )
+        SyncStatus.CONFLICT -> Triple(
+            Icons.Default.Warning,
+            MaterialTheme.colorScheme.extended.warning,
+            Res.string.sync_status_conflict,
+        )
     }
 
     Icon(
         imageVector = icon,
-        contentDescription = syncStatus.name,
+        contentDescription = stringResource(descriptionRes),
         tint = tint,
         modifier = modifier.size(16.dp),
     )

@@ -21,11 +21,11 @@ import com.plcoding.foldio.core.designsystem.theme.FoldioTheme
 fun FoldioDialog(
     title: String,
     confirmText: String,
+    cancelText: String,
     onConfirm: () -> Unit,
     onCancel: () -> Unit,
     modifier: Modifier = Modifier,
     body: String? = null,
-    cancelText: String = "Cancel",
     isDestructive: Boolean = false,
     isConfirmLoading: Boolean = false,
     isConfirmEnabled: Boolean = true,
@@ -78,7 +78,7 @@ fun FoldioDialog(
                         FoldioDestructiveButton(
                             text = confirmText,
                             onClick = onConfirm,
-                            enabled = isConfirmEnabled,
+                            enabled = isConfirmEnabled && !isConfirmLoading,
                         )
                     } else {
                         FoldioPrimaryButton(

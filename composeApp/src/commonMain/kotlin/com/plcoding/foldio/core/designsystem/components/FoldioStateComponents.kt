@@ -16,6 +16,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import foldio.composeapp.generated.resources.Res
+import foldio.composeapp.generated.resources.action_retry
+import org.jetbrains.compose.resources.stringResource
 
 @Composable
 fun FoldioLoadingIndicator(modifier: Modifier = Modifier) {
@@ -70,7 +73,7 @@ fun FoldioErrorState(
         }
         VerticalSpacer(height = 24.dp)
         FoldioPrimaryButton(
-            text = "Retry",
+            text = stringResource(Res.string.action_retry),
             onClick = onRetry,
             modifier = Modifier.padding(horizontal = 48.dp)
         )
