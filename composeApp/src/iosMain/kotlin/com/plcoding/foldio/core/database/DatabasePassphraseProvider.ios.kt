@@ -11,9 +11,11 @@ import platform.Foundation.NSData
 import platform.Foundation.NSDocumentDirectory
 import platform.Foundation.NSFileManager
 import platform.Foundation.NSURL
+import platform.Foundation.NSURLIsExcludedFromBackupKey
 import platform.Foundation.NSUserDomainMask
 import platform.Foundation.create
 import platform.Foundation.dataWithContentsOfFile
+import platform.Foundation.fileURLWithPath
 import platform.Foundation.writeToFile
 import platform.Security.SecRandomCopyBytes
 import platform.Security.kSecRandomDefault
@@ -49,9 +51,29 @@ actual class DatabasePassphraseProvider(
         val ciphertextData = ciphertext.usePinned { pinned ->
             NSData.create(bytes = pinned.addressOf(0), length = ciphertext.size.toULong())
         }
-        ciphertextData.writeToFile(path, atomically = true)
+        // writeToFile returns false on disk-full / permission failure. Ignoring
+        // it means a subsequent launch can't recover the passphrase, and the
+        // encrypted DB becomes unopenable — fail fast instead (PR #14 review).
+        val wrote = ciphertextData.writeToFile(path, atomically = true)
+        check(wrote) { "Failed to persist database passphrase ciphertext to $path" }
+
+        // Exclude the wrapped-passphrase file from iCloud / iTunes backups.
+        // Keychain entries (where the unwrap key lives) don't sync by default
+        // (kSecAttrSynchronizable = false), so restoring to new hardware
+        // would hand the ciphertext over without the key → silent decrypt
+        // failure at launch. Excluding the ciphertext keeps the DB + key
+        // lifecycle local to the device (PR #14 review).
+        excludeFromBackup(path)
 
         return passphrase
+    }
+
+    private fun excludeFromBackup(path: String) {
+        val url = NSURL.fileURLWithPath(path)
+        // The setResourceValue variant takes NSError**; passing null for the
+        // error pointer is allowed by the API and we don't surface failures
+        // here (the file is already written — this is best-effort metadata).
+        url.setResourceValue(true, forKey = NSURLIsExcludedFromBackupKey, error = null)
     }
 
     private fun documentDirectory(): String {

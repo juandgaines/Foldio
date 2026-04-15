@@ -55,7 +55,6 @@ actual val platformModule: Module = module {
         )
     } bind SecureTokenStore::class
 
-
     // Onboarding flag is device-local (AC-001-059). Reuses the existing session
     // DataStore file — Preferences DataStore is keyed by String, so the unencrypted
     // boolean onboarding flag cannot collide with the encrypted token entries.

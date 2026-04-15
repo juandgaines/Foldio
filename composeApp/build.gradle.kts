@@ -35,7 +35,7 @@ kotlin {
         summary = "Shared KMP code for Foldio"
         homepage = "https://github.com/PL-Coding-GmbH/Foldio"
         version = "1.0.0"
-        ios.deploymentTarget = "16.0"
+        ios.deploymentTarget = "18.2"
         podfile = project.file("../iosApp/Podfile")
         framework {
             baseName = "ComposeApp"

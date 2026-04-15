@@ -58,6 +58,18 @@ class SqlCipherNativeDriver(
     override fun open(fileName: String): SQLiteConnection {
         val conn = base.open(fileName)
         conn.execSQL("PRAGMA key = \"x'$hexKey'\";")
+        // SQLCipher's `PRAGMA key` returns success even on a wrong passphrase —
+        // the failure only surfaces on the first real query, which may be far
+        // from `open()` and caller-invisible. Probe `sqlite_master` right after
+        // keying so a bad key becomes an immediate, well-located exception
+        // (keystore unwrap failure / tampered ciphertext / version mismatch).
+        // Canonical SQLCipher practice; see https://www.zetetic.net/sqlcipher/sqlcipher-api/
+        try {
+            conn.execSQL("SELECT count(*) FROM sqlite_master;")
+        } catch (t: Throwable) {
+            conn.close()
+            throw IllegalStateException("SQLCipher key verification failed", t)
+        }
         if (enableWal) {
             conn.execSQL("PRAGMA journal_mode = WAL;")
         }
