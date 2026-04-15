@@ -24,7 +24,7 @@ import com.plcoding.foldio.filemanagement.presentation.search.SearchScreen
 import com.plcoding.foldio.filemanagement.presentation.search.SearchState
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flowOf
-import kotlin.time.Clock
+import kotlin.time.Instant
 
 // ---------------------------------------------------------------------------
 // Paging 3 + screenshot-test limitation
@@ -52,7 +52,11 @@ import kotlin.time.Clock
 // Sample data — deterministic so goldens are stable across runs.
 // ---------------------------------------------------------------------------
 
-private val FIXED_NOW = Clock.System.now()
+// 2023-11-14T22:13:20Z — a fixed, human-meaningful epoch so goldens stay
+// pixel-identical across regenerations. `Clock.System.now()` captures the
+// wall clock at class init and would drift every run, making "deterministic"
+// only accidentally true (PR #15 review).
+private val FIXED_NOW = Instant.fromEpochSeconds(1_700_000_000L)
 
 private fun sampleFolder(id: String, name: String): Item = Item(
     id = id,
@@ -98,7 +102,6 @@ private val sampleItems = listOf(
  * `NotLoading.Complete` on all three load-state axes so the paging Screen's
  * "empty" branch renders instead of the initial "loading" spinner.
  */
-@Suppress("unused")
 private fun <T : Any> emptyPagingData(): PagingData<T> =
     PagingData.from(
         data = emptyList(),
