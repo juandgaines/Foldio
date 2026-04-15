@@ -67,7 +67,7 @@ Each screen is built on top of `FoldioScaffold`, which is a Material3 `Scaffold`
 - Eliminates the double-bottom-bar and double-padding bugs at the architecture layer, not via per-call workarounds.
 - Each screen has full control over its top bar, FAB, snackbar, and inset behavior without coordinating with the root.
 - Migrating to edge-to-edge later is straightforward — each screen's `Scaffold` already owns its own inset chain.
-- Removes ~6 lines of `windowInsets = WindowInsets(0)` boilerplate from `FileBrowserScreen`, `RecentsScreen`, `SearchScreen`, `MovePickerScreen`.
+- Removes the `windowInsets = WindowInsets(0)` boilerplate that the Wave 2 screens would otherwise need to neutralize the root Scaffold (expected to land alongside the file-management screens in later branches of the retrofit stack).
 
 **Negative / things to watch:**
 - New screens MUST use `FoldioScaffold` (or another inset-aware container). A screen built as a raw `Column` with no inset handling will draw under the status bar.

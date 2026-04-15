@@ -152,9 +152,29 @@ suspend inline fun <reified Response : Any> HttpClient.delete(
 }
 
 /**
+ * Maps an [HttpResponse] to a `Result<Unit, DataError.Remote>` for endpoints that
+ * return `204 No Content`. Any 2xx becomes [Result.Success] without attempting to
+ * deserialize a body. Shared between [postEmpty] and [deleteEmpty] so status
+ * mappings (e.g. a future 410/412 addition) can't drift between them.
+ */
+fun HttpResponse.toEmptyResult(): Result<Unit, DataError.Remote> = when (status.value) {
+    in 200..299 -> Result.Success(Unit)
+    400 -> Result.Failure(DataError.Remote.BAD_REQUEST)
+    401 -> Result.Failure(DataError.Remote.UNAUTHORIZED)
+    403 -> Result.Failure(DataError.Remote.FORBIDDEN)
+    404 -> Result.Failure(DataError.Remote.NOT_FOUND)
+    408 -> Result.Failure(DataError.Remote.REQUEST_TIMEOUT)
+    409 -> Result.Failure(DataError.Remote.CONFLICT)
+    413 -> Result.Failure(DataError.Remote.PAYLOAD_TOO_LARGE)
+    429 -> Result.Failure(DataError.Remote.TOO_MANY_REQUESTS)
+    500 -> Result.Failure(DataError.Remote.SERVER_ERROR)
+    503 -> Result.Failure(DataError.Remote.SERVICE_UNAVAILABLE)
+    else -> Result.Failure(DataError.Remote.UNKNOWN)
+}
+
+/**
  * Variant of [post] for endpoints that return `204 No Content` such as `/auth/logout`
- * and `/auth/password-reset/...`. Treats any 2xx as success without attempting to
- * deserialize a body.
+ * and `/auth/password-reset/...`.
  */
 suspend inline fun <reified Request> HttpClient.postEmpty(
     route: String,
@@ -171,22 +191,7 @@ suspend inline fun <reified Request> HttpClient.postEmpty(
                 builder()
             }
         },
-        handleResponse = { response ->
-            when (response.status.value) {
-                in 200..299 -> Result.Success(Unit)
-                400 -> Result.Failure(DataError.Remote.BAD_REQUEST)
-                401 -> Result.Failure(DataError.Remote.UNAUTHORIZED)
-                403 -> Result.Failure(DataError.Remote.FORBIDDEN)
-                404 -> Result.Failure(DataError.Remote.NOT_FOUND)
-                408 -> Result.Failure(DataError.Remote.REQUEST_TIMEOUT)
-                409 -> Result.Failure(DataError.Remote.CONFLICT)
-                413 -> Result.Failure(DataError.Remote.PAYLOAD_TOO_LARGE)
-                429 -> Result.Failure(DataError.Remote.TOO_MANY_REQUESTS)
-                500 -> Result.Failure(DataError.Remote.SERVER_ERROR)
-                503 -> Result.Failure(DataError.Remote.SERVICE_UNAVAILABLE)
-                else -> Result.Failure(DataError.Remote.UNKNOWN)
-            }
-        },
+        handleResponse = { it.toEmptyResult() },
     )
 }
 
@@ -208,7 +213,6 @@ suspend inline fun <reified Request, reified Response : Any> HttpClient.patch(
 
 /**
  * Variant of [delete] for endpoints that return `204 No Content`.
- * Treats any 2xx as success without attempting to deserialize a body.
  */
 suspend inline fun HttpClient.deleteEmpty(
     route: String,
@@ -223,21 +227,6 @@ suspend inline fun HttpClient.deleteEmpty(
                 builder()
             }
         },
-        handleResponse = { response ->
-            when (response.status.value) {
-                in 200..299 -> Result.Success(Unit)
-                400 -> Result.Failure(DataError.Remote.BAD_REQUEST)
-                401 -> Result.Failure(DataError.Remote.UNAUTHORIZED)
-                403 -> Result.Failure(DataError.Remote.FORBIDDEN)
-                404 -> Result.Failure(DataError.Remote.NOT_FOUND)
-                408 -> Result.Failure(DataError.Remote.REQUEST_TIMEOUT)
-                409 -> Result.Failure(DataError.Remote.CONFLICT)
-                413 -> Result.Failure(DataError.Remote.PAYLOAD_TOO_LARGE)
-                429 -> Result.Failure(DataError.Remote.TOO_MANY_REQUESTS)
-                500 -> Result.Failure(DataError.Remote.SERVER_ERROR)
-                503 -> Result.Failure(DataError.Remote.SERVICE_UNAVAILABLE)
-                else -> Result.Failure(DataError.Remote.UNKNOWN)
-            }
-        },
+        handleResponse = { it.toEmptyResult() },
     )
 }
