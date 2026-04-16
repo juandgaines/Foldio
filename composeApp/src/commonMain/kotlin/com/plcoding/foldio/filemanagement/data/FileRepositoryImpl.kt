@@ -171,6 +171,9 @@ internal class FileRepositoryImpl(
             }
     }
 
+    override suspend fun countChildren(parentId: String): Int =
+        itemDao.countByParent(parentId)
+
     override suspend fun deleteItem(
         id: String,
     ): EmptyResult<DataError> {
