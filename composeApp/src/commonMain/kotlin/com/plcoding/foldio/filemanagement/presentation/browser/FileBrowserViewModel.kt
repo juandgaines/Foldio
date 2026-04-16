@@ -74,6 +74,7 @@ class FileBrowserViewModel(
     fun onAction(action: FileBrowserAction) {
         when (action) {
             is FileBrowserAction.NavigateToFolder -> navigateToFolder(action.folder)
+            is FileBrowserAction.OpenFolder -> openFolder(action.folderId)
             FileBrowserAction.NavigateUp -> navigateUp()
             FileBrowserAction.NavigateToRoot -> navigateToRoot()
             FileBrowserAction.ToggleViewMode -> toggleViewMode()
@@ -84,7 +85,6 @@ class FileBrowserViewModel(
             is FileBrowserAction.CreateFolder -> createFolder(action.name)
             is FileBrowserAction.RenameItem -> renameItem(action.newName)
             is FileBrowserAction.ConfirmDelete -> deleteItem(action.item)
-            is FileBrowserAction.MoveItem -> moveItem(action.targetParentId)
             FileBrowserAction.DismissDialog -> dismissDialogs()
             FileBrowserAction.ShowCreateFolderDialog -> {
                 _state.update { it.copy(showCreateFolderDialog = true) }
@@ -141,6 +141,29 @@ class FileBrowserViewModel(
         if (_state.value.folderStack.isEmpty() && _state.value.currentFolder == null) return
         _state.update { it.copy(currentFolder = null, folderStack = emptyList()) }
         parentIdFlow.value = null
+    }
+
+    /**
+     * Deep-link entry point (AC-002-057, AC-002-063): resolve a parent folder
+     * by id and jump into it. No-ops silently if already showing that folder
+     * (repeat deep-links on the same parent during a single app session).
+     * On lookup failure (e.g. folder deleted by another device), falls back
+     * to root and surfaces a snackbar error.
+     */
+    private fun openFolder(folderId: String) {
+        if (_state.value.currentFolder?.id == folderId) return
+        viewModelScope.launch {
+            fileRepository.getItem(folderId)
+                .onSuccess { item ->
+                    // Reset stack to root first so the target folder's ancestor
+                    // path doesn't get piled on top of whatever was showing.
+                    _state.update { it.copy(currentFolder = null, folderStack = emptyList()) }
+                    navigateToFolder(item)
+                }
+                .onFailure { error ->
+                    eventChannel.send(FileBrowserEvent.ShowError(error.toDispatchedUiText()))
+                }
+        }
     }
 
     private fun toggleViewMode() {
@@ -263,23 +286,10 @@ class FileBrowserViewModel(
         }
     }
 
-    private fun moveItem(targetParentId: String) {
-        val item = _state.value.showMovePickerFor ?: return
-        _state.update { it.copy(showMovePickerFor = null) }
-
-        viewModelScope.launch {
-            fileRepository.moveItem(
-                id = item.id,
-                targetParentId = targetParentId,
-                baseVersionId = item.currentVersionId,
-            ).onSuccess {
-                    _refreshSignal.emit(Unit)
-                }
-                .onFailure { error ->
-                    eventChannel.send(FileBrowserEvent.ShowError(error.toDispatchedUiText()))
-                }
-        }
-    }
+    // The move PATCH now runs inside `MovePickerViewModel` (AC-002-094) so the
+    // picker can stay open on CIRCULAR_MOVE / VERSION_CONFLICT. FileBrowser
+    // just listens for the `moveDidSucceed` signal from the MovePicker route
+    // and fires `Refresh` on return — handled in the route composable.
 
     private fun dismissDialogs() {
         _state.update {

@@ -4,6 +4,14 @@ import com.plcoding.foldio.filemanagement.domain.Item
 
 sealed interface FileBrowserAction {
     data class NavigateToFolder(val folder: Item) : FileBrowserAction
+
+    /**
+     * Deep-link into a folder by id (AC-002-057, AC-002-063). The VM fetches
+     * the folder via FileRepository.getItem, then delegates to the regular
+     * NavigateToFolder path so the stack + top-bar title stay consistent with
+     * hand-navigation.
+     */
+    data class OpenFolder(val folderId: String) : FileBrowserAction
     data object NavigateUp : FileBrowserAction
     data object NavigateToRoot : FileBrowserAction
     data object ToggleViewMode : FileBrowserAction
@@ -16,7 +24,6 @@ sealed interface FileBrowserAction {
     data class CreateFolder(val name: String) : FileBrowserAction
     data class RenameItem(val newName: String) : FileBrowserAction
     data class ConfirmDelete(val item: Item) : FileBrowserAction
-    data class MoveItem(val targetParentId: String) : FileBrowserAction
     data object DismissDialog : FileBrowserAction
     data object ShowCreateFolderDialog : FileBrowserAction
     data class ShowRenameDialog(val item: Item) : FileBrowserAction

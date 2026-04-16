@@ -5,8 +5,11 @@ import com.plcoding.foldio.filemanagement.domain.Item
 
 data class MovePickerState(
     val itemToMoveId: String,
+    val itemToMove: Item? = null,
     val rootFolders: List<FolderNode> = emptyList(),
     val isLoading: Boolean = false,
+    /** In-flight PATCH after "Move here" — keeps the button disabled without closing the picker. */
+    val isConfirming: Boolean = false,
     val error: UiText? = null,
     val selectedFolderId: String? = null,
 )

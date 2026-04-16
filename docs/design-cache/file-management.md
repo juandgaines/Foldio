@@ -257,7 +257,7 @@ get_screenshot(nodeId="<node>", fileKey="p3GmbWG5ZFgHFM4BzXHzCw")
   - Format: "Root > Work > Projects > Assets" (current folder highlighted with `primary` color)
   - Each segment is tappable
   - Text style: `bodySmall` (13sp), `onSurfaceVariant` for ancestors, `primary` for current
-  - Separator: ">" character, `onSurfaceVariant`
+  - Separator: `Icons.AutoMirrored.Filled.KeyboardArrowRight` icon, 16dp, `onSurfaceVariant`, decorative (`contentDescription = null` — screen readers do not announce it)
   - Horizontal padding: 16dp
   - Vertical padding: 8dp top and bottom
 
@@ -301,8 +301,8 @@ get_screenshot(nodeId="<node>", fileKey="p3GmbWG5ZFgHFM4BzXHzCw")
   - Body: "This file will be permanently deleted and cannot be recovered.", `bodySmall`, `onSurfaceVariant`
   - For folders with contents: "This folder and all its contents will be permanently deleted and cannot be recovered."
   - Actions:
-    - "Cancel": `FoldioSecondaryButton`
-    - "Delete": `FoldioDestructiveButton` (red background `#F24D4D`, white text)
+    - "Cancel": `FoldioSecondaryButton`. `FoldioDialog.cancelText` has NO default value — callers must pass `stringResource(Res.string.cancel_button)` (or the equivalent) explicitly.
+    - "Delete": `FoldioDestructiveButton` (red background `#F24D4D`, white text). While `isConfirmLoading = true`, the destructive button is disabled in-place (no in-button spinner, matching Material's destructive-action pattern).
   - **Batch delete variant:**
     - Title: "Delete 4 files?"
     - Body: "These files will be permanently deleted and cannot be recovered."
@@ -483,23 +483,23 @@ FileItemRow(
 
 ### 2. FileTypeIcon
 
-Colored icon component for file types.
+Colored icon component for file types. Every background + icon-tint pair is routed through `MaterialTheme.colorScheme.*` or `.extended.*` in `rememberFileTypeStyle()` — do NOT hardcode `Color.White` or raw palette constants. The light-theme `onPrimary` is a dark color (`#0F0F11`) for WCAG contrast, so literal "white" references in this doc are for mental mapping only.
 
-| File Extension | Background Color | Icon |
+| File Extension | Background token | Icon tint token |
 |---|---|---|
-| Folder | `surfaceVariant` | Folder outline, `onSurfaceVariant` |
-| .png, .jpg, .jpeg, .gif, .webp | `#4F8EF7` (primary blue) | Image icon, white |
-| .pdf | `#F24D4D` (error red) | PDF icon, white |
-| .mp4, .mov, .avi | `#9B6FEB` (accent purple) | Video icon, white |
-| .doc, .docx | `#4F8EF7` (primary blue) | Document icon, white |
-| .xls, .xlsx | `#23C55E` (success green) | Spreadsheet icon, white |
-| .pptx, .ppt | `#F5A623` (warning amber) | Presentation icon, white |
-| .zip, .rar | `#6B7280` (offline gray) | Archive icon, white |
-| .txt, .md | `#8E8E9A` (secondary) | Text icon, white |
-| Other | `#6B7280` (offline gray) | Generic file icon, white |
+| Folder | `colorScheme.surfaceVariant` | `colorScheme.onSurfaceVariant` |
+| .png, .jpg, .jpeg, .gif, .webp | `colorScheme.primary` | `colorScheme.onPrimary` |
+| .pdf | `colorScheme.error` | `colorScheme.onError` |
+| .mp4, .mov, .avi | `colorScheme.tertiary` | `colorScheme.onTertiary` |
+| .doc, .docx | `colorScheme.primary` | `colorScheme.onPrimary` |
+| .xls, .xlsx | `extended.success` | `extended.onSuccess` |
+| .pptx, .ppt | `extended.warning` | `extended.onWarning` |
+| .zip, .rar | `extended.offline` | `extended.onOffline` |
+| .txt, .md | `extended.offline` | `extended.onOffline` |
+| Other | `extended.offline` | `extended.onOffline` |
 
-- Container: 40x40dp, 8dp radius
-- Icon: 24dp, centered, white
+- Container: 40x40dp, `FoldioTheme.shapes.thumbnailShape`
+- Icon: 24dp, centered
 
 ### 3. FoldioFab
 

@@ -31,8 +31,18 @@ data object ForgotPasswordRoute
 data class ResetPasswordRoute(val token: String? = null)
 
 // Home screen routes
+
+/**
+ * File browser route.
+ *
+ * [openParentId] — optional deep-link into a specific folder, set when the user
+ * taps a search result or a recents entry (AC-002-057, AC-002-063). The screen's
+ * `LaunchedEffect(route.openParentId)` dispatches `FileBrowserAction.OpenFolder`,
+ * which fetches the folder item and navigates into it. Defaults to `null` for
+ * regular bottom-bar taps, which land at root.
+ */
 @Serializable
-data object FileBrowserRoute
+data class FileBrowserRoute(val openParentId: String? = null)
 
 @Serializable
 data object RecentsRoute
