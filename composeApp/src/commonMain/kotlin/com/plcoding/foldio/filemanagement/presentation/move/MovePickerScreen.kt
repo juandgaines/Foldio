@@ -31,6 +31,9 @@ import com.plcoding.foldio.core.designsystem.components.FoldioPrimaryButton
 import com.plcoding.foldio.core.designsystem.components.FoldioScaffold
 import com.plcoding.foldio.core.designsystem.components.HorizontalSpacer
 import com.plcoding.foldio.core.designsystem.components.VerticalSpacer
+import foldio.composeapp.generated.resources.Res
+import foldio.composeapp.generated.resources.move_picker_current_location
+import org.jetbrains.compose.resources.stringResource
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -80,6 +83,9 @@ fun MovePickerScreen(
                         FolderRow(
                             node = node,
                             isSelected = node.item.id == state.selectedFolderId,
+                            // AC-002-034: mark the item's current parent so the user
+                            // doesn't "move to" where it already lives.
+                            isCurrentLocation = node.item.id == state.itemToMove?.parentId,
                             onToggle = { onAction(MovePickerAction.ToggleFolder(node.item.id)) },
                             onSelect = { onAction(MovePickerAction.SelectFolder(node.item.id)) },
                         )
@@ -120,6 +126,7 @@ fun MovePickerScreen(
 private fun FolderRow(
     node: FolderNode,
     isSelected: Boolean,
+    isCurrentLocation: Boolean,
     onToggle: () -> Unit,
     onSelect: () -> Unit,
 ) {
@@ -149,12 +156,23 @@ private fun FolderRow(
             modifier = Modifier.size(24.dp),
         )
         HorizontalSpacer(width = 12.dp)
-        Text(
-            text = node.item.name,
-            style = MaterialTheme.typography.titleSmall,
-            color = textColor,
-            modifier = Modifier.weight(1f),
-        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = node.item.name,
+                style = MaterialTheme.typography.titleSmall,
+                color = textColor,
+            )
+            if (isCurrentLocation) {
+                // AC-002-034: subtitle label so the user can see which folder
+                // the item is currently in. Uses `labelSmall` + `onSurfaceVariant`
+                // for muted distinction from the selected-highlight state.
+                Text(
+                    text = stringResource(Res.string.move_picker_current_location),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
         IconButton(onClick = onToggle) {
             Icon(
                 imageVector = if (node.isExpanded) {

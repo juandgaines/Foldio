@@ -57,4 +57,13 @@ interface FileRepository {
     ): Result<Item, DataError>
 
     suspend fun deleteItem(id: String): EmptyResult<DataError>
+
+    /**
+     * Cheap count of locally-cached child items under [parentId]. Used by the
+     * delete flow (AC-002-041) to pick the empty-folder vs with-contents
+     * confirmation body. Returns what Room knows right now — no network call.
+     * A value of 0 means "no cached children"; the caller may still want to
+     * treat unknown state conservatively (default to the with-contents body).
+     */
+    suspend fun countChildren(parentId: String): Int
 }

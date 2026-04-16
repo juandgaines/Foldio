@@ -49,4 +49,13 @@ interface ItemDao {
      */
     @Query("DELETE FROM items WHERE parentId IS :parentId")
     suspend fun clearByParent(parentId: String?)
+
+    /**
+     * Cache-presence probe used by `ItemsRemoteMediator.initialize()` to decide
+     * between LAUNCH_INITIAL_REFRESH (no cache) and SKIP_INITIAL_REFRESH (cache
+     * already populated — user is back-navigating or coming up offline).
+     * See AC-002-004 / -080 / -087.
+     */
+    @Query("SELECT COUNT(*) FROM items WHERE parentId IS :parentId")
+    suspend fun countByParent(parentId: String?): Int
 }

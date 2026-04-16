@@ -1,7 +1,6 @@
 package com.plcoding.foldio.filemanagement.data
 
 import com.plcoding.foldio.core.data.network.constructRoute
-import com.plcoding.foldio.core.data.network.deleteEmpty
 import com.plcoding.foldio.core.data.network.get
 import com.plcoding.foldio.core.data.network.platformSafeCall
 import com.plcoding.foldio.core.data.network.post
@@ -17,6 +16,7 @@ import com.plcoding.foldio.filemanagement.data.dto.UpdateItemRequest
 import com.plcoding.foldio.filemanagement.domain.FileManagementError
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
+import io.ktor.client.request.delete
 import io.ktor.client.request.patch
 import io.ktor.client.request.setBody
 import io.ktor.client.request.url
@@ -116,10 +116,51 @@ internal class ItemsApiService(
         }
     }
 
+    /**
+     * Deletes an item. 409 responses are parsed like [updateItem] so the VM
+     * can surface a specific [FileManagementError.ActiveUpload] instead of a
+     * generic "conflict" (AC-002-045). Return type is [DataError] (not
+     * [DataError.Remote]) because the typed conflict variants live in
+     * [FileManagementError], which implements [DataError] from the feature
+     * package.
+     */
     suspend fun deleteItem(
         id: String,
-    ): EmptyResult<DataError.Remote> =
-        httpClient.deleteEmpty(route = "/items/$id")
+    ): EmptyResult<DataError> {
+        var capturedResponse: HttpResponse? = null
+
+        val result: EmptyResult<DataError> = platformSafeCall(
+            execute = {
+                httpClient.delete {
+                    url(constructRoute("/items/$id"))
+                }
+            },
+            handleResponse = { response ->
+                capturedResponse = response
+                when (response.status.value) {
+                    in 200..299 -> Result.Success(Unit)
+                    409 -> Result.Failure(DataError.Remote.CONFLICT)
+                    400 -> Result.Failure(DataError.Remote.BAD_REQUEST)
+                    401 -> Result.Failure(DataError.Remote.UNAUTHORIZED)
+                    403 -> Result.Failure(DataError.Remote.FORBIDDEN)
+                    404 -> Result.Failure(DataError.Remote.NOT_FOUND)
+                    408 -> Result.Failure(DataError.Remote.REQUEST_TIMEOUT)
+                    413 -> Result.Failure(DataError.Remote.PAYLOAD_TOO_LARGE)
+                    429 -> Result.Failure(DataError.Remote.TOO_MANY_REQUESTS)
+                    500 -> Result.Failure(DataError.Remote.SERVER_ERROR)
+                    503 -> Result.Failure(DataError.Remote.SERVICE_UNAVAILABLE)
+                    else -> Result.Failure(DataError.Remote.UNKNOWN)
+                }
+            },
+        )
+
+        return if (result is Result.Failure && result.error == DataError.Remote.CONFLICT) {
+            capturedResponse?.let { parseConflictError(it) }
+                ?: Result.Failure(DataError.Remote.CONFLICT)
+        } else {
+            result
+        }
+    }
 
     /**
      * Parses a 409 response body into a typed [FileManagementError]. Catches

@@ -2,16 +2,12 @@ package com.plcoding.foldio.filemanagement.presentation.move
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.map
 import com.plcoding.foldio.core.domain.util.onFailure
 import com.plcoding.foldio.core.domain.util.onSuccess
-import com.plcoding.foldio.core.presentation.util.UiText
-import com.plcoding.foldio.core.presentation.util.toUiText
-import com.plcoding.foldio.filemanagement.domain.FileManagementError
 import com.plcoding.foldio.filemanagement.domain.FileRepository
 import com.plcoding.foldio.filemanagement.domain.ItemType
-import com.plcoding.foldio.filemanagement.presentation.util.toUiText as toFileManagementUiText
+import com.plcoding.foldio.filemanagement.presentation.util.toDispatchedUiText
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -172,14 +168,4 @@ class MovePickerViewModel(
         }
     }
 
-    /**
-     * Dispatches to the feature-specific UiText mapping for FileManagementError
-     * (CircularMove / VersionConflict / DuplicateName / ActiveUpload) and
-     * falls back to the core DataError mapping otherwise. Keeps feature
-     * error strings out of core DataErrorToUiText.
-     */
-    private fun DataError.toDispatchedUiText(): UiText = when (this) {
-        is FileManagementError -> toFileManagementUiText()
-        else -> toUiText()
-    }
 }

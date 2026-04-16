@@ -53,8 +53,15 @@ import androidx.compose.ui.unit.dp
 import androidx.paging.LoadState
 import androidx.paging.PagingData
 import androidx.paging.compose.LazyPagingItems
+import com.plcoding.foldio.core.data.paging.DataErrorException
+import com.plcoding.foldio.filemanagement.presentation.util.toDispatchedUiText
 import foldio.composeapp.generated.resources.Res
 import foldio.composeapp.generated.resources.cancel_button
+import foldio.composeapp.generated.resources.delete_file_body
+import foldio.composeapp.generated.resources.delete_folder_body
+import foldio.composeapp.generated.resources.delete_folder_empty_body
+import foldio.composeapp.generated.resources.error_unknown
+import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
 import androidx.paging.compose.collectAsLazyPagingItems
 import androidx.paging.compose.itemKey
@@ -97,6 +104,23 @@ fun FileBrowserScreen(
     // a RemoteMediator REFRESH and re-sync cursors.
     LaunchedEffect(items) {
         refreshSignal.collect { items.refresh() }
+    }
+
+    // AC-002-090: when pull-to-refresh fails on a non-empty list, the list
+    // stays visible (that's the AC-002-080 cache-first behaviour) but the
+    // user needs to know the refresh didn't land. Surface a snackbar; the
+    // "blank screen + retry" branch at isInitialError below covers the
+    // empty-cache case.
+    val refreshState = items.loadState.refresh
+    LaunchedEffect(refreshState, items.itemCount) {
+        if (refreshState is LoadState.Error && items.itemCount > 0 && snackbarHostState != null) {
+            snackbarHostState.currentSnackbarData?.dismiss()
+            val dataError = (refreshState.error as? DataErrorException)?.dataError
+            val message = dataError?.toDispatchedUiText()?.asStringAsync()
+                ?: refreshState.error.message
+                ?: getString(Res.string.error_unknown)
+            snackbarHostState.showSnackbar(message)
+        }
     }
 
     FoldioScaffold(
@@ -192,6 +216,7 @@ fun FileBrowserScreen(
     if (state.showDeleteDialog && state.selectedItem != null) {
         DeleteConfirmationDialog(
             item = state.selectedItem,
+            childCount = state.deleteTargetChildCount,
             onConfirm = { onAction(FileBrowserAction.ConfirmDelete(state.selectedItem)) },
             onCancel = { onAction(FileBrowserAction.DismissDialog) },
         )
@@ -602,13 +627,18 @@ private fun RenameDialog(
 @Composable
 private fun DeleteConfirmationDialog(
     item: Item,
+    childCount: Int?,
     onConfirm: () -> Unit,
     onCancel: () -> Unit,
 ) {
-    val body = if (item.type == ItemType.FOLDER) {
-        "This folder and all its contents will be permanently deleted and cannot be recovered."
-    } else {
-        "This file will be permanently deleted and cannot be recovered."
+    // AC-002-041: pick the empty-folder variant when we know the folder has
+    // zero cached children. `null` is "still loading / file" — in that case
+    // fall back to the with-contents body (conservative — safer to warn about
+    // contents that might exist than to undersell what "delete" will remove).
+    val body = when {
+        item.type == ItemType.FILE -> stringResource(Res.string.delete_file_body)
+        childCount == 0 -> stringResource(Res.string.delete_folder_empty_body)
+        else -> stringResource(Res.string.delete_folder_body)
     }
 
     FoldioDialog(

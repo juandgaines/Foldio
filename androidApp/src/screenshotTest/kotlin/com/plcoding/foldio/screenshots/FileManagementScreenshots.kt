@@ -297,6 +297,19 @@ fun MovePickerExpandedLightPreview() {
     val projects = sampleFolder("projects", "Projects")
     val archive = sampleFolder("archive", "Archive")
     val personal = sampleFolder("personal", "Personal")
+    // Item currently lives under "archive" — the tree row for Archive will
+    // render the "Current location" subtitle (AC-002-034).
+    val itemToMove = Item(
+        id = "item-being-moved",
+        name = "Q1_Report.pdf",
+        type = ItemType.FILE,
+        parentId = "archive",
+        mimeType = "application/pdf",
+        sizeBytes = 1_800_000L,
+        currentVersionId = "v1",
+        createdAt = FIXED_NOW,
+        updatedAt = FIXED_NOW,
+    )
 
     FoldioTheme(darkTheme = false) {
         MovePickerScreen(
@@ -314,7 +327,8 @@ fun MovePickerExpandedLightPreview() {
                     FolderNode(item = personal, depth = 0),
                 ),
                 selectedFolderId = "projects",
-                itemToMoveId = "item-being-moved",
+                itemToMoveId = itemToMove.id,
+                itemToMove = itemToMove,
             ),
             onAction = {},
         )
@@ -333,6 +347,17 @@ fun MovePickerExpandedDarkPreview() {
     val projects = sampleFolder("projects", "Projects")
     val archive = sampleFolder("archive", "Archive")
     val personal = sampleFolder("personal", "Personal")
+    val itemToMove = Item(
+        id = "item-being-moved",
+        name = "Q1_Report.pdf",
+        type = ItemType.FILE,
+        parentId = "archive",
+        mimeType = "application/pdf",
+        sizeBytes = 1_800_000L,
+        currentVersionId = "v1",
+        createdAt = FIXED_NOW,
+        updatedAt = FIXED_NOW,
+    )
 
     FoldioTheme(darkTheme = true) {
         MovePickerScreen(
@@ -350,7 +375,8 @@ fun MovePickerExpandedDarkPreview() {
                     FolderNode(item = personal, depth = 0),
                 ),
                 selectedFolderId = "projects",
-                itemToMoveId = "item-being-moved",
+                itemToMoveId = itemToMove.id,
+                itemToMove = itemToMove,
             ),
             onAction = {},
         )

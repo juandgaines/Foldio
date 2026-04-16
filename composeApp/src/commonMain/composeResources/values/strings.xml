@@ -112,6 +112,8 @@
     <string name="delete_file_title">Delete %1$s?</string>
     <string name="delete_file_body">This file will be permanently deleted and cannot be recovered.</string>
     <string name="delete_folder_body">This folder and all its contents will be permanently deleted and cannot be recovered.</string>
+    <!-- AC-002-041: empty-folder variant — no "contents" language. -->
+    <string name="delete_folder_empty_body">This folder will be permanently deleted and cannot be recovered.</string>
 
     <!-- File management: context menu -->
     <string name="action_rename">Rename</string>
@@ -135,6 +137,8 @@
     <!-- File management: move picker -->
     <string name="move_to_title">Move to</string>
     <string name="move_here_button">Move here</string>
+    <!-- AC-002-034: indicates the item's current parent folder in the tree. -->
+    <string name="move_picker_current_location">Current location</string>
 
     <!-- File management: search -->
     <string name="search_placeholder">Search files…</string>

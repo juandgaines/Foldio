@@ -36,9 +36,18 @@ internal class ItemsRemoteMediator(
 ) : RemoteMediator<Int, ItemEntity>() {
 
     override suspend fun initialize(): InitializeAction {
-        // Always hit the API on first attach. If you want to serve stale cache first,
-        // switch to SKIP_INITIAL_REFRESH and add a cache-age check.
-        return InitializeAction.LAUNCH_INITIAL_REFRESH
+        // Cache-first: when this parent already has rows in Room (user is
+        // back-navigating, switching folders, or cold-starting offline), serve
+        // them immediately instead of forcing a network REFRESH that could
+        // wipe-and-replace them with a stale API fetch (AC-002-004, -080, -087).
+        // User-initiated pull-to-refresh still triggers REFRESH explicitly via
+        // `LazyPagingItems.refresh()` — SKIP only affects the auto-refresh on
+        // attach.
+        return if (itemDao.countByParent(parentId) > 0) {
+            InitializeAction.SKIP_INITIAL_REFRESH
+        } else {
+            InitializeAction.LAUNCH_INITIAL_REFRESH
+        }
     }
 
     override suspend fun load(

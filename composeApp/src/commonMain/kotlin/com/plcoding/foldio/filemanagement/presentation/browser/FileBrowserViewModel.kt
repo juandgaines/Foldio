@@ -8,13 +8,10 @@ import com.plcoding.foldio.core.data.network.NetworkObserver
 import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.onFailure
 import com.plcoding.foldio.core.domain.util.onSuccess
-import com.plcoding.foldio.core.presentation.util.UiText
-import com.plcoding.foldio.core.presentation.util.toUiText
-import com.plcoding.foldio.filemanagement.domain.FileManagementError
 import com.plcoding.foldio.filemanagement.domain.FileRepository
 import com.plcoding.foldio.filemanagement.domain.Item
 import com.plcoding.foldio.filemanagement.domain.ItemType
-import com.plcoding.foldio.filemanagement.presentation.util.toUiText as toFileManagementUiText
+import com.plcoding.foldio.filemanagement.presentation.util.toDispatchedUiText
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
@@ -92,9 +89,7 @@ class FileBrowserViewModel(
             is FileBrowserAction.ShowRenameDialog -> {
                 _state.update { it.copy(selectedItem = action.item, showRenameDialog = true) }
             }
-            is FileBrowserAction.ShowDeleteDialog -> {
-                _state.update { it.copy(selectedItem = action.item, showDeleteDialog = true) }
-            }
+            is FileBrowserAction.ShowDeleteDialog -> showDeleteDialog(action.item)
             is FileBrowserAction.ShowMovePicker -> {
                 _state.update { it.copy(showMovePickerFor = action.item) }
                 viewModelScope.launch {
@@ -267,9 +262,40 @@ class FileBrowserViewModel(
         }
     }
 
+    /**
+     * Opens the delete dialog and, for folders, fetches the locally-cached
+     * child count so the dialog can render the empty-folder variant when
+     * applicable (AC-002-041). Uses Room-only lookup — no network call — so
+     * the dialog opens immediately and the count races in.
+     */
+    private fun showDeleteDialog(item: Item) {
+        _state.update {
+            it.copy(
+                selectedItem = item,
+                showDeleteDialog = true,
+                deleteTargetChildCount = null,
+            )
+        }
+        if (item.type == ItemType.FOLDER) {
+            viewModelScope.launch {
+                val count = fileRepository.countChildren(item.id)
+                _state.update { current ->
+                    // Guard against the user cancelling + picking a different item
+                    // before the count returns; only apply when the same folder
+                    // is still the dialog target.
+                    if (current.selectedItem?.id == item.id) {
+                        current.copy(deleteTargetChildCount = count)
+                    } else current
+                }
+            }
+        }
+    }
+
     private fun deleteItem(item: Item) {
         viewModelScope.launch {
-            _state.update { it.copy(showDeleteDialog = false, selectedItem = null) }
+            _state.update {
+                it.copy(showDeleteDialog = false, selectedItem = null, deleteTargetChildCount = null)
+            }
 
             fileRepository.deleteItem(item.id)
                 .onSuccess {
@@ -299,20 +325,11 @@ class FileBrowserViewModel(
                 showRenameDialog = false,
                 showDeleteDialog = false,
                 showMovePickerFor = null,
+                deleteTargetChildCount = null,
                 dialogError = null,
                 isDialogLoading = false,
             )
         }
     }
 
-    /**
-     * Dispatches to the feature-specific mapping for FileManagementError
-     * (DuplicateName / CircularMove / etc.) and falls back to the core
-     * DataError mapping otherwise. Avoids routing feature conflicts through
-     * the core catch-all "Unknown error" bucket.
-     */
-    private fun DataError.toDispatchedUiText(): UiText = when (this) {
-        is FileManagementError -> toFileManagementUiText()
-        else -> toUiText()
-    }
 }

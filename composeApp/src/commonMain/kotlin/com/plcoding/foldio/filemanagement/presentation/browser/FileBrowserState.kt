@@ -20,6 +20,12 @@ data class FileBrowserState(
     val showCreateFolderDialog: Boolean = false,
     val showRenameDialog: Boolean = false,
     val showDeleteDialog: Boolean = false,
+    /**
+     * Cached child count for the folder that's about to be deleted (AC-002-041).
+     * `null` means either "not yet loaded" or "the selected item is a file".
+     * Populated by `FileBrowserViewModel.ShowDeleteDialog` via `ItemDao.countByParent`.
+     */
+    val deleteTargetChildCount: Int? = null,
     val showMovePickerFor: Item? = null,
     val dialogError: UiText? = null,
     val isDialogLoading: Boolean = false,
