@@ -58,4 +58,12 @@ interface ItemDao {
      */
     @Query("SELECT COUNT(*) FROM items WHERE parentId IS :parentId")
     suspend fun countByParent(parentId: String?): Int
+
+    /**
+     * Wipes the entire items table. Called by `FileRepository.invalidateAll()` on an
+     * SSE `FULL_SYNC_REQUIRED` (AC-006-080..084); the mediator will then re-populate
+     * from the server.
+     */
+    @Query("DELETE FROM items")
+    suspend fun clearAll()
 }

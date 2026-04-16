@@ -15,7 +15,6 @@ import platform.Foundation.NSURLIsExcludedFromBackupKey
 import platform.Foundation.NSUserDomainMask
 import platform.Foundation.create
 import platform.Foundation.dataWithContentsOfFile
-import platform.Foundation.fileURLWithPath
 import platform.Foundation.writeToFile
 import platform.Security.SecRandomCopyBytes
 import platform.Security.kSecRandomDefault

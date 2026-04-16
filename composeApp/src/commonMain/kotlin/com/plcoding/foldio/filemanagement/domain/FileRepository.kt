@@ -66,4 +66,26 @@ interface FileRepository {
      * treat unknown state conservatively (default to the with-contents body).
      */
     suspend fun countChildren(parentId: String): Int
+
+    // --- Cache invalidation (Wave 3 — driven by SyncEventDispatcher) ---
+
+    /**
+     * Drops the single cached row for [itemId] plus its remote-keys entry.
+     *
+     * Called from SSE `ITEM_CREATED` / `ITEM_UPDATED` / `ITEM_DELETED` handlers in
+     * `SyncEventDispatcher`. Because Room auto-invalidates any `PagingSource` whose
+     * underlying query result changed, deleting the row is enough to make the paged
+     * browser re-query; the `ItemsRemoteMediator` will then re-fetch the affected
+     * parent's page on the next load.
+     *
+     * Silently no-ops if [itemId] is not in the cache.
+     */
+    suspend fun invalidateItem(itemId: String)
+
+    /**
+     * Drops every cached item plus every remote-keys row. Called from SSE
+     * `FULL_SYNC_REQUIRED` handling (AC-006-080/-084). The next paged read will
+     * trigger a full mediator REFRESH and repopulate from the server.
+     */
+    suspend fun invalidateAll()
 }

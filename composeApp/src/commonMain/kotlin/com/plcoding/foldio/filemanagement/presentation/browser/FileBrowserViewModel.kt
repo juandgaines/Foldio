@@ -12,8 +12,11 @@ import com.plcoding.foldio.filemanagement.domain.FileRepository
 import com.plcoding.foldio.filemanagement.domain.Item
 import com.plcoding.foldio.filemanagement.domain.ItemType
 import com.plcoding.foldio.filemanagement.presentation.util.toDispatchedUiText
+import com.plcoding.foldio.sync.domain.SyncRepository
+import com.plcoding.foldio.sync.domain.SyncStatus
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -25,11 +28,13 @@ import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlin.time.Duration.Companion.seconds
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class FileBrowserViewModel(
     private val fileRepository: FileRepository,
     private val networkObserver: NetworkObserver,
+    private val syncRepository: SyncRepository,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(FileBrowserState())
@@ -62,6 +67,29 @@ class FileBrowserViewModel(
         networkObserver.isConnected
             .onEach { connected ->
                 _state.update { it.copy(isOffline = !connected) }
+            }
+            .launchIn(viewModelScope)
+
+        // AC-006-100..107: mirror SyncRepository.status into state and run the
+        // happy-path 3s SYNCED auto-hide. The `delay` lives here (not the DS
+        // component) per feedback_no_remember_in_ds_components — the pill stays
+        // a pure function of state.
+        syncRepository.status
+            .onEach { status ->
+                _state.update { it.copy(syncStatus = status, showSyncPill = true) }
+                if (status == SyncStatus.SYNCED) {
+                    delay(SYNC_PILL_AUTO_HIDE_DELAY)
+                    // Only hide if the state is still SYNCED — a transition
+                    // out of SYNCED during the delay should keep the pill
+                    // visible so the new state is announced.
+                    _state.update { current ->
+                        if (current.syncStatus == SyncStatus.SYNCED) {
+                            current.copy(showSyncPill = false)
+                        } else {
+                            current
+                        }
+                    }
+                }
             }
             .launchIn(viewModelScope)
 
@@ -101,6 +129,20 @@ class FileBrowserViewModel(
                     eventChannel.send(FileBrowserEvent.NavigateToSearch)
                 }
             }
+            FileBrowserAction.RetrySyncConnection -> retrySyncConnection()
+            FileBrowserAction.HideSyncPill -> _state.update { it.copy(showSyncPill = false) }
+        }
+    }
+
+    /**
+     * AC-006-105: Tap Retry on the sync-error banner. Delegates to
+     * [SyncRepository.connect] which resets the backoff counter and attempts a
+     * fresh SSE connection. The subsequent `status` emissions drive the pill
+     * back through CONNECTING -> SYNCED automatically.
+     */
+    private fun retrySyncConnection() {
+        viewModelScope.launch {
+            syncRepository.connect()
         }
     }
 
@@ -332,4 +374,9 @@ class FileBrowserViewModel(
         }
     }
 
+    private companion object {
+        // AC-006-101 happy-path auto-hide: once we hit SYNCED, the pill stays
+        // visible long enough to be readable, then fades so the UI goes quiet.
+        val SYNC_PILL_AUTO_HIDE_DELAY = 3.seconds
+    }
 }

@@ -3,6 +3,7 @@ package com.plcoding.foldio.filemanagement.presentation.browser
 import com.plcoding.foldio.core.presentation.util.UiText
 import com.plcoding.foldio.filemanagement.domain.Item
 import com.plcoding.foldio.filemanagement.domain.StorageUsage
+import com.plcoding.foldio.sync.domain.SyncStatus
 
 /**
  * File browser state. The item list is NOT part of state — it is a
@@ -29,6 +30,26 @@ data class FileBrowserState(
     val showMovePickerFor: Item? = null,
     val dialogError: UiText? = null,
     val isDialogLoading: Boolean = false,
+    /**
+     * Wave 3 sync status (AC-006-100..107). Driven by `SyncRepository.status`
+     * — the ViewModel observes it in `onStart` and mirrors into state.
+     */
+    val syncStatus: SyncStatus = SyncStatus.CONNECTING,
+    /**
+     * True when sync is paused because of the Wi-Fi-only user setting on
+     * mobile data (AC-006-103). Wired up once SyncPreferences × NetworkObserver
+     * plumbing lands; for now the field exists so the pill renders the correct
+     * "Sync paused (Wi-Fi only)" copy without a second VM change.
+     */
+    val syncWifiOnly: Boolean = false,
+    /**
+     * Controls visibility of the ambient sync pill. Always flips to `true`
+     * on a status change and is flipped back to `false` by the VM after a
+     * 3-second delay while the status is still SYNCED (the happy-path
+     * auto-hide per the wave-3-sync design cache). The delay lives in the
+     * VM, not the component, per `feedback_no_remember_in_ds_components`.
+     */
+    val showSyncPill: Boolean = false,
 )
 
 enum class ViewMode { LIST, GRID }

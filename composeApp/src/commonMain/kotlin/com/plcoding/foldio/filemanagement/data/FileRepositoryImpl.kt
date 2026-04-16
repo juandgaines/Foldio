@@ -189,6 +189,18 @@ internal class FileRepositoryImpl(
         }
     }
 
+    // --- Cache invalidation (Wave 3) ---
+
+    override suspend fun invalidateItem(itemId: String) {
+        itemDao.deleteById(itemId)
+        remoteKeysDao.deleteById(itemId)
+    }
+
+    override suspend fun invalidateAll() {
+        itemDao.clearAll()
+        remoteKeysDao.clearAll()
+    }
+
     private companion object {
         const val PAGE_SIZE = 20
         const val SEARCH_PAGE_SIZE = 30

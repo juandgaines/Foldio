@@ -3,6 +3,8 @@ package com.plcoding.foldio.core.di
 import com.plcoding.foldio.auth.di.authModule
 import com.plcoding.foldio.deviceinfo.di.deviceInfoModule
 import com.plcoding.foldio.filemanagement.di.fileManagementModule
+import com.plcoding.foldio.sync.data.SyncEventDispatcher
+import com.plcoding.foldio.sync.di.syncModule
 import org.koin.core.context.startKoin
 import org.koin.dsl.KoinAppDeclaration
 import org.koin.dsl.module
@@ -36,7 +38,7 @@ fun initKoin(
     // the commonMain-accessible entry point in Koin 4.x (`GlobalContext` is JVM-only).
     if (KoinPlatformTools.defaultContext().getOrNull() != null) return
 
-    startKoin {
+    val koinApp = startKoin {
         config?.invoke(this)
         modules(
             // Platform-provided flags that are available to every other module via Koin.
@@ -48,6 +50,15 @@ fun initKoin(
             deviceInfoModule,
             authModule,
             fileManagementModule,
+            syncModule,
         )
     }
+
+    // Start the Wave 3 SSE event dispatcher. It binds `SyncRepository.events` to
+    // cache invalidation + session-revoke handling for the lifetime of the process.
+    // Doing this in `initKoin` (and not lazily from a ViewModel) is deliberate:
+    //   - the dispatcher must survive every screen transition and VM teardown so
+    //     SSE bursts can't be dropped between navigations (AC-006-030..053)
+    // `start()` is idempotent; the guard at the top makes iOS double-init a no-op.
+    koinApp.koin.get<SyncEventDispatcher>().start()
 }

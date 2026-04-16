@@ -30,4 +30,8 @@ sealed interface FileBrowserAction {
     data class ShowDeleteDialog(val item: Item) : FileBrowserAction
     data class ShowMovePicker(val item: Item) : FileBrowserAction
     data object OnSearchClick : FileBrowserAction
+
+    // Wave 3 sync indicator (AC-006-105, AC-006-101 auto-hide)
+    data object RetrySyncConnection : FileBrowserAction
+    data object HideSyncPill : FileBrowserAction
 }

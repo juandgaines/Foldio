@@ -9,6 +9,7 @@ import io.ktor.client.plugins.defaultRequest
 import io.ktor.client.plugins.logging.LogLevel
 import io.ktor.client.plugins.logging.Logger
 import io.ktor.client.plugins.logging.Logging
+import io.ktor.client.plugins.sse.SSE
 import io.ktor.http.ContentType
 import io.ktor.http.contentType
 import io.ktor.serialization.kotlinx.json.json
@@ -69,6 +70,10 @@ fun createHttpClient(
                 }
             )
         }
+        // SSE plugin (spec 006 / Wave 3). Ktor's built-in SSE client parses event
+        // streams from `text/event-stream` endpoints and auto-sends `Last-Event-ID`
+        // on reconnect. Consumers open SSE sessions via `HttpClient.sse { ... }`.
+        install(SSE)
         install(Logging) {
             // Kermit-backed logger — writes to Logcat on Android (tag `KtorHttp`) and to
             // stdout on iOS (captured by Xcode's debug console).
