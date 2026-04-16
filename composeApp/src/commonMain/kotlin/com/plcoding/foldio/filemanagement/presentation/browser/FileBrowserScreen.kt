@@ -53,6 +53,9 @@ import androidx.compose.ui.unit.dp
 import androidx.paging.LoadState
 import androidx.paging.PagingData
 import androidx.paging.compose.LazyPagingItems
+import foldio.composeapp.generated.resources.Res
+import foldio.composeapp.generated.resources.cancel_button
+import org.jetbrains.compose.resources.stringResource
 import androidx.paging.compose.collectAsLazyPagingItems
 import androidx.paging.compose.itemKey
 import com.plcoding.foldio.core.designsystem.components.BottomSheetAction
@@ -68,6 +71,7 @@ import com.plcoding.foldio.core.designsystem.components.FoldioFab
 import com.plcoding.foldio.core.designsystem.components.FoldioLoadingIndicator
 import com.plcoding.foldio.core.designsystem.components.FoldioScaffold
 import com.plcoding.foldio.core.designsystem.components.FoldioTextField
+import com.plcoding.foldio.core.designsystem.components.StorageIndicator
 import com.plcoding.foldio.core.designsystem.theme.FoldioTheme
 import com.plcoding.foldio.core.designsystem.theme.extended
 import com.plcoding.foldio.filemanagement.domain.Item
@@ -136,6 +140,16 @@ fun FileBrowserScreen(
                     }
                 },
             )
+
+            // AC-002-070/071: display "X GB of Y GB used" in the file browser.
+            // Values come from GET /api/v1/storage/usage — fetched by the VM's
+            // loadStorageUsage() on start and after pull-to-refresh (AC-002-072).
+            state.storageUsage?.let { usage ->
+                StorageIndicator(
+                    usedBytes = usage.usedBytes,
+                    totalBytes = usage.totalBytes,
+                )
+            }
 
             FileBrowserContent(
                 items = items,
@@ -539,6 +553,7 @@ private fun CreateFolderDialog(
     FoldioDialog(
         title = "New Folder",
         confirmText = "Create",
+        cancelText = stringResource(Res.string.cancel_button),
         onConfirm = { onConfirm(folderName) },
         onCancel = onCancel,
         isConfirmLoading = isLoading,
@@ -568,6 +583,7 @@ private fun RenameDialog(
     FoldioDialog(
         title = "Rename",
         confirmText = "Rename",
+        cancelText = stringResource(Res.string.cancel_button),
         onConfirm = { onConfirm(name) },
         onCancel = onCancel,
         isConfirmLoading = isLoading,
@@ -599,6 +615,7 @@ private fun DeleteConfirmationDialog(
         title = "Delete ${item.name}?",
         body = body,
         confirmText = "Delete",
+        cancelText = stringResource(Res.string.cancel_button),
         onConfirm = onConfirm,
         onCancel = onCancel,
         isDestructive = true,

@@ -33,26 +33,39 @@ import org.koin.compose.viewmodel.koinViewModel
 import org.koin.core.parameter.parametersOf
 
 fun NavGraphBuilder.homeNavGraph(navController: NavController) {
-    navigation<HomeGraph>(startDestination = FileBrowserRoute) {
-        composable<FileBrowserRoute> {
+    navigation<HomeGraph>(startDestination = FileBrowserRoute()) {
+        composable<FileBrowserRoute> { backStackEntry ->
+            val route = backStackEntry.toRoute<FileBrowserRoute>()
             val viewModel = koinViewModel<FileBrowserViewModel>()
             val state by viewModel.state.collectAsStateWithLifecycle()
             val snackbarHostState = remember { SnackbarHostState() }
 
             LaunchedEffect(Unit) { viewModel.onStart() }
 
-            // Read move result from MovePicker when returning. This is a side
-            // effect (reads + mutates savedStateHandle, dispatches a VM action)
-            // that must run exactly once per return — wrap in LaunchedEffect
-            // keyed to the handle instead of firing it during composition,
-            // which could re-fire on recomposition (PR #13 review).
+            // AC-002-057 / AC-002-063: deep-link into a folder when arriving
+            // from a Search result or a Recents entry. Keyed on the id so a
+            // later recomposition of the same entry with the same argument
+            // won't re-dispatch.
+            LaunchedEffect(route.openParentId) {
+                route.openParentId?.let {
+                    viewModel.onAction(FileBrowserAction.OpenFolder(it))
+                }
+            }
+
+            // MovePicker now performs the move PATCH itself (AC-002-094) so
+            // it can stay open on CIRCULAR_MOVE / VERSION_CONFLICT. It signals
+            // success by setting `moveDidSucceed = true` on the FileBrowser
+            // backstack entry's savedStateHandle; we consume it here to trigger
+            // a Refresh (which re-pulls storage usage + RemoteMediator REFRESH).
+            // Paging 3 already observes Room so the item list updates even
+            // without this Refresh — this is only for the secondary state.
             val savedStateHandle = navController.currentBackStackEntry?.savedStateHandle
             LaunchedEffect(savedStateHandle) {
-                val moveTargetParentId = savedStateHandle
-                    ?.get<String>("moveTargetParentId")
+                val moveDidSucceed = savedStateHandle
+                    ?.get<Boolean>("moveDidSucceed")
                     ?: return@LaunchedEffect
-                savedStateHandle.remove<String>("moveTargetParentId")
-                viewModel.onAction(FileBrowserAction.MoveItem(moveTargetParentId))
+                savedStateHandle.remove<Boolean>("moveDidSucceed")
+                if (moveDidSucceed) viewModel.onAction(FileBrowserAction.Refresh)
             }
 
             ObserveAsEvents(viewModel.events) { event ->
@@ -91,8 +104,13 @@ fun NavGraphBuilder.homeNavGraph(navController: NavController) {
             ObserveAsEvents(viewModel.events) { event ->
                 when (event) {
                     is RecentsEvent.NavigateToItem -> {
-                        // Navigate to file browser (future: pass parentId to navigate into folder)
-                        navController.navigate(FileBrowserRoute) {
+                        // AC-002-063: open the item's parent folder so the user
+                        // can see the item in context, not just land at root.
+                        // popUpTo replaces the existing FileBrowser entry so the
+                        // new route args are actually consumed.
+                        navController.navigate(
+                            FileBrowserRoute(openParentId = event.parentId)
+                        ) {
                             popUpTo<FileBrowserRoute> { inclusive = true }
                         }
                     }
@@ -121,8 +139,15 @@ fun NavGraphBuilder.homeNavGraph(navController: NavController) {
             ObserveAsEvents(viewModel.events) { event ->
                 when (event) {
                     is SearchEvent.NavigateToItem -> {
-                        // Navigate back to file browser (future: pass parentId to navigate into folder)
-                        navController.popBackStack()
+                        // AC-002-057: open the result's parent folder. popUpTo
+                        // with inclusive=true replaces the existing FileBrowser
+                        // entry so its new openParentId arg is consumed by the
+                        // LaunchedEffect(route.openParentId) on arrival.
+                        navController.navigate(
+                            FileBrowserRoute(openParentId = event.parentId)
+                        ) {
+                            popUpTo<FileBrowserRoute> { inclusive = true }
+                        }
                     }
                     SearchEvent.NavigateBack -> {
                         navController.popBackStack()
@@ -148,17 +173,22 @@ fun NavGraphBuilder.homeNavGraph(navController: NavController) {
 
             ObserveAsEvents(viewModel.events) { event ->
                 when (event) {
-                    is MovePickerEvent.MoveConfirmed -> {
+                    MovePickerEvent.MoveSucceeded -> {
+                        // VM already performed the PATCH + Room upsert + remote_keys
+                        // cleanup. Signal FileBrowser to refresh secondary state
+                        // (storage usage, pager cursors) and pop back. The item
+                        // list itself updates via Room observation regardless.
                         navController.previousBackStackEntry
                             ?.savedStateHandle
-                            ?.set("moveTargetParentId", event.targetParentId)
+                            ?.set("moveDidSucceed", true)
                         navController.popBackStack()
                     }
                     MovePickerEvent.NavigateBack -> {
                         navController.popBackStack()
                     }
                     is MovePickerEvent.ShowError -> {
-                        // Handled via snackbar in a future iteration
+                        // Error is surfaced in-picker via state.error; the picker
+                        // stays open so the user can pick another target (AC-002-094).
                     }
                 }
             }

@@ -87,10 +87,27 @@ fun MovePickerScreen(
                 }
             }
 
+            state.error?.let { error ->
+                // Inline error banner (AC-002-094) — stays visible alongside the
+                // folder tree so the user can pick a different target without
+                // losing the picker. Cleared on the next Confirm attempt.
+                Text(
+                    text = error.asString(),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                )
+            }
+
             FoldioPrimaryButton(
                 text = "Move here",
                 onClick = { onAction(MovePickerAction.ConfirmMove) },
-                enabled = state.selectedFolderId != null,
+                enabled = state.selectedFolderId != null &&
+                    state.itemToMove != null &&
+                    !state.isConfirming,
+                isLoading = state.isConfirming,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(16.dp),

@@ -28,7 +28,7 @@ private val bottomNavItems = listOf(
     BottomNavItem(
         label = "Files",
         icon = Icons.Default.Folder,
-        route = FileBrowserRoute
+        route = FileBrowserRoute()
     ),
     BottomNavItem(
         label = "Recents",

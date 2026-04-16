@@ -128,6 +128,10 @@
     <string name="sync_status_syncing">Syncing</string>
     <string name="sync_status_conflict">Conflict</string>
 
+    <!-- Storage indicator (AC-002-070/071) -->
+    <string name="storage_label">Storage</string>
+    <string name="storage_used_of">%1$s of %2$s used</string>
+
     <!-- File management: move picker -->
     <string name="move_to_title">Move to</string>
     <string name="move_here_button">Move here</string>
