@@ -3,6 +3,7 @@ package com.plcoding.foldio.core.di
 import com.plcoding.foldio.auth.di.authModule
 import com.plcoding.foldio.deviceinfo.di.deviceInfoModule
 import com.plcoding.foldio.filemanagement.di.fileManagementModule
+import com.plcoding.foldio.sync.di.syncModule
 import org.koin.core.context.startKoin
 import org.koin.dsl.KoinAppDeclaration
 import org.koin.dsl.module
@@ -48,6 +49,13 @@ fun initKoin(
             deviceInfoModule,
             authModule,
             fileManagementModule,
+            syncModule,
         )
     }
+    // Wave 3: the SSE event dispatcher binds `SyncRepository.events` to cache
+    // invalidation + session-revoke handling for the lifetime of the process. Its
+    // collector launches in the dispatcher's `init {}` block; the `createdAtStart`
+    // flag on the Koin definition (see `syncModule`) ensures the dispatcher is
+    // constructed during module loading — before any UI appears — so events are
+    // never dropped between navigations (AC-006-030..053).
 }
