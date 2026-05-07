@@ -130,6 +130,19 @@
     <string name="sync_status_syncing">Syncing</string>
     <string name="sync_status_conflict">Conflict</string>
 
+    <!-- Wave 3: multi-device sync status indicator (AC-006-100..107). -->
+    <string name="sync_status_connecting">Connecting…</string>
+    <string name="sync_status_paused">Sync paused</string>
+    <string name="sync_status_paused_wifi">Sync paused (Wi-Fi only)</string>
+    <string name="sync_status_error">Sync failed</string>
+    <string name="sync_status_error_body">Sync error. Tap Retry to reconnect.</string>
+    <string name="sync_status_retry">Retry</string>
+    <string name="sync_status_offline">Offline</string>
+    <string name="sync_status_pill_a11y">Sync status: %s</string>
+    <string name="sync_status_retry_a11y">Retry sync connection</string>
+    <!-- AC-006-080: shown when the client receives FULL_SYNC_REQUIRED and must rebuild the cache. -->
+    <string name="sync_full_sync_required">Catching up…</string>
+
     <!-- Storage indicator (AC-002-070/071) -->
     <string name="storage_label">Storage</string>
     <string name="storage_used_of">%1$s of %2$s used</string>

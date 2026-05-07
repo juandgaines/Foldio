@@ -12,28 +12,54 @@ import com.plcoding.foldio.filemanagement.domain.FileRepository
 import com.plcoding.foldio.filemanagement.domain.Item
 import com.plcoding.foldio.filemanagement.domain.ItemType
 import com.plcoding.foldio.filemanagement.presentation.util.toDispatchedUiText
+import com.plcoding.foldio.sync.domain.SyncRepository
+import com.plcoding.foldio.sync.domain.SyncStatus
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlin.time.Duration.Companion.seconds
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class FileBrowserViewModel(
     private val fileRepository: FileRepository,
     private val networkObserver: NetworkObserver,
+    private val syncRepository: SyncRepository,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(FileBrowserState())
-    val state = _state.asStateFlow()
+
+    /**
+     * State exposed to the screen. Observation work (network gate, sync status,
+     * storage usage) is wired in `.onStart {}` so it kicks in the first time the
+     * screen subscribes — and tears down when the last subscriber leaves the
+     * configured grace window — instead of via an imperative `onStart()` call
+     * from the route composable. Pattern per `kmp-screen` skill.
+     */
+    val state: StateFlow<FileBrowserState> = _state
+        .onStart {
+            observeNetworkStatus()
+            observeSyncStatus()
+            loadStorageUsage()
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(SUBSCRIPTION_TIMEOUT_MS),
+            initialValue = FileBrowserState(),
+        )
 
     private val eventChannel = Channel<FileBrowserEvent>()
     val events = eventChannel.receiveAsFlow()
@@ -47,25 +73,39 @@ class FileBrowserViewModel(
         .flatMapLatest { parentId -> fileRepository.pagedItems(parentId) }
         .cachedIn(viewModelScope)
 
-    private var started = false
-
-    /**
-     * Called once from `LaunchedEffect(Unit) { viewModel.onStart() }` in the
-     * route composable. Construction-time loading ties network calls to DI
-     * wiring — bad for tests and it doesn't restart across re-subscription.
-     * Keeping it here gives the screen authority over when to load.
-     */
-    fun onStart() {
-        if (started) return
-        started = true
-
+    private fun observeNetworkStatus() {
         networkObserver.isConnected
             .onEach { connected ->
                 _state.update { it.copy(isOffline = !connected) }
             }
             .launchIn(viewModelScope)
+    }
 
-        loadStorageUsage()
+    /**
+     * AC-006-100..107: mirror SyncRepository.status into state and run the
+     * happy-path 3s SYNCED auto-hide. The `delay` lives here (not the DS
+     * component) per `feedback_no_remember_in_ds_components` — the pill stays
+     * a pure function of state.
+     */
+    private fun observeSyncStatus() {
+        syncRepository.status
+            .onEach { status ->
+                _state.update { it.copy(syncStatus = status, showSyncPill = true) }
+                if (status == SyncStatus.SYNCED) {
+                    delay(SYNC_PILL_AUTO_HIDE_DELAY)
+                    // Only hide if the state is still SYNCED — a transition
+                    // out of SYNCED during the delay should keep the pill
+                    // visible so the new state is announced.
+                    _state.update { current ->
+                        if (current.syncStatus == SyncStatus.SYNCED) {
+                            current.copy(showSyncPill = false)
+                        } else {
+                            current
+                        }
+                    }
+                }
+            }
+            .launchIn(viewModelScope)
     }
 
     fun onAction(action: FileBrowserAction) {
@@ -101,7 +141,19 @@ class FileBrowserViewModel(
                     eventChannel.send(FileBrowserEvent.NavigateToSearch)
                 }
             }
+            FileBrowserAction.RetrySyncConnection -> retrySyncConnection()
+            FileBrowserAction.HideSyncPill -> _state.update { it.copy(showSyncPill = false) }
         }
+    }
+
+    /**
+     * AC-006-105: Tap Retry on the sync-error banner. Delegates to
+     * [SyncRepository.retry] which resets the backoff counter and forces the
+     * upstream gate to re-evaluate, reopening the SSE flow. The subsequent
+     * `status` emissions drive the pill back through CONNECTING → SYNCED.
+     */
+    private fun retrySyncConnection() {
+        syncRepository.retry()
     }
 
     private fun navigateToFolder(folder: Item) {
@@ -332,4 +384,14 @@ class FileBrowserViewModel(
         }
     }
 
+    private companion object {
+        // AC-006-101 happy-path auto-hide: once we hit SYNCED, the pill stays
+        // visible long enough to be readable, then fades so the UI goes quiet.
+        val SYNC_PILL_AUTO_HIDE_DELAY = 3.seconds
+
+        // Bridge brief screen-leave/return cycles (e.g. dialogs, configuration
+        // changes) without re-running `onStart` and re-issuing the storage-usage
+        // fetch. Matches the canonical kmp-screen pattern.
+        const val SUBSCRIPTION_TIMEOUT_MS = 5_000L
+    }
 }

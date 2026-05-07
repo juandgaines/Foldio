@@ -37,10 +37,10 @@ fun NavGraphBuilder.homeNavGraph(navController: NavController) {
         composable<FileBrowserRoute> { backStackEntry ->
             val route = backStackEntry.toRoute<FileBrowserRoute>()
             val viewModel = koinViewModel<FileBrowserViewModel>()
+            // Subscribing to `state` here triggers the VM's `.onStart {}` chain
+            // (network gate, sync status, storage usage) on first collection.
             val state by viewModel.state.collectAsStateWithLifecycle()
             val snackbarHostState = remember { SnackbarHostState() }
-
-            LaunchedEffect(Unit) { viewModel.onStart() }
 
             // AC-002-057 / AC-002-063: deep-link into a folder when arriving
             // from a Search result or a Recents entry. Keyed on the id so a

@@ -77,8 +77,11 @@ import com.plcoding.foldio.core.designsystem.components.FoldioErrorState
 import com.plcoding.foldio.core.designsystem.components.FoldioFab
 import com.plcoding.foldio.core.designsystem.components.FoldioLoadingIndicator
 import com.plcoding.foldio.core.designsystem.components.FoldioScaffold
+import com.plcoding.foldio.core.designsystem.components.FoldioSyncErrorBanner
+import com.plcoding.foldio.core.designsystem.components.FoldioSyncStatusPill
 import com.plcoding.foldio.core.designsystem.components.FoldioTextField
 import com.plcoding.foldio.core.designsystem.components.StorageIndicator
+import com.plcoding.foldio.sync.domain.SyncStatus
 import com.plcoding.foldio.core.designsystem.theme.FoldioTheme
 import com.plcoding.foldio.core.designsystem.theme.extended
 import com.plcoding.foldio.filemanagement.domain.Item
@@ -149,6 +152,33 @@ fun FileBrowserScreen(
                 .padding(padding),
         ) {
             if (state.isOffline) OfflineBanner()
+
+            // Wave 3 sync indicator. Merge rule (design cache §Interaction with
+            // OfflineBanner): device-offline banner always wins — never stack
+            // an "offline" sync pill under an already-shown OfflineBanner.
+            // The pill's own OFFLINE/ERROR branches short-circuit so callers
+            // don't have to duplicate this check.
+            if (!state.isOffline && state.showSyncPill) {
+                when (state.syncStatus) {
+                    SyncStatus.ERROR -> FoldioSyncErrorBanner(
+                        onRetry = { onAction(FileBrowserAction.RetrySyncConnection) },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    // OFFLINE is intentionally a no-op here — already covered by
+                    // the existing OfflineBanner above when state.isOffline is
+                    // true. When the sync-layer reports OFFLINE but the device
+                    // layer has not yet flipped isOffline, the pill simply hides
+                    // rather than rendering a conflicting chip.
+                    SyncStatus.OFFLINE -> Unit
+                    SyncStatus.CONNECTING,
+                    SyncStatus.SYNCED,
+                    SyncStatus.PAUSED -> FoldioSyncStatusPill(
+                        status = state.syncStatus,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                        wifiOnly = state.syncWifiOnly,
+                    )
+                }
+            }
 
             val breadcrumbPath = buildBreadcrumbPath(state.folderStack, state.currentFolder)
             FoldioBreadcrumb(
