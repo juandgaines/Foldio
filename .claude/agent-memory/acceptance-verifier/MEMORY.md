@@ -1,2 +1,2 @@
 - [Wave 1 Auth Verification](wave1_auth_verification.md) — FINAL: 49 PASS, 0 FAIL, 8 DEFERRED; all 5 original FAILs resolved; Wave 1 cleared for merge
-- [Wave 2 File Management Verification](wave2_file_management_verification.md) — INITIAL: 62 PASS, 14 FAIL, 10 PARTIAL, 15 DEFERRED; NOT cleared for merge; 10 fix items required
+- [Wave 2 File Management Verification](wave2_file_management_verification.md) — UPDATED 2026-04-14: 73 PASS, 3 FAIL, 10 PARTIAL, 15 DEFERRED; 3 FAILs remain (rename inline, encryption, storage); NOT cleared for merge

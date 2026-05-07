@@ -1,123 +1,144 @@
 # File Upload Flow
 
-Foldio uses a **chunked, resumable upload** protocol. Files are split into chunks on the client, uploaded individually with per-chunk integrity checks, and assembled on the server using S3 multipart upload.
+Foldio uses a **chunked, resumable, end-to-end-encrypted upload** protocol. Files are split into fixed-size plaintext chunks on the client, each chunk is sealed with AES-256-GCM under a key derived from the user's master key, and the resulting ciphertext (nonce ‖ ciphertext ‖ tag, 28 bytes overhead per chunk) is uploaded to the server. The server stores the ciphertext, never sees the plaintext, but verifies the assembled-ciphertext SHA-256 against the value the client declared at initiation.
 
-All upload endpoints are under `/api/v1/uploads` and require authentication.
+All upload endpoints live under `/api/v1/uploads` and require authentication.
 
-## Flow Overview
+## Flow overview
 
 ```
-Client                                  Server                    S3
-  |                                       |                        |
-  |  1. POST /uploads/initiate            |                        |
-  |-------------------------------------->|                        |
-  |  { fileName, fileSize, mimeType,      |  Create multipart      |
-  |    parentId?, checksum }              |----------------------->|
-  |<--------------------------------------|                        |
-  |  { uploadId, chunkSize, totalChunks,  |                        |
-  |    expiresAt }                        |                        |
-  |                                       |                        |
-  |  2. PUT /uploads/{id}/chunks/0        |                        |
-  |-------------------------------------->|  Upload part            |
-  |  [binary] + X-Chunk-Checksum header   |----------------------->|
-  |<--------------------------------------|                        |
-  |  { chunkIndex, nextExpectedChunk,     |                        |
-  |    lastSuccessfulChunk }              |                        |
-  |                                       |                        |
-  |  ... repeat for chunks 1..N-1 ...     |                        |
-  |                                       |                        |
-  |  3. GET /uploads/{id}/status          |                        |
-  |-------------------------------------->|  (optional progress)    |
-  |<--------------------------------------|                        |
-  |  { status, lastSuccessfulChunk,       |                        |
-  |    totalChunks }                      |                        |
-  |                                       |                        |
-  |  4. POST /uploads/{id}/complete       |                        |
-  |-------------------------------------->|  Complete multipart     |
-  |  { totalChunks, fileChecksum,         |----------------------->|
-  |    deviceName?, baseVersionId? }      |                        |
-  |<--------------------------------------|                        |
-  |  { contentItemId, fileName,           |                        |
-  |    sizeBytes, currentVersionId,       |                        |
-  |    versionNumber, downloadUrl,        |                        |
-  |    downloadUrlExpiresAt }             |                        |
+client                                  server                    S3
+  │                                       │                        │
+  │  1. POST /uploads/initiate            │                        │
+  │     { fileName, fileSize,             │                        │
+  │       mimeType, parentId?,            │                        │
+  │       checksum,                       │                        │
+  │       plaintextSize,                  │  CreateMultipartUpload │
+  │       chunkSize, chunkCount,          │───────────────────────▶│
+  │       expectedCiphertextSha256,       │                        │
+  │       baseVersionId?,                 │                        │
+  │       keepBothToken? }                │                        │
+  │──────────────────────────────────────▶│                        │
+  │◀── 200 { uploadId, chunkSize,        │                        │
+  │           totalChunks, expiresAt } ──│                        │
+  │                                       │                        │
+  │  2. PUT /uploads/{id}/chunks/0        │                        │
+  │     X-Chunk-Checksum: sha256:…        │     UploadPart         │
+  │     [encrypted bytes]                 │───────────────────────▶│
+  │──────────────────────────────────────▶│                        │
+  │◀── 200 { chunkIndex,                 │                        │
+  │           nextExpectedChunk,         │                        │
+  │           lastSuccessfulChunk } ────│                        │
+  │                                       │                        │
+  │  …repeat for chunks 1..N-1…           │                        │
+  │                                       │                        │
+  │  3. GET /uploads/{id}/status          │                        │
+  │     (optional progress poll)          │                        │
+  │──────────────────────────────────────▶│                        │
+  │◀── 200 { status,                     │                        │
+  │           lastSuccessfulChunk,       │                        │
+  │           totalChunks,               │                        │
+  │           expiresAt } ──────────────│                        │
+  │                                       │                        │
+  │  4. POST /uploads/{id}/complete       │                        │
+  │     { totalChunks, fileChecksum,      │   CompleteMultipart    │
+  │       deviceName?, baseVersionId? }   │───────────────────────▶│
+  │──────────────────────────────────────▶│                        │
+  │                                       │ verify ciphertextSha256│
+  │◀── 200 { fileId, fileName,           │                        │
+  │           sizeBytes, currentVersionId,│                        │
+  │           versionNumber,              │                        │
+  │           downloadUrl,                │                        │
+  │           downloadUrlExpiresAt,       │                        │
+  │           plaintextSize, chunkSize,   │                        │
+  │           chunkCount } ──────────────│                        │
 ```
 
-## Step 1: Initiate Upload
+---
+
+## Step 1: Initiate
 
 ### POST `/uploads/initiate`
 
-Creates an upload session. The server determines chunk size and count.
+Create an upload session. The client commits to the chunk plan (`chunkSize`, `chunkCount`) and the assembled-ciphertext digest up front; the server then validates each chunk against this plan and verifies the digest at completion.
+
+- **Auth:** Required
+- **Status:** `200 OK`
 
 **Request:**
 
 ```json
 {
-  "fileName": "document.pdf",
-  "fileSize": 52428800,
+  "fileName": "report.pdf",
+  "fileSize": 52428872,
   "mimeType": "application/pdf",
-  "parentId": "folder-uuid-or-null",
-  "checksum": "sha256:abcdef1234567890..."
+  "parentId": "uuid-or-null",
+  "checksum": "sha256:abcdef1234567890…",
+  "plaintextSize": 52428800,
+  "chunkSize": 5242880,
+  "chunkCount": 10,
+  "expectedCiphertextSha256": "abcdef1234567890…",
+  "baseVersionId": null,
+  "keepBothToken": null
 }
 ```
 
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
-| `fileName` | String | Yes | File name |
-| `fileSize` | Long | Yes | Total file size in bytes (1 byte to 1 GB) |
-| `mimeType` | String | Yes | MIME type (e.g., `application/pdf`) |
-| `parentId` | UUID | No | Target folder. `null` = root |
-| `checksum` | String | Yes | SHA-256 of the entire file (hex string) |
+| `fileName` | String | Yes | |
+| `fileSize` | Long | Yes | **Encrypted-envelope size** on the wire (`= plaintextSize + chunkCount * 28`). 1 byte–1 GB. |
+| `mimeType` | String | Yes | |
+| `parentId` | UUID | No | `null` ⇒ root. |
+| `checksum` | String | Yes | `sha256:<64 lowercase hex>` of the assembled ciphertext (matches `expectedCiphertextSha256` after the prefix). |
+| `plaintextSize` | Long | Yes | Original cleartext byte count, ≥ 1. |
+| `chunkSize` | Int | Yes | Plaintext chunk size in bytes; **must equal the server's `foldio.upload.chunk-size-bytes` (currently 5,242,880)**. |
+| `chunkCount` | Int | Yes | `ceil(plaintextSize / chunkSize)`. |
+| `expectedCiphertextSha256` | String | Yes | 64 lowercase hex chars; SHA-256 over the assembled ciphertext (no `sha256:` prefix). |
+| `baseVersionId` | UUID | No | If set and the target file already has a current version that doesn't match, returns `409 FILE_VERSION_CONFLICT` **before** any S3 work begins (spec 016 zero-bandwidth conflict check). |
+| `keepBothToken` | String | No | Set when re-uploading after `POST /resolve/keep-both`. Validated against `keep_both_tokens`. See [Conflict Resolution](10-conflict-resolution.md). |
 
-**Response:** `200 OK`
+**Response:** `InitiateUploadDto`
 
 ```json
 {
   "uploadId": "uuid",
   "chunkSize": 5242880,
   "totalChunks": 10,
-  "expiresAt": "2024-01-02T00:00:00Z"
+  "expiresAt": "2026-05-08T10:00:00Z"
 }
 ```
 
-| Field | Type | Description |
-|-------|------|-------------|
-| `uploadId` | UUID | Use this ID for all subsequent upload calls |
-| `chunkSize` | Long | Server-determined chunk size in bytes (default: 5 MB) |
-| `totalChunks` | Int | Number of chunks to upload |
-| `expiresAt` | Instant | Session expires after 24 hours |
-
 **Errors:**
-- `400` — File too large (`FILE_TOO_LARGE`) — max 1 GB. Details: `{ maxSize, requestedSize }`
-- `409` — Storage quota exceeded (`STORAGE_QUOTA_EXCEEDED`)
-- `400` — Validation failed (`VALIDATION_ERROR`)
+
+- `400 VALIDATION_ERROR` — missing/invalid request fields.
+- `400 FILE_TOO_LARGE` — `fileSize > 1 GB`. `details: { "maxBytes": 1073741824 }`.
+- `400 KEEP_BOTH_TOKEN_INVALID` — `keepBothToken` missing from `keep_both_tokens` or expired.
+- `409 FILE_VERSION_CONFLICT` — initiate-time OCC failed. `details: { "currentVersionId", "conflictDetected": ConflictDetectedPayload }`. See [Conflict Resolution](10-conflict-resolution.md#conflict-payload).
+- `409 STORAGE_QUOTA_EXCEEDED`.
 
 ---
 
-## Step 2: Upload Chunks
+## Step 2: Send chunks
 
 ### PUT `/uploads/{uploadId}/chunks/{chunkIndex}`
 
-Upload a single chunk as raw binary. Chunks must be uploaded **in order** (0, 1, 2, ...).
+Upload a single encrypted chunk as raw binary. Chunks must be sent in order (0, 1, 2, …).
 
-**Path Parameters:**
-- `uploadId` — Upload session ID from Step 1
-- `chunkIndex` — Zero-based chunk index
+- **Auth:** Required
+- **Status:** `200 OK`
+- **Content-Type:** `application/octet-stream`
 
 **Headers:**
 
-```
-Content-Type: application/octet-stream
-X-Chunk-Checksum: sha256:xyz789...
-```
-
 | Header | Required | Description |
-|--------|----------|-------------|
-| `X-Chunk-Checksum` | Yes | SHA-256 of this chunk's binary data |
+|------|----------|-------------|
+| `X-Chunk-Checksum` | Yes | SHA-256 of the chunk body (the encrypted bytes). |
 
-**Body:** Raw binary data of the chunk
+**Body:** raw encrypted chunk = 12-byte nonce ‖ ciphertext ‖ 16-byte AEAD tag.
 
-**Response:** `200 OK`
+For non-final chunks the body MUST be exactly `chunkSize + 28` bytes (5,242,908 with the default 5 MiB plaintext chunk). The final chunk MAY be shorter.
+
+**Response:** `ChunkDto`
 
 ```json
 {
@@ -127,40 +148,31 @@ X-Chunk-Checksum: sha256:xyz789...
 }
 ```
 
-**Chunk size rules:**
-- Minimum: 5 MB (except the last chunk, which can be smaller)
-- Maximum: 10 MB
-- The server specifies the exact chunk size in the initiate response
-
-**Resumability:** If a chunk upload fails, re-upload the same chunk index. The server tracks the last successful chunk. Re-uploading an already-successful chunk with a matching checksum is idempotent.
-
 **Errors:**
-- `400` — Checksum mismatch (`CHUNK_CHECKSUM_MISMATCH`)
-- `409` — Wrong chunk index (`WRONG_CHUNK_INDEX`) — details: `{ expected, received }`
-- `400` — Chunk index out of range (`CHUNK_INDEX_OUT_OF_RANGE`) — details: `{ max, received }`
-- `410` — Session expired (`UPLOAD_SESSION_EXPIRED`)
-- `409` — Session already completed (`SESSION_ALREADY_COMPLETED`)
 
-**SSE event:** `UPLOAD_PROGRESS` with payload:
+- `400 CHUNK_CHECKSUM_MISMATCH` — body SHA-256 ≠ `X-Chunk-Checksum`.
+- `400 INVALID_CHUNK_SIZE` — body length doesn't match the configured size. `details: { "expectedSize", "receivedSize", "isFinalChunk" }`.
+- `400 CHUNK_INDEX_OUT_OF_RANGE` — index ≥ `totalChunks`. `details: { "totalChunks", "receivedChunkIndex" }`.
+- `409 WRONG_CHUNK_INDEX` — chunks out of order. `details: { "expectedChunkIndex", "receivedChunkIndex" }`.
+- `409 SESSION_ALREADY_COMPLETED`.
+- `410 UPLOAD_SESSION_EXPIRED` — past 24h. `details: { "uploadId" }`.
 
-```json
-{
-  "uploadId": "uuid",
-  "chunkIndex": 5,
-  "totalChunks": 10,
-  "fileName": "document.pdf"
-}
-```
+**Resumability:** if a chunk fails, re-upload the same `chunkIndex`. The server tracks the last successful chunk, so reposting an already-successful chunk with a matching checksum is idempotent.
+
+**SSE event:** `UPLOAD_PROGRESS` — emitted after each successful chunk so other devices observe progress.
 
 ---
 
-## Step 3: Check Progress (Optional)
+## Step 3: Status (optional)
 
 ### GET `/uploads/{uploadId}/status`
 
-Check the current upload progress. Useful for resuming after a disconnect.
+Inspect upload progress. Useful when resuming after a disconnect.
 
-**Response:** `200 OK`
+- **Auth:** Required
+- **Status:** `200 OK`
+
+**Response:** `UploadStatusDto`
 
 ```json
 {
@@ -168,114 +180,113 @@ Check the current upload progress. Useful for resuming after a disconnect.
   "status": "IN_PROGRESS",
   "lastSuccessfulChunk": 5,
   "totalChunks": 10,
-  "expiresAt": "2024-01-02T00:00:00Z"
+  "expiresAt": "2026-05-08T10:00:00Z"
 }
 ```
 
-| Status | Meaning |
-|--------|---------|
-| `INITIATED` | Session created, no chunks uploaded yet |
-| `IN_PROGRESS` | At least one chunk uploaded |
-| `COMPLETED` | Upload finalized |
-| `FAILED` | Server-side error during completion |
-| `CANCELLED` | Client cancelled the upload |
-
-**Resume strategy:** Read `lastSuccessfulChunk`, then continue uploading from `lastSuccessfulChunk + 1`.
+`status` is one of `INITIATED | IN_PROGRESS | COMPLETED | FAILED | CANCELLED`. Resume from `lastSuccessfulChunk + 1`.
 
 ---
 
-## Step 4: Complete Upload
+## Step 4: Complete
 
 ### POST `/uploads/{uploadId}/complete`
 
-Finalize the upload after all chunks are sent. The server verifies the full-file checksum and creates the content item.
+Finalize the upload. The server completes the S3 multipart upload, recomputes SHA-256 over the assembled ciphertext, and verifies it against the `expectedCiphertextSha256` from initiate.
+
+- **Auth:** Required
+- **Status:** `200 OK`
 
 **Request:**
 
 ```json
 {
   "totalChunks": 10,
-  "fileChecksum": "sha256:abcdef1234567890...",
+  "fileChecksum": "sha256:abcdef1234567890…",
   "deviceName": "iPhone 15",
   "baseVersionId": "previous-version-uuid"
 }
 ```
 
-| Field | Type | Required | Description |
-|-------|------|----------|-------------|
-| `totalChunks` | Int | Yes | Must match the server's `totalChunks` from initiate |
-| `fileChecksum` | String | Yes | SHA-256 of the entire file — server verifies against the assembled file |
-| `deviceName` | String | No | Source device name (stored in version metadata) |
-| `baseVersionId` | String | No | For optimistic concurrency when uploading a new version of an existing file |
+| Field | Required | Notes |
+|------|----------|-------|
+| `totalChunks` | Yes | Must match the value the server allocated at initiate. |
+| `fileChecksum` | Yes | SHA-256 of the assembled file (`sha256:` prefix + 64 lowercase hex). |
+| `deviceName` | No | Stored on the resulting `FileVersion`. |
+| `baseVersionId` | No | OCC: when uploading a new version of an existing file, supply the version ID the client last saw. Mismatch ⇒ `409 FILE_VERSION_CONFLICT`. |
 
-**Response:** `200 OK`
+**Response:** `CompleteUploadDto`
 
 ```json
 {
-  "contentItemId": "uuid",
-  "fileName": "document.pdf",
-  "sizeBytes": 52428800,
+  "fileId": "uuid",
+  "fileName": "report.pdf",
+  "sizeBytes": 52428872,
   "currentVersionId": "uuid",
   "versionNumber": 1,
   "downloadUrl": "https://s3.example.com/signed-url...",
-  "downloadUrlExpiresAt": "2024-01-01T00:15:00Z"
+  "downloadUrlExpiresAt": "2026-05-07T10:15:00Z",
+  "plaintextSize": 52428800,
+  "chunkSize": 5242880,
+  "chunkCount": 10
 }
 ```
 
-**Errors:**
-- `409` — File checksum mismatch (`FILE_CHECKSUM_MISMATCH`) — assembled file doesn't match
-- `400` — Invalid complete request (`INVALID_COMPLETE_REQUEST`) — e.g., wrong `totalChunks`
-- `409` — Version conflict (`VERSION_CONFLICT`) — `baseVersionId` doesn't match current version. The version is still saved in S3 but `currentVersionId` is not updated. Details include `currentVersionId`.
-- `409` — Session already completed (`SESSION_ALREADY_COMPLETED`)
-- `410` — Session expired (`UPLOAD_SESSION_EXPIRED`)
+`sizeBytes` here is the encrypted-envelope size. For the original cleartext size, use `plaintextSize`.
 
-**SSE event:** `ITEM_CREATED` (for new files) or `ITEM_UPDATED` (for new versions)
+**Errors:**
+
+- `400 VALIDATION_ERROR` — missing fields.
+- `400 INVALID_COMPLETE_REQUEST` — e.g. `totalChunks` doesn't match the session.
+- `400 CIPHERTEXT_CHECKSUM_MISMATCH` — assembled-ciphertext SHA-256 ≠ `expectedCiphertextSha256` from initiate.
+- `409 FILE_CHECKSUM_MISMATCH` — declared `fileChecksum` ≠ assembled-ciphertext SHA-256.
+- `409 FILE_VERSION_CONFLICT` — `baseVersionId` mismatch. The uploaded version is **still saved** in S3; the file's `currentVersionId` is unchanged. `details: { "currentVersionId", "conflictVersionId", "conflictDetected": ConflictDetectedPayload }`.
+- `409 SESSION_ALREADY_COMPLETED`.
+- `410 UPLOAD_SESSION_EXPIRED`.
+
+**SSE event:** `ITEM_CREATED` (new file) or `ITEM_UPDATED` (new version of existing file). On version conflict, `FILE_VERSION_CONFLICT_DETECTED` is emitted in addition to the 409.
 
 ---
 
-## Step 5: Cancel Upload (Optional)
+## Step 5: Cancel (optional)
 
 ### DELETE `/uploads/{uploadId}`
 
-Cancel an in-progress upload. Cleans up the S3 multipart upload.
+Cancel an in-progress session. Aborts the S3 multipart upload.
 
+- **Auth:** Required
 - **Status:** `204 No Content`
 
 ---
 
-## Resumable Upload Strategy
+## Resumable upload strategy
 
 ```
-1. Call GET /uploads/{uploadId}/status
-2. If status is IN_PROGRESS or INITIATED:
-   a. Read lastSuccessfulChunk
-   b. Resume uploading from chunk (lastSuccessfulChunk + 1)
-3. If status is COMPLETED: upload already finished
-4. If status is FAILED or CANCELLED: initiate a new upload
-5. If 410 Gone: session expired, initiate a new upload
+1. GET /uploads/{uploadId}/status
+2. If status is INITIATED or IN_PROGRESS:
+     resume from chunk (lastSuccessfulChunk + 1)
+3. If status is COMPLETED: done
+4. If status is FAILED or CANCELLED, or you got 410 GONE:
+     start a new upload session
 ```
 
-## Optimistic Concurrency (Versioning)
+## Optimistic concurrency on uploads
 
-When uploading a **new version** of an existing file:
+Two layers exist:
 
-1. Pass `baseVersionId` in the complete request (the version ID the client last saw)
-2. If another device uploaded a version between client's read and upload completion, the server returns `409 VERSION_CONFLICT`
-3. The uploaded data is **still stored** as a version in S3 — it's not lost
-4. The `currentVersionId` is not updated to the conflicting version
-5. Client can resolve by:
-   - **Keep mine:** Call restore on the new version
-   - **Keep theirs:** Discard the new version
-   - **Keep both:** Call fork to create a separate file from the conflicting version
+1. **Initiate-time** (`baseVersionId` on `/uploads/initiate`, spec 016): cheap, fails before any S3 work. Recommended for the common case where the client knows the current version ID.
+2. **Complete-time** (`baseVersionId` on `/uploads/{id}/complete`): catches races that occurred during the upload. The uploaded ciphertext is preserved as a non-current version even on conflict, so the user can later recover it via [Conflict Resolution](10-conflict-resolution.md).
+
+Both layers return the same `409 FILE_VERSION_CONFLICT` envelope and emit `FILE_VERSION_CONFLICT_DETECTED` over SSE.
 
 ## Limits
 
 | Constraint | Value |
 |-----------|-------|
-| Max file size | 1 GB (1,073,741,824 bytes) |
-| Default chunk size | 5 MB (5,242,880 bytes) |
-| Min chunk size | 5 MB (except last chunk) |
-| Max chunk size | 10 MB (10,485,760 bytes) |
+| Max file size | 1 GB (1,073,741,824 bytes, encrypted-envelope) |
+| Plaintext chunk size | 5 MiB (5,242,880 bytes) — fixed by `foldio.upload.chunk-size-bytes` |
+| Encrypted chunk size | 5,242,908 bytes for non-final; ≤ that for the final chunk |
+| Per-chunk AEAD overhead | 28 bytes (12-byte nonce + 16-byte tag) |
 | Session TTL | 24 hours |
 | Per-user storage quota | 10 GB (10,737,418,240 bytes) |
 | Signed download URL TTL | 15 minutes |

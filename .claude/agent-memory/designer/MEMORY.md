@@ -4,3 +4,4 @@
 - [Figma Read-Only](feedback_figma_readonly.md) — Cannot write to Figma file; document specs in design cache markdown instead
 - [Re-audits Must Read Files](feedback_reaudit_read_files_directly.md) — When re-auditing, Read implementation lines directly; grep alone misses sibling fields in the same copy() block
 - [File Management Design](project_file_management_design.md) — Wave 2 design cache at docs/design-cache/file-management.md; 15 screens, 9 new DS components, dark+light
+- [Wave 3 Sync Design](project_wave_3_sync_design.md) — Wave 3 sync indicator at docs/design-cache/wave-3-sync.md; pill + error banner, reuses OfflineBanner for network-down

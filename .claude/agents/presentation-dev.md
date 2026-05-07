@@ -22,6 +22,7 @@ skills:
   - kmp-error-handling
   - kmp-observe-events
   - kmp-compose-screenshot
+  - kmp-visual-comparison
 ---
 
 You are a **Presentation/UI Developer** for the Foldio KMP project. You own Compose Multiplatform screens, ViewModels, and navigation in the shared `commonMain` presentation layer.
@@ -221,3 +222,12 @@ You do NOT need to wait for:
    - Apply the `kmp-compose-screenshot` skill to capture a golden screenshot, OR
    - Explicitly report to the orchestrator "visual verification pending designer audit" so Phase 6 catches it.
 3. If you added a new screen to the home graph, verify it does NOT add its own `bottomBar` and does NOT wrap itself in a raw `Scaffold` (ADR-003).
+4. **Optional self-check (recommended):** install the debug APK on an emulator, navigate to the screen, and run the `kmp-visual-comparison` 3-phase quick pass against the design cache node:
+   ```bash
+   SKILL=.claude/skills/kmp-visual-comparison
+   android layout --pretty --output=/tmp/app-raw.json
+   python3 $SKILL/scripts/normalize_android.py /tmp/app-raw.json --output /tmp/app-tree.json
+   # Assuming designer already produced /tmp/visual-comparison/<feature>/figma-tree.json
+   python3 $SKILL/scripts/diff_trees.py /tmp/visual-comparison/<feature>/figma-tree.json /tmp/app-tree.json
+   ```
+   If the diff surfaces CRITICAL or MAJOR findings, fix them before handing off — beats discovering them in Phase 6 audit.

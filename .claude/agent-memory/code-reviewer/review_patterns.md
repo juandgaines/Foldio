@@ -162,3 +162,46 @@ Every new code review should flag these when found.
 - `feedback_data_layer_patterns` — main-safety, cancellation, paging errors, Room hygiene
 - `feedback_presentation_patterns` — onStart, LaunchedEffect, strings, state snapshots
 - `feedback_ios_build_hygiene` — team id, deployment targets, SQLCipher open-time checks
+
+---
+
+## Wave 3 SSE Sync Review (2026-04-16) — confirmed patterns and issues
+
+### Data layer
+
+- **`sessionRevokedSeen` is an unsynchronized mutable field on `KtorSyncRepository` (line 300)**
+  Written in `openAndConsume` (which runs on the `applicationScope` coroutine) and read in `runLoop` (same coroutine), so in practice there's no concurrent access — these are sequential in the same coroutine chain. However because the field is a plain `var` on a shared singleton it is a latent thread-safety risk if the code is ever refactored. Low severity today; document the assumption.
+
+- **`sessionRevokedSeen` not reset on reconnect / `connect()`**
+  If `SESSION_REVOKED` is received but the dispatcher later calls `connect()` again (e.g. after a re-login), `sessionRevokedSeen` remains `true` and `runLoop` exits immediately on the first clean-close, preventing any future connection. Should be reset at the top of `runLoop` or inside `connect()`.
+
+- **`handleFullSync` order: `invalidateAll()` then `getStatus()` — not atomic**
+  Cache is wiped before the anchor event-id is obtained. If `getStatus()` fails, the pager will REFRESH against a now-empty cache with no cursor — correct behavior per the approved decision (emit failure, let UI retry), but the docstring should clarify this is intentional and not a window for a blank-screen scenario.
+
+- **`SyncApiService.getStatus` leaks `SyncStatusDto` (internal DTO) through the return type**
+  `getStatus()` returns `Result<SyncStatusDto, ...>` and the caller (`SyncEventDispatcher`) reads `status.data.latestEventId` directly on the DTO. The function should return a domain type or at minimum a plain `Long`. DTO is `internal` so it doesn't cross the module boundary, but it crosses the data→domain conceptual line within the sync package.
+
+- **`waitForWifiGateClear` polls at 1-second intervals rather than combining flows reactively**
+  The comment acknowledges this. It is functionally correct but slightly wasteful and slow to react (up to 1 s lag). The correct pattern is `combine(syncPreferences.syncWifiOnly, networkObserver.isOnWifi) { wifiOnly, onWifi -> !wifiOnly || onWifi }.first { it }` which reacts immediately and has zero CPU cost between transitions.
+
+### Presentation layer
+
+- **`SyncDispatcherEvent.SessionRevoked` produced by the dispatcher but never consumed in any screen/navigation**
+  `SyncEventDispatcher.dispatcherEvents` is a `Channel`-backed flow. `FileBrowserViewModel` does not inject `SyncEventDispatcher` at all and `HomeNavGraph` has no listener for `dispatcherEvents`. The `SESSION_REVOKED` path clears auth state (correct) but the navigation-layer pop-to-login never fires. This is a functional gap — users stay on the file browser after session revocation.
+
+- **Hardcoded user-facing strings in `FileBrowserScreen.kt`**
+  Multiple hardcoded strings at: line 134 (`"Files"`), line 272 (`"Couldn't load files"` + subtitle), lines 281-289 (empty-state messages), line 389 (offline banner text), line 609 (`"New Folder"` + `"Create"`), line 639 (`"Rename"` + `"Rename"`), line 675 (`"Delete ${item.name}?"` + `"Delete"`). Must be `stringResource`.
+
+- **`contentDescription = "Retry sync"` hardcoded in `FoldioSyncErrorBanner.kt:70`**
+  Follows existing pattern of hardcoded accessibility strings; still needs to be a string resource.
+
+- **`contentDescription = "Sync status: $label"` in `FoldioSyncStatusPill.kt:74`**
+  Dynamic string concatenation that should use `stringResource(Res.string.sync_status_description, label)` or similar format.
+
+### Architecture
+
+- **`SyncEventDispatcher` is in `sync.data` package but exposes `dispatcherEvents` as a public API consumed by the presentation layer**
+  The dispatcher holds domain-level logic (auth teardown, cache invalidation) but lives in the data package. Presentation consuming a data-layer class directly violates the layer boundary. Either move `SyncEventDispatcher` to `sync.domain` or introduce a thin domain interface `SyncDispatcher` with just `dispatcherEvents` exposed.
+
+- **`SyncModule.kt` uses manual `single { KtorSyncRepository(...) }` instead of `singleOf`**
+  This is acceptable when `ApplicationScopeQualifier` resolution requires explicit `get(qualifier = ...)`. Not a bug; document why `singleOf` can't be used here.

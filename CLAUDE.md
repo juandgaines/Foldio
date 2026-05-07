@@ -135,6 +135,7 @@ Local skills in `.claude/skills/` provide code patterns for specific tasks. Each
 | Orchestrate the 8-agent team for a net-new feature / wave | `kmp-feature-pipeline` |
 | Orchestrate the 8-agent team for bug fixes / DS migrations / feature upgrades | `kmp-improvement-pipeline` |
 | Capture + verify Compose UI screenshots against golden references | `kmp-compose-screenshot` |
+| Compare Figma designs vs android-cli layout JSON vs Compose golden PNGs (Phase 6 audit) | `kmp-visual-comparison` |
 
 ### Skill Combinations for Common Features
 

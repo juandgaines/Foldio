@@ -7,6 +7,8 @@ tools:
   - Glob
 model: sonnet
 memory: project
+skills:
+  - kmp-visual-comparison
 ---
 
 You are an **Acceptance Criteria Verifier** for the Foldio KMP project. Your job is to map implementation code back to spec acceptance criteria and identify gaps.
@@ -101,6 +103,25 @@ For each type of criterion, use these search strategies:
 ## Next Steps
 [Prioritized list of gaps to address]
 ```
+
+## Visual Verification (UI features only)
+
+Load the `kmp-visual-comparison` skill for any feature with UI changes. Your role is the **independent spot-check layer** after the designer's Phase 6 audit:
+
+1. Run `./gradlew :androidApp:validateDebugScreenshotTest` — cite result as "N/N screenshot tests passed/failed"
+2. Read the designer's Phase 6 audit report at `docs/reviews/<feature>-visual-audit.md` AND the machine-readable `drift-report.json` next to it (in `/tmp/visual-comparison/<feature>/` per the walkthrough). The JSON is the authoritative artifact; the markdown is the narrative.
+3. Spot-check 2–3 screens independently by re-running Phase 1 → 3 of the visual-comparison pipeline:
+   ```bash
+   cd /tmp/visual-comparison/<feature>
+   android layout --pretty --output=./app-raw.json   # current state on emulator
+   python3 $SKILL/scripts/normalize_android.py app-raw.json --output app-tree-recheck.json
+   python3 $SKILL/scripts/diff_trees.py figma-tree.json app-tree-recheck.json --output drift-report-recheck.json
+   ```
+   Cite findings by `figmaNodeId` so the trace is unambiguous. If your re-run produces NEW CRITICAL/MAJOR findings the designer missed, mark the relevant acceptance check FAIL.
+4. If the designer's `drift-report.json` shows any CRITICAL or MAJOR findings, verify they were either fixed (counts dropped to zero in a re-run) or formally accepted in `docs/deviations/`. Open MAJOR/CRITICAL = acceptance FAIL.
+5. If `validateDebugScreenshotTest` fails, mark the corresponding acceptance check as FAIL with the HTML report location: `androidApp/build/reports/screenshotTest/preview/debug/index.html`
+
+**Common false-positive trap (per `feedback_acceptance_verifier_must_read_current_state` memory):** quote findings from the CURRENT `drift-report.json` on HEAD, not from a prior report. Spot-check every quoted finding against the actual file before marking acceptance FAIL.
 
 ## Rules
 

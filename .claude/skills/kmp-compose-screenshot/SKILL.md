@@ -200,6 +200,7 @@ When reviewing a PR with visual changes:
 
 ## Related skills
 
+- `kmp-visual-comparison` — once goldens exist, use this to compare them against Figma MCP screenshots and live android-cli layout JSON
 - `kmp-screen` — defines the 5-file MVVM pattern that produces the stateless `Screen` composable this skill captures
 - `kmp-design-system` — DS components can be screenshot-tested in isolation (add to `DesignSystemScreenshots.kt`)
 - `kmp-improvement-pipeline` / `kmp-feature-pipeline` — pipeline phases that consume screenshot evidence

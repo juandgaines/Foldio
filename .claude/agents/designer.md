@@ -11,6 +11,7 @@ model: opus
 memory: project
 skills:
   - kmp-design-system
+  - kmp-visual-comparison
 mcpServers:
   - figma
 ---
@@ -99,42 +100,50 @@ Screenshots captured from Figma via `get_screenshot`. These prove designs are au
 
 Visual verification that implementation matches your Figma designs. This is a **blocking gate** in the feature pipeline (see `kmp-feature-pipeline` rule #12) — code review and acceptance verification cannot catch visual bugs like double scaffolds, wrong spacing, or stacked bottom bars. Wave 2 shipped a double-bottom-bar and double-status-bar-padding to human review because this step was skipped.
 
+**Load the `kmp-visual-comparison` skill** at the start of every audit. It defines the full **5-phase pipeline** (CAPTURE → NORMALIZE → DIFF → VISUAL → NARRATE) with bundled scripts that produce a machine-readable `drift-report.json` you read instead of eyeballing screenshots side-by-side.
+
 ### Workflow
 
 1. **Read implementation code** in `feature/<name>/presentation/` (Screen.kt files)
-2. **Read the design cache** you wrote in Phase 2
-3. **Fetch FRESH Figma screenshots** for every screen in scope via `get_screenshot(nodeId, fileKey)`. Do NOT rely on the cached screenshots from Phase 2 — the Figma file may have changed. File key: `p3GmbWG5ZFgHFM4BzXHzCw`. Node IDs are in the design cache.
-4. **Request emulator screenshots** from the orchestrator (or the user) if not already provided. If you cannot get app screenshots, you MUST report "VISUAL AUDIT BLOCKED — need emulator screenshots" — do not pass the audit without them.
-5. **Side-by-side comparison** for every screen — check each of:
-   - **Layout structure**: single scaffold vs nested, bar counts, list vs grid vs empty state correctly rendered
-   - **Spacing**: top/bottom padding, list item heights, horizontal margins match Figma
-   - **Colors**: MaterialTheme tokens vs Figma tokens
-   - **Typography**: text styles match Figma
-   - **Title alignment**: centered vs left-aligned (Figma is the source of truth)
-   - **Component presence**: FAB, search icon, overflow menu, sync status indicators, offline banner
-   - **All interaction states implemented**: loading, empty, error, success, disabled
-6. **Flag blocking visual bugs** as CRITICAL findings (e.g., double bottom bar, double padding, content drawn under status bar, FAB overlapping bottom bar). These BLOCK merge.
-7. **Invoke spec-analyzer as subagent** to filter NON-blocking findings — keep only spec violations, drop cosmetic preferences:
+2. **Read the design cache** you wrote in Phase 2 — node IDs for `get_metadata`/`get_screenshot` are here
+3. **Run the 5-phase pipeline** for every screen in scope (full walkthrough at `.claude/skills/kmp-visual-comparison/examples/auth-sign-in-walkthrough.md`):
+   - **Phase 1 — CAPTURE.** Save to `/tmp/visual-comparison/<feature>/`:
+     - Figma side: `mcp__figma__get_metadata` → `figma-raw.xml`, `get_variable_defs` → `figma-vars.json`, `get_screenshot` → `figma.png` (FRESH every audit; do NOT reuse Phase 2 cached PNGs).
+     - App side: `android layout --pretty --output=./app-raw.json` and `android screen capture -o ./app.png`. If no device is connected, mark audit REDUCED CONFIDENCE and skip Phases 2–3.
+     - File key: `p3GmbWG5ZFgHFM4BzXHzCw`.
+   - **Phase 2 — NORMALIZE.** Run `scripts/normalize_figma.py` and `scripts/normalize_android.py` to produce `figma-tree.json` and `app-tree.json` (both in dp).
+   - **Phase 3 — DIFF.** Run `scripts/diff_trees.py figma-tree.json app-tree.json --output drift-report.json`. Read the JSON. CRITICAL/MAJOR/MINOR counts in `summary` are your verdict.
+   - **Phase 4 — VISUAL pass.** Read `figma.png` + `app.png` (and Compose golden if present at `androidApp/src/screenshotTestDebug/reference/`). For each visual-only finding (gradient, canvas-drawn icon, animation), use `Edit` to **append** an entry to `drift-report.json` with `dimension: "visual"` and bump the summary counts.
+   - **Cross-check:** run `./gradlew :androidApp:validateDebugScreenshotTest` for automated golden regression.
+4. **CRITICAL findings block merge.** The diff script flags double scaffolds (`bottom_navigation` count > 1), missing required components, and structural deltas automatically. Add any human-spotted CRITICALs (content under status bar, stacked bars) to the JSON.
+5. **Invoke spec-analyzer to filter non-CRITICAL findings:**
    ```
-   Agent(subagent_type: "spec-analyzer", prompt: "Filter these design findings against acceptance criteria for [feature]. Keep ONLY findings that violate a spec requirement. For each kept finding, add the spec criterion ID it violates. Raw findings: [list]")
+   Agent(subagent_type: "spec-analyzer", prompt: "Filter these design findings against acceptance criteria for [feature]. Keep ONLY findings that violate a spec requirement. For each kept finding, add the spec criterion ID it violates. Raw findings: [paste from drift-report.json]")
    ```
-   Note: blocking visual bugs from step 6 bypass this filter — they are architectural violations, not cosmetic.
-8. **Annotate Figma** with implementation status via `use_figma`:
-   - Mark implemented screens/components
-   - Flag deviations with notes
-9. **Capture fresh screenshots** of any modified Figma frames to keep proof up-to-date
-10. **Update the design cache** — set status to include audit results, refresh screenshot references
-11. **Produce audit report** to `docs/reviews/<feature>-visual-audit.md` with:
-    - Table of screens × elements × Figma/Code/Status
-    - CRITICAL findings (blocking)
-    - Spec-relevant deviations (non-blocking but tracked)
-    - Known data-limitation deviations (document in `docs/deviations/`)
+   CRITICALs bypass this filter — they are architectural violations.
+6. **Annotate Figma** with implementation status via `use_figma`; flag deviations with notes.
+7. **Update the design cache** — set status to include audit results.
+8. **Phase 5 — NARRATE.** Write `docs/reviews/<feature>-visual-audit.md` from `drift-report.json`:
+   - Group findings by severity, cite each by `figmaNodeId`.
+   - Per MAJOR/CRITICAL: recommend a concrete fix and an owner (presentation-dev / shared-dev / etc.).
+   - Document data-limited deviations in `docs/deviations/`.
+   - Note: device/emulator model + API level used for the capture.
+   - Ship `drift-report.json` and the audit markdown together in the PR.
 
-### Non-negotiable: screenshot comparison is a blocking gate
-- The design cache document alone is NOT sufficient. It describes intent, not implementation.
-- If you cannot fetch Figma screenshots via MCP, report the blocker and STOP. Do not pass the audit.
-- If no emulator screenshots are available, report the blocker and STOP.
-- CRITICAL visual findings (double scaffolds, stacked bars, wrong padding, status-bar drawover) block merge — the dev team re-runs Phase 3 before Phase 7 acceptance.
+### Non-negotiable: structural diff is a blocking gate
+- The design cache document alone is NOT sufficient — it describes intent, not implementation.
+- If you cannot fetch `mcp__figma__get_metadata`, report the blocker and STOP. The audit fails.
+- If `android layout` is unavailable AND no Compose golden exists for a screen, report AUDIT BLOCKED for that screen.
+- Any CRITICAL or MAJOR finding in `drift-report.json` blocks merge — the dev team re-runs Phase 3 before Phase 7 acceptance.
+
+### Re-running after a fix
+Phases 1+2+3 on the app side only (Figma side does not change unless the design did):
+```bash
+android layout --pretty --output=./app-raw.json
+python3 $SKILL/scripts/normalize_android.py app-raw.json --output app-tree.json
+python3 $SKILL/scripts/diff_trees.py figma-tree.json app-tree.json --output drift-report.json
+```
+Mark resolved findings in the audit markdown when CRITICAL/MAJOR counts hit zero.
 
 ## Figma Capabilities
 

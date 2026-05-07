@@ -1,0 +1,62 @@
+{
+  "summary": {
+    "critical": 1,
+    "major": 1,
+    "minor": 2,
+    "deviation": 0
+  },
+  "matchedPairs": 14,
+  "unmatchedFigma": 1,
+  "unmatchedApp": 0,
+  "toleranceDp": 4.0,
+  "findings": [
+    {
+      "severity": "CRITICAL",
+      "dimension": "presence",
+      "message": "Required Figma node 'Reset Password Link' (1:912) has no matching app element",
+      "figmaNodeId": "1:912",
+      "figmaName": "Reset Password Link",
+      "appResourceId": null
+    },
+    {
+      "severity": "MAJOR",
+      "dimension": "text",
+      "message": "Text mismatch: expected 'Sign In', found 'Log In'",
+      "figmaNodeId": "1:809",
+      "figmaName": "Primary CTA",
+      "appResourceId": "com.plcoding.foldio:id/sign_in_button",
+      "delta": {
+        "expected": "Sign In",
+        "actual": "Log In"
+      }
+    },
+    {
+      "severity": "MINOR",
+      "dimension": "bounds",
+      "message": "Bounds drift > 4.0dp: Δx=0.0 Δy=6.0 Δw=0.0 Δh=0.0",
+      "figmaNodeId": "1:807",
+      "figmaName": "Email field",
+      "appResourceId": "com.plcoding.foldio:id/email_field",
+      "delta": {
+        "x": 0.0,
+        "y": 6.0,
+        "width": 0.0,
+        "height": 0.0
+      }
+    },
+    {
+      "severity": "MINOR",
+      "dimension": "bounds",
+      "message": "Bounds drift > 4.0dp: Δx=0.0 Δy=6.0 Δw=0.0 Δh=0.0",
+      "figmaNodeId": "1:808",
+      "figmaName": "Password field",
+      "appResourceId": "com.plcoding.foldio:id/password_field",
+      "delta": {
+        "x": 0.0,
+        "y": 6.0,
+        "width": 0.0,
+        "height": 0.0
+      }
+    }
+  ]
+}

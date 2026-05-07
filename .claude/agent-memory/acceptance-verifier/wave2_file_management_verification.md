@@ -8,7 +8,7 @@ Initial verification of 101 criteria in AC-002-file-management.md completed 2026
 
 Report: `docs/reviews/wave-2-acceptance-verification.md`
 
-**Result:** PASS_WITH_DEFERRALS (with required fixes) — 62 PASS, 14 FAIL, 10 PARTIAL, 15 DEFERRED
+**Result (branch fix/wave-2-remaining-failures @ 78b28b8, 2026-04-14):** PASS_WITH_DEFERRALS — 73 PASS, 3 FAIL, 10 PARTIAL, 15 DEFERRED
 
 **Why:** Core architecture (domain, data, DAO, API services, DI) is solid. Key gaps are in wiring, offline-first loading, and security.
 
