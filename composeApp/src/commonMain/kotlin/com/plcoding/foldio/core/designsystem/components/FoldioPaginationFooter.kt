@@ -2,7 +2,7 @@ package com.plcoding.foldio.core.designsystem.components
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -13,76 +13,86 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import foldio.composeapp.generated.resources.Res
-import foldio.composeapp.generated.resources.ds_pagination_error_message
+import foldio.composeapp.generated.resources.ds_pagination_end_with_count
+import foldio.composeapp.generated.resources.ds_pagination_load_more
+import foldio.composeapp.generated.resources.ds_pagination_loading_more
 import foldio.composeapp.generated.resources.ds_pagination_no_more_items
-import foldio.composeapp.generated.resources.ds_pagination_retry_action
 import org.jetbrains.compose.resources.stringResource
 
 /**
- * Pagination footer per Figma `pagination-footer` (1154:2592) plus an extra
- * `ERROR` value to support Paging 3 `LoadState.Error` (delta open-question
- * #3 default = ship the error rendering rather than swallow it).
+ * Pagination footer per Figma `pagination-footer` (1154:2592). 390×64
+ * horizontal row with three semantic states:
+ *
+ * - [IDLE]    -> trailing "Load more" affordance.
+ * - [LOADING] -> leading spinner + "Loading more…" copy.
+ * - [END]     -> centered "End of list · <n> items" copy.
+ *
+ * Paging 3 LoadState.Error is intentionally NOT modelled here — Figma
+ * doesn't define an inline error treatment for the footer; surfaces handle
+ * pagination errors with `FoldioInlineCard` (kind = ERROR) above the list.
  */
 enum class PaginationFooterState {
     IDLE,
     LOADING,
     END,
-    ERROR,
 }
 
 @Composable
 fun FoldioPaginationFooter(
     state: PaginationFooterState,
     modifier: Modifier = Modifier,
-    onRetry: () -> Unit = {},
+    onLoadMore: () -> Unit = {},
+    totalItemCount: Int = 0,
 ) {
-    when (state) {
-        PaginationFooterState.IDLE -> Unit
-        PaginationFooterState.LOADING -> Box(
-            modifier = modifier
-                .fillMaxWidth()
-                .height(64.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            CircularProgressIndicator(
-                modifier = Modifier.size(28.dp),
-                color = MaterialTheme.colorScheme.primary,
-                strokeWidth = 2.dp,
-            )
-        }
-        PaginationFooterState.END -> Box(
-            modifier = modifier
-                .fillMaxWidth()
-                .padding(vertical = 20.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                text = stringResource(Res.string.ds_pagination_no_more_items),
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        PaginationFooterState.ERROR -> Column(
-            modifier = modifier
-                .fillMaxWidth()
-                .padding(vertical = 20.dp, horizontal = 16.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Text(
-                text = stringResource(Res.string.ds_pagination_error_message),
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.error,
-                textAlign = TextAlign.Center,
-            )
-            FoldioSecondaryButton(
-                text = stringResource(Res.string.ds_pagination_retry_action),
-                onClick = onRetry,
-                size = FoldioButtonSize.XS,
-            )
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(64.dp)
+            .padding(horizontal = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center,
+    ) {
+        when (state) {
+            PaginationFooterState.IDLE -> {
+                FoldioGhostButton(
+                    text = stringResource(Res.string.ds_pagination_load_more),
+                    onClick = onLoadMore,
+                    size = FoldioButtonSize.XS,
+                )
+            }
+            PaginationFooterState.LOADING -> {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(20.dp),
+                        color = MaterialTheme.colorScheme.primary,
+                        strokeWidth = 2.dp,
+                    )
+                    Text(
+                        text = stringResource(Res.string.ds_pagination_loading_more),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            PaginationFooterState.END -> {
+                Box(contentAlignment = Alignment.Center) {
+                    val text = if (totalItemCount > 0) {
+                        stringResource(Res.string.ds_pagination_end_with_count, totalItemCount)
+                    } else {
+                        stringResource(Res.string.ds_pagination_no_more_items)
+                    }
+                    Text(
+                        text = text,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
         }
     }
 }

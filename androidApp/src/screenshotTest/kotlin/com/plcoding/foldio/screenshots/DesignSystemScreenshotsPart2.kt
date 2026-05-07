@@ -1,0 +1,762 @@
+package com.plcoding.foldio.screenshots
+
+import android.content.res.Configuration
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.PathFillType
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.path
+import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.dp
+import com.android.tools.screenshot.PreviewTest
+import com.plcoding.foldio.core.designsystem.components.BottomSheetAction
+import com.plcoding.foldio.core.designsystem.components.FileItemRow
+import com.plcoding.foldio.core.designsystem.components.FileTypeIcon
+import com.plcoding.foldio.core.designsystem.components.FoldioDialog
+import com.plcoding.foldio.core.designsystem.components.FoldioDialogKind
+import com.plcoding.foldio.core.designsystem.components.FoldioDialogLayout
+import com.plcoding.foldio.core.designsystem.components.FoldioFolderTreeDrawer
+import com.plcoding.foldio.core.designsystem.components.FoldioGridCard
+import com.plcoding.foldio.core.designsystem.components.FoldioNameCollisionDialog
+import com.plcoding.foldio.core.designsystem.components.FoldioRecentSearchesList
+import com.plcoding.foldio.core.designsystem.components.FoldioRenameDialog
+import com.plcoding.foldio.core.designsystem.components.FoldioSearchListItem
+import com.plcoding.foldio.core.designsystem.components.FoldioVersionCell
+import com.plcoding.foldio.core.designsystem.components.FoldioVersionRow
+import com.plcoding.foldio.core.designsystem.components.FoldioVersionState
+import com.plcoding.foldio.core.designsystem.components.FolderTreeNode
+import com.plcoding.foldio.core.designsystem.components.ItemSyncStatus
+import com.plcoding.foldio.core.designsystem.theme.FoldioTheme
+
+// ---------------------------------------------------------------------------
+// DS preview goldens — part 2: lists, sheets, dialogs, versions.
+// Continuation of `DesignSystemScreenshots.kt` — split here so neither file
+// tops ~1200 lines. Same constraints apply: dark-only, no real ViewModels,
+// no DI, no extended icons. See part 1 header for the full rule set.
+// ---------------------------------------------------------------------------
+
+private const val PREVIEW_WIDTH_PHONE_PART2 = 411
+
+@Composable
+private fun DarkSurfacePart2(content: @Composable () -> Unit) {
+    Surface(color = MaterialTheme.colorScheme.background) {
+        Box(modifier = Modifier.padding(16.dp)) {
+            content()
+        }
+    }
+}
+
+private val PlaceholderIconPart2: ImageVector = ImageVector.Builder(
+    name = "PlaceholderPart2",
+    defaultWidth = 24.dp,
+    defaultHeight = 24.dp,
+    viewportWidth = 24f,
+    viewportHeight = 24f,
+).apply {
+    path(
+        fill = SolidColor(androidx.compose.ui.graphics.Color.White),
+        pathFillType = PathFillType.NonZero,
+    ) {
+        moveTo(4f, 4f)
+        lineTo(20f, 4f)
+        lineTo(20f, 20f)
+        lineTo(4f, 20f)
+        close()
+    }
+}.build()
+
+// ---------------------------------------------------------------------------
+// File item row (FileItemRow) — variants: default, selected, contextMenuOpen,
+// selectionMode, with sync-status badge.
+// ---------------------------------------------------------------------------
+
+@PreviewTest
+@Preview(
+    name = "FileItemRow - default",
+    showBackground = true,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+    widthDp = PREVIEW_WIDTH_PHONE_PART2,
+)
+@Composable
+fun FileItemRowDefaultPreview() {
+    FoldioTheme(darkTheme = true) {
+        DarkSurfacePart2 {
+            FileItemRow(
+                icon = { FileTypeIcon(isFolder = false, extension = "pdf") },
+                name = "Q4 Report.pdf",
+                metadata = "1.2 MB · Yesterday",
+                onClick = {},
+                onOverflowClick = {},
+                onLongPress = {},
+                syncStatus = ItemSyncStatus.SYNCED,
+            )
+        }
+    }
+}
+
+@PreviewTest
+@Preview(
+    name = "FileItemRow - selected",
+    showBackground = true,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+    widthDp = PREVIEW_WIDTH_PHONE_PART2,
+)
+@Composable
+fun FileItemRowSelectedPreview() {
+    FoldioTheme(darkTheme = true) {
+        DarkSurfacePart2 {
+            FileItemRow(
+                icon = { FileTypeIcon(isFolder = false, extension = "pdf") },
+                name = "Q4 Report.pdf",
+                metadata = "1.2 MB · Yesterday",
+                onClick = {},
+                onOverflowClick = {},
+                onLongPress = {},
+                syncStatus = ItemSyncStatus.SYNCED,
+                isSelected = true,
+                selectionMode = true,
+                onSelectionToggle = {},
+            )
+        }
+    }
+}
+
+@PreviewTest
+@Preview(
+    name = "FileItemRow - selection mode unselected",
+    showBackground = true,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+    widthDp = PREVIEW_WIDTH_PHONE_PART2,
+)
+@Composable
+fun FileItemRowSelectionModePreview() {
+    FoldioTheme(darkTheme = true) {
+        DarkSurfacePart2 {
+            FileItemRow(
+                icon = { FileTypeIcon(isFolder = true, extension = null) },
+                name = "Documents",
+                metadata = "12 items",
+                onClick = {},
+                onOverflowClick = {},
+                onLongPress = {},
+                isSelected = false,
+                selectionMode = true,
+                onSelectionToggle = {},
+            )
+        }
+    }
+}
+
+@PreviewTest
+@Preview(
+    name = "FileItemRow - context menu open",
+    showBackground = true,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+    widthDp = PREVIEW_WIDTH_PHONE_PART2,
+)
+@Composable
+fun FileItemRowContextMenuPreview() {
+    FoldioTheme(darkTheme = true) {
+        DarkSurfacePart2 {
+            FileItemRow(
+                icon = { FileTypeIcon(isFolder = false, extension = "png") },
+                name = "Diagram.png",
+                metadata = "320 KB · Today",
+                onClick = {},
+                onOverflowClick = {},
+                onLongPress = {},
+                syncStatus = ItemSyncStatus.UPLOADING,
+                isContextMenuOpen = true,
+            )
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Grid card (FoldioGridCard)
+// ---------------------------------------------------------------------------
+
+@PreviewTest
+@Preview(
+    name = "Grid card",
+    showBackground = true,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+)
+@Composable
+fun FoldioGridCardPreview() {
+    FoldioTheme(darkTheme = true) {
+        DarkSurfacePart2 {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    FoldioGridCard(
+                        icon = { FileTypeIcon(isFolder = false, extension = "pdf") },
+                        name = "Report.pdf",
+                        metadata = "1.2 MB",
+                        onClick = {},
+                        onLongPress = {},
+                        onOverflowClick = {},
+                        syncStatus = ItemSyncStatus.SYNCED,
+                    )
+                    FoldioGridCard(
+                        icon = { FileTypeIcon(isFolder = true, extension = null) },
+                        name = "Photos",
+                        metadata = "32 items",
+                        onClick = {},
+                        onLongPress = {},
+                        onOverflowClick = {},
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    FoldioGridCard(
+                        icon = { FileTypeIcon(isFolder = false, extension = "pdf") },
+                        name = "Q4 Report.pdf",
+                        metadata = "1.2 MB",
+                        onClick = {},
+                        onLongPress = {},
+                        onOverflowClick = {},
+                        isSelected = true,
+                        syncStatus = ItemSyncStatus.SYNCED,
+                    )
+                    FoldioGridCard(
+                        icon = { FileTypeIcon(isFolder = true, extension = null) },
+                        name = "Shared",
+                        metadata = "5 items",
+                        onClick = {},
+                        onLongPress = {},
+                        onOverflowClick = {},
+                        isSelected = true,
+                    )
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Search list item / Recent searches (FoldioSearchListItem,
+// FoldioRecentSearchesList)
+// ---------------------------------------------------------------------------
+
+@PreviewTest
+@Preview(
+    name = "Search list item",
+    showBackground = true,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+    widthDp = PREVIEW_WIDTH_PHONE_PART2,
+)
+@Composable
+fun FoldioSearchListItemPreview() {
+    FoldioTheme(darkTheme = true) {
+        DarkSurfacePart2 {
+            FoldioSearchListItem(
+                icon = { FileTypeIcon(isFolder = false, extension = "pdf") },
+                name = "Annual Report.pdf",
+                parentPath = "Documents / 2026",
+                onClick = {},
+                onOverflowClick = {},
+                syncStatus = ItemSyncStatus.SYNCED,
+            )
+        }
+    }
+}
+
+@PreviewTest
+@Preview(
+    name = "Recent searches",
+    showBackground = true,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+    widthDp = PREVIEW_WIDTH_PHONE_PART2,
+)
+@Composable
+fun FoldioRecentSearchesListPreview() {
+    FoldioTheme(darkTheme = true) {
+        DarkSurfacePart2 {
+            FoldioRecentSearchesList(
+                queries = listOf("budget", "design specs", "screenshots", "invoices"),
+                onQueryClick = {},
+                onClearAll = {},
+            )
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Folder tree drawer (FoldioFolderTreeDrawer) — depth ~3.
+// ---------------------------------------------------------------------------
+
+@PreviewTest
+@Preview(
+    name = "Folder tree drawer",
+    showBackground = true,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+    widthDp = PREVIEW_WIDTH_PHONE_PART2,
+    heightDp = 420,
+)
+@Composable
+fun FoldioFolderTreeDrawerPreview() {
+    FoldioTheme(darkTheme = true) {
+        DarkSurfacePart2 {
+            FoldioFolderTreeDrawer(
+                nodes = listOf(
+                    FolderTreeNode(
+                        id = "1",
+                        name = "Documents",
+                        depth = 0,
+                        isExpanded = true,
+                        hasChildren = true,
+                    ),
+                    FolderTreeNode(
+                        id = "2",
+                        name = "2026",
+                        depth = 1,
+                        isExpanded = true,
+                        hasChildren = true,
+                    ),
+                    FolderTreeNode(
+                        id = "3",
+                        name = "Q1",
+                        depth = 2,
+                        isExpanded = false,
+                        hasChildren = false,
+                    ),
+                    FolderTreeNode(
+                        id = "4",
+                        name = "Q2",
+                        depth = 2,
+                        isExpanded = false,
+                        hasChildren = false,
+                    ),
+                    FolderTreeNode(
+                        id = "5",
+                        name = "Photos",
+                        depth = 0,
+                        isExpanded = false,
+                        hasChildren = true,
+                    ),
+                ),
+                onFolderClick = {},
+                onToggleExpand = {},
+                selectedId = "3",
+            )
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Bottom sheet (FoldioBottomSheet) — render the ACTION LIST CONTENT directly.
+// `ModalBottomSheet` requires an Activity host and can't be captured in
+// Compose Preview, so we mirror the action-list layout here. The actual
+// component is exercised through downstream screen previews (FileBrowser
+// context-menu sheet) when those run on-device.
+// ---------------------------------------------------------------------------
+
+@PreviewTest
+@Preview(
+    name = "Item actions sheet content - File",
+    showBackground = true,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+    widthDp = PREVIEW_WIDTH_PHONE_PART2,
+)
+@Composable
+fun FoldioBottomSheetContentPreview() {
+    // ItemActionsSheet structure mirrored as content-only since the
+    // ModalBottomSheet host can't run in Compose Preview. Header (file icon
+    // + name + subtitle) + 6 actions (Rename / Move / Copy / Download /
+    // Share / Delete-red) + footer line.
+    val actions = listOf(
+        BottomSheetAction(label = "Rename", icon = PlaceholderIconPart2, onClick = {}),
+        BottomSheetAction(label = "Move", icon = PlaceholderIconPart2, onClick = {}),
+        BottomSheetAction(label = "Copy", icon = PlaceholderIconPart2, onClick = {}),
+        BottomSheetAction(label = "Download", icon = PlaceholderIconPart2, onClick = {}),
+        BottomSheetAction(label = "Share", icon = PlaceholderIconPart2, onClick = {}),
+        BottomSheetAction(label = "Delete", icon = PlaceholderIconPart2, isDestructive = true, onClick = {}),
+    )
+    FoldioTheme(darkTheme = true) {
+        DarkSurfacePart2 {
+            Column {
+                // Header row (mirrors FoldioItemActionsSheet header).
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 12.dp),
+                    verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    com.plcoding.foldio.core.designsystem.components.FileTypeIcon(
+                        isFolder = false,
+                        extension = "pdf",
+                    )
+                    Column {
+                        androidx.compose.material3.Text(
+                            text = "Q1_Report_2026.pdf",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        androidx.compose.material3.Text(
+                            text = "1.2 MB · PDF",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+
+                // Action rows.
+                actions.forEach { action ->
+                    val tint = if (action.isDestructive) {
+                        MaterialTheme.colorScheme.error
+                    } else {
+                        MaterialTheme.colorScheme.onSurface
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 12.dp),
+                        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        androidx.compose.material3.Icon(
+                            imageVector = action.icon,
+                            contentDescription = null,
+                            tint = tint,
+                        )
+                        androidx.compose.material3.Text(
+                            text = action.label,
+                            color = tint,
+                            style = MaterialTheme.typography.bodyLarge,
+                        )
+                    }
+                }
+
+                // Footer.
+                androidx.compose.material3.Text(
+                    text = "Modified Yesterday · Syncing…",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 8.dp),
+                )
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Dialogs (FoldioDialog, FoldioRenameDialog, FoldioNameCollisionDialog)
+//
+// FoldioDialog wraps content in `AlertDialog` (which targets a Window). The
+// dialog body still renders inside Compose Preview, so we keep these.
+// ---------------------------------------------------------------------------
+
+@PreviewTest
+@Preview(
+    name = "FoldioDialog - INFO horizontal",
+    showBackground = true,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+    widthDp = PREVIEW_WIDTH_PHONE_PART2,
+)
+@Composable
+fun FoldioDialogInfoHorizontalPreview() {
+    FoldioTheme(darkTheme = true) {
+        DarkSurfacePart2 {
+            FoldioDialog(
+                title = "Updated",
+                body = "Your file has been moved.",
+                confirmText = "OK",
+                cancelText = "Cancel",
+                onConfirm = {},
+                onCancel = {},
+                kind = FoldioDialogKind.INFO,
+                layout = FoldioDialogLayout.HORIZONTAL,
+            )
+        }
+    }
+}
+
+@PreviewTest
+@Preview(
+    name = "FoldioDialog - WARNING horizontal",
+    showBackground = true,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+    widthDp = PREVIEW_WIDTH_PHONE_PART2,
+)
+@Composable
+fun FoldioDialogWarningHorizontalPreview() {
+    FoldioTheme(darkTheme = true) {
+        DarkSurfacePart2 {
+            FoldioDialog(
+                title = "Unsaved changes",
+                body = "Discard your edits and continue?",
+                confirmText = "Discard",
+                cancelText = "Cancel",
+                onConfirm = {},
+                onCancel = {},
+                kind = FoldioDialogKind.WARNING,
+                layout = FoldioDialogLayout.HORIZONTAL,
+            )
+        }
+    }
+}
+
+@PreviewTest
+@Preview(
+    name = "FoldioDialog - DESTRUCTIVE horizontal",
+    showBackground = true,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+    widthDp = PREVIEW_WIDTH_PHONE_PART2,
+)
+@Composable
+fun FoldioDialogDestructiveHorizontalPreview() {
+    FoldioTheme(darkTheme = true) {
+        DarkSurfacePart2 {
+            FoldioDialog(
+                title = "Delete file?",
+                body = "This action cannot be undone.",
+                confirmText = "Delete",
+                cancelText = "Cancel",
+                onConfirm = {},
+                onCancel = {},
+                kind = FoldioDialogKind.DESTRUCTIVE,
+                layout = FoldioDialogLayout.HORIZONTAL,
+            )
+        }
+    }
+}
+
+@PreviewTest
+@Preview(
+    name = "FoldioDialog - INFO stacked",
+    showBackground = true,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+    widthDp = PREVIEW_WIDTH_PHONE_PART2,
+)
+@Composable
+fun FoldioDialogInfoStackedPreview() {
+    FoldioTheme(darkTheme = true) {
+        DarkSurfacePart2 {
+            FoldioDialog(
+                title = "Sync paused",
+                body = "Reconnect to Wi-Fi to resume syncing.",
+                confirmText = "Reconnect now",
+                cancelText = "Stay paused",
+                onConfirm = {},
+                onCancel = {},
+                kind = FoldioDialogKind.INFO,
+                layout = FoldioDialogLayout.STACKED,
+            )
+        }
+    }
+}
+
+@PreviewTest
+@Preview(
+    name = "FoldioDialog - DESTRUCTIVE stacked",
+    showBackground = true,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+    widthDp = PREVIEW_WIDTH_PHONE_PART2,
+)
+@Composable
+fun FoldioDialogDestructiveStackedPreview() {
+    FoldioTheme(darkTheme = true) {
+        DarkSurfacePart2 {
+            FoldioDialog(
+                title = "Delete 14 items?",
+                body = "All selected files and their version history will be permanently removed.",
+                confirmText = "Delete forever",
+                cancelText = "Keep",
+                onConfirm = {},
+                onCancel = {},
+                kind = FoldioDialogKind.DESTRUCTIVE,
+                layout = FoldioDialogLayout.STACKED,
+            )
+        }
+    }
+}
+
+@PreviewTest
+@Preview(
+    name = "FoldioDialog - confirm loading",
+    showBackground = true,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+    widthDp = PREVIEW_WIDTH_PHONE_PART2,
+)
+@Composable
+fun FoldioDialogConfirmLoadingPreview() {
+    FoldioTheme(darkTheme = true) {
+        DarkSurfacePart2 {
+            FoldioDialog(
+                title = "Saving",
+                body = "Hang tight while we update the server.",
+                confirmText = "Save",
+                cancelText = "Cancel",
+                onConfirm = {},
+                onCancel = {},
+                kind = FoldioDialogKind.INFO,
+                layout = FoldioDialogLayout.HORIZONTAL,
+                isConfirmLoading = true,
+            )
+        }
+    }
+}
+
+@PreviewTest
+@Preview(
+    name = "Rename dialog",
+    showBackground = true,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+    widthDp = PREVIEW_WIDTH_PHONE_PART2,
+)
+@Composable
+fun FoldioRenameDialogPreview() {
+    FoldioTheme(darkTheme = true) {
+        DarkSurfacePart2 {
+            FoldioRenameDialog(
+                name = "Annual Report",
+                originalName = "Annual Report",
+                onNameChange = {},
+                onConfirm = {},
+                onCancel = {},
+                title = "Rename",
+                confirmText = "Save",
+                cancelText = "Cancel",
+                label = "Name",
+            )
+        }
+    }
+}
+
+@PreviewTest
+@Preview(
+    name = "Rename dialog - error",
+    showBackground = true,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+    widthDp = PREVIEW_WIDTH_PHONE_PART2,
+)
+@Composable
+fun FoldioRenameDialogErrorPreview() {
+    FoldioTheme(darkTheme = true) {
+        DarkSurfacePart2 {
+            FoldioRenameDialog(
+                name = "Annual / Report",
+                originalName = "Annual Report",
+                onNameChange = {},
+                onConfirm = {},
+                onCancel = {},
+                title = "Rename",
+                confirmText = "Save",
+                cancelText = "Cancel",
+                label = "Name",
+                error = "Name can't contain '/'.",
+            )
+        }
+    }
+}
+
+@PreviewTest
+@Preview(
+    name = "Name collision dialog",
+    showBackground = true,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+    widthDp = PREVIEW_WIDTH_PHONE_PART2,
+)
+@Composable
+fun FoldioNameCollisionDialogPreview() {
+    FoldioTheme(darkTheme = true) {
+        DarkSurfacePart2 {
+            FoldioNameCollisionDialog(
+                existingName = "Q4 Report.pdf",
+                existingExtension = "pdf",
+                sizeLabel = "1.2 MB",
+                onReplace = {},
+                onKeepBoth = {},
+                onSkip = {},
+                onCancel = {},
+            )
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Version components (FoldioVersionRow, FoldioVersionCell)
+// ---------------------------------------------------------------------------
+
+@PreviewTest
+@Preview(
+    name = "Version row - states",
+    showBackground = true,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+    widthDp = PREVIEW_WIDTH_PHONE_PART2,
+)
+@Composable
+fun FoldioVersionRowPreview() {
+    FoldioTheme(darkTheme = true) {
+        DarkSurfacePart2 {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                FoldioVersionRow(
+                    label = "Version 4",
+                    timestamp = "Today, 11:32",
+                    actor = "you",
+                    state = FoldioVersionState.CURRENT,
+                    onClick = {},
+                )
+                FoldioVersionRow(
+                    label = "Version 3",
+                    timestamp = "Yesterday, 16:14",
+                    actor = "Jordan",
+                    state = FoldioVersionState.PINNED,
+                    onClick = {},
+                )
+                FoldioVersionRow(
+                    label = "Version 2",
+                    timestamp = "Sun, 09:02",
+                    actor = "Pat",
+                    state = FoldioVersionState.CONFLICT,
+                    onClick = {},
+                )
+                FoldioVersionRow(
+                    label = "Version 1",
+                    timestamp = "Last week",
+                    actor = "Sam",
+                    state = FoldioVersionState.DEFAULT,
+                    onClick = {},
+                )
+            }
+        }
+    }
+}
+
+@PreviewTest
+@Preview(
+    name = "Version cell",
+    showBackground = true,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+)
+@Composable
+fun FoldioVersionCellPreview() {
+    FoldioTheme(darkTheme = true) {
+        DarkSurfacePart2 {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FoldioVersionCell(
+                    label = "v4",
+                    timestamp = "11:32",
+                    isSelected = true,
+                    onClick = {},
+                )
+                FoldioVersionCell(
+                    label = "v3",
+                    timestamp = "Y'day",
+                    isSelected = false,
+                    onClick = {},
+                )
+            }
+        }
+    }
+}

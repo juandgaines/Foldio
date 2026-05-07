@@ -6,6 +6,7 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
@@ -14,6 +15,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.plcoding.foldio.core.designsystem.theme.extended
 
@@ -22,7 +24,9 @@ import com.plcoding.foldio.core.designsystem.theme.extended
  *
  * - HIDDEN  -> renders nothing.
  * - RECONNECTING -> animated `extended.warning` dot (pulse alpha 1.0 <-> 0.4).
- * - OFFLINE -> static `extended.offline` dot.
+ * - OFFLINE -> static `error` red dot. Per Figma offline severity reads as
+ *   error, not the lower-priority `extended.offline` grey used for queued/
+ *   not-yet-cached states.
  */
 enum class ConnectionPinState {
     HIDDEN,
@@ -54,7 +58,7 @@ fun FoldioConnectionPin(
             )
         }
         ConnectionPinState.OFFLINE -> Pin(
-            color = MaterialTheme.colorScheme.extended.offline,
+            color = MaterialTheme.colorScheme.error,
             modifier = modifier,
         )
     }
@@ -62,10 +66,10 @@ fun FoldioConnectionPin(
 
 @Composable
 private fun Pin(
-    color: androidx.compose.ui.graphics.Color,
+    color: Color,
     modifier: Modifier = Modifier,
 ) {
-    androidx.compose.foundation.layout.Box(
+    Box(
         modifier = modifier
             .size(20.dp)
             .clip(CircleShape)

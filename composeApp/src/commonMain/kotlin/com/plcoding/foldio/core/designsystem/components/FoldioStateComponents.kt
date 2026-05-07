@@ -4,8 +4,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -19,6 +21,20 @@ import androidx.compose.ui.unit.dp
 import foldio.composeapp.generated.resources.Res
 import foldio.composeapp.generated.resources.action_retry
 import org.jetbrains.compose.resources.stringResource
+
+/**
+ * Layout density of [FoldioEmptyState] / [FoldioErrorState].
+ *
+ * - [SCREEN] (default): full-bleed centered layout. Used when the empty/error
+ *   surface owns the entire screen (initial folder load, search no-results).
+ * - [CARD]: compact 240×160 card with subdued illustration + tagline. Used
+ *   when the empty/error state sits inside a section (Recents tab when no
+ *   recents, Offline tab when up-to-date) per Figma `empty-state` (1130:2017).
+ */
+enum class EmptyStateDensity {
+    SCREEN,
+    CARD,
+}
 
 @Composable
 fun FoldioLoadingIndicator(modifier: Modifier = Modifier) {
@@ -39,44 +55,59 @@ fun FoldioErrorState(
     modifier: Modifier = Modifier,
     icon: ImageVector? = null,
     subtitle: String? = null,
+    density: EmptyStateDensity = EmptyStateDensity.SCREEN,
 ) {
+    val containerModifier = when (density) {
+        EmptyStateDensity.SCREEN -> modifier.fillMaxSize()
+        EmptyStateDensity.CARD -> modifier.width(240.dp).height(160.dp)
+    }
     Column(
-        modifier = modifier.fillMaxSize(),
+        modifier = containerModifier,
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
+        val iconSize = if (density == EmptyStateDensity.CARD) 36.dp else 64.dp
+        val horizontalPadding = if (density == EmptyStateDensity.CARD) 12.dp else 32.dp
         if (icon != null) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(64.dp),
+                modifier = Modifier.size(iconSize),
             )
-            VerticalSpacer(height = 16.dp)
+            VerticalSpacer(height = if (density == EmptyStateDensity.CARD) 8.dp else 16.dp)
         }
         Text(
             text = message,
-            style = MaterialTheme.typography.titleSmall,
+            style = if (density == EmptyStateDensity.CARD) {
+                MaterialTheme.typography.bodyMedium
+            } else {
+                MaterialTheme.typography.titleSmall
+            },
             color = MaterialTheme.colorScheme.onSurface,
             textAlign = TextAlign.Center,
-            modifier = Modifier.padding(horizontal = 32.dp)
+            modifier = Modifier.padding(horizontal = horizontalPadding)
         )
         if (subtitle != null) {
-            VerticalSpacer(height = 8.dp)
+            VerticalSpacer(height = if (density == EmptyStateDensity.CARD) 4.dp else 8.dp)
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
-                modifier = Modifier.padding(horizontal = 32.dp),
+                modifier = Modifier.padding(horizontal = horizontalPadding),
             )
         }
-        VerticalSpacer(height = 24.dp)
-        FoldioPrimaryButton(
-            text = stringResource(Res.string.action_retry),
-            onClick = onRetry,
-            modifier = Modifier.padding(horizontal = 48.dp)
-        )
+        // CARD density omits the retry CTA — recovery happens at the surface
+        // level (e.g. pull-to-refresh on the parent screen).
+        if (density == EmptyStateDensity.SCREEN) {
+            VerticalSpacer(height = 24.dp)
+            FoldioPrimaryButton(
+                text = stringResource(Res.string.action_retry),
+                onClick = onRetry,
+                modifier = Modifier.padding(horizontal = 48.dp)
+            )
+        }
     }
 }
 
@@ -88,39 +119,50 @@ fun FoldioEmptyState(
     subtitle: String? = null,
     actionText: String? = null,
     onAction: (() -> Unit)? = null,
+    density: EmptyStateDensity = EmptyStateDensity.SCREEN,
 ) {
+    val containerModifier = when (density) {
+        EmptyStateDensity.SCREEN -> modifier.fillMaxSize()
+        EmptyStateDensity.CARD -> modifier.width(240.dp).height(160.dp)
+    }
     Column(
-        modifier = modifier.fillMaxSize(),
+        modifier = containerModifier,
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
+        val iconSize = if (density == EmptyStateDensity.CARD) 36.dp else 64.dp
+        val horizontalPadding = if (density == EmptyStateDensity.CARD) 12.dp else 32.dp
         if (icon != null) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(64.dp),
+                modifier = Modifier.size(iconSize),
             )
-            VerticalSpacer(height = 16.dp)
+            VerticalSpacer(height = if (density == EmptyStateDensity.CARD) 8.dp else 16.dp)
         }
         Text(
             text = message,
-            style = MaterialTheme.typography.bodyLarge,
+            style = if (density == EmptyStateDensity.CARD) {
+                MaterialTheme.typography.bodyMedium
+            } else {
+                MaterialTheme.typography.bodyLarge
+            },
             color = MaterialTheme.colorScheme.onSurface,
             textAlign = TextAlign.Center,
-            modifier = Modifier.padding(horizontal = 32.dp)
+            modifier = Modifier.padding(horizontal = horizontalPadding)
         )
         if (subtitle != null) {
-            VerticalSpacer(height = 8.dp)
+            VerticalSpacer(height = if (density == EmptyStateDensity.CARD) 4.dp else 8.dp)
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
-                modifier = Modifier.padding(horizontal = 32.dp),
+                modifier = Modifier.padding(horizontal = horizontalPadding),
             )
         }
-        if (actionText != null && onAction != null) {
+        if (actionText != null && onAction != null && density == EmptyStateDensity.SCREEN) {
             VerticalSpacer(height = 24.dp)
             FoldioPrimaryButton(
                 text = actionText,

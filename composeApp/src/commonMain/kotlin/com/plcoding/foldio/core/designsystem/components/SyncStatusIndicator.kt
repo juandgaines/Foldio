@@ -2,12 +2,17 @@ package com.plcoding.foldio.core.designsystem.components
 
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowDownward
+import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.CloudQueue
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.ErrorOutline
-import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -42,24 +47,28 @@ fun SyncStatusIndicator(
     syncStatus: ItemSyncStatus,
     modifier: Modifier = Modifier,
 ) {
-    // TODO(DSM-003 design audit): PARTIALLY_OFFLINE shares Icons.Default.CloudOff
-    // with UNAVAILABLE and DOWNLOAD_FAILED — three states differentiated by tint
-    // alone. Figma sketches a "split-cloud" glyph but Compose Material Icons does
-    // not ship one. Either land a custom SplitCloud.kt vector or document this as
-    // an accepted deviation; needs designer Figma input.
+    // 12 distinct (icon, tint) pairs per Figma `sync-badge` (1001:472).
+    // Disambiguation rules:
+    //  - UPLOADING/DOWNLOADING use directional Upload/Download glyphs vs the
+    //    bidirectional generic Sync used by SYNCING.
+    //  - UPLOAD_QUEUED/DOWNLOAD_QUEUED use ArrowUpward/ArrowDownward at the
+    //    offline tint so the queued direction is still legible.
+    //  - PARTIALLY_OFFLINE uses Cloud (warning tint) — the "some content
+    //    available, some not" semantic — distinct from UNAVAILABLE (CloudOff)
+    //    and DOWNLOAD_FAILED (Refresh + error).
     val icon = when (syncStatus) {
         ItemSyncStatus.SYNCED -> Icons.Default.Check
         ItemSyncStatus.AVAILABLE -> Icons.Default.CloudQueue
         ItemSyncStatus.UNAVAILABLE -> Icons.Default.CloudOff
         ItemSyncStatus.SYNCING -> Icons.Default.Sync
-        ItemSyncStatus.UPLOADING -> Icons.Default.Sync
-        ItemSyncStatus.UPLOAD_QUEUED -> Icons.Default.Schedule
+        ItemSyncStatus.UPLOADING -> Icons.Default.Upload
+        ItemSyncStatus.UPLOAD_QUEUED -> Icons.Default.ArrowUpward
         ItemSyncStatus.ERROR -> Icons.Default.ErrorOutline
         ItemSyncStatus.CONFLICT -> Icons.Default.Warning
-        ItemSyncStatus.DOWNLOADING -> Icons.Default.Sync
-        ItemSyncStatus.DOWNLOAD_FAILED -> Icons.Default.CloudOff
-        ItemSyncStatus.DOWNLOAD_QUEUED -> Icons.Default.Schedule
-        ItemSyncStatus.PARTIALLY_OFFLINE -> Icons.Default.CloudOff
+        ItemSyncStatus.DOWNLOADING -> Icons.Default.Download
+        ItemSyncStatus.DOWNLOAD_FAILED -> Icons.Default.Refresh
+        ItemSyncStatus.DOWNLOAD_QUEUED -> Icons.Default.ArrowDownward
+        ItemSyncStatus.PARTIALLY_OFFLINE -> Icons.Default.Cloud
     }
 
     val tint = when (syncStatus) {

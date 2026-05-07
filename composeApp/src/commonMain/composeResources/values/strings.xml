@@ -185,8 +185,9 @@
 
     <!-- DS components: pagination footer -->
     <string name="ds_pagination_no_more_items">No more items</string>
-    <string name="ds_pagination_error_message">Couldn\'t load more</string>
-    <string name="ds_pagination_retry_action">Retry</string>
+    <string name="ds_pagination_load_more">Load more</string>
+    <string name="ds_pagination_loading_more">Loading more…</string>
+    <string name="ds_pagination_end_with_count">End of list · %1$d items</string>
 
     <!-- DS components: storage card sync state labels -->
     <string name="ds_storage_card_sync_synced">Synced</string>
@@ -228,11 +229,13 @@
     <string name="ds_rename_dialog_default_label">NAME</string>
 
     <!-- DS components: name-collision dialog (Wave 4 deferred consumer) -->
-    <string name="ds_name_collision_dialog_title">An item named \"%1$s\" already exists</string>
-    <string name="ds_name_collision_dialog_body">Choose how you\'d like to resolve the collision.</string>
+    <string name="ds_name_collision_dialog_title">A file with this name already exists</string>
+    <string name="ds_name_collision_dialog_body">Choose how to resolve the collision.</string>
     <string name="ds_name_collision_dialog_replace">Replace</string>
     <string name="ds_name_collision_dialog_keep_both">Keep both</string>
+    <string name="ds_name_collision_dialog_skip">Skip</string>
     <string name="ds_name_collision_dialog_cancel">Cancel</string>
+    <string name="ds_name_collision_dialog_uploading_subtitle">%1$s · being uploaded</string>
 
     <!-- DS components: version row state badges (Wave 5 deferred consumer) -->
     <string name="ds_version_row_pinned_a11y">Pinned</string>
@@ -242,6 +245,8 @@
     <!-- DS components: operations pill (Wave 4 deferred consumer) -->
     <string name="ds_operations_pill_in_progress">%1$d in progress</string>
     <string name="ds_operations_pill_failed">%1$d failed</string>
+    <string name="ds_operations_pill_partial">%1$d of %2$d done · %3$d failed</string>
+    <string name="ds_operations_pill_action_progress">%1$s %2$d of %3$d items</string>
 
     <!-- DS components: encryption status card (Wave 6 deferred consumer) -->
     <string name="ds_encryption_status_ok_title">Encryption active</string>

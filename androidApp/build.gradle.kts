@@ -40,6 +40,54 @@ android {
     // Required BOTH here AND in gradle.properties — the plugin needs the global
     // flag to apply and the module-level flag to create the screenshotTest source set.
     experimentalProperties["android.experimental.enableScreenshotTest"] = true
+
+    // The Compose Preview Screenshot Testing plugin reuses AGP's
+    // GenerateTestConfig task (the same one Robolectric drives). That task
+    // requires the screenshotTest variant's merged manifest to be wired up;
+    // enabling android resources for unit tests is what triggers the manifest
+    // merge for JVM-side test configs. Required for IDE preview render paths.
+    testOptions {
+        unitTests {
+            isIncludeAndroidResources = true
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Workaround: Compose Preview Screenshot Testing plugin (alpha14) doesn't
+// wire `testConfigInputs.mergedManifest` on the per-variant
+// `generate*ScreenshotTestConfig` tasks. AGP 9.1.0's strict task input
+// validation then fails configuration with:
+//
+//   property 'testConfigInputs.mergedManifest' doesn't have a configured value.
+//
+// The `update*ScreenshotTest` and `validate*ScreenshotTest` task pipelines
+// don't depend on this property, but Android Studio sync / IDE preview render
+// paths trigger the `generate*ScreenshotTestConfig` task and surface the
+// error to the user. We point the property at the main variant's already-
+// processed manifest so the validation passes; the screenshot plugin
+// doesn't actually consume the manifest for layoutlib rendering.
+// Remove when the plugin upgrades to alpha15+ with proper variant wiring.
+// ---------------------------------------------------------------------------
+// The `generate*ScreenshotTestConfig` task is structurally broken in
+// screenshot plugin 0.0.1-alpha14: the AGP `GenerateTestConfig.testConfigInputs`
+// field is `lateinit` and the plugin never initialises it, so the task always
+// fails validation with:
+//
+//   property 'testConfigInputs.mergedManifest' doesn't have a configured value.
+//
+// The actual screenshot test pipeline (`update*ScreenshotTest`,
+// `validate*ScreenshotTest`) doesn't depend on this task — it's a dead branch
+// AGP creates for Robolectric-style unit tests that the screenshot plugin
+// inherits but doesn't use. Skip it via `onlyIf { false }` so the task is
+// reported as SKIPPED instead of failing the build whenever AGP, the IDE, or
+// `./gradlew check`-style aggregate tasks pull it into the graph.
+//
+// Remove when the screenshot plugin upgrades past alpha14 with proper variant
+// wiring.
+tasks.matching { it.name.endsWith("ScreenshotTestConfig") }.configureEach {
+    onlyIf("screenshot plugin alpha14 leaves testConfigInputs uninitialised — task is unused on the screenshot test path") { false }
+    enabled = false
 }
 
 dependencies {

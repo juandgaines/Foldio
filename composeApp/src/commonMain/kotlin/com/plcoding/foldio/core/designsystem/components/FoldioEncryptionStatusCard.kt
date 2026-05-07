@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -18,6 +19,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.plcoding.foldio.core.designsystem.theme.extended
 import foldio.composeapp.generated.resources.Res
@@ -32,7 +34,13 @@ import org.jetbrains.compose.resources.stringResource
 
 /**
  * Settings-level encryption-status card per Figma `encryption-status`
- * (1625:9988). 358dp wide. Wave 6 (settings) consumer.
+ * (1625:9988). Horizontal 358dp × 58dp (OK / NEEDS) or 68dp (REENCRYPTING)
+ * row.
+ *
+ * Layout: leading icon + 2-line text (title + subtitle) + optional right-side
+ * action (Re-encrypt button) or inline progress bar (REENCRYPTING).
+ *
+ * Wave 6 (settings) consumer.
  */
 enum class EncryptionStatusState {
     OK,
@@ -45,6 +53,7 @@ fun FoldioEncryptionStatusCard(
     state: EncryptionStatusState,
     onAction: () -> Unit,
     modifier: Modifier = Modifier,
+    progress: Float = 0f,
 ) {
     val spec = when (state) {
         EncryptionStatusState.OK -> EncryptionSpec(
@@ -69,45 +78,54 @@ fun FoldioEncryptionStatusCard(
             actionLabel = null,
         )
     }
-    val icon = spec.icon
-    val tint = spec.tint
-    val title = spec.title
-    val body = spec.body
-    val actionLabel = spec.actionLabel
 
     Column(
         modifier = modifier
             .clip(RoundedCornerShape(16.dp))
             .background(MaterialTheme.colorScheme.surfaceVariant)
-            .padding(16.dp),
+            .padding(horizontal = 16.dp, vertical = 12.dp),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 36.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             Icon(
-                imageVector = icon,
+                imageVector = spec.icon,
                 contentDescription = null,
-                tint = tint,
+                tint = spec.tint,
                 modifier = Modifier.size(24.dp),
             )
             HorizontalSpacer(width = 12.dp)
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = spec.title,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = spec.body,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (spec.actionLabel != null) {
+                HorizontalSpacer(width = 12.dp)
+                FoldioPrimaryButton(
+                    text = spec.actionLabel,
+                    onClick = onAction,
+                    size = FoldioButtonSize.XS,
+                )
+            }
         }
-        VerticalSpacer(height = 8.dp)
-        Text(
-            text = body,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        if (actionLabel != null) {
-            VerticalSpacer(height = 12.dp)
-            FoldioPrimaryButton(
-                text = actionLabel,
-                onClick = onAction,
-                modifier = Modifier.fillMaxWidth(),
-            )
+        if (state == EncryptionStatusState.REENCRYPTING) {
+            VerticalSpacer(height = 8.dp)
+            FoldioProgressBarFullWidth(progress = progress)
         }
     }
 }

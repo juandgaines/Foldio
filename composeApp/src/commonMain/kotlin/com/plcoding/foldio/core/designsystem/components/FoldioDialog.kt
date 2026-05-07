@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DeleteOutline
@@ -32,11 +33,19 @@ import com.plcoding.foldio.core.designsystem.theme.extended
 /**
  * Visual kind of the dialog (icon-plate tint + confirm-button kind) per Figma
  * `dialog` (820:244).
+ *
+ * `RESOLVE_EDIT_EDIT` and `RESOLVE_DELETED_ELSEWHERE` are stub kinds added so
+ * Wave 5 conflict-resolution wiring can target this API without changing it
+ * later. They currently resolve to the WARNING icon-plate styling — Wave 5
+ * will replace the body slot with the version-cell layout from
+ * `dialog.png` rows 4–5.
  */
 enum class FoldioDialogKind {
     INFO,
     WARNING,
     DESTRUCTIVE,
+    RESOLVE_EDIT_EDIT,
+    RESOLVE_DELETED_ELSEWHERE,
 }
 
 /**
@@ -79,8 +88,15 @@ fun FoldioDialog(
             shape = FoldioTheme.shapes.dialogShape,
             color = MaterialTheme.colorScheme.surfaceVariant,
         ) {
+            // Figma `dialog` (820:244) centers the icon plate + title + body
+            // for the Horizontal layout and left-aligns them for Stacked. The
+            // horizontalAlignment switch keeps both layouts in one Column.
+            val isHorizontal = layout == FoldioDialogLayout.HORIZONTAL
             Column(
-                modifier = Modifier.padding(24.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(24.dp),
+                horizontalAlignment = if (isHorizontal) Alignment.CenterHorizontally else Alignment.Start,
             ) {
                 DialogIconPlate(kind = effectiveKind)
                 VerticalSpacer(height = 16.dp)
@@ -89,6 +105,7 @@ fun FoldioDialog(
                     text = title,
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onSurface,
+                    textAlign = if (isHorizontal) androidx.compose.ui.text.style.TextAlign.Center else null,
                 )
 
                 if (body != null) {
@@ -97,6 +114,7 @@ fun FoldioDialog(
                         text = body,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = if (isHorizontal) androidx.compose.ui.text.style.TextAlign.Center else null,
                     )
                 }
 
@@ -145,7 +163,9 @@ private fun DialogIconPlate(kind: FoldioDialogKind) {
 private fun kindIconAndTint(kind: FoldioDialogKind): Pair<ImageVector, Color> {
     return when (kind) {
         FoldioDialogKind.INFO -> Icons.Default.Info to MaterialTheme.colorScheme.primary
-        FoldioDialogKind.WARNING -> Icons.Default.Warning to MaterialTheme.colorScheme.extended.warning
+        FoldioDialogKind.WARNING,
+        FoldioDialogKind.RESOLVE_EDIT_EDIT,
+        FoldioDialogKind.RESOLVE_DELETED_ELSEWHERE -> Icons.Default.Warning to MaterialTheme.colorScheme.extended.warning
         FoldioDialogKind.DESTRUCTIVE -> Icons.Default.DeleteOutline to MaterialTheme.colorScheme.error
     }
 }
@@ -173,8 +193,13 @@ private fun DialogActions(
             )
             // Per delta open-question #2 default: warning + info both use the
             // primary button until Figma binding distinguishes a tinted variant.
+            // Wave-5 stubs (resolve-edit-edit, resolve-deleted-elsewhere) reuse
+            // primary too — Wave 5 will replace the actions row with custom
+            // Keep-Mine / Keep-Both / Use-Server / Discard / Save-as-new buttons.
             FoldioDialogKind.WARNING,
-            FoldioDialogKind.INFO -> FoldioPrimaryButton(
+            FoldioDialogKind.INFO,
+            FoldioDialogKind.RESOLVE_EDIT_EDIT,
+            FoldioDialogKind.RESOLVE_DELETED_ELSEWHERE -> FoldioPrimaryButton(
                 text = confirmText,
                 onClick = onConfirm,
                 enabled = isConfirmEnabled,
@@ -194,14 +219,16 @@ private fun DialogActions(
     }
 
     when (layout) {
+        // Figma `dialog` Horizontal: cancel + confirm centered as two equal
+        // 141dp pills with 12dp gap. The buttons no longer fill width — the
+        // surrounding Column already centers the row horizontally.
         FoldioDialogLayout.HORIZONTAL -> Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.End,
+            horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            CancelButton()
-            HorizontalSpacer(width = 12.dp)
-            ConfirmButton()
+            CancelButton(modifier = Modifier.width(141.dp))
+            ConfirmButton(modifier = Modifier.width(141.dp))
         }
         FoldioDialogLayout.STACKED -> Column(
             modifier = Modifier.fillMaxWidth(),

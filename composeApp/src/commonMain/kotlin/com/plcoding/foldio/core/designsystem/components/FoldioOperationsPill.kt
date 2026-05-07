@@ -2,12 +2,15 @@ package com.plcoding.foldio.core.designsystem.components
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.Icon
@@ -21,25 +24,29 @@ import androidx.compose.ui.unit.dp
 import foldio.composeapp.generated.resources.Res
 import foldio.composeapp.generated.resources.ds_operations_pill_failed
 import foldio.composeapp.generated.resources.ds_operations_pill_in_progress
+import foldio.composeapp.generated.resources.ds_operations_pill_partial
 import org.jetbrains.compose.resources.stringResource
 
 /**
  * Per-operation queue indicator pill per Figma `ongoing-operations-pill`
- * (1357:8177).
+ * (1357:8177). A single 320×44 pill with leading state icon + status copy +
+ * trailing chevron-right affordance — taps drill into the operations queue.
  *
  * Distinct from [FoldioSyncStatusPill], which surfaces the SSE/sync engine
- * connection state. This pill counts in-flight uploads/downloads and flags
- * partial failures.
+ * connection state. This pill counts in-flight uploads/downloads/etc. and
+ * surfaces partial failures inline.
  *
- * - ACTIVE       -> primary tint, Sync icon, "<n> in progress" copy.
- * - HAS_FAILURES -> error tint, ErrorOutline icon, "<n> failed" copy.
+ * State semantics:
+ *   - ACTIVE         -> primary tint, Sync icon, "<n> in progress" copy.
+ *   - HAS_FAILURES   -> error tint, ErrorOutline icon, "<n> failed" copy.
+ *   - PARTIAL_FAILURE -> primary tint, Sync icon, "<done> of <total> done · <failed> failed" copy.
  *
- * Will be wired in the Wave 4 uploads queue; ships now so Wave 4 doesn't
- * churn the DS layer.
+ * Wave 4 consumer.
  */
 enum class OperationsPillState {
     ACTIVE,
     HAS_FAILURES,
+    PARTIAL_FAILURE,
 }
 
 @Composable
@@ -48,6 +55,9 @@ fun FoldioOperationsPill(
     activeCount: Int,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    doneCount: Int = 0,
+    totalCount: Int = 0,
+    failedCount: Int = 0,
 ) {
     val (icon, tint, label) = when (state) {
         OperationsPillState.ACTIVE ->
@@ -60,30 +70,45 @@ fun FoldioOperationsPill(
             Triple(
                 Icons.Default.ErrorOutline,
                 MaterialTheme.colorScheme.error,
-                stringResource(Res.string.ds_operations_pill_failed, activeCount),
+                stringResource(Res.string.ds_operations_pill_failed, failedCount.takeIf { it > 0 } ?: activeCount),
+            )
+        OperationsPillState.PARTIAL_FAILURE ->
+            Triple(
+                Icons.Default.Sync,
+                MaterialTheme.colorScheme.primary,
+                stringResource(Res.string.ds_operations_pill_partial, doneCount, totalCount, failedCount),
             )
     }
 
     Row(
         modifier = modifier
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(22.dp))
             .background(tint.copy(alpha = 0.12f))
             .clickable(onClick = onClick)
-            .heightIn(min = 28.dp)
-            .padding(horizontal = 12.dp, vertical = 4.dp),
+            .heightIn(min = 44.dp)
+            .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Icon(
             imageVector = icon,
             contentDescription = null,
             tint = tint,
-            modifier = Modifier.size(16.dp),
+            modifier = Modifier.size(18.dp),
         )
-        HorizontalSpacer(width = 6.dp)
         Text(
             text = label,
-            style = MaterialTheme.typography.labelMedium,
+            style = MaterialTheme.typography.bodyMedium,
             color = tint,
+            modifier = Modifier.weight(1f, fill = false),
+        )
+        // The Row content + chevron sit at the start; if the caller stretches
+        // the pill (e.g. .fillMaxWidth()) the trailing chevron pins right.
+        Icon(
+            imageVector = Icons.Default.ChevronRight,
+            contentDescription = null,
+            tint = tint,
+            modifier = Modifier.size(20.dp),
         )
     }
 }

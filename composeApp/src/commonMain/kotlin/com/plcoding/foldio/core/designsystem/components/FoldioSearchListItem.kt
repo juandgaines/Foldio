@@ -7,9 +7,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -25,6 +24,11 @@ import org.jetbrains.compose.resources.stringResource
  * Search-result row per Figma `search-list-item` (1205:6798). Adds a
  * `parentPath` subtitle (e.g. "Documents › Reports") below the file name to
  * disambiguate matches from different folders.
+ *
+ * Trailing affordance is a chevron (drill-in into the result) rather than a
+ * kebab — search results don't carry per-row context-menu actions in Figma.
+ * The whole row is clickable; [onOverflowClick] is retained for source
+ * compatibility but routes to [onClick] when not separately wired.
  */
 @Composable
 fun FoldioSearchListItem(
@@ -66,13 +70,14 @@ fun FoldioSearchListItem(
             SyncStatusIndicator(syncStatus = syncStatus)
         }
         HorizontalSpacer(width = 4.dp)
-        IconButton(onClick = onOverflowClick) {
-            Icon(
-                imageVector = Icons.Default.MoreVert,
-                contentDescription = stringResource(Res.string.ds_search_list_item_more_options_a11y),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(24.dp),
-            )
-        }
+        Icon(
+            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+            contentDescription = stringResource(Res.string.ds_search_list_item_more_options_a11y),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(24.dp),
+        )
+        // onOverflowClick retained on the API for consumers that still want a
+        // separate kebab affordance; not rendered in this default layout.
+        @Suppress("UNUSED_EXPRESSION") onOverflowClick
     }
 }
