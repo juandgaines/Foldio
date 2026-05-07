@@ -6,20 +6,26 @@ import kotlinx.coroutines.flow.StateFlow
 /**
  * Single entry point for the multi-device sync feature. The implementation manages the
  * SSE connection lifecycle (open, heartbeat monitoring, reconnect with `Last-Event-ID`
- * replay, Wi-Fi gate, token refresh) and exposes a cold-ish event stream plus an
+ * replay, Wi-Fi gate, token refresh) and exposes a hot event stream plus an
  * always-present status signal for the UI indicator.
  *
- * Wiring (Step 3.3): `SyncRepository.connect()` is invoked once the session becomes
- * authenticated (observed from `SessionManager.isLoggedIn`) and `disconnect()` on
- * logout. The default shared-flow-backed implementation survives app-foreground
- * transitions; platform lifecycle hooks from Step 3.2 decide when to pause.
+ * ### Lifecycle is subscription-driven
+ * The connection is opened automatically when [events] gains its first subscriber and
+ * closed when the last subscriber goes away (after a brief grace period). The auth
+ * gate, network gate, and Wi-Fi-only gate are part of the same upstream flow so the
+ * connection pauses and resumes without any imperative call from consumers.
+ *
+ * Logout is observed from `SessionManager.isLoggedIn` inside the implementation —
+ * flipping it to `false` tears the connection down. Same for `SESSION_REVOKED`,
+ * which sets an internal flag that the upstream gate observes.
  */
 interface SyncRepository {
 
     /**
-     * Hot stream of parsed [SyncEvent]s. Replay buffer is intentionally small — missed
-     * events across collector gaps are recovered via `Last-Event-ID` replay on
-     * reconnect, not by buffering here.
+     * Hot stream of parsed [SyncEvent]s. Subscribing opens the SSE connection (if the
+     * auth/network/Wi-Fi gates allow); the last unsubscribe closes it. Replay buffer
+     * is intentionally zero — missed events across collector gaps are recovered via
+     * `Last-Event-ID` replay on reconnect, not by buffering here.
      */
     val events: Flow<SyncEvent>
 
@@ -42,16 +48,13 @@ interface SyncRepository {
     val lastEventId: Flow<String?>
 
     /**
-     * Opens the SSE connection if it is not already open. Idempotent — calling twice
-     * does not open a second connection. Returns immediately; connection state is
-     * observed via [status].
+     * User-driven retry. Resets the backoff counter and the internal session-revoked
+     * flag, then re-evaluates the connection gate so the SSE flow re-opens
+     * immediately if the auth/network/Wi-Fi conditions allow. Safe to call when the
+     * connection is healthy (no-op).
+     *
+     * Wired to the `Retry` action in the sync error banner (AC-006-105) and to a
+     * fresh re-login after `SESSION_REVOKED`.
      */
-    suspend fun connect()
-
-    /**
-     * Closes the SSE connection and cancels the background collection coroutine.
-     * Idempotent. Called on logout, on `SESSION_REVOKED`, and when the Wi-Fi-only
-     * gate requires pausing.
-     */
-    suspend fun disconnect()
+    fun retry()
 }

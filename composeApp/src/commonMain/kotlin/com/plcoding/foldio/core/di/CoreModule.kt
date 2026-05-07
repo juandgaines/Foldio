@@ -10,6 +10,8 @@ import com.plcoding.foldio.core.database.FoldioDatabase
 import com.plcoding.foldio.core.database.MIGRATION_1_2
 import com.plcoding.foldio.core.database.MIGRATION_2_3
 import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
+import com.plcoding.foldio.core.logging.FoldioLogger
+import com.plcoding.foldio.core.logging.KermitFoldioLogger
 import io.ktor.client.HttpClient
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
@@ -21,6 +23,7 @@ val IsDebugBuildQualifier = named("isDebugBuild")
 
 val coreModule = module {
     single<DispatcherProvider> { StandardDispatcherProvider }
+    single<FoldioLogger> { KermitFoldioLogger() }
 
     // The shared authenticated HttpClient. The auth feature contributes SessionManager
     // and AuthApiService; the interceptor resolves AuthApiService lazily to break the
