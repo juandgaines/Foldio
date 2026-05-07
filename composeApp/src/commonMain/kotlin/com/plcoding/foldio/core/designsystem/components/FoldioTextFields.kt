@@ -72,6 +72,7 @@ fun FoldioTextField(
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
     visualTransformation: VisualTransformation = VisualTransformation.None,
     singleLine: Boolean = true,
+    enabled: Boolean = true,
 ) {
     val authTypography = FoldioTheme.authTypography
     val shapes = FoldioTheme.shapes
@@ -79,6 +80,7 @@ fun FoldioTextField(
     val isFocused by interactionSource.collectIsFocusedAsState()
 
     val borderColor = when {
+        !enabled -> MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
         error != null -> MaterialTheme.colorScheme.error
         isFocused -> MaterialTheme.colorScheme.primary
         else -> MaterialTheme.colorScheme.outline
@@ -102,6 +104,7 @@ fun FoldioTextField(
         TextField(
             value = value,
             onValueChange = onValueChange,
+            enabled = enabled,
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(shapes.fieldShape)

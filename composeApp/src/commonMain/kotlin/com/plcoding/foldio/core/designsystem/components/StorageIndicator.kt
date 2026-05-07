@@ -1,9 +1,16 @@
 package com.plcoding.foldio.core.designsystem.components
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CloudOff
+import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -18,19 +25,42 @@ import foldio.composeapp.generated.resources.storage_used_of
 import org.jetbrains.compose.resources.stringResource
 
 /**
- * Compact "X GB of Y GB used" indicator for screens that need storage visibility
- * (FileBrowser, per AC-002-070/071). For the richer Home-screen storage card,
- * use the frame specced in `design-cache/file-management.md §15` instead.
+ * Explicit storage state for callers that need to override the auto-derived
+ * fraction-based colour. Per Figma `storage-indicator` (838:316):
+ * Normal -> primary, Warning -> warning (>=0.9), Critical -> error (>=0.95),
+ * Offline -> offline tint with "Offline" suffix.
+ */
+enum class StorageState {
+    NORMAL,
+    WARNING,
+    CRITICAL,
+    OFFLINE,
+}
+
+enum class StorageIndicatorSize {
+    /** 200x40 with label + bytes + horizontal progress bar. */
+    FULL,
+
+    /** 40x40 circular progress with sync icon overlay (drops the label). */
+    COMPACT,
+}
+
+/**
+ * Compact "X GB of Y GB used" indicator. Per Figma `storage-indicator`
+ * (838:316). The full Home-screen storage card lives in
+ * [FoldioStorageCard].
  *
- * [usedBytes] and [totalBytes] are pre-formatted via [formatStorageBytes] by
- * the caller, matching whatever feature-level formatter already owns that
- * logic. This keeps the DS component free of domain formatting rules.
+ * [usedBytes] / [totalBytes] are formatted via [formatStorageBytes]. Pass an
+ * explicit [state] to override the auto-derived fraction-based colouring; pass
+ * `null` to keep the legacy behaviour (Normal until 0.9, then Warning).
  */
 @Composable
 fun StorageIndicator(
     usedBytes: Long,
     totalBytes: Long,
     modifier: Modifier = Modifier,
+    state: StorageState? = null,
+    size: StorageIndicatorSize = StorageIndicatorSize.FULL,
 ) {
     val fraction = if (totalBytes > 0L) {
         (usedBytes.coerceAtLeast(0L).toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f)
@@ -38,14 +68,50 @@ fun StorageIndicator(
         0f
     }
 
-    val warning = fraction >= 0.9f
-    val trackColor = MaterialTheme.colorScheme.surfaceVariant
-    val indicatorColor = if (warning) {
-        MaterialTheme.colorScheme.extended.warning
-    } else {
-        MaterialTheme.colorScheme.primary
+    val effectiveState = state ?: when {
+        fraction >= 0.95f -> StorageState.CRITICAL
+        fraction >= 0.9f -> StorageState.WARNING
+        else -> StorageState.NORMAL
     }
 
+    val indicatorColor = when (effectiveState) {
+        StorageState.NORMAL -> MaterialTheme.colorScheme.primary
+        StorageState.WARNING -> MaterialTheme.colorScheme.extended.warning
+        StorageState.CRITICAL -> MaterialTheme.colorScheme.error
+        StorageState.OFFLINE -> MaterialTheme.colorScheme.extended.offline
+    }
+    val trackColor = MaterialTheme.colorScheme.surfaceVariant
+
+    when (size) {
+        StorageIndicatorSize.FULL -> StorageIndicatorFull(
+            fraction = fraction,
+            usedBytes = usedBytes,
+            totalBytes = totalBytes,
+            indicatorColor = indicatorColor,
+            trackColor = trackColor,
+            isOffline = effectiveState == StorageState.OFFLINE,
+            modifier = modifier,
+        )
+        StorageIndicatorSize.COMPACT -> StorageIndicatorCompact(
+            fraction = fraction,
+            indicatorColor = indicatorColor,
+            trackColor = trackColor,
+            isOffline = effectiveState == StorageState.OFFLINE,
+            modifier = modifier,
+        )
+    }
+}
+
+@Composable
+private fun StorageIndicatorFull(
+    fraction: Float,
+    usedBytes: Long,
+    totalBytes: Long,
+    indicatorColor: androidx.compose.ui.graphics.Color,
+    trackColor: androidx.compose.ui.graphics.Color,
+    isOffline: Boolean,
+    modifier: Modifier = Modifier,
+) {
     androidx.compose.foundation.layout.Column(
         modifier = modifier
             .fillMaxWidth()
@@ -57,7 +123,11 @@ fun StorageIndicator(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = stringResource(Res.string.storage_label),
+                text = if (isOffline) {
+                    stringResource(Res.string.storage_label) + " · Offline"
+                } else {
+                    stringResource(Res.string.storage_label)
+                },
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -77,6 +147,33 @@ fun StorageIndicator(
             modifier = Modifier.fillMaxWidth(),
             color = indicatorColor,
             trackColor = trackColor,
+        )
+    }
+}
+
+@Composable
+private fun StorageIndicatorCompact(
+    fraction: Float,
+    indicatorColor: androidx.compose.ui.graphics.Color,
+    trackColor: androidx.compose.ui.graphics.Color,
+    isOffline: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        modifier = modifier.size(40.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        CircularProgressIndicator(
+            progress = { fraction },
+            modifier = Modifier.size(40.dp),
+            color = indicatorColor,
+            trackColor = trackColor,
+        )
+        Icon(
+            imageVector = if (isOffline) Icons.Default.CloudOff else Icons.Default.Sync,
+            contentDescription = null,
+            tint = indicatorColor,
+            modifier = Modifier.size(18.dp),
         )
     }
 }
