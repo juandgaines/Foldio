@@ -20,6 +20,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 import com.plcoding.foldio.core.designsystem.theme.extended
+import foldio.composeapp.generated.resources.Res
+import foldio.composeapp.generated.resources.ds_encryption_status_needs_reencryption_action
+import foldio.composeapp.generated.resources.ds_encryption_status_needs_reencryption_body
+import foldio.composeapp.generated.resources.ds_encryption_status_needs_reencryption_title
+import foldio.composeapp.generated.resources.ds_encryption_status_ok_body
+import foldio.composeapp.generated.resources.ds_encryption_status_ok_title
+import foldio.composeapp.generated.resources.ds_encryption_status_reencrypting_body
+import foldio.composeapp.generated.resources.ds_encryption_status_reencrypting_title
+import org.jetbrains.compose.resources.stringResource
 
 /**
  * Settings-level encryption-status card per Figma `encryption-status`
@@ -41,22 +50,22 @@ fun FoldioEncryptionStatusCard(
         EncryptionStatusState.OK -> EncryptionSpec(
             icon = Icons.Default.Lock,
             tint = MaterialTheme.colorScheme.extended.success,
-            title = "Encryption active",
-            body = "Your local cache is protected.",
+            title = stringResource(Res.string.ds_encryption_status_ok_title),
+            body = stringResource(Res.string.ds_encryption_status_ok_body),
             actionLabel = null,
         )
         EncryptionStatusState.NEEDS_REENCRYPTION -> EncryptionSpec(
             icon = Icons.Default.LockOpen,
             tint = MaterialTheme.colorScheme.extended.warning,
-            title = "Re-encryption required",
-            body = "We need to re-protect your local cache after a key rotation.",
-            actionLabel = "Re-encrypt now",
+            title = stringResource(Res.string.ds_encryption_status_needs_reencryption_title),
+            body = stringResource(Res.string.ds_encryption_status_needs_reencryption_body),
+            actionLabel = stringResource(Res.string.ds_encryption_status_needs_reencryption_action),
         )
         EncryptionStatusState.REENCRYPTING -> EncryptionSpec(
             icon = Icons.Default.LockReset,
             tint = MaterialTheme.colorScheme.primary,
-            title = "Re-encrypting...",
-            body = "Keep the app open until this finishes.",
+            title = stringResource(Res.string.ds_encryption_status_reencrypting_title),
+            body = stringResource(Res.string.ds_encryption_status_reencrypting_body),
             actionLabel = null,
         )
     }

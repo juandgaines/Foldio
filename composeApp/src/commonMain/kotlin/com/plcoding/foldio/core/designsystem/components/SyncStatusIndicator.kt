@@ -42,6 +42,11 @@ fun SyncStatusIndicator(
     syncStatus: ItemSyncStatus,
     modifier: Modifier = Modifier,
 ) {
+    // TODO(DSM-003 design audit): PARTIALLY_OFFLINE shares Icons.Default.CloudOff
+    // with UNAVAILABLE and DOWNLOAD_FAILED — three states differentiated by tint
+    // alone. Figma sketches a "split-cloud" glyph but Compose Material Icons does
+    // not ship one. Either land a custom SplitCloud.kt vector or document this as
+    // an accepted deviation; needs designer Figma input.
     val icon = when (syncStatus) {
         ItemSyncStatus.SYNCED -> Icons.Default.Check
         ItemSyncStatus.AVAILABLE -> Icons.Default.CloudQueue

@@ -23,6 +23,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.plcoding.foldio.core.designsystem.theme.extended
+import foldio.composeapp.generated.resources.Res
+import foldio.composeapp.generated.resources.ds_version_row_conflict_label
+import foldio.composeapp.generated.resources.ds_version_row_current_label
+import foldio.composeapp.generated.resources.ds_version_row_pinned_a11y
+import org.jetbrains.compose.resources.stringResource
 
 /**
  * State of a row/cell in the version history list. Wave 5 deferred, shipped
@@ -77,7 +82,7 @@ fun FoldioVersionRow(
                     HorizontalSpacer(width = 6.dp)
                     Icon(
                         imageVector = Icons.Default.PushPin,
-                        contentDescription = "Pinned",
+                        contentDescription = stringResource(Res.string.ds_version_row_pinned_a11y),
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(14.dp),
                     )
@@ -95,7 +100,7 @@ fun FoldioVersionRow(
         if (state == FoldioVersionState.CURRENT) {
             HorizontalSpacer(width = 8.dp)
             Text(
-                text = "Current",
+                text = stringResource(Res.string.ds_version_row_current_label),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.primary,
             )
@@ -103,7 +108,7 @@ fun FoldioVersionRow(
         if (state == FoldioVersionState.CONFLICT) {
             HorizontalSpacer(width = 8.dp)
             Text(
-                text = "Conflict",
+                text = stringResource(Res.string.ds_version_row_conflict_label),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.extended.warning,
             )

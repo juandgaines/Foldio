@@ -18,6 +18,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
+import foldio.composeapp.generated.resources.Res
+import foldio.composeapp.generated.resources.ds_operations_pill_failed
+import foldio.composeapp.generated.resources.ds_operations_pill_in_progress
+import org.jetbrains.compose.resources.stringResource
 
 /**
  * Per-operation queue indicator pill per Figma `ongoing-operations-pill`
@@ -47,9 +51,17 @@ fun FoldioOperationsPill(
 ) {
     val (icon, tint, label) = when (state) {
         OperationsPillState.ACTIVE ->
-            Triple(Icons.Default.Sync, MaterialTheme.colorScheme.primary, "$activeCount in progress")
+            Triple(
+                Icons.Default.Sync,
+                MaterialTheme.colorScheme.primary,
+                stringResource(Res.string.ds_operations_pill_in_progress, activeCount),
+            )
         OperationsPillState.HAS_FAILURES ->
-            Triple(Icons.Default.ErrorOutline, MaterialTheme.colorScheme.error, "$activeCount failed")
+            Triple(
+                Icons.Default.ErrorOutline,
+                MaterialTheme.colorScheme.error,
+                stringResource(Res.string.ds_operations_pill_failed, activeCount),
+            )
     }
 
     Row(

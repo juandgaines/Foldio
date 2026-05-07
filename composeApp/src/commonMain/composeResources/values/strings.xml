@@ -182,4 +182,73 @@
     <string name="error_circular_move">Cannot move a folder into one of its subfolders</string>
     <string name="error_version_conflict">This item was modified elsewhere. Please refresh and try again.</string>
     <string name="error_active_upload">An upload is in progress — this action is not available</string>
+
+    <!-- DS components: pagination footer -->
+    <string name="ds_pagination_no_more_items">No more items</string>
+    <string name="ds_pagination_error_message">Couldn\'t load more</string>
+    <string name="ds_pagination_retry_action">Retry</string>
+
+    <!-- DS components: storage card sync state labels -->
+    <string name="ds_storage_card_sync_synced">Synced</string>
+    <string name="ds_storage_card_sync_syncing">Syncing</string>
+    <string name="ds_storage_card_sync_offline">Offline</string>
+
+    <!-- DS components: storage indicator suffix when offline -->
+    <string name="ds_storage_indicator_offline_suffix">%1$s · Offline</string>
+
+    <!-- DS components: recent searches list -->
+    <string name="ds_recent_searches_header">Recent searches</string>
+    <string name="ds_recent_searches_clear_all">Clear all</string>
+
+    <!-- DS components: scope chips (search) -->
+    <string name="ds_scope_chips_current">Current</string>
+    <string name="ds_scope_chips_everywhere">Everywhere</string>
+
+    <!-- DS components: sort/filter sheet -->
+    <string name="ds_sort_filter_apply">Apply</string>
+    <string name="ds_sort_filter_reset">Reset</string>
+
+    <!-- DS components: top bar back button content description -->
+    <string name="ds_browse_top_bar_back_a11y">Back</string>
+
+    <!-- DS components: search list item overflow content description -->
+    <string name="ds_search_list_item_more_options_a11y">More options</string>
+
+    <!-- DS components: inline card dismiss content description -->
+    <string name="ds_inline_card_dismiss_a11y">Dismiss</string>
+
+    <!-- DS components: expandable FAB toggle content descriptions -->
+    <string name="ds_expandable_fab_open_menu_a11y">Open menu</string>
+    <string name="ds_expandable_fab_close_menu_a11y">Close menu</string>
+
+    <!-- DS components: rename dialog defaults — feature callers should override per their domain -->
+    <string name="ds_rename_dialog_default_title">Rename</string>
+    <string name="ds_rename_dialog_default_confirm">Rename</string>
+    <string name="ds_rename_dialog_default_cancel">Cancel</string>
+    <string name="ds_rename_dialog_default_label">NAME</string>
+
+    <!-- DS components: name-collision dialog (Wave 4 deferred consumer) -->
+    <string name="ds_name_collision_dialog_title">An item named \"%1$s\" already exists</string>
+    <string name="ds_name_collision_dialog_body">Choose how you\'d like to resolve the collision.</string>
+    <string name="ds_name_collision_dialog_replace">Replace</string>
+    <string name="ds_name_collision_dialog_keep_both">Keep both</string>
+    <string name="ds_name_collision_dialog_cancel">Cancel</string>
+
+    <!-- DS components: version row state badges (Wave 5 deferred consumer) -->
+    <string name="ds_version_row_pinned_a11y">Pinned</string>
+    <string name="ds_version_row_current_label">Current</string>
+    <string name="ds_version_row_conflict_label">Conflict</string>
+
+    <!-- DS components: operations pill (Wave 4 deferred consumer) -->
+    <string name="ds_operations_pill_in_progress">%1$d in progress</string>
+    <string name="ds_operations_pill_failed">%1$d failed</string>
+
+    <!-- DS components: encryption status card (Wave 6 deferred consumer) -->
+    <string name="ds_encryption_status_ok_title">Encryption active</string>
+    <string name="ds_encryption_status_ok_body">Your local cache is protected.</string>
+    <string name="ds_encryption_status_needs_reencryption_title">Re-encryption required</string>
+    <string name="ds_encryption_status_needs_reencryption_body">We need to re-protect your local cache after a key rotation.</string>
+    <string name="ds_encryption_status_needs_reencryption_action">Re-encrypt now</string>
+    <string name="ds_encryption_status_reencrypting_title">Re-encrypting…</string>
+    <string name="ds_encryption_status_reencrypting_body">Keep the app open until this finishes.</string>
 </resources>

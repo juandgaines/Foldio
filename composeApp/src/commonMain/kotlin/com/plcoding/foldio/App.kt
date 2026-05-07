@@ -25,11 +25,15 @@ import com.plcoding.foldio.navigation.LoginRoute
 import com.plcoding.foldio.navigation.OnboardingRoute
 import com.plcoding.foldio.navigation.RecentsRoute
 import com.plcoding.foldio.navigation.SettingsRoute
+import com.plcoding.foldio.navigation.SyncDot
 import com.plcoding.foldio.navigation.authNavGraph
 import com.plcoding.foldio.navigation.homeNavGraph
+import com.plcoding.foldio.sync.domain.SyncRepository
+import com.plcoding.foldio.sync.domain.SyncStatus
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.mapNotNull
+import org.koin.compose.koinInject
 import org.koin.compose.viewmodel.koinViewModel
 
 @Composable
@@ -136,6 +140,20 @@ fun App() {
                 //   TopAppBar status-bar inset. NavigationBar (used by FoldioBottomBar)
                 //   already consumes the navigation-bar inset on its own, so gesture
                 //   nav still has the correct bottom clearance.
+                // SyncDot wiring (DSM-003 delta `nav` STATE_DRIFT). The Files tab
+                // surfaces a 6dp dot driven by `SyncRepository.status` so the user
+                // sees sync engine health without leaving their current screen.
+                // Mapping (non-OFFLINE/PAUSED -> Syncing, ERROR -> Failed,
+                // OFFLINE/PAUSED -> None) keeps the dot quiet during expected idle
+                // states (Wi-Fi gate, no network) and only flags real problems.
+                val syncRepository = koinInject<SyncRepository>()
+                val syncStatus by syncRepository.status.collectAsStateWithLifecycle()
+                val filesSyncDot = when (syncStatus) {
+                    SyncStatus.CONNECTING, SyncStatus.SYNCED -> SyncDot.Syncing
+                    SyncStatus.ERROR -> SyncDot.Failed
+                    SyncStatus.OFFLINE, SyncStatus.PAUSED -> SyncDot.None
+                }
+
                 Column(modifier = Modifier.fillMaxSize()) {
                     NavHost(
                         navController = navController,
@@ -151,7 +169,10 @@ fun App() {
                         homeNavGraph(navController = navController)
                     }
                     if (showBottomBar) {
-                        FoldioBottomBar(navController = navController)
+                        FoldioBottomBar(
+                            navController = navController,
+                            filesSyncDot = filesSyncDot,
+                        )
                     }
                 }
             }

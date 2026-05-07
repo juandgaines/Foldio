@@ -20,6 +20,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.plcoding.foldio.core.designsystem.theme.extended
 import foldio.composeapp.generated.resources.Res
+import foldio.composeapp.generated.resources.ds_storage_indicator_offline_suffix
 import foldio.composeapp.generated.resources.storage_label
 import foldio.composeapp.generated.resources.storage_used_of
 import org.jetbrains.compose.resources.stringResource
@@ -124,7 +125,10 @@ private fun StorageIndicatorFull(
         ) {
             Text(
                 text = if (isOffline) {
-                    stringResource(Res.string.storage_label) + " · Offline"
+                    stringResource(
+                        Res.string.ds_storage_indicator_offline_suffix,
+                        stringResource(Res.string.storage_label),
+                    )
                 } else {
                     stringResource(Res.string.storage_label)
                 },

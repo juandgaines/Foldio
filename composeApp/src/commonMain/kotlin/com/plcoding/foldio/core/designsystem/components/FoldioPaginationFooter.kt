@@ -15,6 +15,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import foldio.composeapp.generated.resources.Res
+import foldio.composeapp.generated.resources.ds_pagination_error_message
+import foldio.composeapp.generated.resources.ds_pagination_no_more_items
+import foldio.composeapp.generated.resources.ds_pagination_retry_action
+import org.jetbrains.compose.resources.stringResource
 
 /**
  * Pagination footer per Figma `pagination-footer` (1154:2592) plus an extra
@@ -55,7 +60,7 @@ fun FoldioPaginationFooter(
             contentAlignment = Alignment.Center,
         ) {
             Text(
-                text = "No more items",
+                text = stringResource(Res.string.ds_pagination_no_more_items),
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -68,13 +73,13 @@ fun FoldioPaginationFooter(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text(
-                text = "Couldn't load more",
+                text = stringResource(Res.string.ds_pagination_error_message),
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.error,
                 textAlign = TextAlign.Center,
             )
             FoldioSecondaryButton(
-                text = "Retry",
+                text = stringResource(Res.string.ds_pagination_retry_action),
                 onClick = onRetry,
                 size = FoldioButtonSize.XS,
             )

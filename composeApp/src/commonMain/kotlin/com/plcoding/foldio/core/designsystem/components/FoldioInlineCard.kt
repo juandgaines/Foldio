@@ -26,6 +26,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.plcoding.foldio.core.designsystem.theme.FoldioTheme
 import com.plcoding.foldio.core.designsystem.theme.extended
+import foldio.composeapp.generated.resources.Res
+import foldio.composeapp.generated.resources.ds_inline_card_dismiss_a11y
+import org.jetbrains.compose.resources.stringResource
 
 /**
  * Three-kind inline banner per Figma `inline-card` (813:293).
@@ -90,7 +93,7 @@ fun FoldioInlineCard(
         if (onDismiss != null) {
             Icon(
                 imageVector = Icons.Default.Close,
-                contentDescription = "Dismiss",
+                contentDescription = stringResource(Res.string.ds_inline_card_dismiss_a11y),
                 tint = accent,
                 modifier = Modifier
                     .size(18.dp)

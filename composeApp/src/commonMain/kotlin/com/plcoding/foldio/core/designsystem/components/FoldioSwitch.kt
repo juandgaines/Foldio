@@ -11,6 +11,11 @@ import androidx.compose.ui.Modifier
  * the project palette: primary thumb track when on, surfaceVariant when off.
  *
  * Settings (Wave 6) is the first consumer.
+ *
+ * TODO(DSM-003 design audit): Figma calls for a 180×44 container. Currently
+ * we use Material 3 defaults (~52×32). Verify on first consumer (Settings)
+ * whether 180×44 is the row container (label + switch) or the glyph itself,
+ * and apply `Modifier.size(width = 180.dp, height = 44.dp)` if the latter.
  */
 @Composable
 fun FoldioSwitch(

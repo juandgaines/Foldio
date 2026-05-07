@@ -25,6 +25,9 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import com.plcoding.foldio.core.designsystem.theme.extended
 import foldio.composeapp.generated.resources.Res
+import foldio.composeapp.generated.resources.ds_storage_card_sync_offline
+import foldio.composeapp.generated.resources.ds_storage_card_sync_synced
+import foldio.composeapp.generated.resources.ds_storage_card_sync_syncing
 import foldio.composeapp.generated.resources.storage_label
 import foldio.composeapp.generated.resources.storage_used_of
 import org.jetbrains.compose.resources.stringResource
@@ -64,17 +67,17 @@ fun FoldioStorageCard(
         SyncCardState.SYNCED -> Triple(
             Icons.Default.Check,
             MaterialTheme.colorScheme.extended.success,
-            "Synced",
+            stringResource(Res.string.ds_storage_card_sync_synced),
         )
         SyncCardState.SYNCING -> Triple(
             Icons.Default.Sync,
             MaterialTheme.colorScheme.primary,
-            "Syncing",
+            stringResource(Res.string.ds_storage_card_sync_syncing),
         )
         SyncCardState.OFFLINE -> Triple(
             Icons.Default.CloudOff,
             MaterialTheme.colorScheme.extended.offline,
-            "Offline",
+            stringResource(Res.string.ds_storage_card_sync_offline),
         )
     }
 

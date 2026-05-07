@@ -28,6 +28,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import com.plcoding.foldio.core.designsystem.theme.FoldioTheme
+import foldio.composeapp.generated.resources.Res
+import foldio.composeapp.generated.resources.ds_expandable_fab_close_menu_a11y
+import foldio.composeapp.generated.resources.ds_expandable_fab_open_menu_a11y
+import org.jetbrains.compose.resources.stringResource
 
 /**
  * Expandable FAB shipping subset per Figma `fab` (813:265). State=Collapsed
@@ -79,7 +83,11 @@ fun FoldioExpandableFab(
             icon = {
                 Icon(
                     imageVector = if (expanded) Icons.Default.Close else Icons.Default.Add,
-                    contentDescription = if (expanded) "Close menu" else "Open menu",
+                    contentDescription = if (expanded) {
+                        stringResource(Res.string.ds_expandable_fab_close_menu_a11y)
+                    } else {
+                        stringResource(Res.string.ds_expandable_fab_open_menu_a11y)
+                    },
                     tint = MaterialTheme.colorScheme.onPrimary,
                 )
             },

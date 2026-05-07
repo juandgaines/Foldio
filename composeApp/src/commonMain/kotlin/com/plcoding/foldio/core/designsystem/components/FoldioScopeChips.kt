@@ -10,6 +10,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import foldio.composeapp.generated.resources.Res
+import foldio.composeapp.generated.resources.ds_scope_chips_current
+import foldio.composeapp.generated.resources.ds_scope_chips_everywhere
+import org.jetbrains.compose.resources.stringResource
 
 /**
  * Two-option search-scope toggle per Figma `scope-chips` (1204:6736).
@@ -32,12 +36,12 @@ fun FoldioScopeChips(
     ) {
         ScopeChip(
             selected = scope == SearchScope.CURRENT,
-            label = "Current",
+            label = stringResource(Res.string.ds_scope_chips_current),
             onClick = { onScopeChange(SearchScope.CURRENT) },
         )
         ScopeChip(
             selected = scope == SearchScope.EVERYWHERE,
-            label = "Everywhere",
+            label = stringResource(Res.string.ds_scope_chips_everywhere),
             onClick = { onScopeChange(SearchScope.EVERYWHERE) },
         )
     }
