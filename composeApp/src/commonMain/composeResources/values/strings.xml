@@ -125,10 +125,19 @@
     <string name="action_more_options">More options</string>
     <string name="action_add">Add</string>
 
-    <!-- Sync status badge (screen reader) -->
+    <!-- Sync status badge (screen reader) — per-item ItemSyncStatus values, Figma sync-badge 1001:472 -->
     <string name="sync_status_synced">Synced</string>
     <string name="sync_status_syncing">Syncing</string>
     <string name="sync_status_conflict">Conflict</string>
+    <string name="sync_status_available">Available for download</string>
+    <string name="sync_status_unavailable">Not available offline</string>
+    <string name="sync_status_uploading">Uploading</string>
+    <string name="sync_status_upload_queued">Upload queued</string>
+    <string name="sync_status_item_error">Sync error</string>
+    <string name="sync_status_downloading">Downloading</string>
+    <string name="sync_status_download_failed">Download failed</string>
+    <string name="sync_status_download_queued">Download queued</string>
+    <string name="sync_status_partially_offline">Partially offline</string>
 
     <!-- Wave 3: multi-device sync status indicator (AC-006-100..107). -->
     <string name="sync_status_connecting">Connecting…</string>

@@ -3,16 +3,42 @@ package com.plcoding.foldio.core.designsystem.components
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.plcoding.foldio.core.designsystem.theme.FoldioTheme
+
+/**
+ * Size axis for all four Foldio button kinds. Default = 48dp / 160dp min-width
+ * (Figma button frame `817:198`). XS = 22dp / 64dp min-width — used for
+ * compact secondary actions (chip-like dismiss/inline). Label typography stays
+ * Inter Semi Bold 15 in both sizes per Figma; only the height + min-width
+ * shrink.
+ */
+enum class FoldioButtonSize {
+    Default,
+    XS,
+}
+
+private val FoldioButtonSize.minHeight
+    get() = when (this) {
+        FoldioButtonSize.Default -> 48.dp
+        FoldioButtonSize.XS -> 22.dp
+    }
+
+private val FoldioButtonSize.minWidth
+    get() = when (this) {
+        FoldioButtonSize.Default -> 160.dp
+        FoldioButtonSize.XS -> 64.dp
+    }
 
 @Composable
 fun FoldioPrimaryButton(
@@ -20,13 +46,16 @@ fun FoldioPrimaryButton(
     onClick: () -> Unit,
     enabled: Boolean = true,
     isLoading: Boolean = false,
+    size: FoldioButtonSize = FoldioButtonSize.Default,
     modifier: Modifier = Modifier
 ) {
     // Figma disabled style: primary blue at 0.4 opacity with 60%-alpha `onPrimary` text,
     // NOT Material's default `onSurface @ 12%` grey. See delta cross-cutting #5.
     Button(
         onClick = onClick,
-        modifier = modifier.heightIn(min = 48.dp),
+        modifier = modifier
+            .heightIn(min = size.minHeight)
+            .widthIn(min = size.minWidth),
         enabled = enabled && !isLoading,
         shape = FoldioTheme.shapes.buttonShape,
         colors = ButtonDefaults.buttonColors(
@@ -53,19 +82,41 @@ fun FoldioSecondaryButton(
     text: String,
     onClick: () -> Unit,
     enabled: Boolean = true,
+    isLoading: Boolean = false,
+    size: FoldioButtonSize = FoldioButtonSize.Default,
     modifier: Modifier = Modifier
 ) {
+    // Figma button frame `817:198`: 1.5dp border bound to `primary`, not `outline`.
+    // Disabled: border + label drop to 0.4 opacity per Figma disabled rendering.
     OutlinedButton(
         onClick = onClick,
-        modifier = modifier.heightIn(min = 48.dp),
-        enabled = enabled,
+        modifier = modifier
+            .heightIn(min = size.minHeight)
+            .widthIn(min = size.minWidth),
+        enabled = enabled && !isLoading,
         shape = FoldioTheme.shapes.buttonShape,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        border = BorderStroke(
+            width = 1.5.dp,
+            color = if (enabled) {
+                MaterialTheme.colorScheme.primary
+            } else {
+                MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
+            },
+        ),
         colors = ButtonDefaults.outlinedButtonColors(
-            contentColor = MaterialTheme.colorScheme.primary
+            contentColor = MaterialTheme.colorScheme.primary,
+            disabledContentColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.4f),
         )
     ) {
-        Text(text)
+        if (isLoading) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(20.dp),
+                color = MaterialTheme.colorScheme.primary,
+                strokeWidth = 2.dp
+            )
+        } else {
+            Text(text)
+        }
     }
 }
 
@@ -74,17 +125,71 @@ fun FoldioDestructiveButton(
     text: String,
     onClick: () -> Unit,
     enabled: Boolean = true,
+    isLoading: Boolean = false,
+    size: FoldioButtonSize = FoldioButtonSize.Default,
     modifier: Modifier = Modifier
 ) {
     Button(
         onClick = onClick,
-        modifier = modifier.heightIn(min = 48.dp),
-        enabled = enabled,
+        modifier = modifier
+            .heightIn(min = size.minHeight)
+            .widthIn(min = size.minWidth),
+        enabled = enabled && !isLoading,
         shape = FoldioTheme.shapes.buttonShape,
         colors = ButtonDefaults.buttonColors(
-            containerColor = MaterialTheme.colorScheme.error
+            containerColor = MaterialTheme.colorScheme.error,
+            contentColor = MaterialTheme.colorScheme.onError,
+            disabledContainerColor = MaterialTheme.colorScheme.error.copy(alpha = 0.4f),
+            disabledContentColor = MaterialTheme.colorScheme.onError.copy(alpha = 0.6f),
         )
     ) {
-        Text(text, color = MaterialTheme.colorScheme.onError)
+        if (isLoading) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(20.dp),
+                color = MaterialTheme.colorScheme.onError,
+                strokeWidth = 2.dp
+            )
+        } else {
+            Text(text, color = MaterialTheme.colorScheme.onError)
+        }
+    }
+}
+
+/**
+ * Ghost / text-only button. No background, no border. Label colour `onSurface`.
+ * Loading state mirrors the others — 20dp spinner replaces the label.
+ *
+ * Figma button frame `817:198` Kind=Ghost.
+ */
+@Composable
+fun FoldioGhostButton(
+    text: String,
+    onClick: () -> Unit,
+    enabled: Boolean = true,
+    isLoading: Boolean = false,
+    size: FoldioButtonSize = FoldioButtonSize.Default,
+    modifier: Modifier = Modifier,
+) {
+    TextButton(
+        onClick = onClick,
+        modifier = modifier
+            .heightIn(min = size.minHeight)
+            .widthIn(min = size.minWidth),
+        enabled = enabled && !isLoading,
+        shape = FoldioTheme.shapes.buttonShape,
+        colors = ButtonDefaults.textButtonColors(
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            disabledContentColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f),
+        ),
+    ) {
+        if (isLoading) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(20.dp),
+                color = MaterialTheme.colorScheme.onSurface,
+                strokeWidth = 2.dp
+            )
+        } else {
+            Text(text)
+        }
     }
 }
