@@ -81,6 +81,8 @@ kotlin {
             implementation(libs.ktor.client.content.negotiation)
             implementation(libs.ktor.client.auth)
             implementation(libs.ktor.client.logging)
+            // Ktor SSE: plugin classes (install(SSE), httpClient.sse {}) ship in
+            // ktor-client-core in 3.4.2; data classes come transitively via ktor-sse.
             implementation(libs.ktor.serialization.kotlinx.json)
 
             // Room
