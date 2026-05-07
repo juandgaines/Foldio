@@ -1,0 +1,7 @@
+{
+  "_note": "Raw mcp__figma__get_metadata output for surface C · Download failed. Captured 2026-05-07.",
+  "fileKey": "p3GmbWG5ZFgHFM4BzXHzCw",
+  "nodeId": "2082:13502",
+  "captured": "2026-05-07",
+  "metadata_xml": "<frame id=\"2082:13502\" name=\"C · Download failed\" x=\"888\" y=\"0\" width=\"412\" height=\"910\"><frame id=\"2082:13503\" name=\"Frame\" x=\"0\" y=\"0\" width=\"412\" height=\"887\"><frame id=\"2082:13504\" name=\"phone-inner\" x=\"11\" y=\"11\" width=\"390\" height=\"865\"><frame id=\"2082:13505\" name=\"Frame\" x=\"0\" y=\"0\" width=\"390\" height=\"44\"><text id=\"2082:13506\" name=\"9:41\" x=\"24\" y=\"13.5\" width=\"30\" height=\"17\" /><text id=\"2082:13507\" name=\"●●●●● ▮\" x=\"301\" y=\"15.5\" width=\"65\" height=\"13\" /></frame><frame id=\"2082:13508\" name=\"Frame\" x=\"0\" y=\"44\" width=\"390\" height=\"56\"><frame id=\"2082:13509\" name=\"Frame\" x=\"8\" y=\"8\" width=\"40\" height=\"40\" /></frame><frame id=\"2082:13510\" name=\"Frame\" x=\"0\" y=\"100\" width=\"390\" height=\"765\" /><rounded-rectangle id=\"2082:13511\" name=\"Rectangle\" x=\"0\" y=\"0\" width=\"390\" height=\"865\" /><instance id=\"2082:13512\" name=\"dialog\" x=\"25\" y=\"320\" width=\"340\" height=\"300\" /></frame></frame><text id=\"2082:13528\" name=\"C · Download failed · DS dialog 820:226 · Cancel + Retry\" x=\"0\" y=\"895\" width=\"412\" height=\"15\" /></frame>"
+}

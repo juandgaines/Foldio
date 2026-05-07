@@ -1,0 +1,22 @@
+<frame id="1282:7378" name="Screen 1 · Populated (DS)" x="0" y="0" width="390" height="844">
+  <frame id="1282:7379" name="status-bar" x="0" y="0" width="390" height="44">
+    <text id="1282:7380" name="9:41" x="24" y="13" width="32" height="18" />
+  </frame>
+  <instance id="1282:7381" name="app-bar / browse" x="0" y="44" width="390" height="56" />
+  <frame id="1282:7392" name="body" x="0" y="100" width="390" height="677">
+    <instance id="1282:7393" name="list-section-header" x="0" y="0" width="390" height="40" />
+    <instance id="1282:7395" name="file-list-item · v2" x="0" y="40" width="390" height="72" />
+    <instance id="1282:7407" name="file-list-item · v2" x="0" y="112" width="390" height="72" />
+    <instance id="1282:7417" name="file-list-item · v2" x="0" y="184" width="390" height="72" />
+    <instance id="1282:7429" name="list-section-header" x="0" y="256" width="390" height="40" />
+    <instance id="1282:7431" name="file-list-item · v2" x="0" y="296" width="390" height="72" />
+    <instance id="1282:7443" name="file-list-item · v2" x="0" y="368" width="390" height="72" />
+    <instance id="1282:7455" name="list-section-header" x="0" y="440" width="390" height="40" />
+    <instance id="1282:7457" name="file-list-item · v2" x="0" y="480" width="390" height="72" />
+    <instance id="1282:7469" name="file-list-item · v2" x="0" y="552" width="390" height="72" />
+    <instance id="1282:7481" name="list-section-header" x="0" y="624" width="390" height="40" />
+    <instance id="1282:7483" name="file-list-item · v2" x="0" y="664" width="390" height="72" />
+    <instance id="1282:7495" name="file-list-item · v2" x="0" y="736" width="390" height="72" />
+  </frame>
+  <instance id="1282:7507" name="nav" x="0" y="777" width="390" height="67" />
+</frame>

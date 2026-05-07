@@ -1,0 +1,34 @@
+<frame id="1582:9213" name="Frame" x="80" y="2001" width="2022" height="879">
+  <text id="1582:9214" name="Row 3 — Snackbar showcase · 1 phone · 5 snackbar 820:192 instances" x="0" y="0" width="545" height="19" />
+  <frame id="1582:9215" name="Frame" x="0" y="35" width="390" height="844">
+    <frame id="1582:9216" name="Frame" x="0" y="0" width="390" height="844">
+      <frame id="1582:9217" name="Frame" x="0" y="0" width="390" height="44">
+        <text id="1582:9218" name="9:41" x="24" y="14" width="27" height="16" />
+        <text id="1582:9219" name="5G • 100%" x="304" y="15.5" width="62" height="13" />
+      </frame>
+      <instance id="1582:9220" name="app-bar / browse" x="0" y="44" width="390" height="56" />
+      <frame id="1582:9232" name="Frame" x="0" y="100" width="390" height="666">
+        <frame id="1582:9233" name="Frame" x="0" y="8" width="390" height="56">
+          <frame id="1582:9234" name="Frame" x="16" y="8" width="40" height="40" />
+          <frame id="1582:9235" name="Frame" x="68" y="11" width="73" height="34">
+            <text id="1582:9236" name="design.pdf" x="0" y="0" width="73" height="17" />
+            <text id="1582:9237" name="3 MB" x="0" y="19" width="30" height="15" />
+          </frame>
+        </frame>
+        <frame id="1582:9238" name="Frame" x="0" y="64" width="390" height="56">
+          <frame id="1582:9239" name="Frame" x="16" y="8" width="40" height="40" />
+          <frame id="1582:9240" name="Frame" x="68" y="11" width="64" height="34">
+            <text id="1582:9241" name="notes.md" x="0" y="0" width="64" height="17" />
+            <text id="1582:9242" name="12 KB" x="0" y="19" width="32" height="15" />
+          </frame>
+        </frame>
+        <instance id="1582:9243" name="snackbar" x="15" y="378" width="360" height="48" />
+        <instance id="1582:9248" name="snackbar" x="15" y="434" width="360" height="48" />
+        <instance id="1582:9255" name="snackbar" x="15" y="490" width="360" height="48" />
+        <instance id="1582:9260" name="snackbar" x="15" y="546" width="360" height="48" />
+        <instance id="1582:9265" name="snackbar" x="15" y="602" width="360" height="48" />
+      </frame>
+      <instance id="1582:9272" name="nav" x="0" y="766" width="390" height="78" />
+    </frame>
+  </frame>
+</frame>

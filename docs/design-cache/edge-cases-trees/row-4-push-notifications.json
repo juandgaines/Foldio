@@ -1,0 +1,11 @@
+<frame id="1582:9296" name="Frame" x="80" y="2912" width="2022" height="511">
+  <text id="1582:9297" name="Row 4 — System push notifications · 4 cards · push-notification 1556:8825" x="0" y="0" width="578" height="19" />
+  <frame id="1582:9298" name="Frame" x="0" y="35" width="320" height="476">
+    <frame id="1582:9299" name="Frame" x="0" y="0" width="320" height="476">
+      <instance id="1582:9300" name="push-notification" x="0" y="0" width="320" height="125" />
+      <instance id="1582:9316" name="push-notification" x="0" y="141" width="320" height="81" />
+      <instance id="1582:9327" name="push-notification" x="0" y="238" width="320" height="111" />
+      <instance id="1582:9341" name="push-notification" x="0" y="365" width="320" height="111" />
+    </frame>
+  </frame>
+</frame>

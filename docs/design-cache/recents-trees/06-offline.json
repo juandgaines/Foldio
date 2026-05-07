@@ -1,0 +1,19 @@
+<frame id="1289:7787" name="Screen 6 · Offline (DS)" x="0" y="0" width="390" height="844">
+  <frame id="1289:7788" name="status-bar" x="0" y="0" width="390" height="44">
+    <text id="1289:7789" name="9:41" x="24" y="13" width="32" height="18" />
+  </frame>
+  <instance id="1289:7790" name="app-bar / browse" x="0" y="44" width="390" height="56" />
+  <frame id="1289:7801" name="body" x="0" y="100" width="390" height="677">
+    <instance id="1289:7802" name="inline-card" x="0" y="0" width="390" height="64" />
+    <instance id="1289:7809" name="list-section-header" x="0" y="64" width="390" height="40" />
+    <instance id="1289:7811" name="file-list-item · v2" x="0" y="104" width="390" height="72" />
+    <instance id="1289:7823" name="file-list-item · v2" x="0" y="176" width="390" height="72" />
+    <instance id="1289:7833" name="file-list-item · v2" x="0" y="248" width="390" height="72" />
+    <instance id="1289:7845" name="list-section-header" x="0" y="320" width="390" height="40" />
+    <instance id="1289:7847" name="file-list-item · v2" x="0" y="360" width="390" height="72" />
+    <instance id="1289:7859" name="file-list-item · v2" x="0" y="432" width="390" height="72" />
+    <instance id="1289:7871" name="list-section-header" x="0" y="504" width="390" height="40" />
+    <instance id="1289:7873" name="file-list-item · v2" x="0" y="544" width="390" height="72" />
+  </frame>
+  <instance id="1289:7885" name="nav" x="0" y="777" width="390" height="67" />
+</frame>

@@ -1,0 +1,7 @@
+{
+  "_note": "Raw output of mcp__figma__get_metadata for nodeId=2082:13333, captured 2026-05-07. Format is Figma's XML metadata stream serialized below as a string field; downstream tools can re-parse via the kmp-visual-comparison normalize_figma.py script.",
+  "fileKey": "p3GmbWG5ZFgHFM4BzXHzCw",
+  "nodeId": "2082:13333",
+  "captured": "2026-05-07",
+  "metadata_xml": "<frame id=\"2082:13333\" name=\"MVP — File-tap → OS handoff · 2026-04-28\" x=\"16318\" y=\"1000\" width=\"3300\" height=\"1258\"><text id=\"2082:13334\" name=\"MVP — File-tap → OS handoff · 2026-04-28\" x=\"64\" y=\"64\" width=\"3172\" height=\"34\" /><text id=\"2082:13335\" name=\"MVP-scope flow per Foldio Missing 2026-04-28 descope decision: tap row → (if not cached) download progress → hand off to Android Open-with picker. Covers the 4 MVP-required state screens: downloading-before-handoff, download failed, decryption failed, no app available. Plus Share-action OS share sheet for outbound share-from-Foldio.\" x=\"64\" y=\"154\" width=\"3172\" height=\"17\" /><frame id=\"2082:13336\" name=\"Phones\" x=\"64\" y=\"227\" width=\"3172\" height=\"967\">…(see per-screen JSONs for child detail)</frame></frame>"
+}

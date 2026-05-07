@@ -1,0 +1,7 @@
+{
+  "nodeId": "1140:2225",
+  "fileKey": "p3GmbWG5ZFgHFM4BzXHzCw",
+  "captured": "2026-05-07",
+  "format": "figma-metadata-xml",
+  "raw": "<frame id=\"1140:2225\" name=\"screen · 8 · Breadcrumb Dropdown\" x=\"844\" y=\"0\" width=\"390\" height=\"888\">\n  <text id=\"1140:2226\" name=\"8 · Breadcrumb Dropdown\" x=\"0\" y=\"0\" width=\"152\" height=\"15\" />\n  <frame id=\"1140:2227\" name=\"Phone · 8 · Breadcrumb Dropdown\" x=\"0\" y=\"23\" width=\"390\" height=\"865\">\n    <frame id=\"1140:2228\" name=\"status-bar\" x=\"0\" y=\"0\" width=\"390\" height=\"44\">\n      <text id=\"1140:2229\" name=\"9:41\" x=\"24\" y=\"13.5\" width=\"342\" height=\"17\" />\n    </frame>\n    <instance id=\"1140:2230\" name=\"app-bar\" x=\"0\" y=\"44\" width=\"390\" height=\"56\" />\n    <frame id=\"1140:2268\" name=\"list\" x=\"-1\" y=\"154\" width=\"390\" height=\"248\">\n      <instance id=\"1140:2269\" name=\"file-list-item · v2\" x=\"16\" y=\"8\" width=\"358\" height=\"72\" />\n      <instance id=\"1140:2276\" name=\"file-list-item · v2\" x=\"16\" y=\"88\" width=\"358\" height=\"72\" />\n      <instance id=\"1140:2286\" name=\"file-list-item · v2\" x=\"16\" y=\"168\" width=\"358\" height=\"72\" />\n    </frame>\n    <instance id=\"1140:2296\" name=\"fab\" x=\"318\" y=\"715\" width=\"56\" height=\"56\" />\n    <instance id=\"1140:2302\" name=\"bottom-nav\" x=\"0\" y=\"787\" width=\"390\" height=\"78\" />\n    <instance id=\"1140:2241\" name=\"breadcrumb\" x=\"12\" y=\"108\" width=\"280\" height=\"217.5\" />\n  </frame>\n</frame>"
+}

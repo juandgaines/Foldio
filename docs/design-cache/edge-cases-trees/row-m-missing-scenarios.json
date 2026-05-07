@@ -1,0 +1,94 @@
+<frame id="1586:9344" name="Frame" x="80" y="3640" width="2022" height="879">
+  <text id="1586:9345" name="Row M — Missing scenarios from Notion" x="0" y="0" width="311" height="19" />
+  <frame id="1586:9346" name="Frame" x="0" y="35" width="1632" height="844">
+    <frame id="1586:9347" name="Frame" x="0" y="0" width="390" height="844">
+      <frame id="1586:9348" name="Frame" x="0" y="0" width="390" height="44">
+        <text id="1586:9349" name="9:41" x="24" y="14" width="27" height="16" />
+        <text id="1586:9350" name="5G • 100%" x="304" y="15.5" width="62" height="13" />
+      </frame>
+      <instance id="1586:9351" name="app-bar / browse" x="0" y="44" width="390" height="56" />
+      <frame id="1586:9363" name="Frame" x="0" y="100" width="390" height="666">
+        <frame id="1586:9364" name="Frame" x="0" y="8" width="390" height="56">
+          <frame id="1586:9365" name="Frame" x="16" y="8" width="40" height="40" />
+          <frame id="1586:9366" name="Frame" x="68" y="11" width="69" height="34">
+            <text id="1586:9367" name="brief.docx" x="0" y="0" width="69" height="17" />
+            <text id="1586:9368" name="88 KB" x="0" y="19" width="34" height="15" />
+          </frame>
+        </frame>
+        <frame id="1586:9369" name="Frame" x="0" y="64" width="390" height="56">
+          <frame id="1586:9370" name="Frame" x="16" y="8" width="40" height="40" />
+          <frame id="1586:9371" name="Frame" x="68" y="11" width="64" height="34">
+            <text id="1586:9372" name="notes.md" x="0" y="0" width="64" height="17" />
+            <text id="1586:9373" name="12 KB" x="0" y="19" width="32" height="15" />
+          </frame>
+        </frame>
+        <instance id="1586:9374" name="snackbar" x="15" y="594" width="360" height="48" />
+      </frame>
+      <instance id="1586:9379" name="nav" x="0" y="766" width="390" height="78" />
+    </frame>
+    <frame id="1586:9403" name="Frame" x="414" y="0" width="390" height="844">
+      <frame id="1586:9404" name="Frame" x="0" y="0" width="390" height="44">
+        <text id="1586:9405" name="9:41" x="24" y="14" width="27" height="16" />
+        <text id="1586:9406" name="5G • 100%" x="304" y="15.5" width="62" height="13" />
+      </frame>
+      <instance id="1586:9407" name="app-bar / browse" x="0" y="44" width="390" height="56" />
+      <frame id="1586:9419" name="Frame" x="0" y="100" width="390" height="666">
+        <frame id="1586:9420" name="Frame" x="0" y="8" width="390" height="56">
+          <frame id="1586:9421" name="Frame" x="16" y="8" width="40" height="40" />
+          <frame id="1586:9422" name="Frame" x="68" y="11" width="125" height="34">
+            <text id="1586:9423" name="design.pdf" x="0" y="0" width="73" height="17" />
+            <text id="1586:9424" name="Shared link generated" x="0" y="19" width="125" height="15" />
+          </frame>
+        </frame>
+        <instance id="1586:9425" name="snackbar" x="15" y="594" width="360" height="48" />
+      </frame>
+      <instance id="1586:9432" name="nav" x="0" y="766" width="390" height="78" />
+    </frame>
+    <frame id="1586:9456" name="Frame" x="828" y="0" width="390" height="844">
+      <frame id="1586:9457" name="Frame" x="0" y="0" width="390" height="44">
+        <text id="1586:9458" name="9:41" x="24" y="14" width="27" height="16" />
+        <text id="1586:9459" name="5G • 100%" x="304" y="15.5" width="62" height="13" />
+      </frame>
+      <instance id="1586:9460" name="app-bar / browse" x="0" y="44" width="390" height="56" />
+      <frame id="1586:9472" name="Frame" x="0" y="100" width="390" height="666">
+        <frame id="1586:9473" name="Frame" x="0" y="8" width="390" height="56">
+          <frame id="1586:9474" name="Frame" x="16" y="8" width="40" height="40" />
+          <frame id="1586:9475" name="Frame" x="68" y="11" width="83" height="34">
+            <text id="1586:9476" name="design.pdf" x="0" y="0" width="73" height="17" />
+            <text id="1586:9477" name="Shared via link" x="0" y="19" width="83" height="15" />
+          </frame>
+        </frame>
+        <rounded-rectangle id="1586:9478" name="Rectangle" x="0" y="0" width="390" height="666" />
+        <instance id="1586:9479" name="dialog" x="25" y="183" width="340" height="300" />
+        <frame id="1564:10490" name="Frame 1" x="129" y="288" width="100" height="100" />
+      </frame>
+      <instance id="1586:9495" name="nav" x="0" y="766" width="390" height="78" />
+    </frame>
+    <frame id="1586:9582" name="Frame" x="1242" y="0" width="390" height="844">
+      <frame id="1586:9583" name="Frame" x="0" y="0" width="390" height="44">
+        <text id="1586:9584" name="9:41" x="24" y="14" width="27" height="16" />
+        <text id="1586:9585" name="5G • 100%" x="304" y="15.5" width="62" height="13" />
+      </frame>
+      <instance id="1586:9586" name="app-bar / browse" x="0" y="44" width="390" height="56" />
+      <frame id="1586:9598" name="Frame" x="0" y="100" width="390" height="666">
+        <frame id="1586:9599" name="Frame" x="0" y="8" width="390" height="56">
+          <frame id="1586:9600" name="Frame" x="16" y="8" width="40" height="40" />
+          <frame id="1586:9601" name="Frame" x="68" y="11" width="73" height="34">
+            <text id="1586:9602" name="design.pdf" x="0" y="0" width="73" height="17" />
+            <text id="1586:9603" name="3 MB" x="0" y="19" width="30" height="15" />
+          </frame>
+        </frame>
+        <frame id="1586:9604" name="Frame" x="0" y="64" width="390" height="56">
+          <frame id="1586:9605" name="Frame" x="16" y="8" width="40" height="40" />
+          <frame id="1586:9606" name="Frame" x="68" y="11" width="69" height="34">
+            <text id="1586:9607" name="brief.docx" x="0" y="0" width="69" height="17" />
+            <text id="1586:9608" name="88 KB" x="0" y="19" width="34" height="15" />
+          </frame>
+        </frame>
+        <rounded-rectangle id="1586:9609" name="Rectangle" x="0" y="0" width="390" height="666" />
+        <instance id="1586:9610" name="dialog" x="25" y="183" width="340" height="300" />
+      </frame>
+      <instance id="1586:9626" name="nav" x="0" y="766" width="390" height="78" />
+    </frame>
+  </frame>
+</frame>

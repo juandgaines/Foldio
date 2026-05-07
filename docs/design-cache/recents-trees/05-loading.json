@@ -1,0 +1,15 @@
+<frame id="1289:7706" name="Screen 5 · Loading (DS)" x="0" y="0" width="390" height="844">
+  <frame id="1289:7707" name="status-bar" x="0" y="0" width="390" height="44">
+    <text id="1289:7708" name="9:41" x="24" y="13" width="32" height="18" />
+  </frame>
+  <instance id="1289:7709" name="app-bar / browse" x="0" y="44" width="390" height="56" />
+  <frame id="1289:7720" name="body" x="0" y="100" width="390" height="677">
+    <instance id="1289:7723" name="skeleton" x="0" y="0" width="390" height="72" />
+    <instance id="1289:7729" name="skeleton" x="0" y="72" width="390" height="72" />
+    <instance id="1289:7735" name="skeleton" x="0" y="144" width="390" height="72" />
+    <instance id="1289:7743" name="skeleton" x="0" y="216" width="390" height="72" />
+    <instance id="1289:7749" name="skeleton" x="0" y="288" width="390" height="72" />
+    <instance id="1289:7757" name="skeleton" x="0" y="360" width="390" height="72" />
+  </frame>
+  <instance id="1289:7763" name="nav" x="0" y="777" width="390" height="67" />
+</frame>

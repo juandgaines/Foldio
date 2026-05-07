@@ -1,0 +1,13 @@
+<frame id="1212:7008" name="Search / Phone landscape · C · Typing, results" x="0" y="0" width="844" height="390">
+  <instance id="1212:7009" name="nav" x="0" y="0" width="72" height="390" />
+  <frame id="1212:7030" name="main" x="72" y="0" width="772" height="390">
+    <instance id="1212:7031" name="app-bar / browse" x="0" y="0" width="772" height="56" />
+    <instance id="1212:7037" name="scope-chips" x="0" y="56" width="772" height="44" />
+    <frame id="1212:7042" name="results / 1-col" x="0" y="100" width="772" height="328">
+      <instance id="1212:7043" name="search-list-item" x="0" y="8" width="772" height="72" />
+      <instance id="1212:7051" name="search-list-item" x="0" y="88" width="772" height="72" />
+      <instance id="1212:7059" name="search-list-item" x="0" y="168" width="772" height="72" />
+      <instance id="1212:7067" name="search-list-item" x="0" y="248" width="772" height="72" />
+    </frame>
+  </frame>
+</frame>

@@ -5,3 +5,7 @@
 - [Re-audits Must Read Files](feedback_reaudit_read_files_directly.md) — When re-auditing, Read implementation lines directly; grep alone misses sibling fields in the same copy() block
 - [File Management Design](project_file_management_design.md) — Wave 2 design cache at docs/design-cache/file-management.md; 15 screens, 9 new DS components, dark+light
 - [Wave 3 Sync Design](project_wave_3_sync_design.md) — Wave 3 sync indicator at docs/design-cache/wave-3-sync.md; pill + error banner, reuses OfflineBanner for network-down
+- [Dark-only Iteration](feedback_dark_only_this_iteration.md) — 2026-05-07 cache regen ships dark mode only; do not block on light variants; ColorScheme.extended.* canonical
+- [2026-05-07 Cache Regen](project_2026_05_07_cache_regen.md) — Batch 1: auth.md complete (9 screens); home.md BLOCKED (Home metadata too large to enumerate without shell)
+- [No Shell, No curl](feedback_no_shell_curl_blocker.md) — Designer cannot land PNG bytes on disk; capture URLs in Provenance table and require shell follow-up
+- [Section Metadata Too Large](feedback_section_metadata_too_large.md) — get_metadata on big sections (74K+ chars) blows past tool-output limit; sequential ID probing only goes so far; document partial enumeration

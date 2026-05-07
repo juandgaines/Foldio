@@ -1,0 +1,23 @@
+<frame id="1211:6866" name="Search / C · Typing, results" x="0" y="0" width="390" height="844">
+  <frame id="1211:6867" name="statusbar" x="0" y="0" width="390" height="44">
+    <text id="1211:6868" name="9:41" x="24" y="13.5" width="30" height="17" />
+    <frame id="1211:6869" name="icons" x="306" y="14" width="60" height="16">
+      <text id="1211:6870" name="signal_cellular_alt" x="0" y="0" width="16" height="16" />
+      <text id="1211:6871" name="wifi" x="22" y="0" width="16" height="16" />
+      <text id="1211:6872" name="battery_full" x="44" y="0" width="16" height="16" />
+    </frame>
+  </frame>
+  <instance id="1211:6873" name="app-bar / browse" x="0" y="44" width="390" height="56" />
+  <instance id="1211:6879" name="scope-chips" x="0" y="100" width="390" height="44" />
+  <frame id="1211:6884" name="body" x="0" y="144" width="390" height="622">
+    <frame id="1211:6885" name="search-results" x="0" y="0" width="390" height="488">
+      <instance id="1211:6886" name="search-list-item" x="0" y="8" width="390" height="72" />
+      <instance id="1211:6894" name="search-list-item" x="0" y="88" width="390" height="72" />
+      <instance id="1211:6902" name="search-list-item" x="0" y="168" width="390" height="72" />
+      <instance id="1211:6910" name="search-list-item" x="0" y="248" width="390" height="72" />
+      <instance id="1211:6918" name="search-list-item" x="0" y="328" width="390" height="72" />
+      <instance id="1211:6926" name="search-list-item" x="0" y="408" width="390" height="72" />
+    </frame>
+  </frame>
+  <instance id="1211:6934" name="nav" x="0" y="766" width="390" height="78" />
+</frame>

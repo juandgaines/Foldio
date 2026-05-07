@@ -1,0 +1,8 @@
+<frame id="1582:9355" name="Frame" x="80" y="3455" width="2022" height="99">
+  <text id="1582:9356" name="Row 5 — Inline banners · 3 cards · inline-card 813:293 (Warning · Info · Error)" x="0" y="0" width="589" height="19" />
+  <frame id="1582:9357" name="Frame" x="0" y="35" width="1008" height="64">
+    <instance id="1582:9358" name="inline-card" x="0" y="0" width="320" height="64" />
+    <instance id="1582:9365" name="inline-card" x="344" y="0" width="320" height="64" />
+    <instance id="1582:9372" name="inline-card" x="688" y="0" width="320" height="64" />
+  </frame>
+</frame>

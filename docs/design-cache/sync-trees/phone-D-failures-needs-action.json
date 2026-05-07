@@ -1,0 +1,71 @@
+<frame id="1444:8385" name="frame / D · Failures · needs action" x="1314" y="0" width="390" height="806">
+  <frame id="1444:8386" name="sync · D · Failures · needs action" x="0" y="0" width="390" height="775">
+    <frame id="1444:8387" name="statusbar" x="0" y="0" width="390" height="44">
+      <text id="1444:8388" name="9:41" x="24" y="13.5" width="30" height="17" />
+      <text id="1444:8389" name="● ◎ ▮" x="319" y="14.5" width="47" height="15" />
+    </frame>
+    <frame id="1444:8390" name="app-bar" x="0" y="44" width="390" height="56">
+      <text id="1444:8391" name="Sync" x="20" y="14.5" width="54" height="27" />
+      <instance id="1444:8392" name="connection-pin" x="350" y="18" width="20" height="20" />
+    </frame>
+    <frame id="1444:8393" name="chip-row · TODO scope-chips Kind=Status" x="0" y="100" width="390" height="44">
+      <frame id="1444:8394" name="chip · All" x="16" y="6" width="52" height="32">
+        <text id="1444:8395" name="All" x="12" y="8.5" width="15" height="15" />
+        <text id="1444:8396" name="3" x="33" y="8.5" width="7" height="15" />
+      </frame>
+      <frame id="1444:8397" name="chip · Transferring" x="76" y="6" width="108" height="32">
+        <text id="1444:8398" name="Transferring" x="12" y="8.5" width="71" height="15" />
+        <text id="1444:8399" name="0" x="89" y="8.5" width="7" height="15" />
+      </frame>
+      <frame id="1444:8400" name="chip · Queued" x="192" y="6" width="83" height="32">
+        <text id="1444:8401" name="Queued" x="12" y="8.5" width="46" height="15" />
+        <text id="1444:8402" name="0" x="64" y="8.5" width="7" height="15" />
+      </frame>
+      <frame id="1444:8403" name="chip · Conflicts" x="283" y="6" width="101" height="32">
+        <text id="1444:8404" name="Conflicts" x="12" y="8.5" width="52" height="15" />
+        <text id="1444:8405" name="1" x="70" y="8.5" width="7" height="15" />
+        <frame id="1444:8406" name="attn" x="83" y="13" width="6" height="6" />
+      </frame>
+      <frame id="1444:8407" name="chip · Failed" x="392" y="6" width="84" height="32">
+        <text id="1444:8408" name="Failed" x="12" y="8.5" width="35" height="15" />
+        <text id="1444:8409" name="2" x="53" y="8.5" width="7" height="15" />
+        <frame id="1444:8410" name="attn" x="66" y="13" width="6" height="6" />
+      </frame>
+    </frame>
+    <frame id="1444:8411" name="body (scroll)" x="0" y="144" width="390" height="493">
+      <frame id="1444:8412" name="sect-head · Conflicts · actions" x="0" y="8" width="390" height="28">
+        <frame id="1444:8413" name="l" x="16" y="5" width="72" height="20">
+          <frame id="1444:8414" name="dot" x="0" y="6.5" width="7" height="7" />
+          <text id="1444:8415" name="Conflicts" x="15" y="2" width="57" height="16" />
+        </frame>
+        <frame id="1444:8416" name="actions" x="318" y="5" width="56" height="20">
+          <text id="1444:8417" name="Resolve all" x="0" y="3.5" width="56" height="13" />
+        </frame>
+      </frame>
+      <instance id="1444:8418" name="file-list-item · v2" x="0" y="44" width="390" height="72" />
+      <frame id="1444:8430" name="sect-head · Failed · actions" x="0" y="124" width="390" height="28">
+        <frame id="1444:8431" name="l" x="16" y="5" width="53" height="20">
+          <frame id="1444:8432" name="dot" x="0" y="6.5" width="7" height="7" />
+          <text id="1444:8433" name="Failed" x="15" y="2" width="38" height="16" />
+        </frame>
+        <frame id="1444:8434" name="actions" x="276" y="5" width="98" height="20">
+          <text id="1444:8435" name="Retry all" x="0" y="3.5" width="43" height="13" />
+          <text id="1444:8436" name="Clear all" x="55" y="3.5" width="43" height="13" />
+        </frame>
+      </frame>
+      <frame id="1444:8437" name="row · Error + Retry sibling" x="0" y="160" width="390" height="72">
+        <instance id="1444:8438" name="file-list-item · v2" x="0" y="0" width="271" height="72" />
+        <frame id="1444:8448" name="§05 Retry" x="279" y="22" width="67" height="28">
+          <text id="1444:8449" name="↻" x="10" y="6.5" width="12" height="15" />
+          <text id="1444:8450" name="Retry" x="26" y="6.5" width="31" height="15" />
+        </frame>
+        <instance id="1530:8733" name="sync-badge · external (Error)" x="354" y="26" width="20" height="20" />
+      </frame>
+    </frame>
+    <frame id="1444:8451" name="floating-pill-row" x="0" y="637" width="390" height="60">
+      <instance id="1444:8452" name="ongoing-operations-pill" x="16" y="8" width="358" height="44" />
+    </frame>
+    <instance id="1444:8458" name="nav" x="0" y="697" width="390" height="78" />
+  </frame>
+  <text id="1444:8482" name="D · Failures · needs action" x="0" y="791" width="184" height="15" />
+</frame>

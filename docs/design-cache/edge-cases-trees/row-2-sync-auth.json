@@ -1,0 +1,83 @@
+<frame id="1581:9020" name="Frame" x="80" y="1090" width="2022" height="879">
+  <text id="1581:9021" name="Row 2 — Sync &amp; auth · 4 phones · F G H I" x="0" y="0" width="311" height="19" />
+  <frame id="1581:9022" name="Frame" x="0" y="35" width="1632" height="844">
+    <frame id="1581:9023" name="Frame" x="0" y="0" width="390" height="844">
+      <frame id="1581:9024" name="Frame" x="0" y="0" width="390" height="44">
+        <text id="1581:9025" name="9:41" x="24" y="14" width="27" height="16" />
+        <text id="1581:9026" name="5G • 100%" x="304" y="15.5" width="62" height="13" />
+      </frame>
+      <instance id="1581:9027" name="app-bar / browse" x="0" y="44" width="390" height="56" />
+      <frame id="1581:9039" name="Frame" x="0" y="100" width="390" height="666">
+        <frame id="1581:9040" name="Frame" x="0" y="8" width="390" height="56">
+          <frame id="1581:9041" name="Frame" x="16" y="8" width="40" height="40" />
+          <frame id="1581:9042" name="Frame" x="68" y="11" width="114" height="34">
+            <text id="1581:9043" name="banner_final.png" x="0" y="0" width="114" height="17" />
+            <text id="1581:9044" name="Conflict · 2 versions" x="0" y="19" width="113" height="15" />
+          </frame>
+        </frame>
+        <frame id="1581:9045" name="Frame" x="0" y="64" width="390" height="56">
+          <frame id="1581:9046" name="Frame" x="16" y="8" width="40" height="40" />
+          <frame id="1581:9047" name="Frame" x="68" y="11" width="64" height="34">
+            <text id="1581:9048" name="notes.md" x="0" y="0" width="64" height="17" />
+            <text id="1581:9049" name="Synced" x="0" y="19" width="43" height="15" />
+          </frame>
+        </frame>
+        <rounded-rectangle id="1581:9050" name="Rectangle" x="0" y="0" width="390" height="666" />
+        <instance id="1581:9051" name="dialog" x="25" y="205" width="340" height="256" />
+      </frame>
+      <instance id="1581:9078" name="nav" x="0" y="766" width="390" height="78" />
+    </frame>
+    <frame id="1581:9102" name="Frame" x="414" y="0" width="390" height="844">
+      <frame id="1581:9103" name="Frame" x="0" y="0" width="390" height="44">
+        <text id="1581:9104" name="9:41" x="24" y="14" width="27" height="16" />
+        <text id="1581:9105" name="5G • 100%" x="304" y="15.5" width="62" height="13" />
+      </frame>
+      <instance id="1581:9106" name="app-bar / browse" x="0" y="44" width="390" height="56" />
+      <frame id="1581:9118" name="Frame" x="0" y="100" width="390" height="666">
+        <frame id="1581:9119" name="Frame" x="0" y="8" width="390" height="56">
+          <frame id="1581:9120" name="Frame" x="16" y="8" width="40" height="40" />
+          <frame id="1581:9121" name="Frame" x="68" y="11" width="90" height="34">
+            <text id="1581:9122" name="contract.pdf" x="0" y="0" width="85" height="17" />
+            <text id="1581:9123" name="Available offline" x="0" y="19" width="90" height="15" />
+          </frame>
+        </frame>
+        <frame id="1581:9124" name="Frame" x="0" y="64" width="390" height="56">
+          <frame id="1581:9125" name="Frame" x="16" y="8" width="40" height="40" />
+          <frame id="1581:9126" name="Frame" x="68" y="11" width="97" height="34">
+            <text id="1581:9127" name="draft_v2.docx" x="0" y="0" width="93" height="17" />
+            <text id="1581:9128" name="Local file missing" x="0" y="19" width="97" height="15" />
+          </frame>
+        </frame>
+        <rounded-rectangle id="1581:9129" name="Rectangle" x="0" y="0" width="390" height="666" />
+        <instance id="1581:9130" name="dialog" x="25" y="183" width="340" height="300" />
+      </frame>
+      <instance id="1581:9146" name="nav" x="0" y="766" width="390" height="78" />
+    </frame>
+    <frame id="1581:9170" name="Frame" x="828" y="0" width="390" height="844">
+      <frame id="1581:9171" name="Frame" x="0" y="0" width="390" height="44">
+        <text id="1581:9172" name="9:41" x="24" y="14" width="27" height="16" />
+        <text id="1581:9173" name="5G • 100%" x="304" y="15.5" width="62" height="13" />
+      </frame>
+      <instance id="1581:9174" name="app-bar / browse" x="0" y="44" width="390" height="56" />
+      <frame id="1581:9186" name="Frame" x="0" y="100" width="390" height="666">
+        <frame id="1581:9187" name="Frame" x="159" y="225.5" width="72" height="72" />
+        <text id="1581:9188" name="Forgot passphrase" x="113.5" y="313.5" width="163" height="22" />
+        <text id="1581:9189" name="Your passphrase cannot be recovered. If you have lost it, you will need to create a new account." x="32" y="351.5" width="326" height="51" />
+        <instance id="1581:9190" name="button" x="163" y="418.5" width="64" height="22" />
+      </frame>
+      <instance id="1581:9192" name="nav" x="0" y="766" width="390" height="78" />
+    </frame>
+    <frame id="1581:9216" name="Frame" x="1242" y="0" width="390" height="844">
+      <frame id="1581:9217" name="Frame" x="0" y="0" width="390" height="44">
+        <text id="1581:9218" name="9:41" x="24" y="14" width="27" height="16" />
+        <text id="1581:9219" name="5G • 100%" x="304" y="15.5" width="62" height="13" />
+      </frame>
+      <instance id="1581:9220" name="app-bar / browse" x="0" y="44" width="390" height="56" />
+      <frame id="1581:9232" name="Frame" x="0" y="100" width="390" height="666">
+        <rounded-rectangle id="1581:9233" name="Rectangle" x="0" y="0" width="390" height="666" />
+        <instance id="1581:9234" name="dialog" x="25" y="155" width="340" height="356" />
+      </frame>
+      <instance id="1581:9250" name="nav" x="0" y="766" width="390" height="78" />
+    </frame>
+  </frame>
+</frame>

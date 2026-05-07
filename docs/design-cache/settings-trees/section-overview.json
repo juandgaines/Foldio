@@ -1,0 +1,8 @@
+{
+  "_note": "Raw mcp__figma__get_metadata output for the Settings v2 section root. Captured 2026-05-07. Note: this section is too large for the full child tree to fit in one MCP response (>91k tokens). The original full payload was streamed to /Users/juandroiddev/.claude/projects/-Users-juandroiddev-Documents-pl-coding-mentorship-Foldio/a99ff60b-cf9f-4a4b-a944-3a06db621332/tool-results/mcp-figma-get_metadata-1778167892251.txt and is one giant escaped JSON line that cannot be re-parsed in this environment without shell access (no jq, no Bash tool). A follow-up pass with shell access should run: jq -r '.[].text' <that-file> | xmllint --xpath '//frame[contains(@name, \"Row\")]' - to extract per-row node IDs and re-issue mcp__figma__get_metadata per row.",
+  "fileKey": "p3GmbWG5ZFgHFM4BzXHzCw",
+  "nodeId": "1597:9656",
+  "captured": "2026-05-07",
+  "metadata_xml_partial": "<frame id=\"1597:9656\" name=\"Settings v2 · Recreation 2026-04-27\"><text id=\"1597:9658\" name=\"Recreates legacy section 14:2 with merged master password, DS toggles, Encryption-status row states, and re-encryption flow aligned to the new shell.\" x=\"48\" y=\"96\" width=\"1006\" height=\"17\" />…(child frames truncated — see _note)</frame>",
+  "raw_payload_path": "/Users/juandroiddev/.claude/projects/-Users-juandroiddev-Documents-pl-coding-mentorship-Foldio/a99ff60b-cf9f-4a4b-a944-3a06db621332/tool-results/mcp-figma-get_metadata-1778167892251.txt"
+}

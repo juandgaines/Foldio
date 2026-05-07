@@ -1,0 +1,10 @@
+<frame id="1282:7531" name="Screen 2 · Empty (DS)" x="0" y="0" width="390" height="844">
+  <frame id="1282:7532" name="status-bar" x="0" y="0" width="390" height="44">
+    <text id="1282:7533" name="9:41" x="24" y="13" width="32" height="18" />
+  </frame>
+  <instance id="1282:7534" name="app-bar / browse" x="0" y="44" width="390" height="56" />
+  <frame id="1282:7545" name="body" x="0" y="100" width="390" height="677">
+    <instance id="1282:7546" name="empty-state" x="75" y="258" width="240" height="160" />
+  </frame>
+  <instance id="1282:7551" name="nav" x="0" y="777" width="390" height="67" />
+</frame>

@@ -1,0 +1,7 @@
+{
+  "nodeId": "1139:2064",
+  "fileKey": "p3GmbWG5ZFgHFM4BzXHzCw",
+  "captured": "2026-05-07",
+  "format": "figma-metadata-xml",
+  "raw": "<frame id=\"1139:2064\" name=\"screen · 5 · Empty State\" x=\"1688\" y=\"0\" width=\"390\" height=\"888\">\n  <text id=\"1139:2065\" name=\"5 · Empty State\" x=\"0\" y=\"0\" width=\"99\" height=\"15\" />\n  <frame id=\"1139:2066\" name=\"Phone · 5 · Empty State\" x=\"0\" y=\"23\" width=\"390\" height=\"865\">\n    <frame id=\"1139:2067\" name=\"status-bar\" x=\"0\" y=\"0\" width=\"390\" height=\"44\">\n      <text id=\"1139:2068\" name=\"9:41\" x=\"24\" y=\"13.5\" width=\"342\" height=\"17\" />\n    </frame>\n    <instance id=\"1139:2069\" name=\"app-bar\" x=\"0\" y=\"44\" width=\"390\" height=\"56\" />\n    <instance id=\"1139:2080\" name=\"breadcrumb\" x=\"12\" y=\"108\" width=\"239.59375\" height=\"37.5\" />\n    <instance id=\"1139:2091\" name=\"empty-state\" x=\"75\" y=\"336\" width=\"240\" height=\"160\" />\n    <instance id=\"1993:13414\" name=\"sort-filter-summary\" x=\"12\" y=\"154\" width=\"178\" height=\"36\" />\n    <instance id=\"1139:2096\" name=\"fab\" x=\"318\" y=\"715\" width=\"56\" height=\"56\" />\n    <instance id=\"1139:2102\" name=\"bottom-nav\" x=\"0\" y=\"787\" width=\"390\" height=\"78\" />\n  </frame>\n</frame>"
+}

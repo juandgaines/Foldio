@@ -1,0 +1,23 @@
+<!-- Section overview: Sync Tab v2 — All States
+     Source: mcp__figma__get_metadata(nodeId="1444:8111", fileKey="p3GmbWG5ZFgHFM4BzXHzCw")
+     Captured: 2026-05-07
+     Note: Raw section metadata exceeded the inline token limit (74,538 chars).
+     The full XML is at:
+       /Users/juandroiddev/.claude/projects/-Users-juandroiddev-Documents-pl-coding-mentorship-Foldio/<sessionId>/tool-results/mcp-figma-get_metadata-1778167883817.txt
+     The session-id segment changes per session; re-fetch by re-running get_metadata.
+
+     Structure (confirmed children — partial enumeration):
+       1444:8112  text         Sync Tab v2 — All States (section title)
+       1444:8113  text         2026-04-24 · Foldio DS instances · phone portrait · tablet parity · dialogs (subtitle)
+       1444:8114  text         PHONE PORTRAIT · 390 × 844 · Nav=BottomBar (row label)
+       1444:8115  frame        frame / A · Active sync (Phone A — 5-phone primary states row)
+       1444:8208  frame        frame / B · Paused · battery saver
+       1444:8291  frame        frame / C · Offline · queued
+       1444:8385  frame        frame / D · Failures · needs action
+       1444:8483  frame        frame / E · Idle · up to date (new row begins — adaptive/empty)
+
+     Phones F-P (~11 remaining phones of the 16+1 documented in sync.md) plus
+     Row 7 component-proof strip use node IDs that could not be enumerated
+     within this agent's tool budget (no shell, no jq on saved metadata file).
+     Row-strip captures stand in for them. See provenance table.
+-->

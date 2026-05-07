@@ -1,0 +1,18 @@
+<frame id="1283:7644" name="Tablet Landscape (DS)" x="0" y="0" width="960" height="580">
+  <instance id="1283:7645" name="nav" x="0" y="0" width="232" height="580" />
+  <frame id="1283:7665" name="main" x="232" y="0" width="728" height="580">
+    <instance id="1283:7666" name="app-bar / browse" x="0" y="0" width="728" height="56" />
+    <frame id="1283:7677" name="body" x="0" y="56" width="728" height="524">
+      <instance id="1283:7678" name="list-section-header" x="0" y="0" width="728" height="40" />
+      <instance id="1283:7680" name="file-list-item · v2" x="0" y="40" width="728" height="72" />
+      <instance id="1283:7692" name="file-list-item · v2" x="0" y="112" width="728" height="72" />
+      <instance id="1283:7702" name="file-list-item · v2" x="0" y="184" width="728" height="72" />
+      <instance id="1283:7714" name="list-section-header" x="0" y="256" width="728" height="40" />
+      <instance id="1283:7716" name="file-list-item · v2" x="0" y="296" width="728" height="72" />
+      <instance id="1283:7728" name="file-list-item · v2" x="0" y="368" width="728" height="72" />
+      <instance id="1283:7740" name="list-section-header" x="0" y="440" width="728" height="40" />
+      <instance id="1283:7742" name="file-list-item · v2" x="0" y="480" width="728" height="72" />
+      <instance id="1283:7754" name="file-list-item · v2" x="0" y="552" width="728" height="72" />
+    </frame>
+  </frame>
+</frame>

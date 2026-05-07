@@ -1,0 +1,17 @@
+<frame id="1212:7177" name="Search / Tablet landscape · E · Search everywhere" x="0" y="0" width="1024" height="768">
+  <instance id="1212:7178" name="nav" x="0" y="0" width="232" height="768" />
+  <frame id="1212:7198" name="main" x="232" y="0" width="764" height="768">
+    <instance id="1212:7199" name="app-bar / browse" x="0" y="0" width="764" height="56" />
+    <instance id="1212:7205" name="scope-chips" x="0" y="56" width="764" height="44" />
+    <frame id="1212:7210" name="results / 1-col" x="0" y="100" width="764" height="648">
+      <instance id="1212:7211" name="search-list-item" x="0" y="8" width="764" height="72" />
+      <instance id="1212:7219" name="search-list-item" x="0" y="88" width="764" height="72" />
+      <instance id="1212:7227" name="search-list-item" x="0" y="168" width="764" height="72" />
+      <instance id="1212:7235" name="search-list-item" x="0" y="248" width="764" height="72" />
+      <instance id="1212:7243" name="search-list-item" x="0" y="328" width="764" height="72" />
+      <instance id="1212:7251" name="search-list-item" x="0" y="408" width="764" height="72" />
+      <instance id="1212:7259" name="search-list-item" x="0" y="488" width="764" height="72" />
+      <instance id="1212:7267" name="search-list-item" x="0" y="568" width="764" height="72" />
+    </frame>
+  </frame>
+</frame>

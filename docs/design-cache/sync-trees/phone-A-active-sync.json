@@ -1,0 +1,67 @@
+<frame id="1444:8115" name="frame / A · Active sync" x="0" y="0" width="390" height="806">
+  <frame id="1444:8116" name="sync · A · Active sync" x="0" y="0" width="390" height="775">
+    <frame id="1444:8117" name="statusbar" x="0" y="0" width="390" height="44">
+      <text id="1444:8118" name="9:41" x="24" y="13.5" width="30" height="17" />
+      <text id="1444:8119" name="● ◎ ▮" x="319" y="14.5" width="47" height="15" />
+    </frame>
+    <frame id="1444:8120" name="app-bar" x="0" y="44" width="390" height="56">
+      <text id="1444:8121" name="Sync" x="20" y="14.5" width="54" height="27" />
+      <instance id="1444:8122" name="connection-pin" x="350" y="18" width="20" height="20" />
+    </frame>
+    <frame id="1444:8123" name="chip-row · TODO scope-chips Kind=Status" x="0" y="100" width="390" height="44">
+      <frame id="1444:8124" name="chip · All" x="16" y="6" width="52" height="32">
+        <text id="1444:8125" name="All" x="12" y="8.5" width="15" height="15" />
+        <text id="1444:8126" name="5" x="33" y="8.5" width="7" height="15" />
+      </frame>
+      <frame id="1444:8127" name="chip · Transferring" x="76" y="6" width="108" height="32">
+        <text id="1444:8128" name="Transferring" x="12" y="8.5" width="71" height="15" />
+        <text id="1444:8129" name="2" x="89" y="8.5" width="7" height="15" />
+      </frame>
+      <frame id="1444:8130" name="chip · Queued" x="192" y="6" width="83" height="32">
+        <text id="1444:8131" name="Queued" x="12" y="8.5" width="46" height="15" />
+        <text id="1444:8132" name="0" x="64" y="8.5" width="7" height="15" />
+      </frame>
+      <frame id="1444:8133" name="chip · Conflicts" x="283" y="6" width="101" height="32">
+        <text id="1444:8134" name="Conflicts" x="12" y="8.5" width="52" height="15" />
+        <text id="1444:8135" name="1" x="70" y="8.5" width="7" height="15" />
+        <frame id="1444:8136" name="attn" x="83" y="13" width="6" height="6" />
+      </frame>
+      <frame id="1444:8137" name="chip · Failed" x="392" y="6" width="84" height="32">
+        <text id="1444:8138" name="Failed" x="12" y="8.5" width="35" height="15" />
+        <text id="1444:8139" name="2" x="53" y="8.5" width="7" height="15" />
+        <frame id="1444:8140" name="attn" x="66" y="13" width="6" height="6" />
+      </frame>
+    </frame>
+    <frame id="1444:8141" name="body (scroll)" x="0" y="144" width="390" height="493">
+      <frame id="1444:8142" name="sect-head · Transferring" x="0" y="8" width="390" height="28">
+        <frame id="1444:8143" name="l" x="16" y="5" width="78" height="20">
+          <text id="1444:8144" name="Transferring" x="0" y="2" width="78" height="16" />
+        </frame>
+        <text id="1444:8145" name="2 items" x="327" y="7.5" width="47" height="15" />
+      </frame>
+      <frame id="1444:8146" name="row · Uploading + progress + cancel (TODO v2 props)" x="0" y="44" width="390" height="72">
+        <instance id="1444:8147" name="file-list-item · v2" x="0" y="0" width="350" height="72" />
+        <frame id="1444:8159" name="cancel-btn" x="350" y="24" width="24" height="24">
+          <text id="1444:8160" name="×" x="6" y="1" width="12" height="22" />
+        </frame>
+        <frame id="1444:8157" name="progress-bar" x="0" y="69" width="390" height="3">
+          <frame id="1444:8158" name="fill" x="0" y="0" width="191" height="3" />
+        </frame>
+      </frame>
+      <frame id="1444:8161" name="row · Uploading + progress + cancel (TODO v2 props)" x="0" y="124" width="390" height="72">
+        <instance id="1444:8162" name="file-list-item · v2" x="0" y="0" width="350" height="72" />
+        <frame id="1444:8174" name="cancel-btn" x="350" y="24" width="24" height="24">
+          <text id="1444:8175" name="×" x="6" y="1" width="12" height="22" />
+        </frame>
+        <frame id="1444:8172" name="progress-bar" x="0" y="69" width="390" height="3">
+          <frame id="1444:8173" name="fill" x="0" y="0" width="86" height="3" />
+        </frame>
+      </frame>
+    </frame>
+    <frame id="1444:8176" name="floating-pill-row" x="0" y="637" width="390" height="60">
+      <instance id="1444:8177" name="ongoing-operations-pill" x="16" y="8" width="358" height="44" />
+    </frame>
+    <instance id="1444:8183" name="nav" x="0" y="697" width="390" height="78" />
+  </frame>
+  <text id="1444:8207" name="A · Active sync" x="0" y="791" width="103" height="15" />
+</frame>
