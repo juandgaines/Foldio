@@ -1,51 +1,198 @@
 package com.plcoding.foldio.core.domain.crypto
 
-/**
- * UPG-001 R1 — iOS placeholder.
- *
- * The real implementation needs Argon2id, which CryptoKit does not expose. The chosen
- * provider was libsodium via cocoapods (`pod("libsodium")`), but the default Spec
- * source fails to compile under Xcode 26.2 (clang frontend errors in
- * `argon2-encoding.c` and `blake2b-ref.c`). The pod is currently commented out in
- * `composeApp/build.gradle.kts`.
- *
- * Until ios-dev pins a working version (or swaps to a prebuilt XCFramework / pure-Kotlin
- * Argon2id), this actual throws [NotImplementedError] from every method so commonMain
- * and androidMain stay compilable. Login / register / password-change on iOS will fail
- * loudly until this is resolved.
- *
- * Tracked under UPG-001 R1 iOS punch list.
- */
-actual class PasswordKdf {
+import cocoapods.Clibsodium.crypto_aead_aes256gcm_ABYTES
+import cocoapods.Clibsodium.crypto_aead_aes256gcm_KEYBYTES
+import cocoapods.Clibsodium.crypto_aead_aes256gcm_NPUBBYTES
+import cocoapods.Clibsodium.crypto_aead_aes256gcm_encrypt
+import cocoapods.Clibsodium.crypto_aead_aes256gcm_decrypt
+import cocoapods.Clibsodium.crypto_pwhash
+import cocoapods.Clibsodium.crypto_pwhash_ALG_ARGON2ID13
+import cocoapods.Clibsodium.randombytes_buf
+import cocoapods.Clibsodium.sodium_init
+import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.cinterop.ULongVar
+import kotlinx.cinterop.UByteVar
+import kotlinx.cinterop.addressOf
+import kotlinx.cinterop.alloc
+import kotlinx.cinterop.convert
+import kotlinx.cinterop.memScoped
+import kotlinx.cinterop.ptr
+import kotlinx.cinterop.reinterpret
+import kotlinx.cinterop.usePinned
+import kotlinx.cinterop.value
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
-    actual suspend fun derive(password: String, params: KdfParams): ByteArray {
-        throw NotImplementedError(IOS_KDF_PENDING)
+/**
+ * iOS Argon2id KDF + AES-256-GCM master-key wrap implementation, backed by libsodium
+ * (vendored via the `Clibsodium` XCFramework — see `composeApp/build.gradle.kts`).
+ *
+ * - Argon2id: `crypto_pwhash` with `crypto_pwhash_ALG_ARGON2ID13`. `memlimit` is bytes,
+ *   so we multiply [KdfParams.kdfMemoryKb] by 1024. `opslimit` is iterations.
+ * - AES-256-GCM wrap/unwrap: `crypto_aead_aes256gcm_*`. The 60-byte
+ *   [WrappedMasterKey] layout (12B nonce ‖ 32B ct ‖ 16B tag) matches the IETF GCM
+ *   tag-after-ct convention that libsodium and CryptoKit/JCA both produce, so blobs
+ *   are byte-compatible across iOS / Android / server.
+ * - Random sources go through `randombytes_buf` which is seeded by `SecRandomCopyBytes`
+ *   on Apple platforms.
+ */
+@OptIn(ExperimentalForeignApi::class)
+actual class PasswordKdf actual constructor() {
+
+    init {
+        // Idempotent. Returns 0 on success, 1 if already initialized, -1 on hard failure.
+        check(sodium_init() >= 0) { "libsodium failed to initialize" }
+    }
+
+    actual suspend fun derive(
+        password: String,
+        params: KdfParams,
+    ): ByteArray = withContext(Dispatchers.Default) {
+        require(params.kdfFunction == KdfParams.ARGON2ID) {
+            "unsupported KDF: ${params.kdfFunction}"
+        }
+        require(params.salt.size == KdfParams.SALT_BYTES) {
+            "salt must be ${KdfParams.SALT_BYTES} bytes"
+        }
+        require(params.kdfParallelism == 1) {
+            "libsodium's crypto_pwhash only supports parallelism=1; got ${params.kdfParallelism}"
+        }
+
+        // libsodium's crypto_pwhash exposes `const char *` for password; cinterop binds
+        // that to `String?`. Kotlin/Native handles UTF-8 encoding into a temporary
+        // buffer it owns, so we cannot zero the bytes ourselves — best-effort only
+        // (per the expect KDoc). The salt is fixed-length and passed as bytes.
+        val output = ByteArray(params.outputBytes)
+        val passwordByteCount = password.encodeToByteArray().size
+        output.usePinned { outPin ->
+            params.salt.usePinned { saltPin ->
+                val rc = crypto_pwhash(
+                    outPin.addressOf(0).reinterpret<UByteVar>(),
+                    output.size.convert(),
+                    password,
+                    passwordByteCount.toULong(),
+                    saltPin.addressOf(0).reinterpret<UByteVar>(),
+                    params.kdfIterations.toULong(),
+                    (params.kdfMemoryKb.toULong() * 1024UL).convert(),
+                    crypto_pwhash_ALG_ARGON2ID13,
+                )
+                check(rc == 0) {
+                    "Argon2id derivation failed (rc=$rc) — likely OOM at memlimit=${params.kdfMemoryKb}KB"
+                }
+            }
+        }
+        output
     }
 
     actual suspend fun wrapMasterKey(
         masterKey: MasterKey,
         wrappingKey: ByteArray,
-    ): WrappedMasterKey {
-        throw NotImplementedError(IOS_KDF_PENDING)
+    ): WrappedMasterKey = withContext(Dispatchers.Default) {
+        require(wrappingKey.size == crypto_aead_aes256gcm_KEYBYTES.toInt()) {
+            "wrapping key must be ${crypto_aead_aes256gcm_KEYBYTES} bytes"
+        }
+
+        val nonce = ByteArray(crypto_aead_aes256gcm_NPUBBYTES.toInt())
+        nonce.usePinned { p ->
+            randombytes_buf(p.addressOf(0), nonce.size.convert())
+        }
+
+        val plain = masterKey.copyBytes()
+        val cipherAndTag = ByteArray(plain.size + crypto_aead_aes256gcm_ABYTES.toInt())
+        try {
+            memScoped {
+                val cipherLen = alloc<ULongVar>()
+                val rc = plain.usePinned { plPin ->
+                    nonce.usePinned { noPin ->
+                        wrappingKey.usePinned { kPin ->
+                            cipherAndTag.usePinned { cPin ->
+                                crypto_aead_aes256gcm_encrypt(
+                                    cPin.addressOf(0).reinterpret<UByteVar>(),
+                                    cipherLen.ptr,
+                                    plPin.addressOf(0).reinterpret<UByteVar>(),
+                                    plain.size.convert(),
+                                    null, 0UL,
+                                    null,
+                                    noPin.addressOf(0).reinterpret<UByteVar>(),
+                                    kPin.addressOf(0).reinterpret<UByteVar>(),
+                                )
+                            }
+                        }
+                    }
+                }
+                check(rc == 0) { "AES-256-GCM encrypt failed (rc=$rc)" }
+                check(cipherLen.value.toInt() == cipherAndTag.size) {
+                    "unexpected ciphertext length ${cipherLen.value}"
+                }
+            }
+            val combined = ByteArray(WrappedMasterKey.BYTES)
+            nonce.copyInto(combined, 0)
+            cipherAndTag.copyInto(combined, nonce.size)
+            WrappedMasterKey(combined)
+        } finally {
+            plain.fill(0)
+        }
     }
 
     actual suspend fun unwrapMasterKey(
         wrapped: WrappedMasterKey,
         wrappingKey: ByteArray,
-    ): MasterKey {
-        throw NotImplementedError(IOS_KDF_PENDING)
+    ): MasterKey = withContext(Dispatchers.Default) {
+        require(wrappingKey.size == crypto_aead_aes256gcm_KEYBYTES.toInt()) {
+            "wrapping key must be ${crypto_aead_aes256gcm_KEYBYTES} bytes"
+        }
+        val blob = wrapped.copyBytes()
+        val nonce = blob.copyOfRange(0, WrappedMasterKey.IV_BYTES)
+        val cipherAndTag = blob.copyOfRange(WrappedMasterKey.IV_BYTES, blob.size)
+
+        val plain = ByteArray(MasterKey.BYTES)
+        memScoped {
+            val plainLen = alloc<ULongVar>()
+            val rc = plain.usePinned { plPin ->
+                nonce.usePinned { noPin ->
+                    wrappingKey.usePinned { kPin ->
+                        cipherAndTag.usePinned { cPin ->
+                            crypto_aead_aes256gcm_decrypt(
+                                plPin.addressOf(0).reinterpret<UByteVar>(),
+                                plainLen.ptr,
+                                null,
+                                cPin.addressOf(0).reinterpret<UByteVar>(),
+                                cipherAndTag.size.convert(),
+                                null, 0UL,
+                                noPin.addressOf(0).reinterpret<UByteVar>(),
+                                kPin.addressOf(0).reinterpret<UByteVar>(),
+                            )
+                        }
+                    }
+                }
+            }
+            // rc != 0 means tag mismatch — wrong wrapping key.
+            check(rc == 0) { "AES-256-GCM decrypt failed (rc=$rc)" }
+        }
+        try {
+            MasterKey(plain)
+        } finally {
+            plain.fill(0)
+        }
     }
 
     actual fun generateSalt(): ByteArray {
-        throw NotImplementedError(IOS_KDF_PENDING)
+        val out = ByteArray(KdfParams.SALT_BYTES)
+        out.usePinned { p ->
+            randombytes_buf(p.addressOf(0), out.size.convert())
+        }
+        return out
     }
 
     actual fun generateMasterKey(): MasterKey {
-        throw NotImplementedError(IOS_KDF_PENDING)
-    }
-
-    private companion object {
-        const val IOS_KDF_PENDING =
-            "PasswordKdf.ios is pending an Argon2id provider — see UPG-001 R1 iOS punch list."
+        val bytes = ByteArray(MasterKey.BYTES)
+        bytes.usePinned { p ->
+            randombytes_buf(p.addressOf(0), bytes.size.convert())
+        }
+        return try {
+            MasterKey(bytes)
+        } finally {
+            bytes.fill(0)
+        }
     }
 }

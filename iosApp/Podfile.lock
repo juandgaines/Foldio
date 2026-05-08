@@ -1,5 +1,7 @@
 PODS:
+  - Clibsodium (1.0.20)
   - composeApp (1.0.0):
+    - Clibsodium
     - SQLCipher (= 4.6.1)
   - SQLCipher (4.6.1):
     - SQLCipher/standard (= 4.6.1)
@@ -8,6 +10,7 @@ PODS:
     - SQLCipher/common
 
 DEPENDENCIES:
+  - Clibsodium (from `Frameworks/Clibsodium`)
   - composeApp (from `../composeApp`)
   - SQLCipher (~> 4.6.1)
 
@@ -16,13 +19,16 @@ SPEC REPOS:
     - SQLCipher
 
 EXTERNAL SOURCES:
+  Clibsodium:
+    :path: Frameworks/Clibsodium
   composeApp:
     :path: "../composeApp"
 
 SPEC CHECKSUMS:
-  composeApp: 02dba45ca79795e1ca2b550113f8e76b056f6d6a
+  Clibsodium: 8cef3db388e17379732c9b3beb9a79f349bba766
+  composeApp: fd65f57bbc96187a5082424a741c939c1bca145b
   SQLCipher: 77fbe633cd84db04b07876dd50766b4924b57d61
 
-PODFILE CHECKSUM: b2188ba46297795f33d733e2172b2a3ae61d4a14
+PODFILE CHECKSUM: 98f14b864c7024eedf69d79057ca45fc78461006
 
 COCOAPODS: 1.16.2
