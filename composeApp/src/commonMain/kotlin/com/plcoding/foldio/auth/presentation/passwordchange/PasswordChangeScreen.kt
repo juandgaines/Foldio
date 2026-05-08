@@ -42,6 +42,7 @@ import com.plcoding.foldio.core.designsystem.theme.FoldioTheme
 import com.plcoding.foldio.core.presentation.util.ObserveAsEvents
 import foldio.composeapp.generated.resources.Res
 import foldio.composeapp.generated.resources.action_retry
+import foldio.composeapp.generated.resources.auth_password_placeholder
 import foldio.composeapp.generated.resources.email_verify_back_to_login
 import foldio.composeapp.generated.resources.offline_banner
 import foldio.composeapp.generated.resources.password_change_body
@@ -166,7 +167,7 @@ private fun FormContent(
         value = state.currentPassword,
         onValueChange = { onAction(PasswordChangeAction.OnCurrentPasswordChange(it)) },
         label = stringResource(Res.string.password_change_current_label),
-        placeholder = "••••••••",
+        placeholder = stringResource(Res.string.auth_password_placeholder),
         isPasswordVisible = state.isCurrentPasswordVisible,
         onTogglePasswordVisibility = {
             onAction(PasswordChangeAction.OnToggleCurrentPasswordVisibility)
@@ -181,7 +182,7 @@ private fun FormContent(
         value = state.newPassword,
         onValueChange = { onAction(PasswordChangeAction.OnNewPasswordChange(it)) },
         label = stringResource(Res.string.password_change_new_label),
-        placeholder = "••••••••",
+        placeholder = stringResource(Res.string.auth_password_placeholder),
         isPasswordVisible = state.isNewPasswordVisible,
         onTogglePasswordVisibility = {
             onAction(PasswordChangeAction.OnToggleNewPasswordVisibility)
@@ -203,7 +204,7 @@ private fun FormContent(
         value = state.confirmPassword,
         onValueChange = { onAction(PasswordChangeAction.OnConfirmPasswordChange(it)) },
         label = stringResource(Res.string.password_change_confirm_label),
-        placeholder = "••••••••",
+        placeholder = stringResource(Res.string.auth_password_placeholder),
         isPasswordVisible = state.isConfirmPasswordVisible,
         onTogglePasswordVisibility = {
             onAction(PasswordChangeAction.OnToggleConfirmPasswordVisibility)

@@ -69,6 +69,9 @@
     <string name="email_verify_pending_title">Check your email</string>
     <!-- UPG-001-008/-012/-062: enumeration-resistant copy. Same string for all states. -->
     <string name="email_verify_pending_description">We sent a verification link to %1$s. Tap the link in the email to activate your account.</string>
+    <!-- FIX-LOOP-4 EXT-013: shared placeholders for auth-flow text fields. -->
+    <string name="auth_email_placeholder">your@email.com</string>
+    <string name="auth_password_placeholder">••••••••</string>
     <string name="email_verify_resend_button">Resend email</string>
     <string name="email_verify_resend_confirmation">Verification email sent.</string>
     <!-- FIX-LOOP-2 #2: countdown CTA (Figma `Verify Email — Pending (Cooldown 2:00)` 455:41) -->
