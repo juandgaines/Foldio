@@ -11,10 +11,6 @@ import com.plcoding.foldio.auth.presentation.login.LoginScreen
 import com.plcoding.foldio.auth.presentation.login.LoginState
 import com.plcoding.foldio.auth.presentation.onboarding.OnboardingScreen
 import com.plcoding.foldio.auth.presentation.onboarding.OnboardingState
-import com.plcoding.foldio.auth.presentation.passwordreset.ForgotPasswordScreen
-import com.plcoding.foldio.auth.presentation.passwordreset.ForgotPasswordState
-import com.plcoding.foldio.auth.presentation.passwordreset.ResetPasswordScreen
-import com.plcoding.foldio.auth.presentation.passwordreset.ResetPasswordState
 import com.plcoding.foldio.auth.presentation.register.RegisterScreen
 import com.plcoding.foldio.auth.presentation.register.RegisterState
 import com.plcoding.foldio.core.designsystem.theme.FoldioTheme
@@ -121,70 +117,7 @@ fun OnboardingScreenDarkPreview() {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Forgot Password
-// ---------------------------------------------------------------------------
-
-@PreviewTest
-@Preview(name = "ForgotPassword - Light", showBackground = true)
-@Composable
-fun ForgotPasswordScreenLightPreview() {
-    FoldioTheme(darkTheme = false) {
-        ForgotPasswordScreen(
-            state = ForgotPasswordState(),
-            snackbarHostState = remember { SnackbarHostState() },
-            onAction = {}
-        )
-    }
-}
-
-@PreviewTest
-@Preview(
-    name = "ForgotPassword - Dark",
-    showBackground = true,
-    uiMode = Configuration.UI_MODE_NIGHT_YES
-)
-@Composable
-fun ForgotPasswordScreenDarkPreview() {
-    FoldioTheme(darkTheme = true) {
-        ForgotPasswordScreen(
-            state = ForgotPasswordState(),
-            snackbarHostState = remember { SnackbarHostState() },
-            onAction = {}
-        )
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Reset Password
-// ---------------------------------------------------------------------------
-
-@PreviewTest
-@Preview(name = "ResetPassword - Light", showBackground = true)
-@Composable
-fun ResetPasswordScreenLightPreview() {
-    FoldioTheme(darkTheme = false) {
-        ResetPasswordScreen(
-            state = ResetPasswordState(),
-            snackbarHostState = remember { SnackbarHostState() },
-            onAction = {}
-        )
-    }
-}
-
-@PreviewTest
-@Preview(
-    name = "ResetPassword - Dark",
-    showBackground = true,
-    uiMode = Configuration.UI_MODE_NIGHT_YES
-)
-@Composable
-fun ResetPasswordScreenDarkPreview() {
-    FoldioTheme(darkTheme = true) {
-        ResetPasswordScreen(
-            state = ResetPasswordState(),
-            snackbarHostState = remember { SnackbarHostState() },
-            onAction = {}
-        )
-    }
-}
+// Forgot/Reset Password previews removed — flows superseded by /auth/password-change
+// in UPG-001 (see commit 0078806). Replacement: PasswordChangeScreen +
+// PasswordChangeConfirmScreen are previewed in PasswordChangeScreenshots.kt
+// (when added).
