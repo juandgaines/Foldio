@@ -9,14 +9,9 @@ import com.plcoding.foldio.auth.presentation.login.LoginScreenRoot
 import com.plcoding.foldio.auth.presentation.login.LoginViewModel
 import com.plcoding.foldio.auth.presentation.onboarding.OnboardingScreenRoot
 import com.plcoding.foldio.auth.presentation.onboarding.OnboardingViewModel
-import com.plcoding.foldio.auth.presentation.passwordreset.ForgotPasswordScreenRoot
-import com.plcoding.foldio.auth.presentation.passwordreset.ForgotPasswordViewModel
-import com.plcoding.foldio.auth.presentation.passwordreset.ResetPasswordScreenRoot
-import com.plcoding.foldio.auth.presentation.passwordreset.ResetPasswordViewModel
 import com.plcoding.foldio.auth.presentation.register.RegisterScreenRoot
 import com.plcoding.foldio.auth.presentation.register.RegisterViewModel
 import org.koin.compose.viewmodel.koinViewModel
-import org.koin.core.parameter.parametersOf
 
 /**
  * Builds the Auth nested navigation graph.
@@ -50,9 +45,6 @@ fun NavGraphBuilder.authNavGraph(
                 onLoginSuccess = { /* handled by root session gate */ },
                 onNavigateToRegister = {
                     navController.navigate(RegisterRoute)
-                },
-                onNavigateToForgotPassword = {
-                    navController.navigate(ForgotPasswordRoute)
                 }
             )
         }
@@ -83,37 +75,13 @@ fun NavGraphBuilder.authNavGraph(
                 }
             )
         }
-        composable<ForgotPasswordRoute> {
-            val viewModel = koinViewModel<ForgotPasswordViewModel>()
-            ForgotPasswordScreenRoot(
-                viewModel = viewModel,
-                onNavigateBack = {
-                    navController.navigateUp()
-                },
-                onNavigateToLogin = {
-                    navController.popBackStack(LoginRoute, inclusive = false)
-                }
-            )
-        }
-        composable<ResetPasswordRoute> { backStackEntry ->
-            val route = backStackEntry.toRoute<ResetPasswordRoute>()
-            val viewModel = koinViewModel<ResetPasswordViewModel>(
-                parameters = { parametersOf(route.token) }
-            )
-            ResetPasswordScreenRoot(
-                viewModel = viewModel,
-                onNavigateToLogin = {
-                    navController.navigate(LoginRoute) {
-                        popUpTo(AuthGraph) { inclusive = false }
-                        launchSingleTop = true
-                    }
-                },
-                onNavigateToForgotPassword = {
-                    navController.navigate(ForgotPasswordRoute) {
-                        popUpTo(LoginRoute)
-                    }
-                }
-            )
-        }
+        // UPG-001: ForgotPasswordRoute / ResetPasswordRoute removed — old password-reset
+        // flow (`/auth/password-reset/*`) was replaced by the in-session password-change
+        // flow (`/auth/password-change` + `/auth/password-change/confirm`). The new
+        // EmailVerifyRoute / PasswordChangeRoute / PasswordChangeConfirmRoute / BiometricUnlockRoute
+        // composables wire the screens scaffolded under
+        // auth/presentation/{emailverify,passwordchange,passwordchangeconfirm,biometric}/.
+        // Their ViewModels and Screen composables are still pending the AuthRepository
+        // rewrite (shared-dev's task #6) and will be wired in a follow-up commit.
     }
 }

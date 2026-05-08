@@ -8,15 +8,12 @@ import com.plcoding.foldio.auth.domain.AuthRepository
 import com.plcoding.foldio.auth.domain.SessionManager
 import com.plcoding.foldio.auth.presentation.login.LoginViewModel
 import com.plcoding.foldio.auth.presentation.onboarding.OnboardingViewModel
-import com.plcoding.foldio.auth.presentation.passwordreset.ForgotPasswordViewModel
-import com.plcoding.foldio.auth.presentation.passwordreset.ResetPasswordViewModel
 import com.plcoding.foldio.auth.presentation.register.RegisterViewModel
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import org.koin.core.qualifier.named
 import org.koin.core.module.dsl.singleOf
-import org.koin.core.module.dsl.viewModel
 import org.koin.core.module.dsl.viewModelOf
 import org.koin.dsl.bind
 import org.koin.dsl.module
@@ -61,13 +58,9 @@ val authModule = module {
     viewModelOf(::LoginViewModel)
     viewModelOf(::RegisterViewModel)
     viewModelOf(::OnboardingViewModel)
-    viewModelOf(::ForgotPasswordViewModel)
-    // ResetPasswordViewModel takes a runtime token from the deep link, so we use
-    // the `viewModel { }` builder with parametersOf instead of viewModelOf.
-    viewModel { params ->
-        ResetPasswordViewModel(
-            token = params.getOrNull<String>(),
-            authRepository = get(),
-        )
-    }
+    // UPG-001: ForgotPasswordViewModel + ResetPasswordViewModel removed — old
+    // password-reset flow superseded by `/auth/password-change` + confirm. New
+    // ViewModels (EmailVerifyViewModel, PasswordChangeViewModel,
+    // PasswordChangeConfirmViewModel, BiometricUnlockViewModel) wire in alongside
+    // the AuthRepository rewrite (shared-dev's task #6).
 }

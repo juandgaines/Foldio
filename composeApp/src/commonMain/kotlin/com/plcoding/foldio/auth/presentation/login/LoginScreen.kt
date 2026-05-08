@@ -55,7 +55,6 @@ fun LoginScreenRoot(
     viewModel: LoginViewModel,
     onLoginSuccess: () -> Unit,
     onNavigateToRegister: () -> Unit,
-    onNavigateToForgotPassword: () -> Unit
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -65,7 +64,6 @@ fun LoginScreenRoot(
         when (event) {
             LoginEvent.LoginSuccess -> onLoginSuccess()
             LoginEvent.NavigateToRegister -> onNavigateToRegister()
-            LoginEvent.NavigateToForgotPassword -> onNavigateToForgotPassword()
             is LoginEvent.ShowError -> {
                 scope.launch {
                     val retryLabel = if (event.isRetryable) {
@@ -187,28 +185,8 @@ fun LoginScreen(
                 modifier = Modifier.fillMaxWidth(),
             )
 
-            VerticalSpacer(height = spacing.md)
-
-            // LOGIN-FORGOT-1: right-aligned inline link, Inter Medium 13sp,
-            // primary blue. Uses the new `inlineLink` typography token.
-            val forgotInteractionSource = remember { MutableInteractionSource() }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
-            ) {
-                Text(
-                    text = stringResource(Res.string.forgot_password),
-                    style = authTypography.inlineLink,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.clickable(
-                        interactionSource = forgotInteractionSource,
-                        indication = null,
-                        enabled = !state.isLoading,
-                        onClick = { onAction(LoginAction.OnForgotPasswordClick) },
-                    ),
-                )
-            }
-
+            // UPG-001: forgot-password link removed — flow is gone. Authenticated
+            // users change passwords via Settings → PasswordChangeScreen.
             VerticalSpacer(height = spacing.lg)
 
             // AC-001-053: show an offline indicator above the submit button so

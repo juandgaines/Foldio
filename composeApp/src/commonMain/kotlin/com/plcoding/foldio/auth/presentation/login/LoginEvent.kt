@@ -5,7 +5,6 @@ import com.plcoding.foldio.core.presentation.util.UiText
 sealed interface LoginEvent {
     data object LoginSuccess : LoginEvent
     data object NavigateToRegister : LoginEvent
-    data object NavigateToForgotPassword : LoginEvent
 
     /**
      * Emitted when an auth API call fails. When [isRetryable] is true (5xx / network
