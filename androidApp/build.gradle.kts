@@ -93,6 +93,7 @@ tasks.matching { it.name.endsWith("ScreenshotTestConfig") }.configureEach {
 dependencies {
     implementation(projects.composeApp)
     implementation(libs.androidx.activity.compose)
+    implementation(libs.androidx.fragment)
     implementation(libs.koin.android)
     implementation(libs.google.material)
     debugImplementation(libs.compose.uiTooling)
