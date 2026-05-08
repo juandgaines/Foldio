@@ -27,6 +27,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.plcoding.foldio.auth.presentation.biometric.BiometricEnrolmentDialog
 import com.plcoding.foldio.core.designsystem.components.FoldioInlineErrorBanner
 import com.plcoding.foldio.core.designsystem.components.FoldioPasswordTextField
 import com.plcoding.foldio.core.designsystem.components.FoldioPrimaryButton
@@ -39,10 +40,10 @@ import com.plcoding.foldio.core.presentation.util.ObserveAsEvents
 import foldio.composeapp.generated.resources.Res
 import foldio.composeapp.generated.resources.action_retry
 import foldio.composeapp.generated.resources.app_name
+import foldio.composeapp.generated.resources.auth_kdf_deriving
 import foldio.composeapp.generated.resources.auth_tab_create_account
 import foldio.composeapp.generated.resources.auth_tab_sign_in
 import foldio.composeapp.generated.resources.email_label
-import foldio.composeapp.generated.resources.forgot_password
 import foldio.composeapp.generated.resources.login_button
 import foldio.composeapp.generated.resources.offline_banner
 import foldio.composeapp.generated.resources.password_label
@@ -209,10 +210,33 @@ fun LoginScreen(
                 modifier = Modifier.fillMaxWidth(),
             )
 
+            // UPG-001-021: surface "Securing your session…" beneath the CTA
+            // while the Argon2id derivation runs (~500ms-2s) so the user knows
+            // the app isn't frozen.
+            if (state.showKdfProgressLabel) {
+                VerticalSpacer(height = spacing.sm)
+                Text(
+                    text = stringResource(Res.string.auth_kdf_deriving),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+
             // LOGIN-BOTTOM-1: the "Don't have an account?" text button has been
             // removed — the segmented toggle at the top replaces it.
 
             VerticalSpacer(height = spacing.xl)
+        }
+
+        // UPG-001-027: biometric enrolment one-shot prompt after first successful
+        // login. The screen routes to Home only after the user picks Enable or
+        // Maybe-later — see [LoginViewModel.enrolBiometric] / OnDismissBiometricPrompt.
+        if (state.showBiometricEnrolmentPrompt) {
+            BiometricEnrolmentDialog(
+                onEnable = { onAction(LoginAction.OnEnrolBiometric) },
+                onDismiss = { onAction(LoginAction.OnDismissBiometricPrompt) },
+            )
         }
     }
 }

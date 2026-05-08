@@ -49,7 +49,8 @@ import org.jetbrains.compose.resources.stringResource
 fun RegisterScreenRoot(
     viewModel: RegisterViewModel,
     onRegisterSuccess: () -> Unit,
-    onNavigateToLogin: () -> Unit
+    onNavigateToLogin: () -> Unit,
+    onNavigateToEmailVerify: (email: String) -> Unit,
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -58,6 +59,7 @@ fun RegisterScreenRoot(
     ObserveAsEvents(viewModel.events) { event ->
         when (event) {
             RegisterEvent.RegisterSuccess -> onRegisterSuccess()
+            is RegisterEvent.NavigateToEmailVerify -> onNavigateToEmailVerify(event.email)
             RegisterEvent.NavigateToLogin -> onNavigateToLogin()
             is RegisterEvent.ShowError -> {
                 scope.launch {

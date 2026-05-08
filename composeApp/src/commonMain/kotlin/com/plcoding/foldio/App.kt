@@ -4,9 +4,11 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -15,14 +17,20 @@ import androidx.navigation.NavDestination.Companion.hierarchy
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.plcoding.foldio.auth.domain.SessionEvent
+import com.plcoding.foldio.auth.domain.SessionEventBus
+import com.plcoding.foldio.auth.platform.AuthDeepLink
+import com.plcoding.foldio.auth.platform.AuthDeepLinkRouter
 import com.plcoding.foldio.core.designsystem.components.FoldioLoadingIndicator
 import com.plcoding.foldio.core.designsystem.theme.FoldioTheme
 import com.plcoding.foldio.navigation.AuthGraph
+import com.plcoding.foldio.navigation.EmailVerifyRoute
 import com.plcoding.foldio.navigation.FileBrowserRoute
 import com.plcoding.foldio.navigation.FoldioBottomBar
 import com.plcoding.foldio.navigation.HomeGraph
 import com.plcoding.foldio.navigation.LoginRoute
 import com.plcoding.foldio.navigation.OnboardingRoute
+import com.plcoding.foldio.navigation.PasswordChangeConfirmRoute
 import com.plcoding.foldio.navigation.RecentsRoute
 import com.plcoding.foldio.navigation.SettingsRoute
 import com.plcoding.foldio.navigation.SyncDot
@@ -30,9 +38,14 @@ import com.plcoding.foldio.navigation.authNavGraph
 import com.plcoding.foldio.navigation.homeNavGraph
 import com.plcoding.foldio.sync.domain.SyncRepository
 import com.plcoding.foldio.sync.domain.SyncStatus
+import foldio.composeapp.generated.resources.Res
+import foldio.composeapp.generated.resources.error_auth_inactivity_expired
+import foldio.composeapp.generated.resources.error_auth_token_reuse
+import foldio.composeapp.generated.resources.error_unauthorized
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.mapNotNull
+import org.jetbrains.compose.resources.getString
 import org.koin.compose.koinInject
 import org.koin.compose.viewmodel.koinViewModel
 
@@ -91,6 +104,52 @@ fun App() {
                         it.hasRoute(RecentsRoute::class) ||
                         it.hasRoute(SettingsRoute::class)
                 } == true
+
+                // UPG-001 — process-wide auth deep-link consumer. Forwards the
+                // emitted [AuthDeepLink] to the appropriate typed route so the
+                // verification + password-change-confirm screens load with the
+                // token already in their savedStateHandle.
+                val deepLinkRouter = koinInject<AuthDeepLinkRouter>()
+                LaunchedEffect(navController, deepLinkRouter) {
+                    deepLinkRouter.events.collect { link ->
+                        when (link) {
+                            is AuthDeepLink.EmailVerify -> {
+                                navController.navigate(EmailVerifyRoute(token = link.token)) {
+                                    launchSingleTop = true
+                                }
+                            }
+                            is AuthDeepLink.PasswordChangeConfirm -> {
+                                navController.navigate(
+                                    PasswordChangeConfirmRoute(token = link.token)
+                                ) {
+                                    launchSingleTop = true
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // UPG-001 — root snackbar host for session-lifecycle messages
+                // (TokenReuse, InactivityExpired, etc.). Lives at the root so
+                // the message is surfaced regardless of which screen is active
+                // when the bus fires.
+                val sessionEventBus = koinInject<SessionEventBus>()
+                val rootSnackbarHostState = remember { SnackbarHostState() }
+                LaunchedEffect(sessionEventBus) {
+                    sessionEventBus.events.collect { event ->
+                        val messageRes = when (event) {
+                            SessionEvent.TokenReuse -> Res.string.error_auth_token_reuse
+                            SessionEvent.InactivityExpired ->
+                                Res.string.error_auth_inactivity_expired
+                            SessionEvent.TokenExpired,
+                            SessionEvent.TokenInvalid -> Res.string.error_unauthorized
+                            SessionEvent.Logout -> null
+                        }
+                        if (messageRes != null) {
+                            rootSnackbarHostState.showSnackbar(getString(messageRes))
+                        }
+                    }
+                }
 
                 // SESSION_REVOKED handling (AC-001-022): the navigation reaction below
                 // is the single point where UI responds to session loss. Wave 2's SSE
@@ -154,26 +213,36 @@ fun App() {
                     SyncStatus.OFFLINE, SyncStatus.PAUSED -> SyncDot.None
                 }
 
-                Column(modifier = Modifier.fillMaxSize()) {
-                    NavHost(
-                        navController = navController,
-                        startDestination = rootStartDestination,
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth(),
-                    ) {
-                        authNavGraph(
+                Box(modifier = Modifier.fillMaxSize()) {
+                    Column(modifier = Modifier.fillMaxSize()) {
+                        NavHost(
                             navController = navController,
-                            startDestination = authStartDestination,
-                        )
-                        homeNavGraph(navController = navController)
+                            startDestination = rootStartDestination,
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth(),
+                        ) {
+                            authNavGraph(
+                                navController = navController,
+                                startDestination = authStartDestination,
+                            )
+                            homeNavGraph(navController = navController)
+                        }
+                        if (showBottomBar) {
+                            FoldioBottomBar(
+                                navController = navController,
+                                filesSyncDot = filesSyncDot,
+                            )
+                        }
                     }
-                    if (showBottomBar) {
-                        FoldioBottomBar(
-                            navController = navController,
-                            filesSyncDot = filesSyncDot,
-                        )
-                    }
+
+                    // Root snackbar overlay for SessionEventBus messages. Sits above
+                    // the NavHost so the message renders regardless of which screen
+                    // is currently visible when the bus fires.
+                    androidx.compose.material3.SnackbarHost(
+                        hostState = rootSnackbarHostState,
+                        modifier = Modifier.align(Alignment.BottomCenter),
+                    )
                 }
             }
         }

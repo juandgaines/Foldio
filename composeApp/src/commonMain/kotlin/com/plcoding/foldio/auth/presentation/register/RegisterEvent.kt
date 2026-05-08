@@ -3,7 +3,20 @@ package com.plcoding.foldio.auth.presentation.register
 import com.plcoding.foldio.core.presentation.util.UiText
 
 sealed interface RegisterEvent {
+    /**
+     * Retained for source compatibility with the legacy auto-login path. The new
+     * ZK flow always returns 202 PENDING_VERIFICATION, so this is effectively
+     * unused — callers wire [NavigateToEmailVerify] instead.
+     */
     data object RegisterSuccess : RegisterEvent
+
+    /**
+     * UPG-001-006 / -007 — server returned 202 PENDING_VERIFICATION. The screen
+     * navigates to the EmailVerify pending state with [email] pre-filled so the
+     * resend action has the right address.
+     */
+    data class NavigateToEmailVerify(val email: String) : RegisterEvent
+
     data object NavigateToLogin : RegisterEvent
 
     /**
