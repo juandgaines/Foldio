@@ -282,9 +282,14 @@ class FakeSecureTokenStorage : SecureTokenStore {
 /**
  * In-memory [MasterKeyVault] fake. Tracks set/get/clear call counts so tests can
  * assert that login populates the vault and logout / token-reuse clears it.
+ * `isUnlocked` flips alongside the held reference to mirror the production
+ * contract — root-session-gate tests rely on observing this flow.
  */
 class FakeMasterKeyVault(initial: MasterKey? = null) : MasterKeyVault {
     private var ref: MasterKey? = initial
+
+    private val _isUnlocked = MutableStateFlow(initial != null)
+    override val isUnlocked: StateFlow<Boolean> = _isUnlocked.asStateFlow()
 
     var setCallCount: Int = 0
         private set
@@ -294,6 +299,7 @@ class FakeMasterKeyVault(initial: MasterKey? = null) : MasterKeyVault {
     override fun set(masterKey: MasterKey) {
         setCallCount++
         ref = masterKey
+        _isUnlocked.value = true
     }
 
     override fun get(): MasterKey? = ref
@@ -301,6 +307,7 @@ class FakeMasterKeyVault(initial: MasterKey? = null) : MasterKeyVault {
     override fun clear() {
         clearCallCount++
         ref = null
+        _isUnlocked.value = false
     }
 }
 

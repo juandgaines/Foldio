@@ -24,6 +24,7 @@ import com.plcoding.foldio.auth.platform.AuthDeepLinkRouter
 import com.plcoding.foldio.core.designsystem.components.FoldioLoadingIndicator
 import com.plcoding.foldio.core.designsystem.theme.FoldioTheme
 import com.plcoding.foldio.navigation.AuthGraph
+import com.plcoding.foldio.navigation.BiometricUnlockRoute
 import com.plcoding.foldio.navigation.EmailVerifyRoute
 import com.plcoding.foldio.navigation.FileBrowserRoute
 import com.plcoding.foldio.navigation.FoldioBottomBar
@@ -84,16 +85,32 @@ fun App() {
                 }
             }
 
-            is MainUiState.Ready -> {
-                // Root NavHost only navigates between TOP-LEVEL graphs. OnboardingRoute
-                // and LoginRoute are both nested inside AuthGraph — see `authNavGraph`.
-                // We tell the nested graph which inner destination to start at via
-                // [authStartDestination] so a NavGraph can always resolve its
-                // startDestination against its own children.
-                val rootStartDestination: Any =
-                    if (state.isLoggedIn) HomeGraph else AuthGraph
-                val authStartDestination: Any =
-                    if (!state.isOnboardingComplete) OnboardingRoute else LoginRoute
+            else -> {
+                // Root NavHost only navigates between TOP-LEVEL graphs. OnboardingRoute,
+                // LoginRoute, and BiometricUnlockRoute are all nested inside AuthGraph
+                // — see `authNavGraph`. We tell the nested graph which inner destination
+                // to start at via [authStartDestination] so a NavGraph can always
+                // resolve its startDestination against its own children.
+                //
+                // UPG-001 cold-start unlock: even when the SessionManager reports
+                // logged-in, we route through AuthGraph(BiometricUnlock or Login) until
+                // the MasterKeyVault is populated. The master key never persists in
+                // plaintext (UPG-001-022 / -024) so a cold start always starts in the
+                // Locked state and must unwrap before reaching HomeGraph.
+                val rootStartDestination: Any = when (state) {
+                    is MainUiState.LoggedInUnlocked -> HomeGraph
+                    is MainUiState.LoggedInLocked,
+                    is MainUiState.NotLoggedIn -> AuthGraph
+                    MainUiState.Loading -> AuthGraph // unreachable; guarded above
+                }
+                val authStartDestination: Any = when (state) {
+                    is MainUiState.NotLoggedIn ->
+                        if (!state.isOnboardingComplete) OnboardingRoute else LoginRoute
+                    is MainUiState.LoggedInLocked ->
+                        if (state.hasBiometricEnrolment) BiometricUnlockRoute else LoginRoute
+                    is MainUiState.LoggedInUnlocked -> LoginRoute // unused; root is Home
+                    MainUiState.Loading -> LoginRoute // unreachable; guarded above
+                }
 
                 val navController = rememberNavController()
                 val navBackStackEntry by navController.currentBackStackEntryAsState()
@@ -156,9 +173,16 @@ fun App() {
                 // client will call sessionManager.clearSession() on SESSION_REVOKED
                 // events, which flips the ViewModel's uiState and trips this flow to
                 // route the user to login just like logout does. The same collector
-                // also handles the positive case — a successful login (or register)
-                // flips isLoggedIn to true and we jump into HomeGraph, popping the
-                // entire auth stack.
+                // also handles the positive case — a successful login (or biometric
+                // unwrap) flips the state to LoggedInUnlocked and we jump into
+                // HomeGraph, popping the entire auth stack.
+                //
+                // UPG-001 cold-start unlock adds a third terminal state
+                // (LoggedInLocked) that keeps the user in AuthGraph until the master
+                // key is in memory. Transitions involving this state are driven by
+                // the same collector — we project the uiState to a small enum of
+                // routing targets so reactive navigation is one-line and
+                // exhaustive.
                 //
                 // We collect directly from the ViewModel's StateFlow (not snapshotFlow
                 // on the Compose State) so the collector is decoupled from Compose
@@ -167,24 +191,31 @@ fun App() {
                 // trigger a redundant navigation on first composition.
                 LaunchedEffect(navController) {
                     mainViewModel.uiState
-                        .mapNotNull { (it as? MainUiState.Ready)?.isLoggedIn }
+                        .mapNotNull { it.toRoutingTarget() }
                         .distinctUntilChanged()
                         .drop(1)
-                        .collect { loggedIn ->
-                            if (loggedIn) {
-                                navController.navigate(HomeGraph) {
-                                    popUpTo(AuthGraph) { inclusive = true }
-                                    launchSingleTop = true
+                        .collect { target ->
+                            when (target) {
+                                RoutingTarget.Home -> {
+                                    navController.navigate(HomeGraph) {
+                                        popUpTo(AuthGraph) { inclusive = true }
+                                        launchSingleTop = true
+                                    }
                                 }
-                            } else {
-                                // On session loss, re-enter the AuthGraph (which will
-                                // pick up LoginRoute as its inner start destination at
-                                // this point — onboarding has already been completed if
-                                // we ever got to HomeGraph). Pop HomeGraph off the stack
-                                // so Back exits.
-                                navController.navigate(AuthGraph) {
-                                    popUpTo(HomeGraph) { inclusive = true }
-                                    launchSingleTop = true
+                                RoutingTarget.AuthBiometric -> {
+                                    navController.navigate(BiometricUnlockRoute) {
+                                        popUpTo(HomeGraph) { inclusive = true }
+                                        launchSingleTop = true
+                                    }
+                                }
+                                RoutingTarget.AuthLogin -> {
+                                    // On session loss OR cold start without biometric
+                                    // enrolment, re-enter the AuthGraph at Login. Pop
+                                    // HomeGraph off the stack so Back exits the app.
+                                    navController.navigate(LoginRoute) {
+                                        popUpTo(HomeGraph) { inclusive = true }
+                                        launchSingleTop = true
+                                    }
                                 }
                             }
                         }
@@ -247,4 +278,19 @@ fun App() {
             }
         }
     }
+}
+
+/**
+ * Three terminal navigation targets the root collector reacts to. The Loading
+ * branch maps to `null` so the collector simply does not navigate while the
+ * gate is still resolving its async inputs.
+ */
+private enum class RoutingTarget { Home, AuthBiometric, AuthLogin }
+
+private fun MainUiState.toRoutingTarget(): RoutingTarget? = when (this) {
+    MainUiState.Loading -> null
+    MainUiState.LoggedInUnlocked -> RoutingTarget.Home
+    is MainUiState.LoggedInLocked ->
+        if (hasBiometricEnrolment) RoutingTarget.AuthBiometric else RoutingTarget.AuthLogin
+    is MainUiState.NotLoggedIn -> RoutingTarget.AuthLogin
 }
