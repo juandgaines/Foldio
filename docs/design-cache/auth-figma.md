@@ -10,18 +10,22 @@
 
 ## Supersession notice
 
-This file **supersedes** the auth-feature portions of:
-- `docs/design-cache/auth.md` (still valid for the **9 frames it documents**, but
-  this file is the canonical UPG-001 audit reference; auth.md cross-references
-  the same frame inventory)
-- `docs/design-cache/auth-login-register.md` — STALE
-- `docs/design-cache/auth-onboarding-reset.md` — STALE
-- `docs/design-cache/auth-pixel-delta.md` / `auth-pixel-delta-reaudit.md` — STALE
-- `docs/design-cache/auth-audit-findings.md` — STALE
-- `docs/design-cache/auth-light-theme-code-audit.md` — STALE (dark-only iteration)
-- `docs/design-cache/auth-figma-pending-tasks.md` — partially obsolete (the
-  password-reset gap it tracks is being **superseded by UPG-001**, not fixed
-  in Figma)
+This file is the canonical **phone-portrait** auth design cache.
+
+Companion file: [`auth-figma-responsive.md`](auth-figma-responsive.md) — the
+**Tablet Portrait + Landscape** variants and the rules
+`FoldioAuthAdaptiveLayout` uses to pick between them. Both files are the
+source of truth.
+
+Archived (FIX-LOOP-3 #1, 2026-05-08) — moved to `_archive/` so cross-references
+keep working but they are no longer cited as canonical by the agents:
+- `_archive/auth.md` — pre-redesign cache (superseded by this file)
+- `_archive/auth-login-register.md` — references deleted ForgotPasswordScreen
+- `_archive/auth-onboarding-reset.md` — references deleted ResetPasswordScreen
+- `_archive/auth-pixel-delta.md`, `_archive/auth-pixel-delta-reaudit.md`
+- `_archive/auth-audit-findings.md` — references deleted AuthTheme
+- `_archive/auth-light-theme-code-audit.md` — DSM-001 light-theme iteration
+- `_archive/auth-figma-pending-tasks.md` — password-reset gap superseded by UPG-001
 
 ---
 

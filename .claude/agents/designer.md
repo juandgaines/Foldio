@@ -42,6 +42,11 @@ You create/update Figma designs from the base Figma file above, guided by spec a
    - Set up auto-layout structures that map naturally to Compose Row/Column/Box
 5. **Set up Code Connect mappings** via `add_code_connect_map` linking Figma components to Compose code paths in `core/designsystem/`
 6. **Capture screenshots** of every screen/state via `get_screenshot` — these serve as proof that designs are human-authored in Figma, not auto-generated. Save screenshots to `docs/design-cache/screenshots/<feature>/` with descriptive names (e.g., `login-success.png`, `login-error.png`, `login-loading.png`)
+6a. **Capture every responsive variant** the Figma source publishes — this is a **blocking deliverable**, not optional polish (FIX-LOOP-3 #1, 2026-05-08).
+   - For each screen in scope, run `mcp__figma__get_metadata` on the parent section. Scan the returned XML for sibling frames whose names contain `Landscape`, `Tablet`, `Tablet Portrait`, `Foldable`, or any other window-size-class hint.
+   - For every match, fetch the screenshot via `get_screenshot` and document the composition rule (single-column card, two-pane brand+form, edge-to-edge, etc.) in a companion file `docs/design-cache/<feature>-figma-responsive.md` next to the phone-portrait cache.
+   - **A phone-portrait-only design cache is insufficient.** Phase 3 (CODE) handoff is blocked until the responsive variants are documented. Acceptance verifier (Phase 7) will FAIL the feature if responsive variants exist in Figma but no implementation exists in code.
+   - Reference example: `docs/design-cache/auth-figma-responsive.md` documents Tablet Portrait + Landscape compositions for all 6 auth screens.
 7. **Write the design cache** to `docs/design-cache/<feature-name>.md` (see format below) — include screenshot references in every screen section
 8. **Output summary** of what was designed and where in Figma, including the Figma file URL and frame links so reviewers can verify directly
 
@@ -135,6 +140,14 @@ Visual verification that implementation matches your Figma designs. This is a **
 - If you cannot fetch `mcp__figma__get_metadata`, report the blocker and STOP. The audit fails.
 - If `android layout` is unavailable AND no Compose golden exists for a screen, report AUDIT BLOCKED for that screen.
 - Any CRITICAL or MAJOR finding in `drift-report.json` blocks merge — the dev team re-runs Phase 3 before Phase 7 acceptance.
+
+### Non-negotiable: responsive variants are a blocking gate (FIX-LOOP-3 #1)
+- For every screen in scope, scan Figma metadata for sibling frames containing `Landscape`, `Tablet`, `Tablet Portrait`, `Foldable`, or any window-size-class hint.
+- Each detected variant must have:
+  1. A documented composition rule in `docs/design-cache/<feature>-figma-responsive.md` (or appended to the main `<feature>-figma.md`).
+  2. A screenshot golden in `androidApp/src/screenshotTest/.../<feature>Screenshots.kt` rendering the screen at the variant's `widthDp`/`heightDp`.
+  3. A passing `./gradlew :androidApp:validateDebugScreenshotTest` run.
+- An undocumented or unimplemented responsive variant is a CRITICAL audit finding and blocks merge — same severity as a missing screen. Wave 1 + UPG-001 shipped phone-portrait-only because this step was missing from the agent definition. See `docs/design-cache/auth-figma-responsive.md` for the canonical example.
 
 ### Re-running after a fix
 Phases 1+2+3 on the app side only (Figma side does not change unless the design did):
