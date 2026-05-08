@@ -42,6 +42,7 @@ class FakeAuthRepository : AuthRepository {
     var nextChangePasswordResult: EmptyResult<DataError> = Result.Success(Unit)
     var nextConfirmPasswordChangeResult: EmptyResult<DataError> = Result.Success(Unit)
     var nextRefreshTokenResult: Result<AuthInfo, DataError> = Result.Success(defaultAuthInfo())
+    var nextUnlockResult: EmptyResult<DataError> = Result.Success(Unit)
 
     var loginCallCount: Int = 0
         private set
@@ -83,6 +84,8 @@ class FakeAuthRepository : AuthRepository {
         private set
 
     var refreshTokenCallCount: Int = 0
+    var unlockCallCount: Int = 0
+    var lastUnlockPassword: String? = null
         private set
 
     override suspend fun login(
@@ -141,6 +144,12 @@ class FakeAuthRepository : AuthRepository {
     override suspend fun refreshToken(): Result<AuthInfo, DataError> {
         refreshTokenCallCount++
         return nextRefreshTokenResult
+    }
+
+    override suspend fun unlockWithPassword(password: String): EmptyResult<DataError> {
+        unlockCallCount++
+        lastUnlockPassword = password
+        return nextUnlockResult
     }
 
     companion object {

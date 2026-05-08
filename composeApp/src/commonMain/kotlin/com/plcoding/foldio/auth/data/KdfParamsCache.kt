@@ -62,11 +62,28 @@ interface KdfParamsCache {
     suspend fun get(email: String): KdfParams?
 
     /**
-     * Persists [params] under [email]. Replaces any existing entry. Best-effort —
-     * a write failure does not propagate; the cache is degraded for that email
-     * until the next successful write.
+     * FIX-LOOP-5 — returns the cached `wrappedMasterKey` blob (60 bytes:
+     * 12-byte IV + 32-byte ciphertext + 16-byte GCM tag) for [email], or
+     * `null` if no entry exists. Used by the re-lock screen so the user can
+     * unwrap their master key offline by re-deriving the wrapping key from
+     * their password — same crypto that runs during a normal login, just
+     * without the network round trip.
+     *
+     * Trust class: the blob is already encrypted under the user's
+     * password-derived wrapping key, so a stolen storage file only enables
+     * an offline brute-force against the passphrase. Argon2id's 64 MB
+     * memory cost makes that expensive per guess.
      */
-    suspend fun put(email: String, params: KdfParams)
+    suspend fun getWrappedMasterKey(email: String): ByteArray?
+
+    /**
+     * Persists [params] + [wrappedMasterKey] under [email]. Replaces any
+     * existing entry; both fields are stored as a single atomic write so
+     * the re-lock flow never sees mismatched salt vs blob. Best-effort —
+     * a write failure does not propagate; the cache is degraded for that
+     * email until the next successful write.
+     */
+    suspend fun put(email: String, params: KdfParams, wrappedMasterKey: ByteArray)
 
     /**
      * Removes the entry for [email]. Safe when no entry exists. Called by

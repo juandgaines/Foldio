@@ -142,7 +142,14 @@ internal class AuthRepositoryImpl(
         // EXT-004 — warm the KDF params cache so the next login on this device
         // skips the /auth/params round-trip. Always-write keeps the entry fresh
         // when the server rotates canonical Argon2id parameters.
-        kdfParamsCache.put(email, kdfParams)
+        // FIX-LOOP-5 — also persist the wrappedMasterKey so the re-lock
+        // screen can unwrap offline using the password (no /auth/login round
+        // trip).
+        kdfParamsCache.put(
+            email = email,
+            params = kdfParams,
+            wrappedMasterKey = wrappedBytes,
+        )
         return Result.Success(authInfo)
     }
 
@@ -192,7 +199,11 @@ internal class AuthRepositoryImpl(
                 // PENDING_VERIFICATION response gates that on the email link),
                 // but the salt + Argon2id constants are now bound to this
                 // email and won't change until a password change rotates them.
-                kdfParamsCache.put(email = email, params = kdfParams)
+                kdfParamsCache.put(
+                    email = email,
+                    params = kdfParams,
+                    wrappedMasterKey = wrappedMasterKey.copyBytes(),
+                )
             }
             .map { RegisterResult.PendingVerification(email) }
     }
@@ -321,6 +332,45 @@ internal class AuthRepositoryImpl(
      * UPG-001-036/-037/-038.
      */
     private suspend fun currentUserEmail(): String? = sessionManager.getEmail()
+
+    override suspend fun unlockWithPassword(password: String): EmptyResult<DataError> {
+        // FIX-LOOP-5 — offline re-lock path. Reads the cached KDF params +
+        // wrappedMasterKey for the currently-logged-in account, derives the
+        // wrapping key from [password], unwraps, and populates the vault.
+        // No network round trip — the GCM AEAD tag check on the wrapped
+        // blob is what authenticates the password.
+        val email = sessionManager.getEmail()
+            ?: return Result.Failure(AuthError.InvalidCredentials)
+        val kdfParams = kdfParamsCache.get(email)
+            ?: return Result.Failure(AuthError.InvalidCredentials)
+        val wrappedBytes = kdfParamsCache.getWrappedMasterKey(email)
+            ?: return Result.Failure(AuthError.InvalidCredentials)
+        if (wrappedBytes.size != WrappedMasterKey.BYTES) {
+            return Result.Failure(AuthError.MasterKeyUnwrapFailed)
+        }
+
+        val wrappingKey = passwordKdf.derive(password, kdfParams.forWrappingKey())
+        val masterKey: MasterKey = try {
+            passwordKdf.unwrapMasterKey(WrappedMasterKey(wrappedBytes), wrappingKey)
+        } catch (_: Exception) {
+            // AEAD tag mismatch → the user typed the wrong password. Surface
+            // as InvalidCredentials so the screen can render the standard
+            // wrong-password copy without leaking internal crypto details.
+            return Result.Failure(AuthError.InvalidCredentials)
+        }
+        masterKeyVault.set(masterKey)
+        // Re-enrol the device-credential blob so future cold starts auto
+        // unwrap silently — same treatment a fresh login gets.
+        try {
+            masterKeyStore.enroll(
+                masterKey,
+                com.plcoding.foldio.core.domain.crypto.EnrolmentKind.DEVICE_CREDENTIAL,
+            )
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Throwable) { /* non-fatal */ }
+        return Result.Success(Unit)
+    }
 
     private fun decodeBase64OrNull(input: String): ByteArray? = try {
         Base64.decode(input)

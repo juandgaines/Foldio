@@ -136,6 +136,22 @@ interface AuthRepository {
      * routing to login.
      */
     suspend fun refreshToken(): Result<AuthInfo, DataError>
+
+    /**
+     * FIX-LOOP-5 — re-lock unlock path. Reads the cached KDF params + cached
+     * `wrappedMasterKey` for the currently-logged-in account, derives the
+     * wrapping key from [password], unwraps the master key, and pushes it
+     * into [com.plcoding.foldio.core.domain.crypto.MasterKeyVault]. No
+     * network round trip — the user proves possession of the password
+     * locally via the GCM AEAD tag check on the wrapped blob.
+     *
+     * Returns:
+     *  - `AuthError.InvalidCredentials` when no cached entry exists for the
+     *    current session, the password doesn't match (AEAD tag mismatch),
+     *    or anything else goes wrong with the local unwrap.
+     *  - `Result.Success` after [MasterKeyVault] has been populated.
+     */
+    suspend fun unlockWithPassword(password: String): EmptyResult<DataError>
 }
 
 /**
