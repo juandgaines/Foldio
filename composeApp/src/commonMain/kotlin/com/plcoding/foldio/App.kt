@@ -9,6 +9,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -17,10 +18,12 @@ import androidx.navigation.NavDestination.Companion.hierarchy
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.plcoding.foldio.auth.domain.BiometricEnrolmentSignal
 import com.plcoding.foldio.auth.domain.SessionEvent
 import com.plcoding.foldio.auth.domain.SessionEventBus
 import com.plcoding.foldio.auth.platform.AuthDeepLink
 import com.plcoding.foldio.auth.platform.AuthDeepLinkRouter
+import com.plcoding.foldio.auth.presentation.biometric.BiometricEnrolmentDialog
 import com.plcoding.foldio.core.designsystem.components.FoldioLoadingIndicator
 import com.plcoding.foldio.core.designsystem.theme.FoldioTheme
 import com.plcoding.foldio.navigation.AuthGraph
@@ -46,6 +49,7 @@ import foldio.composeapp.generated.resources.error_unauthorized
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.mapNotNull
+import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.getString
 import org.koin.compose.koinInject
 import org.koin.compose.viewmodel.koinViewModel
@@ -274,6 +278,33 @@ fun App() {
                         hostState = rootSnackbarHostState,
                         modifier = Modifier.align(Alignment.BottomCenter),
                     )
+
+                    // FIX-LOOP-4 #28 — biometric enrolment overlay.
+                    //
+                    // The dialog used to live on LoginScreen, but
+                    // AuthRepositoryImpl already populates the vault + flips
+                    // isLoggedIn before LoginViewModel.handleLoginSuccess()
+                    // could set its own visibility flag — by then the gate
+                    // has navigated to HomeGraph and LoginScreen is gone.
+                    //
+                    // Hosting at the root with a process-wide
+                    // [BiometricEnrolmentSignal] state means the dialog
+                    // overlays HomeGraph (or whichever screen is current)
+                    // and is dismissed by the user, not by navigation.
+                    val biometricEnrolmentSignal = koinInject<BiometricEnrolmentSignal>()
+                    val showBiometricOffer by biometricEnrolmentSignal.pending
+                        .collectAsStateWithLifecycle()
+                    val biometricOfferScope = rememberCoroutineScope()
+                    if (showBiometricOffer) {
+                        BiometricEnrolmentDialog(
+                            onEnable = {
+                                biometricOfferScope.launch {
+                                    biometricEnrolmentSignal.confirm()
+                                }
+                            },
+                            onDismiss = { biometricEnrolmentSignal.dismiss() },
+                        )
+                    }
                 }
             }
         }

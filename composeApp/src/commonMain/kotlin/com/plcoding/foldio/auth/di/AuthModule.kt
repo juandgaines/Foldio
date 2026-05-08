@@ -7,6 +7,7 @@ import com.plcoding.foldio.auth.data.DataStoreKdfParamsCache
 import com.plcoding.foldio.auth.data.KdfParamsCache
 import com.plcoding.foldio.auth.data.SessionManagerImpl
 import com.plcoding.foldio.auth.domain.AuthRepository
+import com.plcoding.foldio.auth.domain.BiometricEnrolmentSignal
 import com.plcoding.foldio.auth.domain.SessionEventBus
 import com.plcoding.foldio.auth.domain.SessionManager
 import com.plcoding.foldio.auth.presentation.biometric.BiometricUnlockViewModel
@@ -99,6 +100,13 @@ val authModule = module {
     // UPG-001: process-wide bus for session-lifecycle events (TokenReuse,
     // InactivityExpired, etc.) emitted by the token interceptor; consumed by App.kt.
     single { SessionEventBus() }
+
+    // FIX-LOOP-4 #28: process-wide signal for the post-login biometric
+    // enrolment prompt. Owned at the root so the dialog overlays whatever
+    // screen the user lands on — fixes the race where the prompt's old
+    // owner (LoginViewModel) was already destroyed by the time the prompt
+    // tried to show.
+    singleOf(::BiometricEnrolmentSignal)
 
     // Presentation layer
     viewModelOf(::MainViewModel)

@@ -19,10 +19,7 @@ data class LoginState(
      * Argon2id derivation isn't a freeze.
      */
     val showKdfProgressLabel: Boolean = false,
-    /**
-     * UPG-001-027 — after a successful login, if [MasterKeyStore.isBiometricAvailable]
-     * is true and the user has not yet enrolled, prompt for enrolment as a
-     * one-shot dialog. The screen routes to Home when this is dismissed.
-     */
-    val showBiometricEnrolmentPrompt: Boolean = false,
+    // FIX-LOOP-4 #28: showBiometricEnrolmentPrompt removed. The enrolment
+    // prompt is now a root-level overlay driven by BiometricEnrolmentSignal;
+    // see App.kt + LoginViewModel.handleLoginSuccess.
 )

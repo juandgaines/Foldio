@@ -51,10 +51,13 @@ class LoginViewModelTest {
             com.plcoding.foldio.auth.test.FakeMasterKeyStore(biometricAvailable = false),
         masterKeyVault: com.plcoding.foldio.auth.test.FakeMasterKeyVault =
             com.plcoding.foldio.auth.test.FakeMasterKeyVault(),
+        biometricEnrolmentSignal: com.plcoding.foldio.auth.domain.BiometricEnrolmentSignal =
+            com.plcoding.foldio.auth.domain.BiometricEnrolmentSignal(masterKeyVault, masterKeyStore),
     ) = LoginViewModel(
         authRepository = authRepository,
         masterKeyStore = masterKeyStore,
         masterKeyVault = masterKeyVault,
+        biometricEnrolmentSignal = biometricEnrolmentSignal,
         networkObserver = networkObserver,
     )
 
@@ -392,10 +395,18 @@ class LoginViewModelTest {
         assertFalse(viewModel.state.value.showKdfProgressLabel)
     }
 
-    // --- UPG-001-027: biometric enrolment prompt after first successful login -
+    // --- FIX-LOOP-4 #28: biometric prompt is now a root-level overlay ---------
+    //
+    // The prompt used to live on LoginScreen, gated by a state flag on
+    // LoginViewModel. After fix-loop-2, AuthRepositoryImpl's login() already
+    // populates the vault + sets the session, so MainViewModel reactively
+    // navigates to HomeGraph before LoginViewModel.handleLoginSuccess() can
+    // set its old visibility flag. The fix is a process-wide
+    // BiometricEnrolmentSignal that App.kt observes; LoginViewModel just
+    // calls signal.requestOffer().
 
     @Test
-    fun `successful login with biometric available and not enrolled shows enrolment prompt`() =
+    fun `successful login with biometric available and not enrolled requests offer on signal`() =
         runTest {
             val repository = FakeAuthRepository().apply {
                 nextLoginResult = Result.Success(AuthInfo("acc", "ref", "u1"))
@@ -405,13 +416,18 @@ class LoginViewModelTest {
                     ByteArray(com.plcoding.foldio.core.domain.crypto.MasterKey.BYTES) { 7 },
                 ),
             )
+            val store = com.plcoding.foldio.auth.test.FakeMasterKeyStore(
+                biometricAvailable = true,
+                enrolled = null,
+            )
+            val signal = com.plcoding.foldio.auth.domain.BiometricEnrolmentSignal(
+                masterKeyVault, store,
+            )
             val viewModel = createViewModel(
                 authRepository = repository,
-                masterKeyStore = com.plcoding.foldio.auth.test.FakeMasterKeyStore(
-                    biometricAvailable = true,
-                    enrolled = null,
-                ),
+                masterKeyStore = store,
                 masterKeyVault = masterKeyVault,
+                biometricEnrolmentSignal = signal,
             )
             val emitted = mutableListOf<LoginEvent>()
             val job = launch { viewModel.events.toList(emitted) }
@@ -421,59 +437,21 @@ class LoginViewModelTest {
             viewModel.onAction(LoginAction.OnLoginClick)
             runCurrent()
 
-            assertTrue(viewModel.state.value.showBiometricEnrolmentPrompt)
-            // Routing to Home is deferred until the user dismisses or accepts the prompt.
-            assertTrue(emitted.none { it is LoginEvent.LoginSuccess })
+            assertTrue(signal.pending.value, "signal must be pending after successful login")
+            // FIX-LOOP-4 #28: LoginSuccess is emitted unconditionally — App.kt
+            // navigates to HomeGraph and the dialog overlays it.
+            assertTrue(emitted.any { it is LoginEvent.LoginSuccess })
 
             job.cancel()
         }
 
-    // --- UPG-001-028: OnEnrolBiometric calls enroll and dismisses the prompt -
-
     @Test
-    fun `OnEnrolBiometric calls masterKeyStore enroll and dismisses prompt`() = runTest {
-        val repository = FakeAuthRepository().apply {
-            nextLoginResult = Result.Success(AuthInfo("acc", "ref", "u1"))
-        }
-        val key = com.plcoding.foldio.core.domain.crypto.MasterKey(
-            ByteArray(com.plcoding.foldio.core.domain.crypto.MasterKey.BYTES) { 7 },
-        )
-        val store = com.plcoding.foldio.auth.test.FakeMasterKeyStore(
-            biometricAvailable = true,
-            enrolled = null,
-        )
-        val vault = com.plcoding.foldio.auth.test.FakeMasterKeyVault(initial = key)
-        val viewModel = createViewModel(
-            authRepository = repository,
-            masterKeyStore = store,
-            masterKeyVault = vault,
-        )
-        val emitted = mutableListOf<LoginEvent>()
-        val job = launch { viewModel.events.toList(emitted) }
-
-        viewModel.onAction(LoginAction.OnEmailChange(validEmail))
-        viewModel.onAction(LoginAction.OnPasswordChange(validPassword))
-        viewModel.onAction(LoginAction.OnLoginClick)
-        runCurrent()
-        assertTrue(viewModel.state.value.showBiometricEnrolmentPrompt)
-
-        viewModel.onAction(LoginAction.OnEnrolBiometric)
-        runCurrent()
-
-        assertEquals(1, store.enrollCallCount)
-        assertFalse(viewModel.state.value.showBiometricEnrolmentPrompt)
-        assertTrue(emitted.any { it is LoginEvent.LoginSuccess })
-
-        job.cancel()
-    }
-
-    @Test
-    fun `OnDismissBiometricPrompt skips enroll and emits LoginSuccess`() = runTest {
+    fun `successful login without biometric available does not request offer`() = runTest {
         val repository = FakeAuthRepository().apply {
             nextLoginResult = Result.Success(AuthInfo("acc", "ref", "u1"))
         }
         val store = com.plcoding.foldio.auth.test.FakeMasterKeyStore(
-            biometricAvailable = true,
+            biometricAvailable = false,
             enrolled = null,
         )
         val vault = com.plcoding.foldio.auth.test.FakeMasterKeyVault(
@@ -481,10 +459,12 @@ class LoginViewModelTest {
                 ByteArray(com.plcoding.foldio.core.domain.crypto.MasterKey.BYTES) { 7 },
             ),
         )
+        val signal = com.plcoding.foldio.auth.domain.BiometricEnrolmentSignal(vault, store)
         val viewModel = createViewModel(
             authRepository = repository,
             masterKeyStore = store,
             masterKeyVault = vault,
+            biometricEnrolmentSignal = signal,
         )
         val emitted = mutableListOf<LoginEvent>()
         val job = launch { viewModel.events.toList(emitted) }
@@ -494,11 +474,7 @@ class LoginViewModelTest {
         viewModel.onAction(LoginAction.OnLoginClick)
         runCurrent()
 
-        viewModel.onAction(LoginAction.OnDismissBiometricPrompt)
-        runCurrent()
-
-        assertEquals(0, store.enrollCallCount)
-        assertFalse(viewModel.state.value.showBiometricEnrolmentPrompt)
+        assertFalse(signal.pending.value, "signal must NOT be pending without biometric hw")
         assertTrue(emitted.any { it is LoginEvent.LoginSuccess })
 
         job.cancel()

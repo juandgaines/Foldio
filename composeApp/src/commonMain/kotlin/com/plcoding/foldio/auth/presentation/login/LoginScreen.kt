@@ -13,7 +13,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.plcoding.foldio.auth.presentation.biometric.BiometricEnrolmentDialog
 import com.plcoding.foldio.core.designsystem.components.FoldioAuthAdaptiveLayout
 import com.plcoding.foldio.core.designsystem.components.FoldioBrandHeader
 import com.plcoding.foldio.core.designsystem.components.FoldioInlineErrorBanner
@@ -202,14 +201,10 @@ fun LoginScreen(
             VerticalSpacer(height = spacing.xl)
         }
 
-        // UPG-001-027: biometric enrolment one-shot prompt after first successful
-        // login. The screen routes to Home only after the user picks Enable or
-        // Maybe-later — see [LoginViewModel.enrolBiometric] / OnDismissBiometricPrompt.
-        if (state.showBiometricEnrolmentPrompt) {
-            BiometricEnrolmentDialog(
-                onEnable = { onAction(LoginAction.OnEnrolBiometric) },
-                onDismiss = { onAction(LoginAction.OnDismissBiometricPrompt) },
-            )
-        }
+        // FIX-LOOP-4 #28: BiometricEnrolmentDialog removed from this screen.
+        // The dialog now lives at the root composition (App.kt) so it
+        // overlays HomeGraph after login success — putting it on LoginScreen
+        // meant the dialog never showed because LoginScreen was popped off
+        // the back stack before LoginViewModel could set the visibility flag.
     }
 }

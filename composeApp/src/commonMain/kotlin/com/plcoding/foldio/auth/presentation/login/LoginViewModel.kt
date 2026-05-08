@@ -5,9 +5,9 @@ import androidx.lifecycle.viewModelScope
 import com.plcoding.foldio.auth.domain.AuthError
 import com.plcoding.foldio.auth.domain.AuthRepository
 import com.plcoding.foldio.auth.domain.AuthValidator
+import com.plcoding.foldio.auth.domain.BiometricEnrolmentSignal
 import com.plcoding.foldio.auth.presentation.toAuthUiText
 import com.plcoding.foldio.core.data.network.NetworkObserver
-import com.plcoding.foldio.core.domain.crypto.BiometricUnwrapException
 import com.plcoding.foldio.core.domain.crypto.EnrolmentKind
 import com.plcoding.foldio.core.domain.crypto.MasterKeyStore
 import com.plcoding.foldio.core.domain.crypto.MasterKeyVault
@@ -33,6 +33,7 @@ class LoginViewModel(
     private val authRepository: AuthRepository,
     private val masterKeyStore: MasterKeyStore,
     private val masterKeyVault: MasterKeyVault,
+    private val biometricEnrolmentSignal: BiometricEnrolmentSignal,
     networkObserver: NetworkObserver,
 ) : ViewModel() {
 
@@ -88,13 +89,6 @@ class LoginViewModel(
 
             LoginAction.OnDismissInlineError -> {
                 _state.update { it.copy(inlineError = null) }
-            }
-
-            LoginAction.OnEnrolBiometric -> enrolBiometric()
-
-            LoginAction.OnDismissBiometricPrompt -> {
-                _state.update { it.copy(showBiometricEnrolmentPrompt = false) }
-                viewModelScope.launch { eventChannel.send(LoginEvent.LoginSuccess) }
             }
         }
     }
@@ -169,12 +163,15 @@ class LoginViewModel(
             throw e
         } catch (_: Throwable) { /* non-fatal */ }
 
-        // UPG-001-027 / -034: optionally prompt the user to upgrade to biometric
-        // unlock on first login. If they accept we replace the DEVICE_CREDENTIAL
-        // blob above with a BIOMETRIC one (enrolledKind() will then report
-        // BIOMETRIC). If biometrics aren't available or the user already has any
-        // enrolment, skip straight to LoginSuccess.
-        val canEnrolBiometric = try {
+        // UPG-001-027 / -034: offer the BIOMETRIC upgrade prompt when available.
+        // FIX-LOOP-4 #28: the dialog now lives at the root composition (App.kt)
+        // — by the time we reach this code, AuthRepositoryImpl has already
+        // populated the vault + flipped isLoggedIn=true, and MainViewModel is
+        // about to navigate the user to HomeGraph. Setting a flag on this
+        // VM's state would never reach the user because LoginScreen is being
+        // popped. Instead we flip the global signal that App.kt observes;
+        // the dialog overlays whatever screen the user lands on.
+        val canOfferBiometric = try {
             masterKeyStore.isBiometricAvailable() &&
                 masterKeyStore.enrolledKind() != EnrolmentKind.BIOMETRIC
         } catch (e: CancellationException) {
@@ -182,12 +179,13 @@ class LoginViewModel(
         } catch (_: Throwable) {
             false
         }
-
-        if (canEnrolBiometric) {
-            _state.update { it.copy(showBiometricEnrolmentPrompt = true) }
-        } else {
-            eventChannel.send(LoginEvent.LoginSuccess)
+        if (canOfferBiometric) {
+            biometricEnrolmentSignal.requestOffer()
         }
+
+        // Always emit LoginSuccess — App.kt's session collector handles the
+        // navigation regardless of whether the biometric offer is showing.
+        eventChannel.send(LoginEvent.LoginSuccess)
     }
 
     private suspend fun handleLoginFailure(error: DataError) {
@@ -216,30 +214,4 @@ class LoginViewModel(
         }
     }
 
-    private fun enrolBiometric() {
-        viewModelScope.launch {
-            val masterKey = masterKeyVault.get()
-            // Vault-empty defense: shouldn't happen between login success and this
-            // dialog, but if the user backgrounded long enough for SESSION_REVOKED
-            // to fire, just route to Home and let the root gate re-enter Login.
-            if (masterKey == null) {
-                _state.update { it.copy(showBiometricEnrolmentPrompt = false) }
-                eventChannel.send(LoginEvent.LoginSuccess)
-                return@launch
-            }
-            try {
-                masterKeyStore.enroll(masterKey, EnrolmentKind.BIOMETRIC)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: BiometricUnwrapException) {
-                // User cancelled the platform prompt — silently fall through to
-                // LoginSuccess (they can opt in later from Settings).
-            } catch (_: Throwable) {
-                // Any other enrolment failure is non-fatal; same fallthrough.
-            } finally {
-                _state.update { it.copy(showBiometricEnrolmentPrompt = false) }
-            }
-            eventChannel.send(LoginEvent.LoginSuccess)
-        }
-    }
 }
