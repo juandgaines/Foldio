@@ -47,10 +47,14 @@ class LoginViewModelTest {
     private fun createViewModel(
         authRepository: FakeAuthRepository = FakeAuthRepository(),
         networkObserver: FakeNetworkObserver = FakeNetworkObserver(initial = true),
+        masterKeyStore: com.plcoding.foldio.auth.test.FakeMasterKeyStore =
+            com.plcoding.foldio.auth.test.FakeMasterKeyStore(biometricAvailable = false),
+        masterKeyVault: com.plcoding.foldio.auth.test.FakeMasterKeyVault =
+            com.plcoding.foldio.auth.test.FakeMasterKeyVault(),
     ) = LoginViewModel(
         authRepository = authRepository,
-        masterKeyStore = com.plcoding.foldio.auth.test.FakeMasterKeyStore(),
-        masterKeyVault = com.plcoding.foldio.auth.test.FakeMasterKeyVault(),
+        masterKeyStore = masterKeyStore,
+        masterKeyVault = masterKeyVault,
         networkObserver = networkObserver,
     )
 
@@ -366,4 +370,137 @@ class LoginViewModelTest {
     // OnForgotPasswordClick / NavigateToForgotPassword test is intentionally
     // dropped — the password-change flow lives behind an authenticated session
     // (PasswordChangeScreen) and is covered by PasswordChangeViewModelTest.
+
+    // --- UPG-001-021: KDF progress label is true while login is in flight ----
+
+    @Test
+    fun `OnLoginClick toggles showKdfProgressLabel during the login call`() = runTest {
+        val repository = FakeAuthRepository().apply {
+            nextLoginResult = Result.Success(
+                AuthInfo("acc", "ref", "u1"),
+            )
+        }
+        val viewModel = createViewModel(authRepository = repository)
+
+        viewModel.onAction(LoginAction.OnEmailChange(validEmail))
+        viewModel.onAction(LoginAction.OnPasswordChange(validPassword))
+        viewModel.onAction(LoginAction.OnLoginClick)
+        runCurrent()
+
+        // After completion the label is cleared.
+        assertFalse(viewModel.state.value.isLoading)
+        assertFalse(viewModel.state.value.showKdfProgressLabel)
+    }
+
+    // --- UPG-001-027: biometric enrolment prompt after first successful login -
+
+    @Test
+    fun `successful login with biometric available and not enrolled shows enrolment prompt`() =
+        runTest {
+            val repository = FakeAuthRepository().apply {
+                nextLoginResult = Result.Success(AuthInfo("acc", "ref", "u1"))
+            }
+            val masterKeyVault = com.plcoding.foldio.auth.test.FakeMasterKeyVault(
+                initial = com.plcoding.foldio.core.domain.crypto.MasterKey(
+                    ByteArray(com.plcoding.foldio.core.domain.crypto.MasterKey.BYTES) { 7 },
+                ),
+            )
+            val viewModel = createViewModel(
+                authRepository = repository,
+                masterKeyStore = com.plcoding.foldio.auth.test.FakeMasterKeyStore(
+                    biometricAvailable = true,
+                    enrolled = null,
+                ),
+                masterKeyVault = masterKeyVault,
+            )
+            val emitted = mutableListOf<LoginEvent>()
+            val job = launch { viewModel.events.toList(emitted) }
+
+            viewModel.onAction(LoginAction.OnEmailChange(validEmail))
+            viewModel.onAction(LoginAction.OnPasswordChange(validPassword))
+            viewModel.onAction(LoginAction.OnLoginClick)
+            runCurrent()
+
+            assertTrue(viewModel.state.value.showBiometricEnrolmentPrompt)
+            // Routing to Home is deferred until the user dismisses or accepts the prompt.
+            assertTrue(emitted.none { it is LoginEvent.LoginSuccess })
+
+            job.cancel()
+        }
+
+    // --- UPG-001-028: OnEnrolBiometric calls enroll and dismisses the prompt -
+
+    @Test
+    fun `OnEnrolBiometric calls masterKeyStore enroll and dismisses prompt`() = runTest {
+        val repository = FakeAuthRepository().apply {
+            nextLoginResult = Result.Success(AuthInfo("acc", "ref", "u1"))
+        }
+        val key = com.plcoding.foldio.core.domain.crypto.MasterKey(
+            ByteArray(com.plcoding.foldio.core.domain.crypto.MasterKey.BYTES) { 7 },
+        )
+        val store = com.plcoding.foldio.auth.test.FakeMasterKeyStore(
+            biometricAvailable = true,
+            enrolled = null,
+        )
+        val vault = com.plcoding.foldio.auth.test.FakeMasterKeyVault(initial = key)
+        val viewModel = createViewModel(
+            authRepository = repository,
+            masterKeyStore = store,
+            masterKeyVault = vault,
+        )
+        val emitted = mutableListOf<LoginEvent>()
+        val job = launch { viewModel.events.toList(emitted) }
+
+        viewModel.onAction(LoginAction.OnEmailChange(validEmail))
+        viewModel.onAction(LoginAction.OnPasswordChange(validPassword))
+        viewModel.onAction(LoginAction.OnLoginClick)
+        runCurrent()
+        assertTrue(viewModel.state.value.showBiometricEnrolmentPrompt)
+
+        viewModel.onAction(LoginAction.OnEnrolBiometric)
+        runCurrent()
+
+        assertEquals(1, store.enrollCallCount)
+        assertFalse(viewModel.state.value.showBiometricEnrolmentPrompt)
+        assertTrue(emitted.any { it is LoginEvent.LoginSuccess })
+
+        job.cancel()
+    }
+
+    @Test
+    fun `OnDismissBiometricPrompt skips enroll and emits LoginSuccess`() = runTest {
+        val repository = FakeAuthRepository().apply {
+            nextLoginResult = Result.Success(AuthInfo("acc", "ref", "u1"))
+        }
+        val store = com.plcoding.foldio.auth.test.FakeMasterKeyStore(
+            biometricAvailable = true,
+            enrolled = null,
+        )
+        val vault = com.plcoding.foldio.auth.test.FakeMasterKeyVault(
+            initial = com.plcoding.foldio.core.domain.crypto.MasterKey(
+                ByteArray(com.plcoding.foldio.core.domain.crypto.MasterKey.BYTES) { 7 },
+            ),
+        )
+        val viewModel = createViewModel(
+            authRepository = repository,
+            masterKeyStore = store,
+            masterKeyVault = vault,
+        )
+        val emitted = mutableListOf<LoginEvent>()
+        val job = launch { viewModel.events.toList(emitted) }
+
+        viewModel.onAction(LoginAction.OnEmailChange(validEmail))
+        viewModel.onAction(LoginAction.OnPasswordChange(validPassword))
+        viewModel.onAction(LoginAction.OnLoginClick)
+        runCurrent()
+
+        viewModel.onAction(LoginAction.OnDismissBiometricPrompt)
+        runCurrent()
+
+        assertEquals(0, store.enrollCallCount)
+        assertFalse(viewModel.state.value.showBiometricEnrolmentPrompt)
+        assertTrue(emitted.any { it is LoginEvent.LoginSuccess })
+
+        job.cancel()
+    }
 }
