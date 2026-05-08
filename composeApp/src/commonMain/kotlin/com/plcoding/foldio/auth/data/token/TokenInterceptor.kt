@@ -6,6 +6,7 @@ import com.plcoding.foldio.auth.domain.AuthError
 import com.plcoding.foldio.auth.domain.SessionEvent
 import com.plcoding.foldio.auth.domain.SessionEventBus
 import com.plcoding.foldio.auth.domain.SessionManager
+import com.plcoding.foldio.core.domain.crypto.MasterKeyStore
 import com.plcoding.foldio.core.domain.util.Result
 import io.ktor.client.HttpClientConfig
 import io.ktor.client.plugins.auth.Auth
@@ -59,6 +60,7 @@ private val refreshMutex = Mutex()
 internal fun HttpClientConfig<*>.installTokenInterceptor(
     sessionManager: SessionManager,
     sessionEventBus: SessionEventBus,
+    masterKeyStore: MasterKeyStore,
     authApiServiceProvider: () -> AuthApiService,
 ) {
     install(Auth) {
@@ -102,6 +104,7 @@ internal fun HttpClientConfig<*>.installTokenInterceptor(
                     }
 
                     if (currentRefreshToken.isNullOrBlank()) {
+                        masterKeyStore.clear()
                         sessionManager.clearSession()
                         return@withLock null
                     }
@@ -132,6 +135,7 @@ internal fun HttpClientConfig<*>.installTokenInterceptor(
                                 is AuthError.TokenInvalid -> SessionEvent.TokenInvalid
                                 else -> SessionEvent.TokenInvalid
                             }
+                            masterKeyStore.clear()
                             sessionManager.clearSession()
                             sessionEventBus.tryEmit(event)
                             null
