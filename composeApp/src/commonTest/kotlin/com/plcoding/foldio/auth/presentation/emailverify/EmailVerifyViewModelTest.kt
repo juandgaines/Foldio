@@ -19,6 +19,7 @@ import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /**
@@ -137,10 +138,11 @@ class EmailVerifyViewModelTest {
             job.cancel()
         }
 
-    // --- UPG-001-014: resend cooldown semantics --------------------------------
+    // --- UPG-001-014 / FIX-LOOP-2 #2: resend cooldown semantics ---------------
+    // Cooldown is 2 minutes (Figma `Verify Email — Pending (Cooldown 2:00)` 455:41).
 
     @Test
-    fun `OnResendClick during cooldown is no-op and after 30s elapses re-fires`() =
+    fun `OnResendClick during cooldown is no-op and after 2 minutes elapses re-fires`() =
         runTest(dispatcher) {
             val repository = FakeAuthRepository().apply {
                 nextResendVerificationResult = Result.Success(Unit)
@@ -156,23 +158,48 @@ class EmailVerifyViewModelTest {
             advanceUntilIdle()
             assertEquals(1, repository.resendVerificationCallCount)
             assertTrue(viewModel.state.value.isResendOnCooldown)
+            // FIX-LOOP-2 #2: success surfaces an inline banner (not a snackbar).
+            assertTrue(viewModel.state.value.showResendBanner)
 
             // Second resend during cooldown is dropped.
             viewModel.onAction(EmailVerifyAction.OnResendClick)
             advanceTimeBy(1_000)
             assertEquals(1, repository.resendVerificationCallCount)
             assertTrue(viewModel.state.value.isResendOnCooldown)
+            // Countdown ticker is updating cooldownRemaining as time elapses.
+            assertNotNull(viewModel.state.value.cooldownRemaining)
 
-            // Advance past the 30s cooldown.
-            advanceTimeBy(30_000)
+            // Advance past the 2:00 cooldown.
+            advanceTimeBy(2 * 60 * 1_000)
             advanceUntilIdle()
             assertFalse(viewModel.state.value.isResendOnCooldown)
+            assertEquals(null, viewModel.state.value.cooldownRemaining)
 
             // Now resend works again.
             viewModel.onAction(EmailVerifyAction.OnResendClick)
             advanceUntilIdle()
             assertEquals(2, repository.resendVerificationCallCount)
             assertEquals("user@example.com", repository.lastResendVerificationEmail)
+        }
+
+    @Test
+    fun `OnDismissResendBanner clears banner without ending cooldown`() =
+        runTest(dispatcher) {
+            val repository = FakeAuthRepository().apply {
+                nextResendVerificationResult = Result.Success(Unit)
+            }
+            val viewModel = createViewModel(repository = repository)
+
+            viewModel.onAction(EmailVerifyAction.OnResendClick)
+            advanceUntilIdle()
+            assertTrue(viewModel.state.value.showResendBanner)
+            assertTrue(viewModel.state.value.isResendOnCooldown)
+
+            // Dismissing the banner only hides the banner — the cooldown timer
+            // keeps running so the user can't spam resend.
+            viewModel.onAction(EmailVerifyAction.OnDismissResendBanner)
+            assertFalse(viewModel.state.value.showResendBanner)
+            assertTrue(viewModel.state.value.isResendOnCooldown)
         }
 
     // --- UPG-001-015: successful resend emits ResendConfirmed ------------------

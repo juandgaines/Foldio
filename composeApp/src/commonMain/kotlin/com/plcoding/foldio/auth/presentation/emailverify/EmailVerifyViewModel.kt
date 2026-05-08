@@ -8,6 +8,7 @@ import com.plcoding.foldio.auth.presentation.toAuthUiText
 import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.Result
 import com.plcoding.foldio.core.presentation.util.isRetryable
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -15,6 +16,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -50,6 +53,7 @@ class EmailVerifyViewModel(
     val events = eventChannel.receiveAsFlow()
 
     private var hasStarted = false
+    private var cooldownJob: Job? = null
 
     fun onStart() {
         if (hasStarted) return
@@ -91,12 +95,15 @@ class EmailVerifyViewModel(
                     eventChannel.send(EmailVerifyEvent.NavigateToLogin)
                 }
             }
+            EmailVerifyAction.OnDismissResendBanner -> {
+                _state.update { it.copy(showResendBanner = false) }
+            }
         }
     }
 
     private fun resend() {
         val current = _state.value
-        // UPG-001-013: dedupe rapid double-taps + 30s cooldown.
+        // UPG-001-013: dedupe rapid double-taps + cooldown.
         if (current.isResending || current.isResendOnCooldown) return
         val targetEmail = email?.takeIf { it.isNotBlank() } ?: return
 
@@ -107,11 +114,20 @@ class EmailVerifyViewModel(
 
             when (result) {
                 is Result.Success -> {
-                    _state.update { it.copy(isResendOnCooldown = true) }
+                    // FIX-LOOP-2 #2: surface the inline success banner ("Verification
+                    // email sent.") and the per-second countdown ("Resend email in
+                    // M:SS"). Banner is sticky for the full cooldown window so the
+                    // user always sees confirmation that the resend went through.
+                    _state.update {
+                        it.copy(
+                            isResendOnCooldown = true,
+                            showResendBanner = true,
+                            cooldownRemaining = RESEND_COOLDOWN,
+                        )
+                    }
                     eventChannel.send(EmailVerifyEvent.ResendConfirmed)
-                    // UPG-001-013: 30-second cooldown before the user can resend again.
-                    delay(RESEND_COOLDOWN.inWholeMilliseconds)
-                    _state.update { it.copy(isResendOnCooldown = false) }
+                    cooldownJob?.cancel()
+                    cooldownJob = launch { runCooldown(RESEND_COOLDOWN) }
                 }
                 is Result.Failure -> {
                     eventChannel.send(
@@ -125,7 +141,30 @@ class EmailVerifyViewModel(
         }
     }
 
+    /**
+     * Per-second countdown ticker. Mutates [_state]'s `cooldownRemaining` so the
+     * screen can render "Resend email in M:SS"; flips `isResendOnCooldown` back
+     * to false when the timer reaches zero.
+     */
+    private suspend fun runCooldown(total: Duration) {
+        var remaining = total
+        while (remaining > Duration.ZERO) {
+            _state.update { it.copy(cooldownRemaining = remaining) }
+            delay(TICK.inWholeMilliseconds)
+            remaining -= TICK
+        }
+        _state.update {
+            it.copy(
+                isResendOnCooldown = false,
+                cooldownRemaining = null,
+            )
+        }
+    }
+
     private companion object {
-        val RESEND_COOLDOWN = 30.seconds
+        // FIX-LOOP-2 #2: cooldown lifted from 30s to 2 minutes to match the Figma
+        // `Verify Email — Pending (Cooldown 2:00)` reference (455:41).
+        val RESEND_COOLDOWN = 2.minutes
+        val TICK = 1.seconds
     }
 }
