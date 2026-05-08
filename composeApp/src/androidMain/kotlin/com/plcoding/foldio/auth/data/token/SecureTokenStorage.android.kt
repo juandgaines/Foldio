@@ -36,14 +36,17 @@ actual class SecureTokenStorage(
         accessToken: String,
         refreshToken: String,
         userId: String,
+        email: String,
     ) {
         val encryptedAccess = encrypt(accessToken)
         val encryptedRefresh = encrypt(refreshToken)
         val encryptedUserId = encrypt(userId)
+        val encryptedEmail = encrypt(email)
         dataStore.edit { prefs ->
             prefs[KEY_ACCESS_TOKEN] = encryptedAccess
             prefs[KEY_REFRESH_TOKEN] = encryptedRefresh
             prefs[KEY_USER_ID] = encryptedUserId
+            prefs[KEY_EMAIL] = encryptedEmail
         }
     }
 
@@ -53,11 +56,14 @@ actual class SecureTokenStorage(
 
     actual override suspend fun getUserId(): String? = readAndDecrypt(KEY_USER_ID)
 
+    actual override suspend fun getEmail(): String? = readAndDecrypt(KEY_EMAIL)
+
     actual override suspend fun clearTokens() {
         dataStore.edit { prefs ->
             prefs.remove(KEY_ACCESS_TOKEN)
             prefs.remove(KEY_REFRESH_TOKEN)
             prefs.remove(KEY_USER_ID)
+            prefs.remove(KEY_EMAIL)
         }
     }
 
@@ -84,5 +90,6 @@ actual class SecureTokenStorage(
         val KEY_ACCESS_TOKEN = stringPreferencesKey("secure_access_token")
         val KEY_REFRESH_TOKEN = stringPreferencesKey("secure_refresh_token")
         val KEY_USER_ID = stringPreferencesKey("secure_user_id")
+        val KEY_EMAIL = stringPreferencesKey("secure_email")
     }
 }

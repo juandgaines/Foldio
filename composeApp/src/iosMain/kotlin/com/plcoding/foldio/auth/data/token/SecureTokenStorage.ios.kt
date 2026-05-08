@@ -79,10 +79,12 @@ actual class SecureTokenStorage(
         accessToken: String,
         refreshToken: String,
         userId: String,
+        email: String,
     ) = withContext(dispatchers.io) {
         setItem(ACCOUNT_ACCESS_TOKEN, accessToken)
         setItem(ACCOUNT_REFRESH_TOKEN, refreshToken)
         setItem(ACCOUNT_USER_ID, userId)
+        setItem(ACCOUNT_EMAIL, email)
     }
 
     actual override suspend fun getAccessToken(): String? = withContext(dispatchers.io) {
@@ -97,10 +99,15 @@ actual class SecureTokenStorage(
         getItem(ACCOUNT_USER_ID)
     }
 
+    actual override suspend fun getEmail(): String? = withContext(dispatchers.io) {
+        getItem(ACCOUNT_EMAIL)
+    }
+
     actual override suspend fun clearTokens() = withContext(dispatchers.io) {
         deleteItem(ACCOUNT_ACCESS_TOKEN)
         deleteItem(ACCOUNT_REFRESH_TOKEN)
         deleteItem(ACCOUNT_USER_ID)
+        deleteItem(ACCOUNT_EMAIL)
     }
 
     private fun setItem(account: String, value: String) {
@@ -237,5 +244,6 @@ actual class SecureTokenStorage(
         const val ACCOUNT_ACCESS_TOKEN = "session.accessToken"
         const val ACCOUNT_REFRESH_TOKEN = "session.refreshToken"
         const val ACCOUNT_USER_ID = "session.userId"
+        const val ACCOUNT_EMAIL = "session.email"
     }
 }

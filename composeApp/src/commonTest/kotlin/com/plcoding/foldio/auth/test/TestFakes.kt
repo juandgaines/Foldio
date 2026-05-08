@@ -165,6 +165,7 @@ class FakeSessionManager(
     initialAccessToken: String? = null,
     initialRefreshToken: String? = null,
     initialUserId: String? = null,
+    initialEmail: String? = null,
     initialIsHydrated: Boolean = true,
 ) : SessionManager {
 
@@ -188,20 +189,27 @@ class FakeSessionManager(
     private var storedAccessToken: String? = initialAccessToken
     private var storedRefreshToken: String? = initialRefreshToken
     private var storedUserId: String? = initialUserId
+    private var storedEmail: String? = initialEmail
 
     var setSessionCallCount: Int = 0
         private set
     var lastSetSessionAuthInfo: AuthInfo? = null
         private set
+    var lastSetSessionEmail: String? = null
+        private set
     var clearSessionCallCount: Int = 0
         private set
 
-    override suspend fun setSession(authInfo: AuthInfo) {
+    override suspend fun setSession(authInfo: AuthInfo, email: String?) {
         setSessionCallCount++
         lastSetSessionAuthInfo = authInfo
+        lastSetSessionEmail = email
         storedAccessToken = authInfo.accessToken
         storedRefreshToken = authInfo.refreshToken
         storedUserId = authInfo.userId
+        // Mirror SessionManagerImpl semantics: refresh paths pass null and must
+        // not wipe the previously persisted email.
+        if (email != null) storedEmail = email
         _currentToken.value = authInfo.accessToken
         _isLoggedIn.value = true
     }
@@ -211,6 +219,7 @@ class FakeSessionManager(
         storedAccessToken = null
         storedRefreshToken = null
         storedUserId = null
+        storedEmail = null
         _currentToken.value = null
         _isLoggedIn.value = false
     }
@@ -220,6 +229,8 @@ class FakeSessionManager(
     override suspend fun getRefreshToken(): String? = storedRefreshToken
 
     override suspend fun getUserId(): String? = storedUserId
+
+    override suspend fun getEmail(): String? = storedEmail
 }
 
 // endregion FakeSessionManager
@@ -234,6 +245,8 @@ class FakeSecureTokenStorage : SecureTokenStore {
         private set
     var userId: String? = null
         private set
+    var email: String? = null
+        private set
 
     var saveTokensCallCount: Int = 0
         private set
@@ -244,21 +257,25 @@ class FakeSecureTokenStorage : SecureTokenStore {
         accessToken: String?,
         refreshToken: String?,
         userId: String?,
+        email: String? = null,
     ) {
         this.accessToken = accessToken
         this.refreshToken = refreshToken
         this.userId = userId
+        this.email = email
     }
 
     override suspend fun saveTokens(
         accessToken: String,
         refreshToken: String,
         userId: String,
+        email: String,
     ) {
         saveTokensCallCount++
         this.accessToken = accessToken
         this.refreshToken = refreshToken
         this.userId = userId
+        this.email = email
     }
 
     override suspend fun getAccessToken(): String? = accessToken
@@ -267,11 +284,14 @@ class FakeSecureTokenStorage : SecureTokenStore {
 
     override suspend fun getUserId(): String? = userId
 
+    override suspend fun getEmail(): String? = email
+
     override suspend fun clearTokens() {
         clearTokensCallCount++
         accessToken = null
         refreshToken = null
         userId = null
+        email = null
     }
 }
 
