@@ -13,7 +13,6 @@ import com.plcoding.foldio.auth.data.dto.RegisterResponseDto
 import com.plcoding.foldio.auth.data.dto.ResendVerificationRequestDto
 import com.plcoding.foldio.auth.data.dto.TokenResponseDto
 import com.plcoding.foldio.core.data.network.getEmptyAuth
-import com.plcoding.foldio.core.data.network.post
 import com.plcoding.foldio.core.data.network.postAuth
 import com.plcoding.foldio.core.data.network.postEmpty
 import com.plcoding.foldio.core.data.network.postEmptyAuth
@@ -171,11 +170,17 @@ internal open class AuthApiService(
      * Critical: the new refresh token MUST be persisted before any subsequent
      * request, otherwise the server's reuse-detection will revoke every session
      * for the user.
+     *
+     * Uses [postAuth] so 401 responses with `code = AUTH_TOKEN_REUSE` /
+     * `AUTH_INACTIVITY_EXPIRED` / `AUTH_TOKEN_EXPIRED` parse into typed
+     * [com.plcoding.foldio.auth.domain.AuthError] variants — the
+     * TokenInterceptor branches on those to pick the right SessionEvent and
+     * snackbar.
      */
     open suspend fun refreshToken(
         refreshToken: String,
-    ): Result<TokenResponseDto, DataError.Remote> = withContext(dispatchers.io) {
-        httpClient.post<RefreshTokenRequest, TokenResponseDto>(
+    ): Result<TokenResponseDto, DataError> {
+        return httpClient.postAuth<RefreshTokenRequest, TokenResponseDto>(
             route = "/auth/refresh",
             body = RefreshTokenRequest(refreshToken = refreshToken),
         )

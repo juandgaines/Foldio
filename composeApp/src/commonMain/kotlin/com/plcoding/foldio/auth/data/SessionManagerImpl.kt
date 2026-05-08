@@ -3,6 +3,8 @@ package com.plcoding.foldio.auth.data
 import com.plcoding.foldio.auth.data.token.SecureTokenStore
 import com.plcoding.foldio.auth.domain.AuthInfo
 import com.plcoding.foldio.auth.domain.SessionManager
+import com.plcoding.foldio.core.domain.crypto.MasterKeyStore
+import com.plcoding.foldio.core.domain.crypto.MasterKeyVault
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -28,6 +30,8 @@ import kotlinx.coroutines.sync.withLock
  */
 internal class SessionManagerImpl(
     private val secureTokenStorage: SecureTokenStore,
+    private val masterKeyVault: MasterKeyVault,
+    private val masterKeyStore: MasterKeyStore,
     private val applicationScope: CoroutineScope,
 ) : SessionManager {
 
@@ -85,6 +89,13 @@ internal class SessionManagerImpl(
             secureTokenStorage.clearTokens()
             _currentToken.value = null
         }
+        // UPG-001: master-key state lives outside the writeMutex (the lock guards
+        // token storage I/O ordering, not crypto state). Clearing the vault is
+        // synchronous; clearing the biometric-wrapped blob is suspend, so we do
+        // both after releasing the mutex. Order: vault first (cheap, in-memory),
+        // then store (may dispatch onto IO).
+        masterKeyVault.clear()
+        masterKeyStore.clear()
     }
 
     override suspend fun getAccessToken(): String? {

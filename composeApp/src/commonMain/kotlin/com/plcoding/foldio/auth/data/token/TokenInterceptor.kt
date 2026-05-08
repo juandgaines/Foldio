@@ -2,9 +2,11 @@ package com.plcoding.foldio.auth.data.token
 
 import com.plcoding.foldio.auth.data.AuthApiService
 import com.plcoding.foldio.auth.data.toAuthInfo
+import com.plcoding.foldio.auth.domain.AuthError
+import com.plcoding.foldio.auth.domain.SessionEvent
+import com.plcoding.foldio.auth.domain.SessionEventBus
 import com.plcoding.foldio.auth.domain.SessionManager
-import com.plcoding.foldio.core.domain.util.onFailure
-import com.plcoding.foldio.core.domain.util.onSuccess
+import com.plcoding.foldio.core.domain.util.Result
 import io.ktor.client.HttpClientConfig
 import io.ktor.client.plugins.auth.Auth
 import io.ktor.client.plugins.auth.providers.BearerTokens
@@ -56,6 +58,7 @@ private val refreshMutex = Mutex()
  */
 internal fun HttpClientConfig<*>.installTokenInterceptor(
     sessionManager: SessionManager,
+    sessionEventBus: SessionEventBus,
     authApiServiceProvider: () -> AuthApiService,
 ) {
     install(Auth) {
@@ -103,24 +106,37 @@ internal fun HttpClientConfig<*>.installTokenInterceptor(
                         return@withLock null
                     }
 
-                    var result: BearerTokens? = null
                     // Lazy service resolution breaks the HttpClient -> AuthApiService
                     // -> HttpClient dependency cycle in Koin.
-                    authApiServiceProvider().refreshToken(currentRefreshToken)
-                        .onSuccess { dto ->
-                            val authInfo = dto.toAuthInfo()
+                    when (val refreshResult =
+                        authApiServiceProvider().refreshToken(currentRefreshToken)) {
+                        is Result.Success -> {
+                            val authInfo = refreshResult.data.toAuthInfo()
                             sessionManager.setSession(authInfo)
-                            result = BearerTokens(
+                            BearerTokens(
                                 accessToken = authInfo.accessToken,
                                 refreshToken = authInfo.refreshToken,
                             )
                         }
-                        .onFailure { _ ->
-                            // Refresh token is dead (expired, reused, or server error).
-                            // Clear session so the UI layer can route to login.
+
+                        is Result.Failure -> {
+                            // Branch on the typed AuthError so the UI snackbar can
+                            // render the right message before the user lands on
+                            // login. SessionManager.clearSession() additionally
+                            // clears MasterKeyVault + MasterKeyStore (UPG-001-024
+                            // through UPG-001-026).
+                            val event: SessionEvent = when (refreshResult.error) {
+                                is AuthError.TokenReuse -> SessionEvent.TokenReuse
+                                is AuthError.InactivityExpired -> SessionEvent.InactivityExpired
+                                is AuthError.TokenExpired -> SessionEvent.TokenExpired
+                                is AuthError.TokenInvalid -> SessionEvent.TokenInvalid
+                                else -> SessionEvent.TokenInvalid
+                            }
                             sessionManager.clearSession()
+                            sessionEventBus.tryEmit(event)
+                            null
                         }
-                    result
+                    }
                 }
             }
 

@@ -125,11 +125,17 @@ interface AuthRepository {
     suspend fun logout(): EmptyResult<DataError.Remote>
 
     /**
-     * Exchanges the current refresh token for a new access/refresh token pair. The
-     * old refresh token is consumed server-side, so the new pair MUST be persisted
-     * before any subsequent request.
+     * Exchanges the current refresh token for a new access/refresh token pair.
+     * The old refresh token is consumed server-side, so the new pair MUST be
+     * persisted before any subsequent request.
+     *
+     * Returns a typed [com.plcoding.foldio.auth.domain.AuthError] variant
+     * (`TokenReuse`, `TokenExpired`, `InactivityExpired`, `TokenInvalid`) on a
+     * 401 with the corresponding server `code`, so the [TokenInterceptor] can
+     * pick the right [SessionEvent] for the user-visible snackbar before
+     * routing to login.
      */
-    suspend fun refreshToken(): Result<AuthInfo, DataError.Remote>
+    suspend fun refreshToken(): Result<AuthInfo, DataError>
 }
 
 /**
