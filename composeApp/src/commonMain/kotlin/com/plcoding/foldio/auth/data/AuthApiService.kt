@@ -2,16 +2,12 @@ package com.plcoding.foldio.auth.data
 
 import com.plcoding.foldio.auth.data.dto.AuthParamsRequestDto
 import com.plcoding.foldio.auth.data.dto.AuthParamsResponseDto
-import com.plcoding.foldio.auth.data.dto.LoginRequest
 import com.plcoding.foldio.auth.data.dto.LoginRequestDto
 import com.plcoding.foldio.auth.data.dto.LoginResponseDto
 import com.plcoding.foldio.auth.data.dto.LogoutRequest
 import com.plcoding.foldio.auth.data.dto.PasswordChangeConfirmRequestDto
 import com.plcoding.foldio.auth.data.dto.PasswordChangeRequestDto
-import com.plcoding.foldio.auth.data.dto.PasswordResetConfirmRequest
-import com.plcoding.foldio.auth.data.dto.PasswordResetRequestDto
 import com.plcoding.foldio.auth.data.dto.RefreshTokenRequest
-import com.plcoding.foldio.auth.data.dto.RegisterRequest
 import com.plcoding.foldio.auth.data.dto.RegisterRequestDto
 import com.plcoding.foldio.auth.data.dto.RegisterResponseDto
 import com.plcoding.foldio.auth.data.dto.ResendVerificationRequestDto
@@ -50,55 +46,6 @@ internal open class AuthApiService(
     private val httpClient: HttpClient,
     private val dispatchers: DispatcherProvider,
 ) {
-
-    // region Legacy plaintext-password endpoints — replaced in commit 3
-    //
-    // These methods still exist so AuthRepositoryImpl keeps compiling during the
-    // staged rewrite. They are removed in the next commit alongside the repository
-    // rewrite.
-
-    open suspend fun login(
-        email: String,
-        password: String,
-    ): Result<TokenResponseDto, DataError.Remote> = withContext(dispatchers.io) {
-        httpClient.post<LoginRequest, TokenResponseDto>(
-            route = "/auth/login",
-            body = LoginRequest(email = email, password = password),
-        )
-    }
-
-    open suspend fun register(
-        email: String,
-        password: String,
-    ): Result<TokenResponseDto, DataError.Remote> = withContext(dispatchers.io) {
-        httpClient.post<RegisterRequest, TokenResponseDto>(
-            route = "/auth/register",
-            body = RegisterRequest(email = email, password = password),
-        )
-    }
-
-    open suspend fun requestPasswordReset(
-        email: String,
-    ): EmptyResult<DataError.Remote> = withContext(dispatchers.io) {
-        httpClient.postEmpty(
-            route = "/auth/password-reset/request",
-            body = PasswordResetRequestDto(email = email),
-        )
-    }
-
-    open suspend fun confirmPasswordReset(
-        token: String,
-        newPassword: String,
-    ): EmptyResult<DataError.Remote> = withContext(dispatchers.io) {
-        httpClient.postEmpty(
-            route = "/auth/password-reset/confirm",
-            body = PasswordResetConfirmRequest(token = token, newPassword = newPassword),
-        )
-    }
-
-    // endregion legacy
-
-    // region ZK endpoints
 
     /**
      * Fetches the salt + KDF parameters the client must use to derive `authKey` for
@@ -215,10 +162,6 @@ internal open class AuthApiService(
         )
     }
 
-    // endregion ZK
-
-    // region unchanged endpoints (refresh + logout)
-
     /**
      * Exchanges a refresh token for a new token pair. The endpoint is public;
      * callers (TokenInterceptor, AuthRepository) must ensure no stale
@@ -256,6 +199,4 @@ internal open class AuthApiService(
             },
         )
     }
-
-    // endregion unchanged
 }

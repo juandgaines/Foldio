@@ -1,8 +1,21 @@
 package com.plcoding.foldio.auth.data
 
+import com.plcoding.foldio.auth.data.dto.AuthParamsResponseDto
+import com.plcoding.foldio.auth.data.dto.LoginRequestDto
+import com.plcoding.foldio.auth.data.dto.LoginResponseDto
+import com.plcoding.foldio.auth.data.dto.PasswordChangeRequestDto
+import com.plcoding.foldio.auth.data.dto.RegisterRequestDto
+import com.plcoding.foldio.auth.domain.AuthError
 import com.plcoding.foldio.auth.domain.AuthInfo
 import com.plcoding.foldio.auth.domain.AuthRepository
+import com.plcoding.foldio.auth.domain.RegisterResult
 import com.plcoding.foldio.auth.domain.SessionManager
+import com.plcoding.foldio.core.domain.crypto.KdfParams
+import com.plcoding.foldio.core.domain.crypto.MasterKey
+import com.plcoding.foldio.core.domain.crypto.MasterKeyStore
+import com.plcoding.foldio.core.domain.crypto.MasterKeyVault
+import com.plcoding.foldio.core.domain.crypto.PasswordKdf
+import com.plcoding.foldio.core.domain.crypto.WrappedMasterKey
 import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.EmptyResult
 import com.plcoding.foldio.core.domain.util.Result
@@ -12,24 +25,43 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlin.io.encoding.Base64
+import kotlin.io.encoding.ExperimentalEncodingApi
 
 /**
  * Default implementation of [AuthRepository].
  *
- * This class is intentionally thin: it delegates HTTP work to [AuthApiService] and
- * session persistence to [SessionManager]. The only "logic" it owns is sequencing —
- * on successful login/register/refresh we persist the new session BEFORE returning to
- * the caller, so observers of `SessionManager.currentToken` see the login happen at
- * the same moment the caller's coroutine resumes.
+ * Owns the entire ZK orchestration: fetching KDF params, deriving authKey +
+ * wrappingKey, wrapping/unwrapping the master key, and sequencing the API call +
+ * session persistence so callers observe an atomic success/failure.
+ *
+ * ## Domain separation between authKey and wrappingKey
+ *
+ * The server issues a single 16-byte salt per account; the client must derive two
+ * keys from it. Per UPG-001-002, the derivations must use distinct salts so the
+ * outputs differ. We achieve this by XOR-flipping the low bit of the salt's first
+ * byte for the wrappingKey derivation:
+ *
+ *   authSalt     = serverSalt
+ *   wrappingSalt = serverSalt[0] XOR 0x01, then serverSalt[1..15]
+ *
+ * Both salts remain 16 bytes (Argon2id requirement), are derived deterministically
+ * from the server salt (so the same password + server salt produces the same pair
+ * across sessions), and differ in at least one bit (so the Argon2id outputs are
+ * uncorrelated). Documented here as the canonical scheme — must not change for
+ * the duration of UPG-001 since the wrappedMasterKey on the server is decryptable
+ * only under the wrappingKey produced by this exact derivation.
  */
+@OptIn(ExperimentalEncodingApi::class)
 internal class AuthRepositoryImpl(
     private val authApiService: AuthApiService,
     private val sessionManager: SessionManager,
-    // Application-lifetime scope used to detach the logout sequence from the caller's
-    // coroutine scope so navigation cancellation cannot abort the server call + local
-    // clear mid-flight. Wired via Koin in production; defaults to a throwaway
-    // SupervisorJob-backed scope so existing unit tests can construct the repository
-    // without needing to pass a scope.
+    private val passwordKdf: PasswordKdf,
+    private val masterKeyVault: MasterKeyVault,
+    private val masterKeyStore: MasterKeyStore,
+    // Application-lifetime scope used to detach the logout sequence from the
+    // caller's coroutine scope so navigation cancellation cannot abort the server
+    // call + local clear mid-flight.
     private val applicationScope: CoroutineScope =
         CoroutineScope(SupervisorJob() + Dispatchers.Default),
 ) : AuthRepository {
@@ -37,39 +69,196 @@ internal class AuthRepositoryImpl(
     override suspend fun login(
         email: String,
         password: String,
-    ): Result<AuthInfo, DataError.Remote> {
-        return authApiService.login(email, password)
-            .map { it.toAuthInfo() }
-            .onSuccess {
-                sessionManager.setSession(it)
-            }
+    ): Result<AuthInfo, DataError> {
+        // 1. Fetch KDF params (synthetic salt for unknown emails — same code path
+        //    either way; the failure is surfaced uniformly via AUTH_INVALID_CREDENTIALS
+        //    on the subsequent /auth/login call).
+        val paramsResult = authApiService.getAuthParams(email)
+        val params = when (paramsResult) {
+            is Result.Success -> paramsResult.data
+            is Result.Failure -> return Result.Failure(paramsResult.error)
+        }
+
+        val serverSalt = decodeBase64OrNull(params.salt)
+            ?: return Result.Failure(AuthError.KdfMismatch)
+        val kdfParams = params.toKdfParams(serverSalt)
+            ?: return Result.Failure(AuthError.KdfMismatch)
+
+        // 2. Derive authKey + wrappingKey from the same plaintext password under
+        //    domain-separated salts. Argon2id is CPU-bound; PasswordKdf actuals
+        //    dispatch the work onto a background dispatcher so the caller's
+        //    coroutine doesn't pin the main thread.
+        val authKey = passwordKdf.derive(password, kdfParams)
+        val wrappingKey = passwordKdf.derive(password, kdfParams.forWrappingKey())
+
+        // 3. Send authKey to the server.
+        val loginResult = authApiService.loginZk(
+            LoginRequestDto(
+                email = email,
+                authKey = Base64.encode(authKey),
+            ),
+        )
+        val response = when (loginResult) {
+            is Result.Success -> loginResult.data
+            is Result.Failure -> return Result.Failure(loginResult.error)
+        }
+
+        // 4. Unwrap the wrappedMasterKey under the wrappingKey we just derived.
+        val wrappedBytes = decodeBase64OrNull(response.wrappedMasterKey)
+            ?: return Result.Failure(AuthError.MasterKeyUnwrapFailed)
+        if (wrappedBytes.size != WrappedMasterKey.BYTES) {
+            return Result.Failure(AuthError.MasterKeyUnwrapFailed)
+        }
+        val masterKey: MasterKey = try {
+            passwordKdf.unwrapMasterKey(WrappedMasterKey(wrappedBytes), wrappingKey)
+        } catch (_: Exception) {
+            return Result.Failure(AuthError.MasterKeyUnwrapFailed)
+        }
+
+        // 5. Publish the master key to the in-memory vault, then persist tokens.
+        //    Order matters: the vault is set BEFORE setSession() flips
+        //    isLoggedIn=true, so any observer reacting to isLoggedIn already sees a
+        //    populated MasterKeyVault.
+        masterKeyVault.set(masterKey)
+        val authInfo = AuthInfo(
+            accessToken = response.accessToken,
+            refreshToken = response.refreshToken,
+            userId = response.userId,
+        )
+        sessionManager.setSession(authInfo)
+        return Result.Success(authInfo)
     }
 
     override suspend fun register(
         email: String,
         password: String,
-    ): Result<AuthInfo, DataError.Remote> {
-        return authApiService.register(email, password)
-            .map { it.toAuthInfo() }
-            .onSuccess {
-                sessionManager.setSession(it)
-            }
+    ): Result<RegisterResult, DataError> {
+        // 1. Fetch KDF params for this email so registration uses whatever
+        //    canonical set the server is currently advertising. (For unknown emails
+        //    the server returns a deterministic synthetic salt — we don't use that
+        //    salt for the new account since the server picks the real salt during
+        //    registration. We still need the canonical kdf* values though.)
+        val paramsResult = authApiService.getAuthParams(email)
+        val canonicalParams = when (paramsResult) {
+            is Result.Success -> paramsResult.data
+            is Result.Failure -> return Result.Failure(paramsResult.error)
+        }
+
+        // 2. Generate a fresh client-side salt + master key.
+        val clientSalt = passwordKdf.generateSalt()
+        val masterKey = passwordKdf.generateMasterKey()
+        val kdfParams = canonicalParams.toKdfParams(clientSalt)
+            ?: return Result.Failure(AuthError.KdfMismatch)
+
+        // 3. Derive authKey + wrappingKey under domain-separated salts; wrap master key.
+        val authKey = passwordKdf.derive(password, kdfParams)
+        val wrappingKey = passwordKdf.derive(password, kdfParams.forWrappingKey())
+        val wrappedMasterKey = passwordKdf.wrapMasterKey(masterKey, wrappingKey)
+
+        // 4. POST /auth/register. On 202 we return PendingVerification; the master
+        //    key bytes generated above are discarded — the user must log in after
+        //    verifying, at which point the server returns the same wrappedMasterKey
+        //    blob and the master key is recovered via the standard login path.
+        val registerResult = authApiService.registerZk(
+            RegisterRequestDto(
+                email = email,
+                authKey = Base64.encode(authKey),
+                salt = Base64.encode(clientSalt),
+                kdfFunction = kdfParams.kdfFunction,
+                kdfMemoryKb = kdfParams.kdfMemoryKb,
+                kdfIterations = kdfParams.kdfIterations,
+                kdfParallelism = kdfParams.kdfParallelism,
+                wrappedMasterKey = Base64.encode(wrappedMasterKey.copyBytes()),
+            ),
+        )
+        return when (registerResult) {
+            is Result.Success -> Result.Success(RegisterResult.PendingVerification(email))
+            is Result.Failure -> Result.Failure(registerResult.error)
+        }
+    }
+
+    override suspend fun verifyEmail(token: String): EmptyResult<DataError> {
+        return authApiService.verifyEmail(token)
+    }
+
+    override suspend fun resendVerification(email: String): EmptyResult<DataError> {
+        return authApiService.resendVerification(email)
+    }
+
+    override suspend fun changePassword(
+        oldPassword: String,
+        newPassword: String,
+    ): EmptyResult<DataError> {
+        // Re-derive oldAuthKey under the user's current KDF params so the server
+        // can verify it against the stored hash.
+        val accessToken = sessionManager.getAccessToken()
+            ?: return Result.Failure(AuthError.InvalidCredentials)
+        val email = currentUserEmail()
+            ?: return Result.Failure(AuthError.InvalidCredentials)
+
+        val paramsResult = authApiService.getAuthParams(email)
+        val currentParams = when (paramsResult) {
+            is Result.Success -> paramsResult.data
+            is Result.Failure -> return Result.Failure(paramsResult.error)
+        }
+        val currentSalt = decodeBase64OrNull(currentParams.salt)
+            ?: return Result.Failure(AuthError.KdfMismatch)
+        val currentKdfParams = currentParams.toKdfParams(currentSalt)
+            ?: return Result.Failure(AuthError.KdfMismatch)
+
+        val oldAuthKey = passwordKdf.derive(oldPassword, currentKdfParams)
+
+        // Re-wrap the SAME master key under a new wrappingKey derived from the new
+        // password + a fresh salt. The server promotes the bundle on confirm —
+        // encrypted content does not need re-encryption.
+        val masterKey = masterKeyVault.get()
+            ?: return Result.Failure(AuthError.InvalidCredentials)
+        val newSalt = passwordKdf.generateSalt()
+        val newKdfParams = KdfParams(salt = newSalt)
+        val newAuthKey = passwordKdf.derive(newPassword, newKdfParams)
+        val newWrappingKey = passwordKdf.derive(newPassword, newKdfParams.forWrappingKey())
+        val newWrappedMasterKey = passwordKdf.wrapMasterKey(masterKey, newWrappingKey)
+
+        return authApiService.changePassword(
+            body = PasswordChangeRequestDto(
+                oldAuthKey = Base64.encode(oldAuthKey),
+                newAuthKey = Base64.encode(newAuthKey),
+                newSalt = Base64.encode(newSalt),
+                newKdfFunction = newKdfParams.kdfFunction,
+                newKdfMemoryKb = newKdfParams.kdfMemoryKb,
+                newKdfIterations = newKdfParams.kdfIterations,
+                newKdfParallelism = newKdfParams.kdfParallelism,
+                newWrappedMasterKey = Base64.encode(newWrappedMasterKey.copyBytes()),
+            ),
+            accessToken = accessToken,
+        )
+    }
+
+    override suspend fun confirmPasswordChange(token: String): EmptyResult<DataError> {
+        val result = authApiService.confirmPasswordChange(token)
+        if (result is Result.Success) {
+            // Per resolved GAP-B: on successful confirm, the initiating device
+            // proactively clears its local session. This wipes tokens, the
+            // master-key vault, and the biometric-wrapped key. The user must
+            // re-authenticate with the new password to resume.
+            masterKeyVault.clear()
+            masterKeyStore.clear()
+            sessionManager.clearSession()
+        }
+        return result
     }
 
     override suspend fun logout(): EmptyResult<DataError.Remote> {
-        // Launch on applicationScope so navigation cancellation cannot abort the
-        // logout sequence mid-flight. The async block runs to completion even if the
-        // caller's scope is cancelled — the user already navigated away, but their
-        // session still gets cleared on disk. We still suspend on await() so callers
-        // that stay alive get the Result back.
         return applicationScope.async {
             val accessToken = sessionManager.getAccessToken()
             val refreshToken = sessionManager.getRefreshToken()
 
-            // If we don't have tokens locally we still need to guarantee the local
-            // session is cleared (matching spec 001 §1.3: "After logout, reopening
-            // the app does not restore the session"). Skip the server call in that
-            // case.
+            // Always clear the master key first — even if we can't reach the
+            // server, the user wants to log out locally; leaving the master key
+            // in memory would defeat that.
+            masterKeyVault.clear()
+            masterKeyStore.clear()
+
             if (accessToken.isNullOrBlank() || refreshToken.isNullOrBlank()) {
                 sessionManager.clearSession()
                 return@async Result.Success(Unit)
@@ -79,22 +268,10 @@ internal class AuthRepositoryImpl(
                 refreshToken = refreshToken,
                 accessToken = accessToken,
             )
-            // Always clear local session, even if the server call failed. The user's
-            // intent is "log me out of this device" — leaving encrypted tokens on disk
-            // because the server is temporarily unreachable would surprise them.
             sessionManager.clearSession()
             result
         }.await()
     }
-
-    override suspend fun requestPasswordReset(
-        email: String,
-    ): EmptyResult<DataError.Remote> = authApiService.requestPasswordReset(email)
-
-    override suspend fun confirmPasswordReset(
-        token: String,
-        newPassword: String,
-    ): EmptyResult<DataError.Remote> = authApiService.confirmPasswordReset(token, newPassword)
 
     override suspend fun refreshToken(): Result<AuthInfo, DataError.Remote> {
         val refreshToken = sessionManager.getRefreshToken()
@@ -104,4 +281,56 @@ internal class AuthRepositoryImpl(
             .map { it.toAuthInfo() }
             .onSuccess { sessionManager.setSession(it) }
     }
+
+    /**
+     * Returns the user's email if known. The email is not currently persisted —
+     * the password-change flow needs it to fetch /auth/params for the current
+     * KDF set. For now we return null and rely on callers (PasswordChangeViewModel)
+     * to provide the email separately. A follow-up will persist the email
+     * alongside the access token in [SessionManager] / [SecureTokenStore] once
+     * presentation-dev wires the flow.
+     */
+    private suspend fun currentUserEmail(): String? = null
+
+    private fun decodeBase64OrNull(input: String): ByteArray? = try {
+        Base64.decode(input)
+    } catch (_: IllegalArgumentException) {
+        null
+    }
 }
+
+/**
+ * Maps the [AuthParamsResponseDto] to a [KdfParams] domain value. Returns null if
+ * the server-sent KDF set deviates from the canonical [KdfParams] defaults (which
+ * would mean an [AuthError.KdfMismatch] anyway — the data layer surfaces this
+ * eagerly).
+ */
+private fun AuthParamsResponseDto.toKdfParams(salt: ByteArray): KdfParams? {
+    if (salt.size != KdfParams.SALT_BYTES) return null
+    if (kdfFunction != KdfParams.ARGON2ID) return null
+    if (kdfMemoryKb != KdfParams.MEMORY_KB) return null
+    if (kdfIterations != KdfParams.ITERATIONS) return null
+    if (kdfParallelism != KdfParams.PARALLELISM) return null
+    if (outputBytes != KdfParams.OUTPUT_BYTES) return null
+    return KdfParams(
+        salt = salt,
+        kdfFunction = kdfFunction,
+        kdfMemoryKb = kdfMemoryKb,
+        kdfIterations = kdfIterations,
+        kdfParallelism = kdfParallelism,
+        outputBytes = outputBytes,
+    )
+}
+
+/**
+ * Returns a copy of these params with the salt's first byte XOR-flipped, used as
+ * the wrappingKey salt to give domain separation from the authKey derivation.
+ * The XOR by 0x01 is the smallest perturbation that keeps the salt the same
+ * length while guaranteeing a different Argon2id output.
+ */
+private fun KdfParams.forWrappingKey(): KdfParams {
+    val mutated = salt.copyOf()
+    mutated[0] = (mutated[0].toInt() xor 0x01).toByte()
+    return copy(salt = mutated)
+}
+

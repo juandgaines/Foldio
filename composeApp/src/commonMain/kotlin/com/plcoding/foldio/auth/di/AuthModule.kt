@@ -5,16 +5,24 @@ import com.plcoding.foldio.auth.data.AuthApiService
 import com.plcoding.foldio.auth.data.AuthRepositoryImpl
 import com.plcoding.foldio.auth.data.SessionManagerImpl
 import com.plcoding.foldio.auth.domain.AuthRepository
+import com.plcoding.foldio.auth.domain.SessionEventBus
 import com.plcoding.foldio.auth.domain.SessionManager
+import com.plcoding.foldio.auth.presentation.biometric.BiometricUnlockViewModel
+import com.plcoding.foldio.auth.presentation.emailverify.EmailVerifyViewModel
 import com.plcoding.foldio.auth.presentation.login.LoginViewModel
 import com.plcoding.foldio.auth.presentation.onboarding.OnboardingViewModel
+import com.plcoding.foldio.auth.presentation.passwordchange.PasswordChangeViewModel
+import com.plcoding.foldio.auth.presentation.passwordchangeconfirm.PasswordChangeConfirmViewModel
 import com.plcoding.foldio.auth.presentation.register.RegisterViewModel
+import com.plcoding.foldio.core.domain.crypto.InMemoryMasterKeyVault
+import com.plcoding.foldio.core.domain.crypto.MasterKeyVault
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import org.koin.core.qualifier.named
 import org.koin.core.module.dsl.singleOf
+import org.koin.core.module.dsl.viewModel
 import org.koin.core.module.dsl.viewModelOf
+import org.koin.core.qualifier.named
 import org.koin.dsl.bind
 import org.koin.dsl.module
 
@@ -43,24 +51,59 @@ val authModule = module {
     // Data layer
     singleOf(::SessionManagerImpl) bind SessionManager::class
     singleOf(::AuthApiService)
+
+    // PasswordKdf is bound by each platform module since `expect class PasswordKdf()`
+    // can only be instantiated from the platform sources. See PlatformModule.{android,ios}.kt.
+
+    // Process-lifetime in-memory holder for the unwrapped master key.
+    // [InMemoryMasterKeyVault] is internal; bind via the public [MasterKeyVault]
+    // interface so dependents (AuthRepositoryImpl, content-encryption call sites)
+    // depend on the abstraction.
+    single<MasterKeyVault> { InMemoryMasterKeyVault() }
+
+    // MasterKeyStore is bound by each platform module (PlatformModule.android.kt /
+    // PlatformModule.ios.kt) because the actual class has a different constructor
+    // signature on each platform.
+
     single<AuthRepository> {
         AuthRepositoryImpl(
             authApiService = get(),
             sessionManager = get(),
+            passwordKdf = get(),
+            masterKeyVault = get(),
+            masterKeyStore = get(),
             applicationScope = get(qualifier = ApplicationScopeQualifier),
         )
     }
 
+    // AuthDeepLinkRouter is bound by each platform module so the iOS Swift bridge
+    // can hold the same instance — see PlatformModule.{android,ios}.kt.
+
+    // UPG-001: process-wide bus for session-lifecycle events (TokenReuse,
+    // InactivityExpired, etc.) emitted by the token interceptor; consumed by App.kt.
+    single { SessionEventBus() }
+
     // Presentation layer
-    // MainViewModel — root session gate, lives here alongside auth for DI convenience.
-    // Move to a dedicated appModule if Wave 2 adds more root-level state.
     viewModelOf(::MainViewModel)
     viewModelOf(::LoginViewModel)
     viewModelOf(::RegisterViewModel)
     viewModelOf(::OnboardingViewModel)
-    // UPG-001: ForgotPasswordViewModel + ResetPasswordViewModel removed — old
-    // password-reset flow superseded by `/auth/password-change` + confirm. New
-    // ViewModels (EmailVerifyViewModel, PasswordChangeViewModel,
-    // PasswordChangeConfirmViewModel, BiometricUnlockViewModel) wire in alongside
-    // the AuthRepository rewrite (shared-dev's task #6).
+    viewModelOf(::PasswordChangeViewModel)
+    viewModelOf(::BiometricUnlockViewModel)
+    // EmailVerifyViewModel + PasswordChangeConfirmViewModel take primitive route
+    // arguments (email/token), passed via Koin parametersOf at the composable
+    // layer so the ViewModel never depends on navigation Route classes.
+    viewModel { params ->
+        EmailVerifyViewModel(
+            email = params.getOrNull(),
+            token = params.getOrNull(),
+            authRepository = get(),
+        )
+    }
+    viewModel { params ->
+        PasswordChangeConfirmViewModel(
+            token = params.getOrNull(),
+            authRepository = get(),
+        )
+    }
 }
