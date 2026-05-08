@@ -44,6 +44,16 @@ kotlin {
         pod("SQLCipher") {
             version = libs.versions.sqlcipher.get()
         }
+        // libsodium for Argon2id KDF (UPG-001 R1) — CryptoKit does not expose
+        // Argon2id, so PasswordKdf.ios.kt calls libsodium's `crypto_pwhash`
+        // with `crypto_pwhash_ALG_ARGON2ID13` and `randombytes_buf` for salts.
+        // TODO(ios-dev): the default `pod("libsodium")` Spec source fails to
+        // compile under Xcode 26.2 (clang frontend error in argon2-encoding.c
+        // + blake2b-ref.c). Pin a working version, swap to a prebuilt
+        // XCFramework, or pick an alternative Argon2id provider. Tracked
+        // under UPG-001 R1 iOS punch list. Until then, PasswordKdf.ios.kt
+        // throws NotImplementedError so commonMain/Android stay compilable.
+        // pod("libsodium")
     }
 
     sourceSets {
@@ -61,6 +71,14 @@ kotlin {
 
             // Bundled SQLite for Room (Android)
             implementation(libs.androidx.sqlite.bundled)
+
+            // BouncyCastle Argon2id (UPG-001 R1) — pure-JVM, no native deps;
+            // PasswordKdf.android.kt dispatches derive(...) to Dispatchers.IO.
+            implementation(libs.bouncycastle.bcprov)
+
+            // BiometricPrompt + BiometricManager (UPG-001 R2) — used by
+            // MasterKeyStore.android.kt to gate the biometric-wrapped key.
+            implementation(libs.androidx.biometric)
         }
         commonMain.dependencies {
             implementation(libs.compose.runtime)
