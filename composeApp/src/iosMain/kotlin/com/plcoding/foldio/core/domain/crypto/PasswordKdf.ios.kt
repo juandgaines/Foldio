@@ -37,14 +37,14 @@ import kotlinx.coroutines.withContext
  *   on Apple platforms.
  */
 @OptIn(ExperimentalForeignApi::class)
-actual class PasswordKdf actual constructor() {
+actual open class PasswordKdf actual constructor() {
 
     init {
         // Idempotent. Returns 0 on success, 1 if already initialized, -1 on hard failure.
         check(sodium_init() >= 0) { "libsodium failed to initialize" }
     }
 
-    actual suspend fun derive(
+    actual open suspend fun derive(
         password: String,
         params: KdfParams,
     ): ByteArray = withContext(Dispatchers.Default) {
@@ -84,7 +84,7 @@ actual class PasswordKdf actual constructor() {
         output
     }
 
-    actual suspend fun wrapMasterKey(
+    actual open suspend fun wrapMasterKey(
         masterKey: MasterKey,
         wrappingKey: ByteArray,
     ): WrappedMasterKey = withContext(Dispatchers.Default) {
@@ -134,7 +134,7 @@ actual class PasswordKdf actual constructor() {
         }
     }
 
-    actual suspend fun unwrapMasterKey(
+    actual open suspend fun unwrapMasterKey(
         wrapped: WrappedMasterKey,
         wrappingKey: ByteArray,
     ): MasterKey = withContext(Dispatchers.Default) {
@@ -176,7 +176,7 @@ actual class PasswordKdf actual constructor() {
         }
     }
 
-    actual fun generateSalt(): ByteArray {
+    actual open fun generateSalt(): ByteArray {
         val out = ByteArray(KdfParams.SALT_BYTES)
         out.usePinned { p ->
             randombytes_buf(p.addressOf(0), out.size.convert())
@@ -184,7 +184,7 @@ actual class PasswordKdf actual constructor() {
         return out
     }
 
-    actual fun generateMasterKey(): MasterKey {
+    actual open fun generateMasterKey(): MasterKey {
         val bytes = ByteArray(MasterKey.BYTES)
         bytes.usePinned { p ->
             randombytes_buf(p.addressOf(0), bytes.size.convert())

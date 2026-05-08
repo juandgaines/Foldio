@@ -49,6 +49,8 @@ class LoginViewModelTest {
         networkObserver: FakeNetworkObserver = FakeNetworkObserver(initial = true),
     ) = LoginViewModel(
         authRepository = authRepository,
+        masterKeyStore = com.plcoding.foldio.auth.test.FakeMasterKeyStore(),
+        masterKeyVault = com.plcoding.foldio.auth.test.FakeMasterKeyVault(),
         networkObserver = networkObserver,
     )
 
@@ -360,18 +362,8 @@ class LoginViewModelTest {
         job.cancel()
     }
 
-    @Test
-    fun `OnForgotPasswordClick emits NavigateToForgotPassword`() = runTest {
-        val viewModel = createViewModel()
-        val emitted = mutableListOf<LoginEvent>()
-        val job = launch { viewModel.events.toList(emitted) }
-
-        viewModel.onAction(LoginAction.OnForgotPasswordClick)
-        runCurrent()
-
-        assertEquals(1, emitted.size)
-        assertEquals(LoginEvent.NavigateToForgotPassword, emitted.first())
-
-        job.cancel()
-    }
+    // UPG-001-066/-067: ForgotPassword flow removed; the corresponding
+    // OnForgotPasswordClick / NavigateToForgotPassword test is intentionally
+    // dropped — the password-change flow lives behind an authenticated session
+    // (PasswordChangeScreen) and is covered by PasswordChangeViewModelTest.
 }

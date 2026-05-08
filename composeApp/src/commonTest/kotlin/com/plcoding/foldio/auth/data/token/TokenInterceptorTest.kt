@@ -4,6 +4,9 @@ import com.plcoding.foldio.auth.data.AuthApiService
 import com.plcoding.foldio.auth.data.SessionManagerImpl
 import com.plcoding.foldio.auth.data.dto.TokenResponseDto
 import com.plcoding.foldio.auth.domain.AuthInfo
+import com.plcoding.foldio.auth.domain.SessionEventBus
+import com.plcoding.foldio.auth.test.FakeMasterKeyStore
+import com.plcoding.foldio.auth.test.FakeMasterKeyVault
 import com.plcoding.foldio.auth.test.FakeSecureTokenStorage
 import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.Result
@@ -315,6 +318,7 @@ class TokenInterceptorTest {
         }
         val sessionManager = SessionManagerImpl(
             secureTokenStorage = storage,
+            masterKeyVault = FakeMasterKeyVault(),
             applicationScope = scope,
         )
         return storage to sessionManager
@@ -330,6 +334,8 @@ class TokenInterceptorTest {
         }
         installTokenInterceptor(
             sessionManager = sessionManager,
+            sessionEventBus = SessionEventBus(),
+            masterKeyStore = FakeMasterKeyStore(),
             authApiServiceProvider = apiProvider,
         )
     }
@@ -339,7 +345,7 @@ class TokenInterceptorTest {
      * constructor args (HttpClient, dispatchers) are supplied as dummies.
      */
     private class FakeRefreshService(
-        private val nextResult: Result<TokenResponseDto, DataError.Remote>,
+        private val nextResult: Result<TokenResponseDto, DataError>,
     ) : AuthApiService(
         httpClient = HttpClient(MockEngine { _ ->
             respond("", HttpStatusCode.OK, headersOf())
@@ -353,7 +359,7 @@ class TokenInterceptorTest {
 
         override suspend fun refreshToken(
             refreshToken: String,
-        ): Result<TokenResponseDto, DataError.Remote> {
+        ): Result<TokenResponseDto, DataError> {
             callCount++
             lastRefreshToken = refreshToken
             return nextResult

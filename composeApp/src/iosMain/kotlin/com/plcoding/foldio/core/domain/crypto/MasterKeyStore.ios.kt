@@ -75,11 +75,11 @@ import kotlin.coroutines.resume
  * to return the bytes.
  */
 @OptIn(ExperimentalForeignApi::class, BetaInteropApi::class)
-actual class MasterKeyStore {
+class IosMasterKeyStore : MasterKeyStore {
 
     private val logger = Logger.withTag("MasterKeyStore")
 
-    actual suspend fun isBiometricAvailable(): Boolean = withContext(Dispatchers.Default) {
+    override suspend fun isBiometricAvailable(): Boolean = withContext(Dispatchers.Default) {
         val context = LAContext()
         memScoped {
             val errorRef = alloc<kotlinx.cinterop.ObjCObjectVar<NSError?>>()
@@ -90,7 +90,7 @@ actual class MasterKeyStore {
         }
     }
 
-    actual suspend fun hasEnrolledKey(): Boolean = withContext(Dispatchers.Default) {
+    override suspend fun hasEnrolledKey(): Boolean = withContext(Dispatchers.Default) {
         // Query without authenticating: the entry is present iff `enroll` has run and
         // the OS has not invalidated it (e.g. via biometric set change). We pass a
         // pre-authenticated LAContext that explicitly skips UI to avoid prompting.
@@ -126,7 +126,7 @@ actual class MasterKeyStore {
         }
     }
 
-    actual suspend fun enroll(masterKey: MasterKey) {
+    override suspend fun enroll(masterKey: MasterKey) {
         if (!isBiometricAvailable()) {
             throw BiometricUnwrapException(BiometricUnwrapFailure.UNAVAILABLE)
         }
@@ -182,7 +182,7 @@ actual class MasterKeyStore {
         }
     }
 
-    actual suspend fun unwrap(): MasterKey {
+    override suspend fun unwrap(): MasterKey {
         val context = LAContext()
         // Drive the prompt ourselves so we get a deterministic auth before reading the
         // Keychain entry. Without this, SecItemCopyMatching would still trigger biometric
@@ -251,7 +251,7 @@ actual class MasterKeyStore {
         }
     }
 
-    actual suspend fun clear() = withContext(Dispatchers.Default) {
+    override suspend fun clear() = withContext(Dispatchers.Default) {
         clearInternal()
     }
 

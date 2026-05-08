@@ -28,7 +28,7 @@ package com.plcoding.foldio.core.domain.crypto
  * Threading: every method is `suspend`. Implementations dispatch hardware calls onto
  * a background dispatcher; callers can invoke from any context.
  */
-expect class MasterKeyStore {
+interface MasterKeyStore {
 
     /**
      * Returns `true` if the device supports a biometric prompt right now (hardware

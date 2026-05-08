@@ -6,13 +6,15 @@ import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
 import com.plcoding.foldio.auth.data.token.SecureTokenStorage
 import com.plcoding.foldio.auth.data.token.SecureTokenStore
-import com.plcoding.foldio.auth.platform.AuthDeepLinkRouter
+import com.plcoding.foldio.auth.platform.BiometricActivityHolder
 import com.plcoding.foldio.core.data.encryption.CryptoProvider
 import com.plcoding.foldio.core.data.network.NetworkObserver
 import com.plcoding.foldio.core.data.network.NetworkObserverImpl
 import com.plcoding.foldio.core.database.DatabaseFactory
 import com.plcoding.foldio.core.database.DatabasePassphraseProvider
 import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
+import com.plcoding.foldio.core.domain.crypto.AndroidMasterKeyStore
+import com.plcoding.foldio.core.domain.crypto.MasterKeyStore
 import com.plcoding.foldio.core.preferences.OnboardingPreferences
 import com.plcoding.foldio.core.preferences.OnboardingPreferencesImpl
 import okio.Path.Companion.toPath
@@ -46,7 +48,9 @@ actual val platformModule: Module = module {
     single { DatabaseFactory(androidContext(), get()) }
     single { NetworkObserverImpl(androidContext()) } bind NetworkObserver::class
 
-    single { AuthDeepLinkRouter() }
+    single { BiometricActivityHolder() }
+    // PasswordKdf + AuthDeepLinkRouter are registered in authModule (commonMain).
+    single<MasterKeyStore> { AndroidMasterKeyStore(androidContext(), get()) }
 
     single<DataStore<Preferences>> { provideSessionDataStore(androidContext()) }
 

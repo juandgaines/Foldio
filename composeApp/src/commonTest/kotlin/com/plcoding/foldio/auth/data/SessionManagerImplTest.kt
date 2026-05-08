@@ -1,6 +1,7 @@
 package com.plcoding.foldio.auth.data
 
 import com.plcoding.foldio.auth.domain.AuthInfo
+import com.plcoding.foldio.auth.test.FakeMasterKeyVault
 import com.plcoding.foldio.auth.test.FakeSecureTokenStorage
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -41,6 +42,7 @@ class SessionManagerImplTest {
 
         val sessionManager = SessionManagerImpl(
             secureTokenStorage = storage,
+            masterKeyVault = FakeMasterKeyVault(),
             applicationScope = scope,
         )
 
@@ -57,6 +59,7 @@ class SessionManagerImplTest {
 
         val sessionManager = SessionManagerImpl(
             secureTokenStorage = storage,
+            masterKeyVault = FakeMasterKeyVault(),
             applicationScope = scope,
         )
 
@@ -68,7 +71,7 @@ class SessionManagerImplTest {
     fun `setSession writes storage and flips currentToken`() = runTest {
         val storage = FakeSecureTokenStorage()
         val scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler))
-        val sessionManager = SessionManagerImpl(storage, scope)
+        val sessionManager = SessionManagerImpl(storage, FakeMasterKeyVault(), scope)
 
         sessionManager.setSession(
             AuthInfo(
@@ -92,7 +95,7 @@ class SessionManagerImplTest {
             seed("a", "r", "u")
         }
         val scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler))
-        val sessionManager = SessionManagerImpl(storage, scope)
+        val sessionManager = SessionManagerImpl(storage, FakeMasterKeyVault(), scope)
 
         sessionManager.clearSession()
 
@@ -110,7 +113,7 @@ class SessionManagerImplTest {
             seed("stored-access", "stored-refresh", "stored-user")
         }
         val scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler))
-        val sessionManager = SessionManagerImpl(storage, scope)
+        val sessionManager = SessionManagerImpl(storage, FakeMasterKeyVault(), scope)
 
         // Hydration has populated currentToken -> this call should not re-decrypt.
         // We cannot assert "zero storage reads" easily here, but we verify the right
@@ -124,7 +127,7 @@ class SessionManagerImplTest {
     fun `getAccessToken falls back to storage when in-memory cache is null`() = runTest {
         val storage = FakeSecureTokenStorage()
         val scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler))
-        val sessionManager = SessionManagerImpl(storage, scope)
+        val sessionManager = SessionManagerImpl(storage, FakeMasterKeyVault(), scope)
 
         // Nothing in currentToken yet — seed storage AFTER construction to simulate
         // a race where the init-block coroutine hasn't read the token yet.
@@ -143,7 +146,7 @@ class SessionManagerImplTest {
             seed("a", "the-refresh", "u")
         }
         val scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler))
-        val sessionManager = SessionManagerImpl(storage, scope)
+        val sessionManager = SessionManagerImpl(storage, FakeMasterKeyVault(), scope)
 
         val refresh = sessionManager.getRefreshToken()
 
@@ -156,7 +159,7 @@ class SessionManagerImplTest {
             seed("a", "r", "the-user")
         }
         val scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler))
-        val sessionManager = SessionManagerImpl(storage, scope)
+        val sessionManager = SessionManagerImpl(storage, FakeMasterKeyVault(), scope)
 
         val userId = sessionManager.getUserId()
 
@@ -171,7 +174,7 @@ class SessionManagerImplTest {
         // storage, not strict ordering.
         val storage = FakeSecureTokenStorage()
         val scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler))
-        val sessionManager = SessionManagerImpl(storage, scope)
+        val sessionManager = SessionManagerImpl(storage, FakeMasterKeyVault(), scope)
 
         val authInfo = AuthInfo(
             accessToken = "a1",

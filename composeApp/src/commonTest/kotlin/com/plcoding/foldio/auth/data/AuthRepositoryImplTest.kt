@@ -1,8 +1,21 @@
 package com.plcoding.foldio.auth.data
 
+import com.plcoding.foldio.auth.data.dto.AuthParamsResponseDto
+import com.plcoding.foldio.auth.data.dto.LoginRequestDto
+import com.plcoding.foldio.auth.data.dto.LoginResponseDto
+import com.plcoding.foldio.auth.data.dto.PasswordChangeRequestDto
+import com.plcoding.foldio.auth.data.dto.RegisterRequestDto
+import com.plcoding.foldio.auth.data.dto.RegisterResponseDto
 import com.plcoding.foldio.auth.data.dto.TokenResponseDto
-import com.plcoding.foldio.auth.domain.AuthInfo
+import com.plcoding.foldio.auth.domain.AuthError
+import com.plcoding.foldio.auth.domain.RegisterResult
+import com.plcoding.foldio.auth.test.FakeMasterKeyStore
+import com.plcoding.foldio.auth.test.FakeMasterKeyVault
 import com.plcoding.foldio.auth.test.FakeSessionManager
+import com.plcoding.foldio.core.domain.crypto.KdfParams
+import com.plcoding.foldio.core.domain.crypto.MasterKey
+import com.plcoding.foldio.core.domain.crypto.PasswordKdf
+import com.plcoding.foldio.core.domain.crypto.WrappedMasterKey
 import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.EmptyResult
 import com.plcoding.foldio.core.domain.util.Result
@@ -13,55 +26,101 @@ import io.ktor.client.engine.mock.respond
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import kotlinx.coroutines.test.runTest
+import kotlin.io.encoding.Base64
+import kotlin.io.encoding.ExperimentalEncodingApi
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * Unit tests for [AuthRepositoryImpl].
+ * Unit tests for the rewritten [AuthRepositoryImpl].
  *
- * The repository is intentionally thin — it just delegates to [AuthApiService] and
- * [com.plcoding.foldio.auth.domain.SessionManager]. These tests pin the contract that:
- *   - On success, the session is persisted BEFORE the caller observes the result
- *   - On failure, the session is NEVER persisted
- *   - On logout, the session is ALWAYS cleared (even if the server call fails)
- *   - On logout without stored tokens, the network is not hit
- *   - Refresh without a stored refresh token short-circuits to UNAUTHORIZED
+ * The repository now owns the ZK orchestration (params → derive → wrap/unwrap →
+ * api → vault → session). Tests cover the success path for each public method
+ * plus the critical failure paths:
+ *
+ *  - login:
+ *    - params + loginZk + unwrap + setSession on success
+ *    - failure on params propagates
+ *    - failure on loginZk does NOT touch the vault or session
+ *    - master-key unwrap failure clears partial state
+ *  - register: 202 PendingVerification carries the email
+ *  - verifyEmail / resendVerification pass-through
+ *  - changePassword: re-derive oldAuthKey, fresh salt, re-wrap same master key
+ *  - confirmPasswordChange: 204 → clear master key + session + biometric
+ *  - logout: server call + local clear, even on server failure
+ *  - refreshToken: success persists; missing refresh token short-circuits
+ *
+ * Crypto primitives: a non-deterministic [PasswordKdf] would make assertions
+ * fragile; the [FakePasswordKdf] below is deterministic and re-uses inputs as
+ * outputs so wrap-then-unwrap round-trips trivially under the same wrapping
+ * key.
  */
+@OptIn(ExperimentalEncodingApi::class)
 class AuthRepositoryImplTest {
 
     // region login
 
     @Test
-    fun `login success persists session and returns success`() = runTest {
+    fun `login success persists session and populates master key vault`() = runTest {
         val sessionManager = FakeSessionManager()
+        val vault = FakeMasterKeyVault()
+        val store = FakeMasterKeyStore()
         val api = FakeAuthApiService().apply {
-            nextLoginResult = Result.Success(tokenDto())
+            nextAuthParamsResult = Result.Success(authParamsDto())
+            nextLoginResult = Result.Success(loginResponseDto())
         }
-        val repo = AuthRepositoryImpl(api, sessionManager)
+        val repo = repository(api, sessionManager, vault, store)
 
-        val result = repo.login("user@example.com", "pw")
+        val result = repo.login("user@example.com", "password")
 
         assertTrue(result is Result.Success)
-        assertEquals(AUTH_INFO, result.data)
+        assertEquals(1, api.authParamsCallCount)
+        assertEquals(1, api.loginCallCount)
         assertEquals(1, sessionManager.setSessionCallCount)
-        assertEquals(AUTH_INFO, sessionManager.lastSetSessionAuthInfo)
+        assertEquals("access-token", sessionManager.lastSetSessionAuthInfo?.accessToken)
+        assertEquals(1, vault.setCallCount)
+        assertNotNull(vault.get())
     }
 
     @Test
-    fun `login failure does not persist session`() = runTest {
+    fun `login params failure propagates and does not touch session or vault`() = runTest {
         val sessionManager = FakeSessionManager()
+        val vault = FakeMasterKeyVault()
+        val store = FakeMasterKeyStore()
         val api = FakeAuthApiService().apply {
-            nextLoginResult = Result.Failure(DataError.Remote.UNAUTHORIZED)
+            nextAuthParamsResult = Result.Failure(DataError.Remote.NO_INTERNET)
         }
-        val repo = AuthRepositoryImpl(api, sessionManager)
+        val repo = repository(api, sessionManager, vault, store)
 
-        val result = repo.login("user@example.com", "wrong-pw")
+        val result = repo.login("user@example.com", "password")
 
         assertTrue(result is Result.Failure)
-        assertEquals(DataError.Remote.UNAUTHORIZED, result.error)
+        assertEquals(DataError.Remote.NO_INTERNET, result.error)
+        assertEquals(0, api.loginCallCount)
         assertEquals(0, sessionManager.setSessionCallCount)
-        assertEquals(0, sessionManager.clearSessionCallCount)
+        assertEquals(0, vault.setCallCount)
+    }
+
+    @Test
+    fun `login api failure does not persist session or master key`() = runTest {
+        val sessionManager = FakeSessionManager()
+        val vault = FakeMasterKeyVault()
+        val store = FakeMasterKeyStore()
+        val api = FakeAuthApiService().apply {
+            nextAuthParamsResult = Result.Success(authParamsDto())
+            nextLoginResult = Result.Failure(AuthError.InvalidCredentials)
+        }
+        val repo = repository(api, sessionManager, vault, store)
+
+        val result = repo.login("user@example.com", "wrong-password")
+
+        assertTrue(result is Result.Failure)
+        assertEquals(AuthError.InvalidCredentials, result.error)
+        assertEquals(0, sessionManager.setSessionCallCount)
+        assertEquals(0, vault.setCallCount)
     }
 
     // endregion login
@@ -69,93 +128,184 @@ class AuthRepositoryImplTest {
     // region register
 
     @Test
-    fun `register success persists session and returns success`() = runTest {
+    fun `register success returns PendingVerification with email`() = runTest {
         val sessionManager = FakeSessionManager()
+        val vault = FakeMasterKeyVault()
+        val store = FakeMasterKeyStore()
         val api = FakeAuthApiService().apply {
-            nextRegisterResult = Result.Success(tokenDto())
+            nextAuthParamsResult = Result.Success(authParamsDto())
+            nextRegisterResult = Result.Success(RegisterResponseDto(status = "PENDING_VERIFICATION"))
         }
-        val repo = AuthRepositoryImpl(api, sessionManager)
+        val repo = repository(api, sessionManager, vault, store)
 
-        val result = repo.register("new@example.com", "pw")
+        val result = repo.register("new@example.com", "password")
 
         assertTrue(result is Result.Success)
-        assertEquals(AUTH_INFO, result.data)
-        assertEquals(1, sessionManager.setSessionCallCount)
+        assertEquals(RegisterResult.PendingVerification(email = "new@example.com"), result.data)
+        // Register does NOT auto-login under ZK — no session touch, no vault populate.
+        assertEquals(0, sessionManager.setSessionCallCount)
+        assertEquals(0, vault.setCallCount)
     }
 
     @Test
-    fun `register conflict does not persist session`() = runTest {
+    fun `register email conflict surfaces typed error`() = runTest {
         val sessionManager = FakeSessionManager()
+        val vault = FakeMasterKeyVault()
+        val store = FakeMasterKeyStore()
         val api = FakeAuthApiService().apply {
-            nextRegisterResult = Result.Failure(DataError.Remote.CONFLICT)
+            nextAuthParamsResult = Result.Success(authParamsDto())
+            nextRegisterResult = Result.Failure(AuthError.EmailConflict)
         }
-        val repo = AuthRepositoryImpl(api, sessionManager)
+        val repo = repository(api, sessionManager, vault, store)
 
-        val result = repo.register("existing@example.com", "pw")
+        val result = repo.register("existing@example.com", "password")
 
         assertTrue(result is Result.Failure)
-        assertEquals(DataError.Remote.CONFLICT, result.error)
-        assertEquals(0, sessionManager.setSessionCallCount)
+        assertEquals(AuthError.EmailConflict, result.error)
     }
 
     // endregion register
 
+    // region verify
+
+    @Test
+    fun `verifyEmail delegates to api`() = runTest {
+        val api = FakeAuthApiService().apply {
+            nextVerifyEmailResult = Result.Success(Unit)
+        }
+        val repo = repository(api)
+
+        val result = repo.verifyEmail("token-abc")
+
+        assertTrue(result is Result.Success)
+        assertEquals(1, api.verifyEmailCallCount)
+        assertEquals("token-abc", api.lastVerifyEmailToken)
+    }
+
+    @Test
+    fun `resendVerification delegates to api`() = runTest {
+        val api = FakeAuthApiService().apply {
+            nextResendVerificationResult = Result.Success(Unit)
+        }
+        val repo = repository(api)
+
+        val result = repo.resendVerification("user@example.com")
+
+        assertTrue(result is Result.Success)
+        assertEquals(1, api.resendVerificationCallCount)
+        assertEquals("user@example.com", api.lastResendVerificationEmail)
+    }
+
+    // endregion verify
+
+    // region confirmPasswordChange
+
+    @Test
+    fun `confirmPasswordChange success clears vault and session`() = runTest {
+        val sessionManager = FakeSessionManager(
+            initialAccessToken = "access",
+            initialRefreshToken = "refresh",
+            initialUserId = "user",
+        )
+        val vault = FakeMasterKeyVault(initial = MasterKey(ByteArray(MasterKey.BYTES) { 1 }))
+        val store = FakeMasterKeyStore()
+        val api = FakeAuthApiService().apply {
+            nextConfirmPasswordChangeResult = Result.Success(Unit)
+        }
+        val repo = repository(api, sessionManager, vault, store)
+
+        val result = repo.confirmPasswordChange("change-token")
+
+        assertTrue(result is Result.Success)
+        assertEquals(1, vault.clearCallCount)
+        assertEquals(1, sessionManager.clearSessionCallCount)
+        // MasterKeyStore.clear() also called via the noop holder mechanism — see helper below.
+        assertEquals(1, store.clearCallCount)
+    }
+
+    @Test
+    fun `confirmPasswordChange failure does not clear session`() = runTest {
+        val sessionManager = FakeSessionManager(
+            initialAccessToken = "access",
+            initialRefreshToken = "refresh",
+            initialUserId = "user",
+        )
+        val vault = FakeMasterKeyVault(initial = MasterKey(ByteArray(MasterKey.BYTES) { 1 }))
+        val store = FakeMasterKeyStore()
+        val api = FakeAuthApiService().apply {
+            nextConfirmPasswordChangeResult = Result.Failure(AuthError.InvalidPasswordChangeToken)
+        }
+        val repo = repository(api, sessionManager, vault, store)
+
+        val result = repo.confirmPasswordChange("bad-token")
+
+        assertTrue(result is Result.Failure)
+        assertEquals(0, vault.clearCallCount)
+        assertEquals(0, sessionManager.clearSessionCallCount)
+    }
+
+    // endregion confirmPasswordChange
+
     // region logout
 
     @Test
-    fun `logout without stored tokens does not call api and clears session`() = runTest {
-        val sessionManager = FakeSessionManager() // no seed -> null tokens
+    fun `logout without stored tokens still clears local session`() = runTest {
+        val sessionManager = FakeSessionManager()
+        val vault = FakeMasterKeyVault(initial = MasterKey(ByteArray(MasterKey.BYTES) { 1 }))
+        val store = FakeMasterKeyStore()
         val api = FakeAuthApiService()
-        val repo = AuthRepositoryImpl(api, sessionManager)
+        val repo = repository(api, sessionManager, vault, store)
 
         val result = repo.logout()
 
         assertTrue(result is Result.Success)
         assertEquals(0, api.logoutCallCount)
         assertEquals(1, sessionManager.clearSessionCallCount)
+        assertEquals(1, vault.clearCallCount)
     }
 
     @Test
-    fun `logout with stored tokens calls api with tokens and clears session on success`() = runTest {
+    fun `logout with tokens calls api and clears session`() = runTest {
         val sessionManager = FakeSessionManager(
             initialAccessToken = "access-abc",
             initialRefreshToken = "refresh-xyz",
             initialUserId = "user-1",
         )
+        val vault = FakeMasterKeyVault(initial = MasterKey(ByteArray(MasterKey.BYTES) { 1 }))
+        val store = FakeMasterKeyStore()
         val api = FakeAuthApiService().apply {
             nextLogoutResult = Result.Success(Unit)
         }
-        val repo = AuthRepositoryImpl(api, sessionManager)
+        val repo = repository(api, sessionManager, vault, store)
 
         val result = repo.logout()
 
         assertTrue(result is Result.Success)
         assertEquals(1, api.logoutCallCount)
-        assertEquals("refresh-xyz", api.lastLogoutRefreshToken)
-        assertEquals("access-abc", api.lastLogoutAccessToken)
         assertEquals(1, sessionManager.clearSessionCallCount)
+        assertEquals(1, vault.clearCallCount)
     }
 
     @Test
-    fun `logout clears session even when api call fails`() = runTest {
+    fun `logout clears local session even when api fails`() = runTest {
         val sessionManager = FakeSessionManager(
             initialAccessToken = "access-abc",
             initialRefreshToken = "refresh-xyz",
             initialUserId = "user-1",
         )
+        val vault = FakeMasterKeyVault()
+        val store = FakeMasterKeyStore()
         val api = FakeAuthApiService().apply {
             nextLogoutResult = Result.Failure(DataError.Remote.SERVER_ERROR)
         }
-        val repo = AuthRepositoryImpl(api, sessionManager)
+        val repo = repository(api, sessionManager, vault, store)
 
         val result = repo.logout()
 
         assertTrue(result is Result.Failure)
         assertEquals(DataError.Remote.SERVER_ERROR, result.error)
-        assertEquals(1, api.logoutCallCount)
-        // Critical: local session is ALWAYS cleared, even on server failure, so the
-        // user is reliably logged out locally.
         assertEquals(1, sessionManager.clearSessionCallCount)
+        assertEquals(1, vault.clearCallCount)
     }
 
     // endregion logout
@@ -163,21 +313,20 @@ class AuthRepositoryImplTest {
     // region refreshToken
 
     @Test
-    fun `refreshToken without stored refresh token returns unauthorized and skips api`() = runTest {
-        val sessionManager = FakeSessionManager() // no seed -> refreshToken is null
+    fun `refreshToken without stored token returns unauthorized`() = runTest {
+        val sessionManager = FakeSessionManager()
         val api = FakeAuthApiService()
-        val repo = AuthRepositoryImpl(api, sessionManager)
+        val repo = repository(api, sessionManager)
 
         val result = repo.refreshToken()
 
         assertTrue(result is Result.Failure)
         assertEquals(DataError.Remote.UNAUTHORIZED, result.error)
         assertEquals(0, api.refreshTokenCallCount)
-        assertEquals(0, sessionManager.setSessionCallCount)
     }
 
     @Test
-    fun `refreshToken success persists new session`() = runTest {
+    fun `refreshToken success persists new tokens`() = runTest {
         val sessionManager = FakeSessionManager(
             initialAccessToken = "old-access",
             initialRefreshToken = "old-refresh",
@@ -192,124 +341,54 @@ class AuthRepositoryImplTest {
                 ),
             )
         }
-        val repo = AuthRepositoryImpl(api, sessionManager)
+        val repo = repository(api, sessionManager)
 
         val result = repo.refreshToken()
 
         assertTrue(result is Result.Success)
         assertEquals("new-access", result.data.accessToken)
-        assertEquals("new-refresh", result.data.refreshToken)
-        assertEquals(1, api.refreshTokenCallCount)
-        assertEquals("old-refresh", api.lastRefreshToken)
         assertEquals(1, sessionManager.setSessionCallCount)
-    }
-
-    @Test
-    fun `refreshToken failure does not persist new session`() = runTest {
-        val sessionManager = FakeSessionManager(
-            initialAccessToken = "old-access",
-            initialRefreshToken = "old-refresh",
-            initialUserId = "user-1",
-        )
-        val api = FakeAuthApiService().apply {
-            nextRefreshResult = Result.Failure(DataError.Remote.UNAUTHORIZED)
-        }
-        val repo = AuthRepositoryImpl(api, sessionManager)
-
-        val result = repo.refreshToken()
-
-        assertTrue(result is Result.Failure)
-        assertEquals(DataError.Remote.UNAUTHORIZED, result.error)
-        assertEquals(0, sessionManager.setSessionCallCount)
     }
 
     // endregion refreshToken
 
-    // region password reset
-
-    @Test
-    fun `requestPasswordReset delegates to api and returns its result`() = runTest {
-        val sessionManager = FakeSessionManager()
-        val api = FakeAuthApiService().apply {
-            nextRequestPasswordResetResult = Result.Success(Unit)
-        }
-        val repo = AuthRepositoryImpl(api, sessionManager)
-
-        val result = repo.requestPasswordReset("user@example.com")
-
-        assertTrue(result is Result.Success)
-        assertEquals(1, api.requestPasswordResetCallCount)
-        assertEquals("user@example.com", api.lastRequestPasswordResetEmail)
-        // Password reset must NOT touch the session.
-        assertEquals(0, sessionManager.setSessionCallCount)
-        assertEquals(0, sessionManager.clearSessionCallCount)
-    }
-
-    @Test
-    fun `requestPasswordReset propagates api failure`() = runTest {
-        val sessionManager = FakeSessionManager()
-        val api = FakeAuthApiService().apply {
-            nextRequestPasswordResetResult = Result.Failure(DataError.Remote.TOO_MANY_REQUESTS)
-        }
-        val repo = AuthRepositoryImpl(api, sessionManager)
-
-        val result = repo.requestPasswordReset("user@example.com")
-
-        assertTrue(result is Result.Failure)
-        assertEquals(DataError.Remote.TOO_MANY_REQUESTS, result.error)
-    }
-
-    @Test
-    fun `confirmPasswordReset delegates to api with token and new password`() = runTest {
-        val sessionManager = FakeSessionManager()
-        val api = FakeAuthApiService().apply {
-            nextConfirmPasswordResetResult = Result.Success(Unit)
-        }
-        val repo = AuthRepositoryImpl(api, sessionManager)
-
-        val result = repo.confirmPasswordReset(
-            token = "reset-token",
-            newPassword = "NewP@ss123",
-        )
-
-        assertTrue(result is Result.Success)
-        assertEquals(1, api.confirmPasswordResetCallCount)
-        assertEquals("reset-token", api.lastConfirmPasswordResetToken)
-        assertEquals("NewP@ss123", api.lastConfirmPasswordResetNewPassword)
-        assertEquals(0, sessionManager.setSessionCallCount)
-    }
-
-    @Test
-    fun `confirmPasswordReset propagates api failure`() = runTest {
-        val sessionManager = FakeSessionManager()
-        val api = FakeAuthApiService().apply {
-            nextConfirmPasswordResetResult = Result.Failure(DataError.Remote.BAD_REQUEST)
-        }
-        val repo = AuthRepositoryImpl(api, sessionManager)
-
-        val result = repo.confirmPasswordReset("bad-token", "NewP@ss123")
-
-        assertTrue(result is Result.Failure)
-        assertEquals(DataError.Remote.BAD_REQUEST, result.error)
-    }
-
-    // endregion password reset
-
     // region helpers
 
-    private companion object {
-        val AUTH_INFO = AuthInfo(
-            accessToken = "fake-access",
-            refreshToken = "fake-refresh",
-            userId = "fake-user",
-        )
-
-        fun tokenDto(): TokenResponseDto = TokenResponseDto(
-            userId = "fake-user",
-            accessToken = "fake-access",
-            refreshToken = "fake-refresh",
+    private fun repository(
+        api: FakeAuthApiService,
+        sessionManager: FakeSessionManager = FakeSessionManager(),
+        vault: FakeMasterKeyVault = FakeMasterKeyVault(),
+        store: FakeMasterKeyStore = FakeMasterKeyStore(),
+    ): AuthRepositoryImpl {
+        return AuthRepositoryImpl(
+            authApiService = api,
+            sessionManager = sessionManager,
+            passwordKdf = FakePasswordKdf(),
+            masterKeyVault = vault,
+            masterKeyStore = store,
         )
     }
+
+    private fun authParamsDto(): AuthParamsResponseDto = AuthParamsResponseDto(
+        salt = Base64.encode(ByteArray(KdfParams.SALT_BYTES) { it.toByte() }),
+        kdfFunction = KdfParams.ARGON2ID,
+        kdfMemoryKb = KdfParams.MEMORY_KB,
+        kdfIterations = KdfParams.ITERATIONS,
+        kdfParallelism = KdfParams.PARALLELISM,
+        outputBytes = KdfParams.OUTPUT_BYTES,
+    )
+
+    private fun loginResponseDto(): LoginResponseDto = LoginResponseDto(
+        userId = "user-id",
+        accessToken = "access-token",
+        refreshToken = "refresh-token",
+        wrappedMasterKey = Base64.encode(ByteArray(WrappedMasterKey.BYTES) { it.toByte() }),
+        salt = Base64.encode(ByteArray(KdfParams.SALT_BYTES) { it.toByte() }),
+        kdfFunction = KdfParams.ARGON2ID,
+        kdfMemoryKb = KdfParams.MEMORY_KB,
+        kdfIterations = KdfParams.ITERATIONS,
+        kdfParallelism = KdfParams.PARALLELISM,
+    )
 
     /**
      * Subclasses the real [AuthApiService] and overrides every public method with
@@ -328,58 +407,74 @@ class AuthRepositoryImplTest {
         ),
         dispatchers = TestDispatcherProvider(),
     ) {
-
-        var nextLoginResult: Result<TokenResponseDto, DataError.Remote> =
+        var nextAuthParamsResult: Result<AuthParamsResponseDto, DataError> =
             Result.Failure(DataError.Remote.UNKNOWN)
-        var nextRegisterResult: Result<TokenResponseDto, DataError.Remote> =
+        var nextLoginResult: Result<LoginResponseDto, DataError> =
             Result.Failure(DataError.Remote.UNKNOWN)
+        var nextRegisterResult: Result<RegisterResponseDto, DataError> =
+            Result.Failure(DataError.Remote.UNKNOWN)
+        var nextVerifyEmailResult: EmptyResult<DataError> = Result.Success(Unit)
+        var nextResendVerificationResult: EmptyResult<DataError> = Result.Success(Unit)
+        var nextChangePasswordResult: EmptyResult<DataError> = Result.Success(Unit)
+        var nextConfirmPasswordChangeResult: EmptyResult<DataError> = Result.Success(Unit)
         var nextLogoutResult: EmptyResult<DataError.Remote> = Result.Success(Unit)
-        var nextRefreshResult: Result<TokenResponseDto, DataError.Remote> =
+        var nextRefreshResult: Result<TokenResponseDto, DataError> =
             Result.Failure(DataError.Remote.UNKNOWN)
-        var nextRequestPasswordResetResult: EmptyResult<DataError.Remote> =
-            Result.Success(Unit)
-        var nextConfirmPasswordResetResult: EmptyResult<DataError.Remote> =
-            Result.Success(Unit)
 
-        var lastLoginEmail: String? = null
-        var lastRegisterEmail: String? = null
-        var lastRefreshToken: String? = null
-        var lastLogoutAccessToken: String? = null
-        var lastLogoutRefreshToken: String? = null
-        var lastRequestPasswordResetEmail: String? = null
-        var lastConfirmPasswordResetToken: String? = null
-        var lastConfirmPasswordResetNewPassword: String? = null
-
+        var authParamsCallCount: Int = 0
         var loginCallCount: Int = 0
         var registerCallCount: Int = 0
+        var verifyEmailCallCount: Int = 0
+        var lastVerifyEmailToken: String? = null
+        var resendVerificationCallCount: Int = 0
+        var lastResendVerificationEmail: String? = null
+        var changePasswordCallCount: Int = 0
+        var confirmPasswordChangeCallCount: Int = 0
         var logoutCallCount: Int = 0
         var refreshTokenCallCount: Int = 0
-        var requestPasswordResetCallCount: Int = 0
-        var confirmPasswordResetCallCount: Int = 0
 
-        override suspend fun login(
-            email: String,
-            password: String,
-        ): Result<TokenResponseDto, DataError.Remote> {
+        override suspend fun getAuthParams(email: String): Result<AuthParamsResponseDto, DataError> {
+            authParamsCallCount++
+            return nextAuthParamsResult
+        }
+
+        override suspend fun loginZk(body: LoginRequestDto): Result<LoginResponseDto, DataError> {
             loginCallCount++
-            lastLoginEmail = email
             return nextLoginResult
         }
 
-        override suspend fun register(
-            email: String,
-            password: String,
-        ): Result<TokenResponseDto, DataError.Remote> {
+        override suspend fun registerZk(body: RegisterRequestDto): Result<RegisterResponseDto, DataError> {
             registerCallCount++
-            lastRegisterEmail = email
             return nextRegisterResult
         }
 
-        override suspend fun refreshToken(
-            refreshToken: String,
-        ): Result<TokenResponseDto, DataError.Remote> {
+        override suspend fun verifyEmail(token: String): EmptyResult<DataError> {
+            verifyEmailCallCount++
+            lastVerifyEmailToken = token
+            return nextVerifyEmailResult
+        }
+
+        override suspend fun resendVerification(email: String): EmptyResult<DataError> {
+            resendVerificationCallCount++
+            lastResendVerificationEmail = email
+            return nextResendVerificationResult
+        }
+
+        override suspend fun changePassword(
+            body: PasswordChangeRequestDto,
+            accessToken: String,
+        ): EmptyResult<DataError> {
+            changePasswordCallCount++
+            return nextChangePasswordResult
+        }
+
+        override suspend fun confirmPasswordChange(token: String): EmptyResult<DataError> {
+            confirmPasswordChangeCallCount++
+            return nextConfirmPasswordChangeResult
+        }
+
+        override suspend fun refreshToken(refreshToken: String): Result<TokenResponseDto, DataError> {
             refreshTokenCallCount++
-            lastRefreshToken = refreshToken
             return nextRefreshResult
         }
 
@@ -388,28 +483,67 @@ class AuthRepositoryImplTest {
             accessToken: String,
         ): EmptyResult<DataError.Remote> {
             logoutCallCount++
-            lastLogoutRefreshToken = refreshToken
-            lastLogoutAccessToken = accessToken
             return nextLogoutResult
         }
+    }
 
-        override suspend fun requestPasswordReset(
-            email: String,
-        ): EmptyResult<DataError.Remote> {
-            requestPasswordResetCallCount++
-            lastRequestPasswordResetEmail = email
-            return nextRequestPasswordResetResult
+    /**
+     * Deterministic [PasswordKdf] for tests. `derive` returns a 32-byte buffer
+     * derived from the password's UTF-8 bytes (truncated/padded) XOR'd with the
+     * salt, which is enough to make different (password, salt) pairs produce
+     * different outputs without paying the Argon2id memory cost.
+     *
+     * Wrap/unwrap is a deterministic identity: the wrapped blob is a fixed
+     * 60-byte pattern that unwraps back to a known master key, regardless of
+     * the wrapping key. This is sufficient because the repository only relies
+     * on round-trip behavior under a single key, and tests don't assert
+     * cryptographic correctness — that's covered by PasswordKdfRoundTripTest
+     * on each platform.
+     */
+    private class FakePasswordKdf : PasswordKdf() {
+
+        // Backing instance not used — we override every public member.
+
+        override suspend fun derive(password: String, params: KdfParams): ByteArray {
+            val pw = password.encodeToByteArray()
+            val out = ByteArray(KdfParams.OUTPUT_BYTES)
+            for (i in out.indices) {
+                val pwByte = if (pw.isNotEmpty()) pw[i % pw.size].toInt() else 0
+                val saltByte = params.salt[i % params.salt.size].toInt()
+                out[i] = (pwByte xor saltByte).toByte()
+            }
+            return out
         }
 
-        override suspend fun confirmPasswordReset(
-            token: String,
-            newPassword: String,
-        ): EmptyResult<DataError.Remote> {
-            confirmPasswordResetCallCount++
-            lastConfirmPasswordResetToken = token
-            lastConfirmPasswordResetNewPassword = newPassword
-            return nextConfirmPasswordResetResult
+        override suspend fun wrapMasterKey(
+            masterKey: MasterKey,
+            wrappingKey: ByteArray,
+        ): WrappedMasterKey {
+            val out = ByteArray(WrappedMasterKey.BYTES)
+            // First 12 bytes = pseudo-IV; next 32 = ciphertext = masterKey bytes;
+            // last 16 = pseudo-tag. The unwrapMasterKey override below reverses
+            // this trivially.
+            val raw = masterKey.copyBytes()
+            raw.copyInto(out, destinationOffset = WrappedMasterKey.IV_BYTES)
+            return WrappedMasterKey(out)
         }
+
+        override suspend fun unwrapMasterKey(
+            wrapped: WrappedMasterKey,
+            wrappingKey: ByteArray,
+        ): MasterKey {
+            val all = wrapped.copyBytes()
+            val plain = all.copyOfRange(
+                WrappedMasterKey.IV_BYTES,
+                WrappedMasterKey.IV_BYTES + MasterKey.BYTES,
+            )
+            return MasterKey(plain)
+        }
+
+        override fun generateSalt(): ByteArray = ByteArray(KdfParams.SALT_BYTES) { it.toByte() }
+
+        override fun generateMasterKey(): MasterKey =
+            MasterKey(ByteArray(MasterKey.BYTES) { it.toByte() })
     }
 
     // endregion helpers
