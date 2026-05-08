@@ -44,7 +44,6 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import com.plcoding.foldio.core.designsystem.components.FoldioAuthAdaptiveLayout
 import com.plcoding.foldio.core.designsystem.components.FoldioInlineCard
-import com.plcoding.foldio.core.designsystem.components.authStageMaxSizeModifier
 import com.plcoding.foldio.core.designsystem.components.FoldioPrimaryButton
 import com.plcoding.foldio.core.designsystem.components.FoldioScaffold
 import com.plcoding.foldio.core.designsystem.components.InlineCardKind
@@ -135,7 +134,12 @@ fun EmailVerifyScreen(
         // FIX-LOOP-3 #1: adaptive layout — Verify Email has no brand pane on
         // landscape (Figma `Verify Email — Pending — Landscape` 472:2 is a
         // single centered card) so we pass `brand = null`.
-        FoldioAuthAdaptiveLayout(modifier = Modifier.padding(innerPadding)) {
+        // FIX-LOOP-4 #27: vertical-center the content; phone-portrait Figma
+        // (455:14) shows the icon-plate + heading vertically centered.
+        FoldioAuthAdaptiveLayout(
+            modifier = Modifier.padding(innerPadding),
+            verticalArrangement = Arrangement.Center,
+        ) {
             when (state.stage) {
                 EmailVerifyState.Stage.Pending -> PendingContent(
                     email = state.email,
@@ -171,9 +175,8 @@ private fun PendingContent(
     val spacing = FoldioTheme.spacing
 
     Column(
-        modifier = authStageMaxSizeModifier(),
+        modifier = Modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
     ) {
         IconPlate(
             icon = Icons.Default.MarkEmailRead,
@@ -257,9 +260,8 @@ private fun PendingContent(
 @Composable
 private fun VerifyingContent() {
     Column(
-        modifier = authStageMaxSizeModifier(),
+        modifier = Modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
     ) {
         CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
         VerticalSpacer(height = FoldioTheme.spacing.lg)
@@ -275,9 +277,8 @@ private fun VerifyingContent() {
 private fun SuccessContent(onAction: (EmailVerifyAction) -> Unit) {
     val spacing = FoldioTheme.spacing
     Column(
-        modifier = authStageMaxSizeModifier(),
+        modifier = Modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
     ) {
         IconPlate(
             icon = Icons.Default.CheckCircle,
@@ -326,9 +327,8 @@ private fun ErrorContent(
 ) {
     val spacing = FoldioTheme.spacing
     Column(
-        modifier = authStageMaxSizeModifier(),
+        modifier = Modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
     ) {
         IconPlate(
             icon = Icons.Default.ErrorOutline,

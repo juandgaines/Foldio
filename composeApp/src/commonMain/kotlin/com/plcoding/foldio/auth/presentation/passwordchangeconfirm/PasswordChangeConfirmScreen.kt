@@ -1,6 +1,7 @@
 package com.plcoding.foldio.auth.presentation.passwordchangeconfirm
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -103,7 +104,10 @@ fun PasswordChangeConfirmScreen(
         // FIX-LOOP-3 #1: adaptive layout (no Figma frame for the confirm-deep-link
         // landing — falls back to the same single-pane composition as Verify Email
         // since the screen has no brand pane).
-        FoldioAuthAdaptiveLayout(modifier = Modifier.padding(innerPadding)) {
+        FoldioAuthAdaptiveLayout(
+            modifier = Modifier.padding(innerPadding),
+            verticalArrangement = Arrangement.Center,
+        ) {
             when (state.stage) {
                 PasswordChangeConfirmState.Stage.InProgress -> InProgressContent()
                 PasswordChangeConfirmState.Stage.Success -> SuccessContent(onAction = onAction)
