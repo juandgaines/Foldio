@@ -361,6 +361,7 @@ class AuthRepositoryImplTest {
         sessionManager: FakeSessionManager = FakeSessionManager(),
         vault: FakeMasterKeyVault = FakeMasterKeyVault(),
         store: FakeMasterKeyStore = FakeMasterKeyStore(),
+        kdfParamsCache: KdfParamsCache = InMemoryKdfParamsCache(),
     ): AuthRepositoryImpl {
         return AuthRepositoryImpl(
             authApiService = api,
@@ -368,6 +369,7 @@ class AuthRepositoryImplTest {
             passwordKdf = FakePasswordKdf(),
             masterKeyVault = vault,
             masterKeyStore = store,
+            kdfParamsCache = kdfParamsCache,
             // WARN-002: feed the test scheduler in so logout's
             // `applicationScope.async { }.await()` runs under the test clock
             // instead of Dispatchers.Default. backgroundScope is auto-cancelled
@@ -507,7 +509,7 @@ class AuthRepositoryImplTest {
      * cryptographic correctness — that's covered by PasswordKdfRoundTripTest
      * on each platform.
      */
-    private class FakePasswordKdf : PasswordKdf() {
+    private class FakePasswordKdf : PasswordKdf(TestDispatcherProvider()) {
 
         // Backing instance not used — we override every public member.
 

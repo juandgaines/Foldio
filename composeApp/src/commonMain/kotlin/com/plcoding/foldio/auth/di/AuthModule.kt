@@ -3,6 +3,8 @@ package com.plcoding.foldio.auth.di
 import com.plcoding.foldio.MainViewModel
 import com.plcoding.foldio.auth.data.AuthApiService
 import com.plcoding.foldio.auth.data.AuthRepositoryImpl
+import com.plcoding.foldio.auth.data.DataStoreKdfParamsCache
+import com.plcoding.foldio.auth.data.KdfParamsCache
 import com.plcoding.foldio.auth.data.SessionManagerImpl
 import com.plcoding.foldio.auth.domain.AuthRepository
 import com.plcoding.foldio.auth.domain.SessionEventBus
@@ -53,11 +55,21 @@ val authModule = module {
     singleOf(::SessionManagerImpl) bind SessionManager::class
     singleOf(::AuthApiService)
 
-    // PasswordKdf is `expect class PasswordKdf()` with a no-arg constructor, so Koin
-    // can instantiate it from commonMain — expect/actual resolves to the platform
-    // `actual` implementation transparently at runtime. Single-bound here to avoid
-    // duplicate platform bindings.
-    single { PasswordKdf() }
+    // EXT-004 — KDF params cache. Backed by the same DataStore the rest of the
+    // app uses for non-sensitive preferences (registered in the platform
+    // modules). Holding the per-account Argon2id params + salt in plain
+    // OS-encrypted storage skips the `/auth/params` round-trip on every login
+    // and removes one in-memory copy of the salt from the heap (EXT-004 from
+    // the Phase 6c external review).
+    singleOf(::DataStoreKdfParamsCache) bind KdfParamsCache::class
+
+    // PasswordKdf is `expect class PasswordKdf(dispatchers: DispatcherProvider)` —
+    // expect/actual resolves to the platform `actual` implementation transparently
+    // at runtime. Single-bound here to avoid duplicate platform bindings. The
+    // DispatcherProvider injection (EXT-001/007/009) replaces every prior raw
+    // `Dispatchers.Default` reference in the actuals so tests can swap to a
+    // TestDispatcherProvider without monkey-patching.
+    single { PasswordKdf(get()) }
 
     // Process-lifetime in-memory holder for the unwrapped master key.
     // [InMemoryMasterKeyVault] is internal; bind via the public [MasterKeyVault]
@@ -76,6 +88,7 @@ val authModule = module {
             passwordKdf = get(),
             masterKeyVault = get(),
             masterKeyStore = get(),
+            kdfParamsCache = get(),
             applicationScope = get(qualifier = ApplicationScopeQualifier),
         )
     }
