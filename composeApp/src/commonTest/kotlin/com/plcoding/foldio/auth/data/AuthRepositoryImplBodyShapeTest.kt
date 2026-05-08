@@ -26,6 +26,8 @@ import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
@@ -60,7 +62,7 @@ import kotlin.test.assertTrue
  *  - UPG-001-042 — confirmPasswordChange clears vault + masterKeyStore + session
  *    on 204
  */
-@OptIn(ExperimentalEncodingApi::class)
+@OptIn(ExperimentalEncodingApi::class, ExperimentalCoroutinesApi::class)
 class AuthRepositoryImplBodyShapeTest {
 
     /**
@@ -389,7 +391,7 @@ class AuthRepositoryImplBodyShapeTest {
 
     // region helpers
 
-    private fun repository(
+    private fun TestScope.repository(
         api: CapturingAuthApi,
         sessionManager: FakeSessionManager = FakeSessionManager(),
         vault: FakeMasterKeyVault = FakeMasterKeyVault(),
@@ -400,6 +402,9 @@ class AuthRepositoryImplBodyShapeTest {
         passwordKdf = DeterministicPasswordKdf(),
         masterKeyVault = vault,
         masterKeyStore = store,
+        // WARN-002: bind the test scheduler explicitly. backgroundScope is
+        // auto-cancelled by runTest at end of test.
+        applicationScope = backgroundScope,
     )
 
     private fun canonicalAuthParamsDto(saltSeed: Int = 0): AuthParamsResponseDto =

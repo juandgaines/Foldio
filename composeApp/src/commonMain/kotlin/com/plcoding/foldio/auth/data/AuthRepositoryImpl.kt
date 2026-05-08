@@ -22,8 +22,6 @@ import com.plcoding.foldio.core.domain.util.Result
 import com.plcoding.foldio.core.domain.util.map
 import com.plcoding.foldio.core.domain.util.onSuccess
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
@@ -61,9 +59,12 @@ internal class AuthRepositoryImpl(
     private val masterKeyStore: MasterKeyStore,
     // Application-lifetime scope used to detach the logout sequence from the
     // caller's coroutine scope so navigation cancellation cannot abort the server
-    // call + local clear mid-flight.
-    private val applicationScope: CoroutineScope =
-        CoroutineScope(SupervisorJob() + Dispatchers.Default),
+    // call + local clear mid-flight. REQUIRED — production wiring supplies the
+    // Koin-bound application scope (see AuthModule), tests must supply a TestScope
+    // (e.g. `TestScope(UnconfinedTestDispatcher(testScheduler))`) so logout's
+    // `async { }.await()` resolves under the test scheduler instead of
+    // Dispatchers.Default. WARN-002 in the UPG-001 review.
+    private val applicationScope: CoroutineScope,
 ) : AuthRepository {
 
     override suspend fun login(

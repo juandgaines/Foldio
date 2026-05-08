@@ -25,6 +25,8 @@ import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
@@ -58,7 +60,7 @@ import kotlin.test.assertTrue
  * outputs so wrap-then-unwrap round-trips trivially under the same wrapping
  * key.
  */
-@OptIn(ExperimentalEncodingApi::class)
+@OptIn(ExperimentalEncodingApi::class, ExperimentalCoroutinesApi::class)
 class AuthRepositoryImplTest {
 
     // region login
@@ -354,7 +356,7 @@ class AuthRepositoryImplTest {
 
     // region helpers
 
-    private fun repository(
+    private fun TestScope.repository(
         api: FakeAuthApiService,
         sessionManager: FakeSessionManager = FakeSessionManager(),
         vault: FakeMasterKeyVault = FakeMasterKeyVault(),
@@ -366,6 +368,11 @@ class AuthRepositoryImplTest {
             passwordKdf = FakePasswordKdf(),
             masterKeyVault = vault,
             masterKeyStore = store,
+            // WARN-002: feed the test scheduler in so logout's
+            // `applicationScope.async { }.await()` runs under the test clock
+            // instead of Dispatchers.Default. backgroundScope is auto-cancelled
+            // by runTest when the test ends.
+            applicationScope = backgroundScope,
         )
     }
 
