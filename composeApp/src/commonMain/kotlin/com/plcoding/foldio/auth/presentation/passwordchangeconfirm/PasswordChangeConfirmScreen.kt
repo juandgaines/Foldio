@@ -1,10 +1,7 @@
 package com.plcoding.foldio.auth.presentation.passwordchangeconfirm
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -30,7 +27,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.plcoding.foldio.core.designsystem.components.FoldioAuthLayout
+import com.plcoding.foldio.core.designsystem.components.FoldioAuthAdaptiveLayout
 import com.plcoding.foldio.core.designsystem.components.FoldioPrimaryButton
 import com.plcoding.foldio.core.designsystem.components.FoldioScaffold
 import com.plcoding.foldio.core.designsystem.components.VerticalSpacer
@@ -103,12 +100,10 @@ fun PasswordChangeConfirmScreen(
     val spacing = FoldioTheme.spacing
 
     FoldioScaffold(snackbarHostState = snackbarHostState) { innerPadding ->
-        // FIX-LOOP-2 #1: tablet/landscape responsive container.
-        FoldioAuthLayout(
-            modifier = Modifier.padding(innerPadding),
-            verticalArrangement = Arrangement.Center,
-            scrollable = false,
-        ) {
+        // FIX-LOOP-3 #1: adaptive layout (no Figma frame for the confirm-deep-link
+        // landing — falls back to the same single-pane composition as Verify Email
+        // since the screen has no brand pane).
+        FoldioAuthAdaptiveLayout(modifier = Modifier.padding(innerPadding)) {
             when (state.stage) {
                 PasswordChangeConfirmState.Stage.InProgress -> InProgressContent()
                 PasswordChangeConfirmState.Stage.Success -> SuccessContent(onAction = onAction)

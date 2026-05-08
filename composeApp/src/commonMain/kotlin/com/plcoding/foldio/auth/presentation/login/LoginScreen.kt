@@ -2,10 +2,6 @@ package com.plcoding.foldio.auth.presentation.login
 
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
@@ -15,11 +11,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.plcoding.foldio.auth.presentation.biometric.BiometricEnrolmentDialog
-import com.plcoding.foldio.core.designsystem.components.FoldioAuthLayout
+import com.plcoding.foldio.core.designsystem.components.FoldioAuthAdaptiveLayout
+import com.plcoding.foldio.core.designsystem.components.FoldioBrandHeader
 import com.plcoding.foldio.core.designsystem.components.FoldioInlineErrorBanner
 import com.plcoding.foldio.core.designsystem.components.FoldioPasswordTextField
 import com.plcoding.foldio.core.designsystem.components.FoldioPrimaryButton
@@ -31,7 +27,6 @@ import com.plcoding.foldio.core.designsystem.theme.FoldioTheme
 import com.plcoding.foldio.core.presentation.util.ObserveAsEvents
 import foldio.composeapp.generated.resources.Res
 import foldio.composeapp.generated.resources.action_retry
-import foldio.composeapp.generated.resources.app_name
 import foldio.composeapp.generated.resources.auth_kdf_deriving
 import foldio.composeapp.generated.resources.auth_tab_create_account
 import foldio.composeapp.generated.resources.auth_tab_sign_in
@@ -96,35 +91,22 @@ fun LoginScreen(
     val createAccountLabel = stringResource(Res.string.auth_tab_create_account)
 
     FoldioScaffold(snackbarHostState = snackbarHostState) { innerPadding ->
-        // FIX-LOOP-2 #1: tablet/landscape — content stays in a centered max-480dp
-        // column so the form doesn't stretch on wide canvases. Phone portrait is
-        // unaffected (column fills width up to 480dp which exceeds standard
-        // phone widths).
-        FoldioAuthLayout(modifier = Modifier.padding(innerPadding)) {
-            // LOGIN-SPC-1: 72dp from safe-area → app icon. Scaffold inset covers
-            // ~32dp on most phones, so add a 40dp top spacer to land on ~72dp.
-            VerticalSpacer(height = 40.dp)
-
-            // LOGIN-HEADER-1: 44dp purple folder glyph above the wordmark.
-            Icon(
-                imageVector = Icons.Default.Folder,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.tertiary,
-                modifier = Modifier.size(44.dp),
-            )
-
-            VerticalSpacer(height = 10.dp)
-
-            Text(
-                text = stringResource(Res.string.app_name),
-                style = MaterialTheme.typography.headlineMedium.copy(
-                    fontWeight = FontWeight.ExtraBold
-                ),
-                color = MaterialTheme.colorScheme.onBackground,
-            )
-
-            VerticalSpacer(height = 36.dp)
-
+        // FIX-LOOP-3 #1: adaptive layout with two-pane landscape composition
+        // (brand left, form right) per Figma `Sign In — Landscape` 467:2 and
+        // single-column tablet-portrait card per `Sign In — Tablet Portrait`
+        // 479:2. Phone-portrait stays edge-to-edge.
+        FoldioAuthAdaptiveLayout(
+            modifier = Modifier.padding(innerPadding),
+            brand = {
+                // LOGIN-SPC-1 (phone): 72dp from safe-area → app icon. The
+                // adaptive layout's vertical scroll already absorbs the
+                // scaffold inset; the 40dp top spacer keeps the original
+                // visual rhythm on phone.
+                VerticalSpacer(height = 40.dp)
+                FoldioBrandHeader()
+                VerticalSpacer(height = 36.dp)
+            },
+        ) {
             // LOGIN-TAB-1: segmented Sign In / Create Account toggle. On the
             // Login screen "Sign In" is always selected; tapping "Create Account"
             // fires the existing register navigation action.

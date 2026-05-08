@@ -2,10 +2,6 @@ package com.plcoding.foldio.auth.presentation.register
 
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
@@ -15,10 +11,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.plcoding.foldio.core.designsystem.components.FoldioAuthLayout
+import com.plcoding.foldio.core.designsystem.components.FoldioAuthAdaptiveLayout
+import com.plcoding.foldio.core.designsystem.components.FoldioBrandHeader
 import com.plcoding.foldio.core.designsystem.components.FoldioPasswordRulesChecklist
 import com.plcoding.foldio.core.designsystem.components.FoldioPasswordTextField
 import com.plcoding.foldio.core.designsystem.components.FoldioPrimaryButton
@@ -30,7 +26,6 @@ import com.plcoding.foldio.core.designsystem.theme.FoldioTheme
 import com.plcoding.foldio.core.presentation.util.ObserveAsEvents
 import foldio.composeapp.generated.resources.Res
 import foldio.composeapp.generated.resources.action_retry
-import foldio.composeapp.generated.resources.app_name
 import foldio.composeapp.generated.resources.auth_tab_create_account
 import foldio.composeapp.generated.resources.auth_tab_sign_in
 import foldio.composeapp.generated.resources.email_label
@@ -93,30 +88,16 @@ fun RegisterScreen(
     val createAccountLabel = stringResource(Res.string.auth_tab_create_account)
 
     FoldioScaffold(snackbarHostState = snackbarHostState) { innerPadding ->
-        FoldioAuthLayout(modifier = Modifier.padding(innerPadding)) {
-            // LOGIN-SPC-1: 72dp total from safe-area to the app icon.
-            VerticalSpacer(height = 40.dp)
-
-            // LOGIN-HEADER-1: 44dp purple folder glyph above the wordmark.
-            Icon(
-                imageVector = Icons.Default.Folder,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.tertiary,
-                modifier = Modifier.size(44.dp),
-            )
-
-            VerticalSpacer(height = 10.dp)
-
-            Text(
-                text = stringResource(Res.string.app_name),
-                style = MaterialTheme.typography.headlineMedium.copy(
-                    fontWeight = FontWeight.ExtraBold
-                ),
-                color = MaterialTheme.colorScheme.onBackground,
-            )
-
-            VerticalSpacer(height = 36.dp)
-
+        // FIX-LOOP-3 #1: adaptive layout (`Create Account — Tablet Portrait` 481:2,
+        // `Create Account — Error — Landscape` 469:2).
+        FoldioAuthAdaptiveLayout(
+            modifier = Modifier.padding(innerPadding),
+            brand = {
+                VerticalSpacer(height = 40.dp)
+                FoldioBrandHeader()
+                VerticalSpacer(height = 36.dp)
+            },
+        ) {
             // LOGIN-TAB-1: segmented Sign In / Create Account toggle. On the
             // Register screen "Create Account" is selected; tapping "Sign In"
             // fires the back-navigation action.
