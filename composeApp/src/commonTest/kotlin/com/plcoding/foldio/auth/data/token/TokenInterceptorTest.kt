@@ -19,6 +19,7 @@ import io.ktor.client.engine.mock.respond
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.client.request.HttpRequestData
 import io.ktor.client.request.get
+import io.ktor.client.request.header
 import io.ktor.client.request.post
 import io.ktor.client.statement.HttpResponse
 import io.ktor.http.ContentType
@@ -254,20 +255,91 @@ class TokenInterceptorTest {
             },
         )
 
-        // Exercise all 5 public auth endpoints.
-        client.post("https://example.com/api/v1/auth/login")
+        // Rule-11 carve-out (CRIT-002 in the UPG-001 review). The previous
+        // endpoint set referenced /auth/password-reset/{request,confirm},
+        // both deleted by commit 0078806 — the test was passing only because
+        // the URLs no longer existed. The current public/sessionless endpoint
+        // set per docs/backend-api/01-authentication.md is:
+        //   - /auth/params           (KDF lookup)
+        //   - /auth/register         (registration)
+        //   - /auth/verify           (email verification)
+        //   - /auth/verify/resend    (resend verification)
+        //   - /auth/login            (ZK login)
+        //   - /auth/refresh          (token refresh)
+        //   - /auth/password-change/confirm  (sessionless — token-gated, no Bearer)
+        //
+        // The interceptor's sendWithoutRequest filter excludes the entire
+        // `/auth/` prefix, so none of these carry an interceptor-attached
+        // Bearer header.
+        client.post("https://example.com/api/v1/auth/params")
         client.post("https://example.com/api/v1/auth/register")
+        client.post("https://example.com/api/v1/auth/verify")
+        client.post("https://example.com/api/v1/auth/verify/resend")
+        client.post("https://example.com/api/v1/auth/login")
         client.post("https://example.com/api/v1/auth/refresh")
-        client.post("https://example.com/api/v1/auth/password-reset/request")
-        client.post("https://example.com/api/v1/auth/password-reset/confirm")
+        client.post("https://example.com/api/v1/auth/password-change/confirm")
 
-        // None of the auth-prefixed routes should carry an Authorization header,
-        // because sendWithoutRequest returns false for paths containing "/auth/".
-        assertNull(tracker.lastAuthTokenFor("https://example.com/api/v1/auth/login"))
+        assertNull(tracker.lastAuthTokenFor("https://example.com/api/v1/auth/params"))
         assertNull(tracker.lastAuthTokenFor("https://example.com/api/v1/auth/register"))
+        assertNull(tracker.lastAuthTokenFor("https://example.com/api/v1/auth/verify"))
+        assertNull(tracker.lastAuthTokenFor("https://example.com/api/v1/auth/verify/resend"))
+        assertNull(tracker.lastAuthTokenFor("https://example.com/api/v1/auth/login"))
         assertNull(tracker.lastAuthTokenFor("https://example.com/api/v1/auth/refresh"))
-        assertNull(tracker.lastAuthTokenFor("https://example.com/api/v1/auth/password-reset/request"))
-        assertNull(tracker.lastAuthTokenFor("https://example.com/api/v1/auth/password-reset/confirm"))
+        assertNull(tracker.lastAuthTokenFor("https://example.com/api/v1/auth/password-change/confirm"))
+    }
+
+    /**
+     * UPG-001 — `/auth/password-change` (phase 1) requires an authenticated
+     * session even though it sits under `/auth/`. The TokenInterceptor's
+     * `sendWithoutRequest` filter excludes the whole `/auth/` prefix, so the
+     * interceptor itself does NOT attach the Bearer header — but
+     * `AuthApiService.changePassword(...)` sets `Authorization: Bearer
+     * <accessToken>` explicitly via the request `builder`. This test pins that
+     * explicit header reaches the server when the caller supplies it.
+     *
+     * Companion to CRIT-002: the previous endpoint set covered only routes
+     * that don't carry a Bearer header at all. The new authenticated `/auth/`
+     * carve-out needs its own positive assertion.
+     */
+    @Test
+    fun `password-change phase 1 carries explicitly-attached Bearer header`() = runTest {
+        val (_, sessionManager) = buildSessionManager(
+            initialAccess = "valid-access",
+            initialRefresh = "valid-refresh",
+            scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler)),
+        )
+        val fakeApi = FakeRefreshService(
+            nextResult = Result.Failure(DataError.Remote.UNKNOWN),
+        )
+        val tracker = RequestTracker()
+
+        val client = clientWithInterceptor(
+            sessionManager = sessionManager,
+            apiProvider = { fakeApi },
+            engine = MockEngine { request ->
+                tracker.record(request)
+                respond(
+                    content = "{}",
+                    status = HttpStatusCode.Accepted,
+                    headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()),
+                )
+            },
+        )
+
+        client.post("https://example.com/api/v1/auth/password-change") {
+            // Mirrors AuthApiService.changePassword(): caller attaches Bearer
+            // explicitly because the interceptor skips /auth/ routes.
+            header(HttpHeaders.Authorization, "Bearer caller-supplied-access")
+        }
+
+        // The explicitly-set header must reach the server intact, NOT be
+        // overwritten by the interceptor's loadTokens value ("valid-access").
+        assertEquals(
+            "caller-supplied-access",
+            tracker.lastAuthTokenFor("https://example.com/api/v1/auth/password-change"),
+        )
+        // No refresh attempt — the response is 202, not 401.
+        assertEquals(0, fakeApi.callCount)
     }
 
     @Test
