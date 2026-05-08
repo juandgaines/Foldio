@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.plcoding.foldio.core.domain.crypto.BiometricUnwrapException
 import com.plcoding.foldio.core.domain.crypto.MasterKeyStore
+import com.plcoding.foldio.core.domain.crypto.MasterKeyVault
 import com.plcoding.foldio.core.presentation.util.UiText
 import foldio.composeapp.generated.resources.Res
 import foldio.composeapp.generated.resources.biometric_unlock_failed
@@ -24,6 +25,7 @@ import kotlinx.coroutines.launch
  */
 class BiometricUnlockViewModel(
     private val masterKeyStore: MasterKeyStore,
+    private val masterKeyVault: MasterKeyVault,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(BiometricUnlockState())
@@ -55,7 +57,13 @@ class BiometricUnlockViewModel(
             }
 
             try {
-                masterKeyStore.unwrap()
+                // Populate the in-memory vault so the root session gate's
+                // observer (MainViewModel) flips from LoggedInLocked to
+                // LoggedInUnlocked and routes the user to HomeGraph. Without
+                // this set() the unlock would succeed visually but the user
+                // would stay stuck on the biometric screen.
+                val masterKey = masterKeyStore.unwrap()
+                masterKeyVault.set(masterKey)
                 _state.update { it.copy(stage = BiometricUnlockState.Stage.Unlocked) }
                 eventChannel.send(BiometricUnlockEvent.Unlocked)
             } catch (cancellation: CancellationException) {
