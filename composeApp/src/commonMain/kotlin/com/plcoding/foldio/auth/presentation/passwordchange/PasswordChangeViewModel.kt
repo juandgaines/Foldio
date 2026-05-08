@@ -114,7 +114,7 @@ class PasswordChangeViewModel(
                     it.copy(isConfirmPasswordVisible = !it.isConfirmPasswordVisible)
                 }
             }
-            PasswordChangeAction.OnSubmitClick -> submit()
+            PasswordChangeAction.OnSubmitClick -> requestSubmit()
             PasswordChangeAction.OnDismissInlineError -> {
                 _state.update { it.copy(inlineError = null) }
             }
@@ -124,7 +124,27 @@ class PasswordChangeViewModel(
             PasswordChangeAction.OnBackToSettingsClick -> {
                 viewModelScope.launch { eventChannel.send(PasswordChangeEvent.NavigateToSettings) }
             }
+            // FIX-LOOP-5: passphrase-saved gate.
+            PasswordChangeAction.OnPassphraseSavedConfirm -> {
+                _state.update { it.copy(showPassphraseSavedDialog = false) }
+                submit()
+            }
+            PasswordChangeAction.OnPassphraseSavedDismiss -> {
+                _state.update { it.copy(showPassphraseSavedDialog = false) }
+            }
         }
+    }
+
+    /**
+     * First click on the submit CTA — show the passphrase-saved confirmation
+     * gate before actually firing the password-change call. The user must
+     * acknowledge they have a copy of the new passphrase since the server
+     * cannot recover the master key once the new wrappedMasterKey lands.
+     */
+    private fun requestSubmit() {
+        val current = _state.value
+        if (current.isLoading || current.isOffline || !current.isFormValid) return
+        _state.update { it.copy(showPassphraseSavedDialog = true) }
     }
 
     private fun submit() {

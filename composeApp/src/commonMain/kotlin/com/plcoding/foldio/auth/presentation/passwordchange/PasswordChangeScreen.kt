@@ -29,6 +29,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.plcoding.foldio.auth.presentation.PassphraseSavedDialog
 import com.plcoding.foldio.core.designsystem.components.FoldioAuthAdaptiveLayout
 import com.plcoding.foldio.core.designsystem.components.FoldioBrandHeader
 import com.plcoding.foldio.core.designsystem.components.FoldioInlineErrorBanner
@@ -127,6 +128,14 @@ fun PasswordChangeScreen(
                 PasswordChangeState.Stage.Pending -> PendingContent(onAction = onAction)
             }
         }
+    }
+
+    // FIX-LOOP-5: passphrase-saved confirmation gate (Figma 547:78).
+    if (state.showPassphraseSavedDialog) {
+        PassphraseSavedDialog(
+            onConfirm = { onAction(PasswordChangeAction.OnPassphraseSavedConfirm) },
+            onDismiss = { onAction(PasswordChangeAction.OnPassphraseSavedDismiss) },
+        )
     }
 }
 

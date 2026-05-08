@@ -26,6 +26,11 @@ data class PasswordChangeState(
     val isLoading: Boolean = false,
     val isOffline: Boolean = false,
     val stage: Stage = Stage.Form,
+    /**
+     * FIX-LOOP-5 — confirmation gate before the password-change API call.
+     * Same "Have you saved your passphrase?" dialog as registration.
+     */
+    val showPassphraseSavedDialog: Boolean = false,
 ) {
     enum class Stage { Form, Pending }
 

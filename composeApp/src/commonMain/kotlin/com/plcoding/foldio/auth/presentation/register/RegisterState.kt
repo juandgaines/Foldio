@@ -26,6 +26,13 @@ data class RegisterState(
     val emailError: UiText? = null,
     val passwordError: UiText? = null,
     val passwordRules: List<PasswordRuleResult> = AuthValidator.evaluatePasswordRules(""),
+    /**
+     * FIX-LOOP-5 — gates the actual register API call on a confirmation
+     * dialog ("Have you saved your passphrase?"). Flipped true when the user
+     * taps the Create Account CTA; flipped false when they confirm or
+     * dismiss the dialog.
+     */
+    val showPassphraseSavedDialog: Boolean = false,
 ) {
     /**
      * True when the form is valid enough to enable the Create Account CTA.
