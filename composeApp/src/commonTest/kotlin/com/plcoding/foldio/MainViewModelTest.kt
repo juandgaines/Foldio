@@ -4,6 +4,7 @@ import com.plcoding.foldio.auth.test.FakeMasterKeyStore
 import com.plcoding.foldio.auth.test.FakeMasterKeyVault
 import com.plcoding.foldio.auth.test.FakeOnboardingPreferences
 import com.plcoding.foldio.auth.test.FakeSessionManager
+import com.plcoding.foldio.core.domain.crypto.EnrolmentKind
 import com.plcoding.foldio.core.domain.crypto.MasterKey
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -157,6 +158,59 @@ class MainViewModelTest {
 
         val unlocked = vm.uiState.first { it is MainUiState.LoggedInUnlocked }
         assertEquals(MainUiState.LoggedInUnlocked, unlocked)
+    }
+
+    @Test
+    fun `device-credential enrolment silently unwraps and surfaces LoggedInUnlocked`() =
+        runTest {
+            // FIX-LOOP-2 #3: a user with tokens persisted AND a DEVICE_CREDENTIAL
+            // enrolment must land directly on Home — no biometric prompt, no
+            // re-login. The MainViewModel reads the enrolment kind, calls
+            // unwrap() under the hood (which returns silently for this kind),
+            // and populates the vault before settling the routing state.
+            val vault = FakeMasterKeyVault()
+            val store = FakeMasterKeyStore(
+                enrolled = MasterKey(ByteArray(MasterKey.BYTES) { 1 }),
+                enrolledKindValue = EnrolmentKind.DEVICE_CREDENTIAL,
+            )
+            val vm = viewModel(
+                sessionManager = FakeSessionManager(
+                    initialAccessToken = "access-token",
+                    initialIsHydrated = true,
+                ),
+                vault = vault,
+                store = store,
+            )
+
+            val state = vm.uiState.first { it is MainUiState.LoggedInUnlocked }
+
+            assertEquals(MainUiState.LoggedInUnlocked, state)
+            assertEquals(1, store.unwrapCallCount)
+            assertTrue(vault.isUnlocked.value)
+        }
+
+    @Test
+    fun `biometric enrolment surfaces LoggedInLocked without auto-unwrapping`() = runTest {
+        // FIX-LOOP-2 #3: a BIOMETRIC enrolment must NOT trigger a silent unwrap
+        // — the user-driven biometric prompt happens on BiometricUnlockScreen,
+        // not in the gate. The gate just publishes LoggedInLocked.
+        val store = FakeMasterKeyStore(
+            enrolled = MasterKey(ByteArray(MasterKey.BYTES) { 1 }),
+            enrolledKindValue = EnrolmentKind.BIOMETRIC,
+        )
+        val vm = viewModel(
+            sessionManager = FakeSessionManager(
+                initialAccessToken = "access-token",
+                initialIsHydrated = true,
+            ),
+            store = store,
+        )
+
+        val state = vm.uiState.first { it !is MainUiState.Loading }
+
+        assertIs<MainUiState.LoggedInLocked>(state)
+        assertTrue(state.hasBiometricEnrolment)
+        assertEquals(0, store.unwrapCallCount)
     }
 
     @Test

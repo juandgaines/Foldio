@@ -207,8 +207,12 @@ private class ScriptedMasterKeyStore(
 ) : MasterKeyStore {
 
     override suspend fun isBiometricAvailable(): Boolean = true
-    override suspend fun hasEnrolledKey(): Boolean = true
-    override suspend fun enroll(masterKey: MasterKey) = Unit
+    override suspend fun enrolledKind(): com.plcoding.foldio.core.domain.crypto.EnrolmentKind =
+        com.plcoding.foldio.core.domain.crypto.EnrolmentKind.BIOMETRIC
+    override suspend fun enroll(
+        masterKey: MasterKey,
+        kind: com.plcoding.foldio.core.domain.crypto.EnrolmentKind,
+    ) = Unit
     override suspend fun unwrap(): MasterKey = throw BiometricUnwrapException(failure)
     override suspend fun clear() = Unit
 }

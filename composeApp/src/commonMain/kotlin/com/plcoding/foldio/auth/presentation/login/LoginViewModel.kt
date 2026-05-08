@@ -8,6 +8,7 @@ import com.plcoding.foldio.auth.domain.AuthValidator
 import com.plcoding.foldio.auth.presentation.toAuthUiText
 import com.plcoding.foldio.core.data.network.NetworkObserver
 import com.plcoding.foldio.core.domain.crypto.BiometricUnwrapException
+import com.plcoding.foldio.core.domain.crypto.EnrolmentKind
 import com.plcoding.foldio.core.domain.crypto.MasterKeyStore
 import com.plcoding.foldio.core.domain.crypto.MasterKeyVault
 import com.plcoding.foldio.core.domain.util.DataError
@@ -152,18 +153,37 @@ class LoginViewModel(
     }
 
     private suspend fun handleLoginSuccess() {
-        // UPG-001-027 / -034: prompt the user to enrol biometrics on first login,
-        // but only if the platform has biometrics enrolled and the user hasn't
-        // already opted in. Falling out of either branch routes to LoginSuccess.
-        val canEnrol = try {
-            masterKeyStore.isBiometricAvailable() && !masterKeyStore.hasEnrolledKey()
+        // FIX-LOOP-2 #3: ALWAYS enroll a DEVICE_CREDENTIAL blob on login success so
+        // the cold-start gate in [com.plcoding.foldio.MainViewModel] can silently
+        // unwrap the master key and route the user to Home without re-login.
+        // This is the "remember me" baseline and runs without any user prompt
+        // because the wrapping key is hardware-backed (Keystore on Android, the
+        // Keychain class key on iOS) but not biometric-gated. Failures here are
+        // logged but non-fatal — worst case the user has to log in next time.
+        try {
+            val masterKey = masterKeyVault.get()
+            if (masterKey != null) {
+                masterKeyStore.enroll(masterKey, EnrolmentKind.DEVICE_CREDENTIAL)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) { /* non-fatal */ }
+
+        // UPG-001-027 / -034: optionally prompt the user to upgrade to biometric
+        // unlock on first login. If they accept we replace the DEVICE_CREDENTIAL
+        // blob above with a BIOMETRIC one (enrolledKind() will then report
+        // BIOMETRIC). If biometrics aren't available or the user already has any
+        // enrolment, skip straight to LoginSuccess.
+        val canEnrolBiometric = try {
+            masterKeyStore.isBiometricAvailable() &&
+                masterKeyStore.enrolledKind() != EnrolmentKind.BIOMETRIC
         } catch (e: CancellationException) {
             throw e
         } catch (_: Throwable) {
             false
         }
 
-        if (canEnrol) {
+        if (canEnrolBiometric) {
             _state.update { it.copy(showBiometricEnrolmentPrompt = true) }
         } else {
             eventChannel.send(LoginEvent.LoginSuccess)
@@ -208,7 +228,7 @@ class LoginViewModel(
                 return@launch
             }
             try {
-                masterKeyStore.enroll(masterKey)
+                masterKeyStore.enroll(masterKey, EnrolmentKind.BIOMETRIC)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: BiometricUnwrapException) {
