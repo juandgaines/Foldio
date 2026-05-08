@@ -11,7 +11,6 @@ import com.plcoding.foldio.core.database.DatabasePassphraseProvider
 import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
 import com.plcoding.foldio.core.domain.crypto.IosMasterKeyStore
 import com.plcoding.foldio.core.domain.crypto.MasterKeyStore
-import com.plcoding.foldio.core.domain.crypto.PasswordKdf
 import com.plcoding.foldio.core.preferences.OnboardingPreferences
 import com.plcoding.foldio.core.preferences.OnboardingPreferencesImpl
 import org.koin.core.module.Module
@@ -25,7 +24,11 @@ actual val platformModule: Module = module {
     single { NetworkObserverImpl() } bind NetworkObserver::class
 
     single { AuthDeepLinkRouter() }
-    single { PasswordKdf() }
+    // PasswordKdf is bound once in authModule (commonMain) — its no-arg `expect`
+    // constructor resolves to the iOS actual via expect/actual at runtime, so this
+    // platform module does NOT bind it (would be a duplicate definition).
+    // MasterKeyStore IS bound here because the iOS actual takes no constructor args
+    // but needs platform-specific selection (IosMasterKeyStore vs AndroidMasterKeyStore).
     single<MasterKeyStore> { IosMasterKeyStore() }
 
     // iOS SecureTokenStorage uses Keychain directly — no DataStore or CryptoProvider

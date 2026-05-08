@@ -50,7 +50,10 @@ actual val platformModule: Module = module {
     single { NetworkObserverImpl(androidContext()) } bind NetworkObserver::class
     single { AuthDeepLinkRouter() }
     single { BiometricActivityHolder() }
-    // PasswordKdf + AuthDeepLinkRouter are registered in authModule (commonMain).
+    // PasswordKdf is bound once in authModule (commonMain) — its no-arg `expect`
+    // constructor resolves to the Android actual via expect/actual at runtime, so
+    // this platform module does NOT bind it (would be a duplicate definition).
+    // MasterKeyStore IS bound here because the Android actual takes (Context, CryptoProvider).
     single<MasterKeyStore> { AndroidMasterKeyStore(androidContext(), get()) }
 
     single<DataStore<Preferences>> { provideSessionDataStore(androidContext()) }
