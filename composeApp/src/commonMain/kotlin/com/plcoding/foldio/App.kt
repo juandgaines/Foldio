@@ -26,6 +26,7 @@ import com.plcoding.foldio.auth.platform.AuthDeepLinkRouter
 import com.plcoding.foldio.auth.presentation.biometric.BiometricEnrolmentDialog
 import com.plcoding.foldio.core.designsystem.components.FoldioLoadingIndicator
 import com.plcoding.foldio.core.designsystem.theme.FoldioTheme
+import com.plcoding.foldio.notifications.NotificationsRationalePreferences
 import com.plcoding.foldio.navigation.AuthGraph
 import com.plcoding.foldio.navigation.BiometricUnlockRoute
 import com.plcoding.foldio.navigation.EmailVerifyRoute
@@ -33,6 +34,7 @@ import com.plcoding.foldio.navigation.FileBrowserRoute
 import com.plcoding.foldio.navigation.FoldioBottomBar
 import com.plcoding.foldio.navigation.HomeGraph
 import com.plcoding.foldio.navigation.LoginRoute
+import com.plcoding.foldio.navigation.NotificationsRationaleRoute
 import com.plcoding.foldio.navigation.OnboardingRoute
 import com.plcoding.foldio.navigation.PasswordChangeConfirmRoute
 import com.plcoding.foldio.navigation.RecentsRoute
@@ -48,6 +50,7 @@ import foldio.composeapp.generated.resources.error_auth_token_reuse
 import foldio.composeapp.generated.resources.error_unauthorized
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.getString
@@ -141,6 +144,7 @@ fun App() {
                 // args and never starting the verify call. Pop the old entry
                 // first (`popUpTo(...) { inclusive = true }`) so the new one
                 // gets a fresh ViewModel created from the new args.
+                val notificationsRationalePrefs = koinInject<NotificationsRationalePreferences>()
                 val deepLinkRouter = koinInject<AuthDeepLinkRouter>()
                 LaunchedEffect(navController, deepLinkRouter) {
                     deepLinkRouter.events.collect { link ->
@@ -215,6 +219,20 @@ fun App() {
                                     navController.navigate(HomeGraph) {
                                         popUpTo(AuthGraph) { inclusive = true }
                                         launchSingleTop = true
+                                    }
+                                    // FIX-LOOP-5 — once the user is on
+                                    // Home, optionally route to the
+                                    // notifications rationale screen if it
+                                    // hasn't been seen yet. Inside
+                                    // HomeGraph so the bottom-bar context
+                                    // stays correct; popBackStack returns
+                                    // the user to FileBrowser.
+                                    val seen = notificationsRationalePrefs
+                                        .isRationaleSeen.first()
+                                    if (!seen) {
+                                        navController.navigate(NotificationsRationaleRoute) {
+                                            launchSingleTop = true
+                                        }
                                     }
                                 }
                                 RoutingTarget.AuthBiometric -> {

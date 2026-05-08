@@ -83,4 +83,7 @@ actual val platformModule: Module = module {
     single {
         OnboardingPreferencesImpl(dispatchers = get<DispatcherProvider>())
     } bind OnboardingPreferences::class
+
+    // FIX-LOOP-5 — notifications rationale (Figma 1:1387).
+    single { com.plcoding.foldio.notifications.NotificationsPermission() }
 }

@@ -132,6 +132,18 @@ fun NavGraphBuilder.homeNavGraph(navController: NavController) {
             }
         }
 
+        // FIX-LOOP-5 — "Stay in the loop" rationale screen (Figma 1:1387).
+        // Inside HomeGraph so it sits on top of the bottom-bar shell after
+        // login. The screen is a one-shot that marks itself seen on either
+        // CTA and routes back via NavigateBack.
+        composable<NotificationsRationaleRoute> {
+            val viewModel = koinViewModel<com.plcoding.foldio.auth.presentation.notifications.NotificationsRationaleViewModel>()
+            com.plcoding.foldio.auth.presentation.notifications.NotificationsRationaleScreenRoot(
+                viewModel = viewModel,
+                onDismissed = { navController.popBackStack() },
+            )
+        }
+
         composable<SearchRoute> {
             val viewModel = koinViewModel<SearchViewModel>()
             val state by viewModel.state.collectAsStateWithLifecycle()
