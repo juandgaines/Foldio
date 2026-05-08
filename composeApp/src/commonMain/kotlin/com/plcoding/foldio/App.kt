@@ -130,20 +130,31 @@ fun App() {
                 // emitted [AuthDeepLink] to the appropriate typed route so the
                 // verification + password-change-confirm screens load with the
                 // token already in their savedStateHandle.
+                //
+                // FIX-LOOP-4: cannot use `launchSingleTop = true` here. Navigation
+                // Compose dedupes by destination *type* (NavDestination), not by
+                // arg values. When the user is already on
+                // `EmailVerifyRoute(email = X, token = null)` (post-register
+                // Pending state) and a deep link delivers
+                // `EmailVerifyRoute(token = Y)`, launchSingleTop reuses the
+                // existing back-stack entry — keeping the old VM with the old
+                // args and never starting the verify call. Pop the old entry
+                // first (`popUpTo(...) { inclusive = true }`) so the new one
+                // gets a fresh ViewModel created from the new args.
                 val deepLinkRouter = koinInject<AuthDeepLinkRouter>()
                 LaunchedEffect(navController, deepLinkRouter) {
                     deepLinkRouter.events.collect { link ->
                         when (link) {
                             is AuthDeepLink.EmailVerify -> {
                                 navController.navigate(EmailVerifyRoute(token = link.token)) {
-                                    launchSingleTop = true
+                                    popUpTo<EmailVerifyRoute> { inclusive = true }
                                 }
                             }
                             is AuthDeepLink.PasswordChangeConfirm -> {
                                 navController.navigate(
                                     PasswordChangeConfirmRoute(token = link.token)
                                 ) {
-                                    launchSingleTop = true
+                                    popUpTo<PasswordChangeConfirmRoute> { inclusive = true }
                                 }
                             }
                         }
