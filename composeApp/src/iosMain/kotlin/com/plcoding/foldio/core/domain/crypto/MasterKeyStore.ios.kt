@@ -1,6 +1,7 @@
 package com.plcoding.foldio.core.domain.crypto
 
-import co.touchlab.kermit.Logger
+import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
+import com.plcoding.foldio.core.logging.FoldioLogger
 import kotlinx.cinterop.BetaInteropApi
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.addressOf
@@ -10,7 +11,6 @@ import kotlinx.cinterop.ptr
 import kotlinx.cinterop.reinterpret
 import kotlinx.cinterop.usePinned
 import kotlinx.cinterop.value
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import platform.CoreFoundation.CFDictionaryCreateMutable
@@ -72,11 +72,12 @@ import kotlin.coroutines.resume
  * so the bytes are returned silently after first unlock.
  */
 @OptIn(ExperimentalForeignApi::class, BetaInteropApi::class)
-class IosMasterKeyStore : MasterKeyStore {
+class IosMasterKeyStore(
+    private val dispatchers: DispatcherProvider,
+    private val logger: FoldioLogger,
+) : MasterKeyStore {
 
-    private val logger = Logger.withTag("MasterKeyStore")
-
-    override suspend fun isBiometricAvailable(): Boolean = withContext(Dispatchers.Default) {
+    override suspend fun isBiometricAvailable(): Boolean = withContext(dispatchers.default) {
         val context = LAContext()
         memScoped {
             val errorRef = alloc<kotlinx.cinterop.ObjCObjectVar<NSError?>>()
@@ -87,7 +88,7 @@ class IosMasterKeyStore : MasterKeyStore {
         }
     }
 
-    override suspend fun enrolledKind(): EnrolmentKind? = withContext(Dispatchers.Default) {
+    override suspend fun enrolledKind(): EnrolmentKind? = withContext(dispatchers.default) {
         // DEVICE_CREDENTIAL first because it's the more common case (default
         // "remember me" path). enroll() wipes the other kind so only one is ever
         // present at a time.
@@ -138,7 +139,7 @@ class IosMasterKeyStore : MasterKeyStore {
         clearInternal()
         val keyBytes = masterKey.copyBytes()
         try {
-            withContext(Dispatchers.Default) {
+            withContext(dispatchers.default) {
                 memScoped {
                     val accessControl = if (kind == EnrolmentKind.BIOMETRIC) {
                         SecAccessControlCreateWithFlags(
@@ -181,7 +182,7 @@ class IosMasterKeyStore : MasterKeyStore {
                         CFDictionarySetValue(query, kSecAttrSynchronizable, kCFBooleanFalse)
                         val status = SecItemAdd(query, null)
                         if (status != errSecSuccess) {
-                            logger.e { "SecItemAdd failed for master key (OSStatus=$status, kind=$kind)" }
+                            logger.error(LOG_TAG, "SecItemAdd failed for master key (OSStatus=$status, kind=$kind)")
                             throw BiometricUnwrapException(
                                 BiometricUnwrapFailure.UNKNOWN,
                             )
@@ -211,7 +212,7 @@ class IosMasterKeyStore : MasterKeyStore {
             evaluateBiometric(context)
         }
 
-        return withContext(Dispatchers.Default) {
+        return withContext(dispatchers.default) {
             memScoped {
                 val query = CFDictionaryCreateMutable(
                     kCFAllocatorDefault, 6,
@@ -239,7 +240,7 @@ class IosMasterKeyStore : MasterKeyStore {
                             )
                         }
                         else -> {
-                            logger.e { "SecItemCopyMatching failed (OSStatus=$status, kind=$kind)" }
+                            logger.error(LOG_TAG, "SecItemCopyMatching failed (OSStatus=$status, kind=$kind)")
                             throw BiometricUnwrapException(BiometricUnwrapFailure.UNKNOWN)
                         }
                     }
@@ -273,7 +274,7 @@ class IosMasterKeyStore : MasterKeyStore {
         }
     }
 
-    override suspend fun clear() = withContext(Dispatchers.Default) {
+    override suspend fun clear() = withContext(dispatchers.default) {
         clearInternal()
     }
 
@@ -293,7 +294,7 @@ class IosMasterKeyStore : MasterKeyStore {
                     CFDictionarySetValue(query, kSecAttrAccount, accountRef)
                     val status = SecItemDelete(query)
                     if (status != errSecSuccess && status != errSecItemNotFound) {
-                        logger.w { "SecItemDelete returned OSStatus=$status for kind=$kind (continuing)" }
+                        logger.warn(LOG_TAG, "SecItemDelete returned OSStatus=$status for kind=$kind (continuing)")
                     }
                 } finally {
                     CFBridgingRelease(serviceRef)
@@ -336,6 +337,7 @@ class IosMasterKeyStore : MasterKeyStore {
     }
 
     private companion object {
+        const val LOG_TAG = "MasterKeyStore"
         const val KEYCHAIN_SERVICE = "com.plcoding.foldio"
         const val AUTH_REASON = "Unlock Foldio"
 

@@ -1,5 +1,8 @@
 package com.plcoding.foldio.core.domain.crypto
 
+import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -7,6 +10,19 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 import kotlin.test.fail
+
+/**
+ * EXT-009 — `PasswordKdf` now takes a `DispatcherProvider` constructor arg.
+ * The Argon2id derivation tests don't need test-clock control (they assert
+ * crypto outputs, not timing), so a sensible default that uses real dispatchers
+ * keeps the surface change minimal. `Dispatchers.Default` matches the previous
+ * behaviour these tests had.
+ */
+private object DefaultDispatcherProvider : DispatcherProvider {
+    override val main: CoroutineDispatcher get() = Dispatchers.Default
+    override val io: CoroutineDispatcher get() = Dispatchers.IO
+    override val default: CoroutineDispatcher get() = Dispatchers.Default
+}
 
 /**
  * Android-only tests for [PasswordKdf]. Lives in `androidUnitTest` because
@@ -40,7 +56,7 @@ class PasswordKdfTest {
      */
     @Test
     fun `derive with same inputs returns identical 32 byte output`() = runTest {
-        val kdf = PasswordKdf()
+        val kdf = PasswordKdf(DefaultDispatcherProvider)
         val params = KdfParams(salt = ByteArray(KdfParams.SALT_BYTES) { it.toByte() })
 
         val first = kdf.derive(password = "correct horse battery staple", params = params)
@@ -61,7 +77,7 @@ class PasswordKdfTest {
      */
     @Test
     fun `derive with one bit salt difference produces nearly random outputs`() = runTest {
-        val kdf = PasswordKdf()
+        val kdf = PasswordKdf(DefaultDispatcherProvider)
         val saltA = ByteArray(KdfParams.SALT_BYTES) { it.toByte() }
         val saltB = saltA.copyOf().apply { this[0] = (this[0].toInt() xor 0x01).toByte() }
         val paramsA = KdfParams(salt = saltA)
@@ -85,7 +101,7 @@ class PasswordKdfTest {
      */
     @Test
     fun `generateSalt returns 16 random bytes that differ across calls`() {
-        val kdf = PasswordKdf()
+        val kdf = PasswordKdf(DefaultDispatcherProvider)
 
         val a = kdf.generateSalt()
         val b = kdf.generateSalt()
@@ -107,7 +123,7 @@ class PasswordKdfTest {
      */
     @Test
     fun `wrap and unwrap round trip preserves master key`() = runTest {
-        val kdf = PasswordKdf()
+        val kdf = PasswordKdf(DefaultDispatcherProvider)
         val masterKey = MasterKey(ByteArray(MasterKey.BYTES) { (it * 7 + 1).toByte() })
         val wrappingKey = ByteArray(MasterKey.BYTES) { (it + 13).toByte() }
 
@@ -124,7 +140,7 @@ class PasswordKdfTest {
      */
     @Test
     fun `wrap is non deterministic across calls due to random IV`() = runTest {
-        val kdf = PasswordKdf()
+        val kdf = PasswordKdf(DefaultDispatcherProvider)
         val masterKey = MasterKey(ByteArray(MasterKey.BYTES) { it.toByte() })
         val wrappingKey = ByteArray(MasterKey.BYTES) { (it + 1).toByte() }
 
@@ -145,7 +161,7 @@ class PasswordKdfTest {
      */
     @Test
     fun `unwrap throws when wrapped blob is corrupted`() = runTest {
-        val kdf = PasswordKdf()
+        val kdf = PasswordKdf(DefaultDispatcherProvider)
         val masterKey = MasterKey(ByteArray(MasterKey.BYTES) { (it + 5).toByte() })
         val wrappingKey = ByteArray(MasterKey.BYTES) { (it + 99).toByte() }
         val wrapped = kdf.wrapMasterKey(masterKey, wrappingKey).copyBytes()
@@ -178,7 +194,7 @@ class PasswordKdfTest {
      */
     @Test
     fun `unwrap fails under a different wrapping key`() = runTest {
-        val kdf = PasswordKdf()
+        val kdf = PasswordKdf(DefaultDispatcherProvider)
         val masterKey = MasterKey(ByteArray(MasterKey.BYTES) { (it + 2).toByte() })
         val rightKey = ByteArray(MasterKey.BYTES) { (it + 7).toByte() }
         val wrongKey = rightKey.copyOf().apply { this[0] = (this[0].toInt() xor 0x01).toByte() }
@@ -198,7 +214,7 @@ class PasswordKdfTest {
      */
     @Test
     fun `generateMasterKey returns 32 random bytes that differ across calls`() {
-        val kdf = PasswordKdf()
+        val kdf = PasswordKdf(DefaultDispatcherProvider)
 
         val a = kdf.generateMasterKey()
         val b = kdf.generateMasterKey()

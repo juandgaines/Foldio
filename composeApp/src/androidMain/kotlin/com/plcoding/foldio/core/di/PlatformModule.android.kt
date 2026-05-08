@@ -54,7 +54,7 @@ actual val platformModule: Module = module {
     // constructor resolves to the Android actual via expect/actual at runtime, so
     // this platform module does NOT bind it (would be a duplicate definition).
     // MasterKeyStore IS bound here because the Android actual takes (Context, CryptoProvider).
-    single<MasterKeyStore> { AndroidMasterKeyStore(androidContext(), get()) }
+    single<MasterKeyStore> { AndroidMasterKeyStore(androidContext(), get(), get()) }
 
     single<DataStore<Preferences>> { provideSessionDataStore(androidContext()) }
 

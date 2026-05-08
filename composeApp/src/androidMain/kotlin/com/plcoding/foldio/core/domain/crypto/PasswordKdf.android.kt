@@ -1,6 +1,6 @@
 package com.plcoding.foldio.core.domain.crypto
 
-import kotlinx.coroutines.Dispatchers
+import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
 import kotlinx.coroutines.withContext
 import org.bouncycastle.crypto.generators.Argon2BytesGenerator
 import org.bouncycastle.crypto.params.Argon2Parameters
@@ -9,14 +9,16 @@ import javax.crypto.Cipher
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
-actual open class PasswordKdf actual constructor() {
+actual open class PasswordKdf actual constructor(
+    private val dispatchers: DispatcherProvider,
+) {
 
     private val secureRandom: SecureRandom = SecureRandom()
 
     actual open suspend fun derive(
         password: String,
         params: KdfParams,
-    ): ByteArray = withContext(Dispatchers.Default) {
+    ): ByteArray = withContext(dispatchers.default) {
         require(params.kdfFunction == KdfParams.ARGON2ID) {
             "unsupported KDF: ${params.kdfFunction}"
         }
@@ -42,7 +44,7 @@ actual open class PasswordKdf actual constructor() {
     actual open suspend fun wrapMasterKey(
         masterKey: MasterKey,
         wrappingKey: ByteArray,
-    ): WrappedMasterKey = withContext(Dispatchers.Default) {
+    ): WrappedMasterKey = withContext(dispatchers.default) {
         require(wrappingKey.size == MasterKey.BYTES) {
             "wrapping key must be ${MasterKey.BYTES} bytes, was ${wrappingKey.size}"
         }
@@ -69,7 +71,7 @@ actual open class PasswordKdf actual constructor() {
     actual open suspend fun unwrapMasterKey(
         wrapped: WrappedMasterKey,
         wrappingKey: ByteArray,
-    ): MasterKey = withContext(Dispatchers.Default) {
+    ): MasterKey = withContext(dispatchers.default) {
         require(wrappingKey.size == MasterKey.BYTES) {
             "wrapping key must be ${MasterKey.BYTES} bytes, was ${wrappingKey.size}"
         }
