@@ -110,16 +110,23 @@ val authModule = module {
     // EmailVerifyViewModel + PasswordChangeConfirmViewModel take primitive route
     // arguments (email/token), passed via Koin parametersOf at the composable
     // layer so the ViewModel never depends on navigation Route classes.
+    //
+    // BUGFIX 2026-05-08: parametersOf is positional, but `params.getOrNull()`
+    // (no index) returns the first match BY TYPE — with two String? args, both
+    // calls resolved to index 0 (the email), and EmailVerifyViewModel's
+    // onStart() fired `verifyEmail(email)` thinking it was the deep-link
+    // token. Indexed lookups via DefinitionParameters[i] route each constructor
+    // arg to its correct slot.
     viewModel { params ->
         EmailVerifyViewModel(
-            email = params.getOrNull(),
-            token = params.getOrNull(),
+            email = params.values.getOrNull(0) as? String,
+            token = params.values.getOrNull(1) as? String,
             authRepository = get(),
         )
     }
     viewModel { params ->
         PasswordChangeConfirmViewModel(
-            token = params.getOrNull(),
+            token = params.values.getOrNull(0) as? String,
             authRepository = get(),
         )
     }
