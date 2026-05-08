@@ -1,2 +1,3 @@
 - [Wave 1 Auth Verification](wave1_auth_verification.md) — FINAL: 49 PASS, 0 FAIL, 8 DEFERRED; all 5 original FAILs resolved; Wave 1 cleared for merge
 - [Wave 2 File Management Verification](wave2_file_management_verification.md) — UPDATED 2026-04-14: 73 PASS, 3 FAIL, 10 PARTIAL, 15 DEFERRED; 3 FAILs remain (rename inline, encryption, storage); NOT cleared for merge
+- [UPG-001 ZK/Argon2id Acceptance](upg001_acceptance_verification.md) — UPGRADED 2026-05-07: 61+5 PASS, 4 DEFERRED, 0 FAIL; DEV-001+DEV-002 RESOLVED; cleared for merge at HEAD c3c3734

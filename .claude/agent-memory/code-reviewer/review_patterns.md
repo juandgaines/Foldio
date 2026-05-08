@@ -165,6 +165,48 @@ Every new code review should flag these when found.
 
 ---
 
+## UPG-001 ZK Auth Retrofit Review (2026-05-07) — confirmed patterns and issues
+
+### Crypto / security
+
+- **`currentUserEmail()` returning null / placeholder** → flag as CRITICAL. Any stub that
+  silently short-circuits a network call with a typed error before hitting the wire must be
+  flagged immediately. The test suite not covering `changePassword()` masked this — always
+  verify coverage for every public repository method when a method's body is a stub.
+
+- **TokenInterceptor tests covering deleted endpoints** → flag under rule-11. When a commit
+  message claims "update auth-layer tests for the ZK contract", verify the old URL strings
+  were actually replaced with the new endpoint set. Stale strings in no-Bearer-header tests
+  are silent coverage gaps.
+
+- **`clearSession()` clears vault but not biometric store** → flag WARN. Asymmetric clear
+  (vault in SessionManager, biometric store at call sites) is an intentional trade-off to
+  keep platform types out of SessionManager, but creates a latent trap for SSE / logout-all
+  paths. Document the invariant at the SessionManager interface so future callers can't miss it.
+
+- **applicationScope default parameter with hardcoded `Dispatchers.Default`** → flag WARN.
+  Test-constructed repositories that use a default scope bypass the test dispatcher. Remove
+  default; always require the scope from callers (Koin supplies it via qualifier; tests supply
+  `CoroutineScope(UnconfinedTestDispatcher(testScheduler))`).
+
+### Compose / UX
+
+- **CTA label/action mismatch in multi-stage screens** → flag DESIGN-WARN. When a composable
+  has multiple stage-specific content sections, verify each CTA's text and action are aligned.
+  Classic pattern: `email_verify_back_to_login` used in a non-login stage routing to Settings.
+  Spotted on `PasswordChangeScreen.kt:287-288` (Pending-stage CTA).
+
+- **Private icon-plate composable duplicated across screens** → log as DS-NOTE, not blocking.
+  76dp box + 22dp corner radius is a DS-promotion candidate (`FoldioIconPlate`).
+
+### Collaboration
+
+- **Designer findings are code-reviewable when they involve a string/action mismatch** —
+  MINOR design findings that require a code change should be elevated into the code-review
+  report as DESIGN-WARN so they are tracked in the same artifact and addressed before merge.
+
+---
+
 ## Wave 3 SSE Sync Review (2026-04-16) — confirmed patterns and issues
 
 ### Data layer
