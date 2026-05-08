@@ -89,6 +89,7 @@
     <string name="password_change_pending_title">Check your email to confirm</string>
     <string name="password_change_pending_description">We sent a confirmation link to your email. Tap it to finish changing your passphrase.</string>
     <string name="password_change_pending_resend">Resend confirmation email</string>
+    <string name="password_change_pending_done">Done</string>
     <!-- UPG-001-040 -->
     <string name="error_current_password_incorrect">Current passphrase is incorrect.</string>
     <string name="error_current_password_required">Enter your current passphrase.</string>

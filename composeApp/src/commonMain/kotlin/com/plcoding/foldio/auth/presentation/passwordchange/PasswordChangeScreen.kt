@@ -47,6 +47,7 @@ import foldio.composeapp.generated.resources.password_change_confirm_label
 import foldio.composeapp.generated.resources.password_change_current_label
 import foldio.composeapp.generated.resources.password_change_new_label
 import foldio.composeapp.generated.resources.password_change_pending_description
+import foldio.composeapp.generated.resources.password_change_pending_done
 import foldio.composeapp.generated.resources.password_change_pending_title
 import foldio.composeapp.generated.resources.password_change_submit
 import foldio.composeapp.generated.resources.password_change_title
@@ -284,7 +285,7 @@ private fun PendingContent(onAction: (PasswordChangeAction) -> Unit) {
         VerticalSpacer(height = spacing.xl)
 
         FoldioPrimaryButton(
-            text = stringResource(Res.string.email_verify_back_to_login),
+            text = stringResource(Res.string.password_change_pending_done),
             onClick = { onAction(PasswordChangeAction.OnBackToSettingsClick) },
             modifier = Modifier.fillMaxWidth(),
         )
