@@ -18,9 +18,9 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -33,7 +33,14 @@ import com.plcoding.foldio.core.designsystem.components.FoldioScaffold
 import com.plcoding.foldio.core.designsystem.components.VerticalSpacer
 import com.plcoding.foldio.core.designsystem.theme.FoldioTheme
 import com.plcoding.foldio.core.presentation.util.ObserveAsEvents
+import dev.icerock.moko.permissions.DeniedAlwaysException
+import dev.icerock.moko.permissions.DeniedException
+import dev.icerock.moko.permissions.compose.BindEffect
+import dev.icerock.moko.permissions.compose.rememberPermissionsControllerFactory
+import dev.icerock.moko.permissions.notifications.REMOTE_NOTIFICATION
+import dev.icerock.moko.permissions.Permission
 import foldio.composeapp.generated.resources.Res
+import kotlinx.coroutines.launch
 import foldio.composeapp.generated.resources.notifications_rationale_allow
 import foldio.composeapp.generated.resources.notifications_rationale_body
 import foldio.composeapp.generated.resources.notifications_rationale_not_now
@@ -55,11 +62,36 @@ fun NotificationsRationaleScreenRoot(
     val state by viewModel.state.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
 
-    LaunchedEffect(Unit) { viewModel.onStart() }
+    // MoKo's PermissionsController needs to bind to the host (Activity on
+    // Android, current view on iOS). `rememberPermissionsControllerFactory`
+    // resolves the platform impl; `BindEffect` performs the binding for the
+    // lifetime of this composition.
+    val permissionsFactory = rememberPermissionsControllerFactory()
+    val permissionsController = remember(permissionsFactory) {
+        permissionsFactory.createPermissionsController()
+    }
+    BindEffect(permissionsController)
+
+    val scope = rememberCoroutineScope()
 
     ObserveAsEvents(viewModel.events) { event ->
         when (event) {
             NotificationsRationaleEvent.Dismissed -> onDismissed()
+            NotificationsRationaleEvent.RequestPermission -> {
+                scope.launch {
+                    val granted = try {
+                        permissionsController.providePermission(Permission.REMOTE_NOTIFICATION)
+                        true
+                    } catch (e: DeniedAlwaysException) {
+                        false
+                    } catch (e: DeniedException) {
+                        false
+                    }
+                    viewModel.onAction(
+                        NotificationsRationaleAction.OnPermissionResult(granted = granted),
+                    )
+                }
+            }
         }
     }
 

@@ -76,6 +76,7 @@ actual val platformModule: Module = module {
         )
     } bind OnboardingPreferences::class
 
-    // FIX-LOOP-5 — notifications rationale (Figma 1:1387).
-    single { com.plcoding.foldio.notifications.NotificationsPermission(androidContext(), get()) }
+    // FIX-LOOP-5 — notifications rationale (Figma 1:1387). The actual
+    // OS-level permission flow is owned by MoKo Permissions inside
+    // NotificationsRationaleScreen — no platform binding needed here.
 }
