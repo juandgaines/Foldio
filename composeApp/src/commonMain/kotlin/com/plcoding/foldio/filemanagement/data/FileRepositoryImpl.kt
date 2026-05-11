@@ -41,7 +41,7 @@ internal class FileRepositoryImpl(
                 initialLoadSize = PAGE_SIZE * 2,
                 enablePlaceholders = false,
             ),
-            remoteMediator = ItemsRemoteMediator(
+            remoteMediator = FilesRemoteMediator(
                 parentId = parentId,
                 filesApiService = filesApiService,
                 database = database,

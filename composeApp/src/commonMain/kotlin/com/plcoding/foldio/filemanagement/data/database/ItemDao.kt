@@ -43,7 +43,7 @@ interface ItemDao {
 
     /**
      * Paging refresh helper — clears all items at the given parent level so
-     * `ItemsRemoteMediator.load(REFRESH)` can repopulate atomically without
+     * `FilesRemoteMediator.load(REFRESH)` can repopulate atomically without
      * stale entries leaking through. Handles root (NULL parentId) via IS comparison;
      * covers both root-level and nested-folder REFRESH scoping.
      */
@@ -51,7 +51,7 @@ interface ItemDao {
     suspend fun clearByParent(parentId: String?)
 
     /**
-     * Cache-presence probe used by `ItemsRemoteMediator.initialize()` to decide
+     * Cache-presence probe used by `FilesRemoteMediator.initialize()` to decide
      * between LAUNCH_INITIAL_REFRESH (no cache) and SKIP_INITIAL_REFRESH (cache
      * already populated — user is back-navigating or coming up offline).
      * See AC-002-004 / -080 / -087.

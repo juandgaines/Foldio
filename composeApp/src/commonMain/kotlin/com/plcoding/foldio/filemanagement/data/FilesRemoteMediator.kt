@@ -27,7 +27,7 @@ import com.plcoding.foldio.filemanagement.data.database.ItemEntity
  * UI consumes `LoadState.Error` and Paging surfaces retry for us.
  */
 @OptIn(ExperimentalPagingApi::class)
-internal class ItemsRemoteMediator(
+internal class FilesRemoteMediator(
     private val parentId: String?,
     private val filesApiService: FilesApiService,
     private val database: FoldioDatabase,

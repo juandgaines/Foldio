@@ -9,7 +9,7 @@ import com.plcoding.foldio.filemanagement.domain.Item
 /**
  * Remote-only `PagingSource` for the search endpoint.
  *
- * Unlike the file-browser (which uses `ItemsRemoteMediator` + Room to cache pages),
+ * Unlike the file-browser (which uses `FilesRemoteMediator` + Room to cache pages),
  * search results are transient and not persisted — AC-002-056 requires clearing
  * the query to discard them. The `PagingSource` lifetime is scoped to a single
  * query; when the user changes the query, the `Pager` creates a fresh source.

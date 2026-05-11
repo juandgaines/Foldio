@@ -12,7 +12,7 @@ interface FileRepository {
 
     /**
      * Offline-first paged stream of items at [parentId] (null = root).
-     * Backed by Room + `ItemsRemoteMediator`: emits cached rows immediately,
+     * Backed by Room + `FilesRemoteMediator`: emits cached rows immediately,
      * refreshes from the API, and exposes LoadState for the UI to render.
      */
     fun pagedItems(parentId: String?): Flow<PagingData<Item>>
@@ -75,7 +75,7 @@ interface FileRepository {
      * Called from SSE `ITEM_CREATED` / `ITEM_UPDATED` / `ITEM_DELETED` handlers in
      * `SyncEventDispatcher`. Because Room auto-invalidates any `PagingSource` whose
      * underlying query result changed, deleting the row is enough to make the paged
-     * browser re-query; the `ItemsRemoteMediator` will then re-fetch the affected
+     * browser re-query; the `FilesRemoteMediator` will then re-fetch the affected
      * parent's page on the next load.
      *
      * Silently no-ops if [itemId] is not in the cache.
