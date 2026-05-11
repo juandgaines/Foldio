@@ -62,4 +62,41 @@ sealed interface FileBrowserAction {
      * semantics as [SetSort].
      */
     data class SetKindFilter(val kind: FileKind?) : FileBrowserAction
+
+    // UPG-002 R3: batch selection + ops (AC UPG-002-027..031)
+
+    /**
+     * Enter selection mode and pre-select [item] (long-press on a row).
+     */
+    data class EnterSelectionMode(val item: Item) : FileBrowserAction
+
+    /**
+     * Leave selection mode and clear [FileBrowserState.selectedIds].
+     */
+    data object ExitSelectionMode : FileBrowserAction
+
+    /**
+     * Toggle [item] in/out of [FileBrowserState.selectedIds] while in
+     * selection mode. Removing the last selected item leaves selection mode.
+     */
+    data class ToggleItemSelected(val item: Item) : FileBrowserAction
+
+    /**
+     * Trigger a batch delete of [FileBrowserState.selectedIds]. The VM
+     * routes to the sync or async endpoint based on the selection size
+     * (UPG-002-027).
+     */
+    data object ConfirmBatchDelete : FileBrowserAction
+
+    /**
+     * Trigger a batch move of [FileBrowserState.selectedIds] to
+     * [targetParentId]. Null target = move to root.
+     */
+    data class ConfirmBatchMove(val targetParentId: String?) : FileBrowserAction
+
+    /**
+     * Dismiss the live async batch progress card (after completion or after
+     * the user acknowledges a failure).
+     */
+    data object DismissBatchProgress : FileBrowserAction
 }

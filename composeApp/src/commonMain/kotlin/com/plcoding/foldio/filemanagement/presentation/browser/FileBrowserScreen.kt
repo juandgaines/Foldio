@@ -80,6 +80,14 @@ import foldio.composeapp.generated.resources.ds_sort_option_name
 import foldio.composeapp.generated.resources.ds_sort_option_size
 import foldio.composeapp.generated.resources.ds_sort_option_type
 import foldio.composeapp.generated.resources.error_unknown
+import foldio.composeapp.generated.resources.files_batch_completed_delete
+import foldio.composeapp.generated.resources.files_batch_completed_move
+import foldio.composeapp.generated.resources.files_batch_delete
+import foldio.composeapp.generated.resources.files_batch_dismiss
+import foldio.composeapp.generated.resources.files_batch_move
+import foldio.composeapp.generated.resources.files_batch_progress_delete
+import foldio.composeapp.generated.resources.files_batch_progress_move
+import foldio.composeapp.generated.resources.files_batch_selected_count
 import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
 import androidx.paging.compose.collectAsLazyPagingItems
@@ -174,10 +182,13 @@ fun FileBrowserScreen(
             )
         },
     ) { padding ->
+      Box(
+          modifier = Modifier
+              .fillMaxSize()
+              .padding(padding),
+      ) {
         Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding),
+            modifier = Modifier.fillMaxSize(),
         ) {
             if (state.isOffline) OfflineBanner()
 
@@ -250,9 +261,36 @@ fun FileBrowserScreen(
                 onAction = onAction,
             )
         }
+
+        // UPG-002-028: bottom action bar visible whenever there's at least
+        // one selected item, anchored to the screen content (over the FAB).
+        if (state.isSelectionMode && state.selectedIds.isNotEmpty()) {
+            BatchActionBar(
+                selectedCount = state.selectedIds.size,
+                onDelete = { onAction(FileBrowserAction.ConfirmBatchDelete) },
+                onMove = { onAction(FileBrowserAction.ConfirmBatchMove(state.currentFolder?.id)) },
+                modifier = Modifier.align(Alignment.BottomCenter),
+            )
+        }
+
+        // UPG-002-029: in-flight async batch progress card.
+        state.activeBatchOperation?.let { progress ->
+            BatchProgressCard(
+                progress = progress,
+                onDismiss = { onAction(FileBrowserAction.DismissBatchProgress) },
+                modifier = Modifier.align(Alignment.BottomCenter),
+            )
+        }
+      }
     }
 
-    if (state.selectedItem != null && !state.showRenameDialog && !state.showDeleteDialog) {
+    // Suppress the legacy single-item context menu while a batch selection
+    // is active — long-press is overloaded for "enter selection".
+    if (state.selectedItem != null &&
+        !state.showRenameDialog &&
+        !state.showDeleteDialog &&
+        !state.isSelectionMode
+    ) {
         FileContextMenu(
             item = state.selectedItem,
             isOffline = state.isOffline,
@@ -434,6 +472,117 @@ private fun SortOrder.toDirection(): SortDirection = when (this) {
 private fun SortDirection.toSortOrder(): SortOrder = when (this) {
     SortDirection.ASC -> SortOrder.ASC
     SortDirection.DESC -> SortOrder.DESC
+}
+
+/**
+ * Batch action bar (UPG-002-027/028). Anchored at the bottom of the screen
+ * while [FileBrowserState.isSelectionMode] is active and at least one item
+ * is selected. Drives sync or async batch endpoints via the ViewModel.
+ */
+@Composable
+private fun BatchActionBar(
+    selectedCount: Int,
+    onDelete: () -> Unit,
+    onMove: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = stringResource(Res.string.files_batch_selected_count, selectedCount),
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.weight(1f),
+        )
+        IconButton(onClick = onMove) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Default.DriveFileMove,
+                contentDescription = stringResource(Res.string.files_batch_move),
+                tint = MaterialTheme.colorScheme.onSurface,
+            )
+        }
+        IconButton(onClick = onDelete) {
+            Icon(
+                imageVector = Icons.Default.Delete,
+                contentDescription = stringResource(Res.string.files_batch_delete),
+                tint = MaterialTheme.colorScheme.error,
+            )
+        }
+    }
+}
+
+/**
+ * In-flight async batch progress card (UPG-002-029). Renders progress
+ * percent + status label, plus a dismiss affordance once the operation
+ * completes. Updates flow in from `observeBatchSyncEvents` in the VM.
+ */
+@Composable
+private fun BatchProgressCard(
+    progress: BatchProgress,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val statusLabel = when {
+        progress.isComplete -> when (progress.kind) {
+            BatchKind.DELETE -> stringResource(
+                Res.string.files_batch_completed_delete,
+                progress.totalItems,
+            )
+            BatchKind.MOVE -> stringResource(
+                Res.string.files_batch_completed_move,
+                progress.totalItems,
+            )
+        }
+        else -> when (progress.kind) {
+            BatchKind.DELETE -> stringResource(
+                Res.string.files_batch_progress_delete,
+                progress.totalItems,
+            )
+            BatchKind.MOVE -> stringResource(
+                Res.string.files_batch_progress_move,
+                progress.totalItems,
+            )
+        }
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = statusLabel,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.weight(1f),
+            )
+            if (progress.isComplete) {
+                IconButton(onClick = onDismiss) {
+                    Icon(
+                        imageVector = Icons.Default.Delete,
+                        contentDescription = stringResource(Res.string.files_batch_dismiss),
+                        tint = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+            }
+        }
+        if (!progress.isComplete) {
+            androidx.compose.material3.LinearProgressIndicator(
+                progress = { progress.progress / 100f },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 8.dp),
+            )
+        }
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

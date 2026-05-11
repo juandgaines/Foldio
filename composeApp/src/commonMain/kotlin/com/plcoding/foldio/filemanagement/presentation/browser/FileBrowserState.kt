@@ -73,6 +73,39 @@ data class FileBrowserState(
      * Both summary chips open the same sheet; `false` keeps it dismissed.
      */
     val showSortFilterSheet: Boolean = false,
+    /**
+     * Batch selection state (UPG-002-027..031). `true` means the user is
+     * mid-selection; row taps add/remove from [selectedIds] instead of
+     * navigating. Long-press on any row in the default state turns this on
+     * and adds the long-pressed row to the set.
+     */
+    val isSelectionMode: Boolean = false,
+    /**
+     * IDs of currently-selected items in batch mode. Empty when
+     * [isSelectionMode] is false.
+     */
+    val selectedIds: Set<String> = emptySet(),
+    /**
+     * Live progress of an in-flight async batch operation (UPG-002-029).
+     * `null` between operations; populated when the user triggers an async
+     * batch that returns an operationId, then mutated by SSE
+     * `OPERATION_PROGRESS` / `OPERATION_COMPLETED` / `OPERATION_FAILED` events.
+     */
+    val activeBatchOperation: BatchProgress? = null,
 )
+
+/**
+ * Snapshot of an in-flight async batch operation (UPG-002-029). Pure VM
+ * state — no UI work in here.
+ */
+data class BatchProgress(
+    val operationId: String,
+    val kind: BatchKind,
+    val totalItems: Int,
+    val progress: Int = 0,
+    val isComplete: Boolean = false,
+)
+
+enum class BatchKind { DELETE, MOVE }
 
 enum class ViewMode { LIST, GRID }
