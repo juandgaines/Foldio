@@ -44,16 +44,17 @@ kotlin {
         pod("SQLCipher") {
             version = libs.versions.sqlcipher.get()
         }
-        // libsodium for Argon2id KDF (UPG-001 R1) — CryptoKit does not expose
-        // Argon2id, so PasswordKdf.ios.kt calls libsodium's `crypto_pwhash`
-        // with `crypto_pwhash_ALG_ARGON2ID13` and `randombytes_buf` for salts.
-        // TODO(ios-dev): the default `pod("libsodium")` Spec source fails to
-        // compile under Xcode 26.2 (clang frontend error in argon2-encoding.c
-        // + blake2b-ref.c). Pin a working version, swap to a prebuilt
-        // XCFramework, or pick an alternative Argon2id provider. Tracked
-        // under UPG-001 R1 iOS punch list. Until then, PasswordKdf.ios.kt
-        // throws NotImplementedError so commonMain/Android stay compilable.
-        // pod("libsodium")
+        // libsodium for Argon2id KDF (UPG-001 R1). The trunk-published
+        // `libsodium` pod is stuck at 1.0.12 (2017) and fails to compile under
+        // Xcode 26.2 with an alignment error in `blake2b-ref.c`. We instead
+        // vendor the prebuilt static XCFramework that ships with swift-sodium
+        // 0.11.0 (libsodium 1.0.20) and expose it as a local pod from
+        // `iosApp/Frameworks/Clibsodium`. PasswordKdf.ios.kt calls
+        // `crypto_pwhash` with `crypto_pwhash_ALG_ARGON2ID13` and
+        // `randombytes_buf` for salts.
+        pod("Clibsodium") {
+            source = path(project.file("../iosApp/Frameworks/Clibsodium"))
+        }
     }
 
     sourceSets {
