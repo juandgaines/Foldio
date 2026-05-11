@@ -1,16 +1,8 @@
 package com.plcoding.foldio.auth.presentation.login
 
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material3.Icon
@@ -22,12 +14,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.plcoding.foldio.auth.presentation.biometric.BiometricEnrolmentDialog
+import com.plcoding.foldio.core.designsystem.components.FoldioAuthLayout
 import com.plcoding.foldio.core.designsystem.components.FoldioInlineErrorBanner
 import com.plcoding.foldio.core.designsystem.components.FoldioPasswordTextField
 import com.plcoding.foldio.core.designsystem.components.FoldioPrimaryButton
@@ -104,14 +96,11 @@ fun LoginScreen(
     val createAccountLabel = stringResource(Res.string.auth_tab_create_account)
 
     FoldioScaffold(snackbarHostState = snackbarHostState) { innerPadding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = spacing.lg),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
+        // FIX-LOOP-2 #1: tablet/landscape — content stays in a centered max-480dp
+        // column so the form doesn't stretch on wide canvases. Phone portrait is
+        // unaffected (column fills width up to 480dp which exceeds standard
+        // phone widths).
+        FoldioAuthLayout(modifier = Modifier.padding(innerPadding)) {
             // LOGIN-SPC-1: 72dp from safe-area → app icon. Scaffold inset covers
             // ~32dp on most phones, so add a 40dp top spacer to land on ~72dp.
             VerticalSpacer(height = 40.dp)

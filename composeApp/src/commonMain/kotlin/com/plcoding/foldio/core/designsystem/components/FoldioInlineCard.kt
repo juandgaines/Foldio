@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Info
@@ -31,7 +32,9 @@ import foldio.composeapp.generated.resources.ds_inline_card_dismiss_a11y
 import org.jetbrains.compose.resources.stringResource
 
 /**
- * Three-kind inline banner per Figma `inline-card` (813:293).
+ * Four-kind inline banner per Figma `inline-card` (813:293) plus the SUCCESS
+ * variant used by the email-verify resent state (Figma `Verify Email — Resent`
+ * 458:14, FIX-LOOP-2 #2).
  *
  * Shape contract is identical across kinds (44dp height, 12dp radius, 1dp
  * border, 12dp horizontal padding); only the fill / border / text / leading
@@ -41,6 +44,7 @@ enum class InlineCardKind {
     WARNING,
     INFO,
     ERROR,
+    SUCCESS,
 }
 
 @Composable
@@ -54,11 +58,13 @@ fun FoldioInlineCard(
         InlineCardKind.WARNING -> MaterialTheme.colorScheme.extended.warning
         InlineCardKind.INFO -> MaterialTheme.colorScheme.primary
         InlineCardKind.ERROR -> MaterialTheme.colorScheme.error
+        InlineCardKind.SUCCESS -> MaterialTheme.colorScheme.extended.success
     }
     val leadingIcon = when (kind) {
         InlineCardKind.WARNING -> Icons.Default.Warning
         InlineCardKind.INFO -> Icons.Default.Info
         InlineCardKind.ERROR -> Icons.Default.ErrorOutline
+        InlineCardKind.SUCCESS -> Icons.Default.CheckCircle
     }
     val shapes = FoldioTheme.shapes
     val interactionSource = remember { MutableInteractionSource() }

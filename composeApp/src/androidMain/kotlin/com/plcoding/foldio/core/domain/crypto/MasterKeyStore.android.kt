@@ -24,14 +24,17 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
 /**
- * Android actual: hardware-backed AES-256-GCM key in the AndroidKeyStore, gated by
- * [BiometricPrompt] with [BIOMETRIC_STRONG] only.
+ * Android actual: AES-256-GCM keys in the AndroidKeyStore. Two aliases coexist —
+ * the BIOMETRIC alias is gated by `BiometricPrompt` (BIOMETRIC_STRONG) and the
+ * DEVICE_CREDENTIAL alias has no user-auth requirement so cold-start unwrap is
+ * silent. Whichever kind is enrolled is the one [unwrap] uses; enrolling a new
+ * kind clears the other so only one is ever active. StrongBox is preferred on
+ * supported hardware; the implementation falls back to TEE on older devices.
  *
- * The master key bytes never touch disk in plaintext: enrol encrypts them under the
- * biometric-gated Keystore key and writes the GCM blob (12B IV ‖ ciphertext ‖ 16B tag)
- * to a file in the app's private files directory. `android:allowBackup="false"` on the
- * manifest gives the backup-exclusion guarantee (UPG-001-033). StrongBox is preferred
- * on supported hardware; the implementation falls back to TEE on older devices.
+ * The blob format (12B IV ‖ ciphertext ‖ 16B tag) is the same for both kinds —
+ * only the underlying key alias differs. Blobs live in the app's private files
+ * directory and `android:allowBackup="false"` on the manifest gives the
+ * backup-exclusion guarantee (UPG-001-033).
  */
 class AndroidMasterKeyStore(
     private val context: Context,
@@ -41,55 +44,72 @@ class AndroidMasterKeyStore(
     private val biometricManager: BiometricManager
         get() = BiometricManager.from(context)
 
-    private val blobFile: File
-        get() = File(context.filesDir, BLOB_FILENAME)
+    private fun blobFile(kind: EnrolmentKind): File =
+        File(context.filesDir, blobFilenameFor(kind))
 
     override suspend fun isBiometricAvailable(): Boolean = withContext(Dispatchers.Default) {
         biometricManager.canAuthenticate(BIOMETRIC_STRONG) == BiometricManager.BIOMETRIC_SUCCESS
     }
 
-    override suspend fun hasEnrolledKey(): Boolean = withContext(Dispatchers.IO) {
-        keystoreContainsAlias() && blobFile.exists()
+    override suspend fun enrolledKind(): EnrolmentKind? = withContext(Dispatchers.IO) {
+        // DEVICE_CREDENTIAL is checked first because it's the more common case
+        // (default "remember me" path). Returning the first match is fine: enroll()
+        // wipes the other kind so only one is ever present.
+        when {
+            isKindPresent(EnrolmentKind.DEVICE_CREDENTIAL) -> EnrolmentKind.DEVICE_CREDENTIAL
+            isKindPresent(EnrolmentKind.BIOMETRIC) -> EnrolmentKind.BIOMETRIC
+            else -> null
+        }
     }
 
-    override suspend fun enroll(masterKey: MasterKey) {
-        if (!isBiometricAvailable()) {
+    override suspend fun enroll(masterKey: MasterKey, kind: EnrolmentKind) {
+        if (kind == EnrolmentKind.BIOMETRIC && !isBiometricAvailable()) {
             throw BiometricUnwrapException(BiometricUnwrapFailure.UNAVAILABLE)
         }
-        // Always start fresh: re-enrolment supersedes any prior wrapped blob.
+        // Re-enrolment supersedes any prior wrapped blob, including the other kind.
         clearInternal()
 
-        val secretKey = createBiometricKey()
+        val secretKey = createKey(kind)
         val cipher = Cipher.getInstance(AES_GCM_NO_PADDING).apply {
             try {
                 init(Cipher.ENCRYPT_MODE, secretKey)
             } catch (e: KeyPermanentlyInvalidatedException) {
                 throw BiometricUnwrapException(BiometricUnwrapFailure.KEY_INVALIDATED, e)
             } catch (e: UserNotAuthenticatedException) {
-                // Should not happen for ENCRYPT_MODE with our params, but guard anyway.
                 throw BiometricUnwrapException(BiometricUnwrapFailure.UNAVAILABLE, e)
             }
         }
 
-        val authenticatedCipher = authenticateWithBiometric(cipher, encrypt = true)
+        val finalCipher = if (kind == EnrolmentKind.BIOMETRIC) {
+            authenticateWithBiometric(cipher, encrypt = true)
+        } else {
+            cipher
+        }
         val keyBytes = masterKey.copyBytes()
         val blob = try {
-            val ctAndTag = authenticatedCipher.doFinal(keyBytes)
-            authenticatedCipher.iv + ctAndTag
+            val ctAndTag = finalCipher.doFinal(keyBytes)
+            finalCipher.iv + ctAndTag
         } finally {
             keyBytes.fill(0)
         }
         withContext(Dispatchers.IO) {
-            blobFile.writeBytes(blob)
+            blobFile(kind).writeBytes(blob)
         }
     }
 
     override suspend fun unwrap(): MasterKey {
-        if (!isBiometricAvailable()) {
+        val kind = enrolledKind()
+            ?: throw BiometricUnwrapException(BiometricUnwrapFailure.KEY_INVALIDATED)
+        return unwrapKind(kind)
+    }
+
+    private suspend fun unwrapKind(kind: EnrolmentKind): MasterKey {
+        if (kind == EnrolmentKind.BIOMETRIC && !isBiometricAvailable()) {
             throw BiometricUnwrapException(BiometricUnwrapFailure.UNAVAILABLE)
         }
         val blob = withContext(Dispatchers.IO) {
-            if (!blobFile.exists()) null else blobFile.readBytes()
+            val f = blobFile(kind)
+            if (!f.exists()) null else f.readBytes()
         } ?: throw BiometricUnwrapException(BiometricUnwrapFailure.KEY_INVALIDATED)
 
         if (blob.size <= IV_BYTES) {
@@ -98,7 +118,7 @@ class AndroidMasterKeyStore(
         val iv = blob.copyOfRange(0, IV_BYTES)
         val ctAndTag = blob.copyOfRange(IV_BYTES, blob.size)
 
-        val secretKey = loadBiometricKey()
+        val secretKey = loadKey(kind)
             ?: throw BiometricUnwrapException(BiometricUnwrapFailure.KEY_INVALIDATED)
         val cipher = Cipher.getInstance(AES_GCM_NO_PADDING).apply {
             try {
@@ -108,8 +128,12 @@ class AndroidMasterKeyStore(
             }
         }
 
-        val authenticatedCipher = authenticateWithBiometric(cipher, encrypt = false)
-        val plain = authenticatedCipher.doFinal(ctAndTag)
+        val finalCipher = if (kind == EnrolmentKind.BIOMETRIC) {
+            authenticateWithBiometric(cipher, encrypt = false)
+        } else {
+            cipher
+        }
+        val plain = finalCipher.doFinal(ctAndTag)
         return try {
             MasterKey(plain)
         } finally {
@@ -124,39 +148,59 @@ class AndroidMasterKeyStore(
     private fun clearInternal() {
         runCatching {
             val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
-            if (ks.containsAlias(KEY_ALIAS)) ks.deleteEntry(KEY_ALIAS)
+            EnrolmentKind.entries.forEach { kind ->
+                val alias = aliasFor(kind)
+                if (ks.containsAlias(alias)) ks.deleteEntry(alias)
+            }
         }
-        runCatching { if (blobFile.exists()) blobFile.delete() }
+        EnrolmentKind.entries.forEach { kind ->
+            runCatching {
+                val f = blobFile(kind)
+                if (f.exists()) f.delete()
+            }
+        }
     }
 
-    private fun keystoreContainsAlias(): Boolean = runCatching {
-        val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
-        ks.containsAlias(KEY_ALIAS)
-    }.getOrDefault(false)
+    private fun isKindPresent(kind: EnrolmentKind): Boolean {
+        val aliasPresent = runCatching {
+            val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+            ks.containsAlias(aliasFor(kind))
+        }.getOrDefault(false)
+        return aliasPresent && blobFile(kind).exists()
+    }
 
-    private fun loadBiometricKey(): SecretKey? = runCatching {
+    private fun loadKey(kind: EnrolmentKind): SecretKey? = runCatching {
         val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
-        (ks.getEntry(KEY_ALIAS, null) as? KeyStore.SecretKeyEntry)?.secretKey
+        (ks.getEntry(aliasFor(kind), null) as? KeyStore.SecretKeyEntry)?.secretKey
     }.getOrNull()
 
-    private fun createBiometricKey(): SecretKey {
+    private fun createKey(kind: EnrolmentKind): SecretKey {
         val builder = KeyGenParameterSpec.Builder(
-            KEY_ALIAS,
+            aliasFor(kind),
             KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
         )
             .setKeySize(KEY_SIZE_BITS)
             .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
             .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
             .setRandomizedEncryptionRequired(true)
-            .setUserAuthenticationRequired(true)
-            .setInvalidatedByBiometricEnrollment(true)
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            builder.setUserAuthenticationParameters(
-                /* timeout = */ 0,
-                /* type = */ KeyProperties.AUTH_BIOMETRIC_STRONG,
-            )
+        if (kind == EnrolmentKind.BIOMETRIC) {
+            builder
+                .setUserAuthenticationRequired(true)
+                .setInvalidatedByBiometricEnrollment(true)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                builder.setUserAuthenticationParameters(
+                    /* timeout = */ 0,
+                    /* type = */ KeyProperties.AUTH_BIOMETRIC_STRONG,
+                )
+            }
+        } else {
+            // DEVICE_CREDENTIAL: no user-auth requirement so unwrap is silent.
+            // Encryption at rest is still enforced by the AndroidKeyStore HAL —
+            // the raw key never leaves the secure hardware.
+            builder.setUserAuthenticationRequired(false)
         }
+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             // Prefer StrongBox where available; fall back silently to TEE if not.
             runCatching { builder.setIsStrongBoxBacked(true) }
@@ -179,10 +223,8 @@ class AndroidMasterKeyStore(
     }
 
     /**
-     * Drives [BiometricPrompt] on the current foreground activity. Suspends until the
-     * user authenticates, cancels, or hardware errors out. Returns the [Cipher] supplied
-     * to the [BiometricPrompt.CryptoObject]; the cipher is now usable for a single
-     * doFinal() call against the biometric-gated key.
+     * Drives [BiometricPrompt] on the current foreground activity. Only used for
+     * the BIOMETRIC enrolment kind; DEVICE_CREDENTIAL skips this path entirely.
      */
     private suspend fun authenticateWithBiometric(
         cipher: Cipher,
@@ -247,11 +289,19 @@ class AndroidMasterKeyStore(
 
     private companion object {
         const val ANDROID_KEYSTORE = "AndroidKeyStore"
-        const val KEY_ALIAS = "foldio_master_key_biometric"
         const val KEY_SIZE_BITS = 256
         const val GCM_TAG_BITS = 128
         const val IV_BYTES = 12
         const val AES_GCM_NO_PADDING = "AES/GCM/NoPadding"
-        const val BLOB_FILENAME = "foldio_master_key_biometric.blob"
+
+        fun aliasFor(kind: EnrolmentKind): String = when (kind) {
+            EnrolmentKind.BIOMETRIC -> "foldio_master_key_biometric"
+            EnrolmentKind.DEVICE_CREDENTIAL -> "foldio_master_key_device"
+        }
+
+        fun blobFilenameFor(kind: EnrolmentKind): String = when (kind) {
+            EnrolmentKind.BIOMETRIC -> "foldio_master_key_biometric.blob"
+            EnrolmentKind.DEVICE_CREDENTIAL -> "foldio_master_key_device.blob"
+        }
     }
 }

@@ -1,29 +1,40 @@
 package com.plcoding.foldio.core.domain.crypto
 
 /**
- * Hardware-backed persistent storage for the wrapped master key, gated on biometric
- * authentication when supported by the device.
+ * Hardware-backed persistent storage for the wrapped master key.
  *
- * Used by the optional "biometric unlock" flow (UPG-001-027 onwards): after a
- * successful password login, the user can opt in to enrol biometrics; on subsequent
- * cold starts the master key can be unwrapped via Face ID / Touch ID / fingerprint
- * instead of re-deriving from password.
+ * Two enrolment kinds are supported (see [EnrolmentKind]):
+ *  - [EnrolmentKind.DEVICE_CREDENTIAL] — silent unwrap on cold start. The blob is
+ *    encrypted under a hardware-backed key but not biometric-gated, so the master
+ *    key auto-restores after process death without prompting the user. This is the
+ *    default "remember me" experience and is what makes session retention work
+ *    across app launches (FIX-LOOP-2 #3).
+ *  - [EnrolmentKind.BIOMETRIC] — biometric-gated unwrap. Higher security; cold start
+ *    routes through [BiometricUnlockScreen] which calls [unwrap], triggering a
+ *    Face ID / Touch ID / fingerprint prompt. Opt-in via the post-login enrolment
+ *    dialog or Settings.
+ *
+ * Only ONE kind is enrolled at any time: enrolling one kind replaces the other.
  *
  * Lifecycle:
- *  - [enroll]: called when the user accepts the "Enable biometric unlock?" prompt.
- *  - [unwrap]: called on cold start if [hasEnrolledKey] returns `true`. Triggers a
- *    biometric prompt; on success returns the master key; on failure throws
- *    [BiometricUnwrapException].
+ *  - [enroll]: called after a successful login (DEVICE_CREDENTIAL by default) or
+ *    when the user opts in to biometric (BIOMETRIC).
+ *  - [unwrap]: called on cold start when [enrolledKind] returns non-null. For
+ *    DEVICE_CREDENTIAL it returns silently; for BIOMETRIC it triggers the platform
+ *    prompt. On failure throws [BiometricUnwrapException].
  *  - [clear]: called from `SessionManager.clearSession()` so logout / token reuse /
  *    inactivity expiry remove the wrapped blob alongside server tokens.
  *
  * Implementations:
- *  - Android: Keystore-backed AES-256-GCM key with `setUserAuthenticationRequired = true`
- *    so unwrap() routes through `BiometricPrompt`. Wrapped blob persisted via DataStore
- *    or a backup-excluded file. Per UPG-001-033, backup exclusion is mandatory.
- *  - iOS: Keychain item with `kSecAttrAccessibleWhenUnlockedThisDeviceOnly` and
- *    `kSecAttrAccessControl = .biometryCurrentSet`. `kSecAttrSynchronizable = false`
- *    keeps the item out of iCloud Keychain.
+ *  - Android: AndroidKeyStore-backed AES-256-GCM key. BIOMETRIC alias has
+ *    `setUserAuthenticationRequired(true)` and routes through `BiometricPrompt`;
+ *    DEVICE_CREDENTIAL alias does not require user auth — encrypted at rest in TEE
+ *    /StrongBox but readable without prompt. Both blobs persisted in the app's
+ *    private files dir and excluded from cloud backups via `android:allowBackup="false"`.
+ *  - iOS: Keychain items with `kSecAttrAccessibleWhenUnlockedThisDeviceOnly` and
+ *    `kSecAttrSynchronizable = false`. BIOMETRIC adds
+ *    `kSecAttrAccessControl = .biometryCurrentSet`; DEVICE_CREDENTIAL omits it so
+ *    `SecItemCopyMatching` returns the bytes without a biometric prompt.
  *
  * Threading: every method is `suspend`. Implementations dispatch hardware calls onto
  * a background dispatcher; callers can invoke from any context.
@@ -33,29 +44,42 @@ interface MasterKeyStore {
     /**
      * Returns `true` if the device supports a biometric prompt right now (hardware
      * present, biometrics enrolled, hardware not locked out). When `false`, the
-     * "Enable biometric unlock?" prompt should not be shown (UPG-001-034).
+     * "Enable biometric unlock?" prompt should not be shown (UPG-001-034) — but a
+     * DEVICE_CREDENTIAL enrolment can still proceed since it doesn't require
+     * biometrics.
      */
     suspend fun isBiometricAvailable(): Boolean
 
     /**
-     * Returns `true` when [enroll] has previously been called and the wrapped blob
-     * still exists. The cold-start path keys off this flag to decide whether to show
-     * the biometric prompt or fall through to password entry.
+     * Which kind of enrolment is currently persisted, or `null` if none is. Cold-start
+     * routing (see [com.plcoding.foldio.MainViewModel]) uses this to decide between:
+     *  - `null` → user must log in
+     *  - `DEVICE_CREDENTIAL` → call [unwrap] silently and route to Home
+     *  - `BIOMETRIC` → route to BiometricUnlockScreen which calls [unwrap] under a prompt
      */
-    suspend fun hasEnrolledKey(): Boolean
+    suspend fun enrolledKind(): EnrolmentKind?
 
     /**
-     * Persists [masterKey] into the platform secure-storage item, gated on biometric
-     * authentication for subsequent reads. Replaces any existing enrolment.
+     * Backwards-compatible shortcut: `enrolledKind() != null`.
+     */
+    suspend fun hasEnrolledKey(): Boolean = enrolledKind() != null
+
+    /**
+     * Persists [masterKey] into the platform secure-storage item under [kind]'s
+     * protection class. Enrolling a new kind replaces any existing enrolment of
+     * either kind so callers can freely switch (e.g. user upgrades from
+     * DEVICE_CREDENTIAL to BIOMETRIC in Settings).
      *
-     * Throws [BiometricUnwrapException] if the platform refuses to set up the key
-     * (e.g. user cancels the enrolment prompt where one is required).
+     * For BIOMETRIC, throws [BiometricUnwrapException] when the platform refuses to
+     * set up the key (e.g. user cancels the enrolment prompt). DEVICE_CREDENTIAL
+     * enrolment never prompts and only fails on hardware/storage errors.
      */
-    suspend fun enroll(masterKey: MasterKey)
+    suspend fun enroll(masterKey: MasterKey, kind: EnrolmentKind = EnrolmentKind.BIOMETRIC)
 
     /**
-     * Triggers the platform biometric prompt and returns the unwrapped [MasterKey] on
-     * success.
+     * Returns the unwrapped [MasterKey] from whichever enrolment kind is persisted.
+     * For BIOMETRIC this triggers the platform prompt; for DEVICE_CREDENTIAL it
+     * returns silently.
      *
      * @throws BiometricUnwrapException when the user cancels, fails too many times,
      *   the hardware is unavailable, or the wrapped blob has been invalidated by the
@@ -64,10 +88,28 @@ interface MasterKeyStore {
     suspend fun unwrap(): MasterKey
 
     /**
-     * Removes the wrapped blob and the underlying hardware key alias. Safe to call
-     * when no enrolment exists.
+     * Removes the wrapped blob(s) and the underlying hardware key alias(es) for both
+     * enrolment kinds. Safe to call when no enrolment exists.
      */
     suspend fun clear()
+}
+
+/**
+ * Two enrolment kinds for the master key blob — see [MasterKeyStore] for semantics.
+ */
+enum class EnrolmentKind {
+    /**
+     * Silent cold-start unwrap. Encrypted under a hardware-backed key but not
+     * biometric-gated. Used by the default "remember me" experience after a
+     * successful login.
+     */
+    DEVICE_CREDENTIAL,
+
+    /**
+     * Biometric-gated unwrap. Cold start routes through BiometricUnlockScreen which
+     * calls [MasterKeyStore.unwrap] to trigger the platform prompt.
+     */
+    BIOMETRIC,
 }
 
 /**

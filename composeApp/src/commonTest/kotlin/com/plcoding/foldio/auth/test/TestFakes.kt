@@ -335,9 +335,15 @@ class FakeMasterKeyVault(initial: MasterKey? = null) : MasterKeyVault {
  * In-memory [MasterKeyStore] fake for commonTest. Records call counts; the
  * actual hardware-backed flows (biometric prompt, Keychain, Keystore) live in
  * the platform actuals and are tested at the platform layer.
+ *
+ * Defaults the [enrolledKind] to [EnrolmentKind.BIOMETRIC] so existing tests that
+ * pass only `enrolled` continue to behave as biometric-enrolled — matches the
+ * pre-FIX-LOOP-2 semantics where the only enrolment kind was biometric.
  */
 class FakeMasterKeyStore(
     private var enrolled: MasterKey? = null,
+    private var enrolledKindValue: com.plcoding.foldio.core.domain.crypto.EnrolmentKind =
+        com.plcoding.foldio.core.domain.crypto.EnrolmentKind.BIOMETRIC,
     private var biometricAvailable: Boolean = true,
 ) : MasterKeyStore {
 
@@ -347,14 +353,22 @@ class FakeMasterKeyStore(
         private set
     var unwrapCallCount: Int = 0
         private set
+    var lastEnrolledKind: com.plcoding.foldio.core.domain.crypto.EnrolmentKind? = null
+        private set
 
     override suspend fun isBiometricAvailable(): Boolean = biometricAvailable
 
-    override suspend fun hasEnrolledKey(): Boolean = enrolled != null
+    override suspend fun enrolledKind(): com.plcoding.foldio.core.domain.crypto.EnrolmentKind? =
+        if (enrolled != null) enrolledKindValue else null
 
-    override suspend fun enroll(masterKey: MasterKey) {
+    override suspend fun enroll(
+        masterKey: MasterKey,
+        kind: com.plcoding.foldio.core.domain.crypto.EnrolmentKind,
+    ) {
         enrollCallCount++
         enrolled = masterKey
+        enrolledKindValue = kind
+        lastEnrolledKind = kind
     }
 
     override suspend fun unwrap(): MasterKey {

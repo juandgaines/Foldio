@@ -69,8 +69,12 @@
     <string name="email_verify_pending_title">Check your email</string>
     <!-- UPG-001-008/-012/-062: enumeration-resistant copy. Same string for all states. -->
     <string name="email_verify_pending_description">We sent a verification link to %1$s. Tap the link in the email to activate your account.</string>
-    <string name="email_verify_resend_button">Resend verification email</string>
+    <string name="email_verify_resend_button">Resend email</string>
     <string name="email_verify_resend_confirmation">Verification email sent.</string>
+    <!-- FIX-LOOP-2 #2: countdown CTA (Figma `Verify Email — Pending (Cooldown 2:00)` 455:41) -->
+    <string name="email_verify_resend_cooldown">Resend email in %1$s</string>
+    <!-- FIX-LOOP-2 #2: helper text below the back-to-sign-in link (Figma `Verify Email — Pending (Default)`). -->
+    <string name="email_verify_spam_hint">Didn\'t receive it? Check your spam folder.</string>
     <string name="email_verify_back_to_login">Back to sign in</string>
     <string name="email_verify_success_title">Email verified</string>
     <string name="email_verify_success_description">Your account is ready. Sign in to continue.</string>

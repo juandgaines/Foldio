@@ -1,12 +1,8 @@
 package com.plcoding.foldio.auth.presentation.register
 
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material3.Icon
@@ -18,11 +14,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.plcoding.foldio.core.designsystem.components.FoldioAuthLayout
 import com.plcoding.foldio.core.designsystem.components.FoldioPasswordRulesChecklist
 import com.plcoding.foldio.core.designsystem.components.FoldioPasswordTextField
 import com.plcoding.foldio.core.designsystem.components.FoldioPrimaryButton
@@ -97,14 +93,7 @@ fun RegisterScreen(
     val createAccountLabel = stringResource(Res.string.auth_tab_create_account)
 
     FoldioScaffold(snackbarHostState = snackbarHostState) { innerPadding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = spacing.lg),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
+        FoldioAuthLayout(modifier = Modifier.padding(innerPadding)) {
             // LOGIN-SPC-1: 72dp total from safe-area to the app icon.
             VerticalSpacer(height = 40.dp)
 

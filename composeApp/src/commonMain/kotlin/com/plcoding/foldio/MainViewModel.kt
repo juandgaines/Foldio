@@ -2,14 +2,18 @@ package com.plcoding.foldio
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import co.touchlab.kermit.Logger
 import com.plcoding.foldio.auth.domain.SessionManager
+import com.plcoding.foldio.core.domain.crypto.EnrolmentKind
 import com.plcoding.foldio.core.domain.crypto.MasterKeyStore
 import com.plcoding.foldio.core.domain.crypto.MasterKeyVault
 import com.plcoding.foldio.core.preferences.OnboardingPreferences
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -42,11 +46,13 @@ import kotlinx.coroutines.launch
  * state leak out of this class.
  */
 class MainViewModel(
-    sessionManager: SessionManager,
-    masterKeyVault: MasterKeyVault,
+    private val sessionManager: SessionManager,
+    private val masterKeyVault: MasterKeyVault,
     private val masterKeyStore: MasterKeyStore,
     private val onboardingPreferences: OnboardingPreferences,
 ) : ViewModel() {
+
+    private val logger = Logger.withTag("MainViewModel")
 
     // Onboarding is read once at construction from persistent storage. Exposed
     // as a StateFlow so it can participate in the combine below — starts as `null`
@@ -54,20 +60,32 @@ class MainViewModel(
     // completes.
     private val _onboardingComplete = MutableStateFlow<Boolean?>(null)
 
-    // Same pattern for the biometric enrolment check. Reading the platform store
+    // Same pattern for the master-key enrolment check. Reading the platform store
     // is suspend (it touches Keychain on iOS, Keystore on Android); we surface
     // it as a StateFlow so the combine waits for both async reads before
     // emitting Ready.
-    private val _hasBiometricEnrolment = MutableStateFlow<Boolean?>(null)
+    //
+    // FIX-LOOP-2 #3: this used to be a Boolean ("has biometric or not"). It now
+    // tracks the [EnrolmentKind] explicitly because DEVICE_CREDENTIAL enrolments
+    // unlock silently — the cold-start gate routes such users straight to
+    // Home after we [autoUnwrapDeviceCredential] populates the vault. Only
+    // BIOMETRIC enrolments require the BiometricUnlockRoute hop.
+    private val _enrolledKind = MutableStateFlow<EnrolmentKindResolution>(
+        EnrolmentKindResolution.Pending,
+    )
 
     val uiState: StateFlow<MainUiState> = combine(
         sessionManager.isLoggedIn,
         sessionManager.isHydrated,
         masterKeyVault.isUnlocked,
         _onboardingComplete,
-        _hasBiometricEnrolment,
-    ) { isLoggedIn, isHydrated, vaultUnlocked, onboardingComplete, hasBiometric ->
-        if (!isHydrated || onboardingComplete == null || hasBiometric == null) {
+        _enrolledKind,
+    ) { isLoggedIn, isHydrated, vaultUnlocked, onboardingComplete, enrolledKind ->
+        if (
+            !isHydrated ||
+            onboardingComplete == null ||
+            enrolledKind is EnrolmentKindResolution.Pending
+        ) {
             return@combine MainUiState.Loading
         }
         when {
@@ -75,7 +93,9 @@ class MainViewModel(
                 isOnboardingComplete = onboardingComplete,
             )
             !vaultUnlocked -> MainUiState.LoggedInLocked(
-                hasBiometricEnrolment = hasBiometric,
+                hasBiometricEnrolment =
+                    (enrolledKind as EnrolmentKindResolution.Resolved).kind ==
+                        EnrolmentKind.BIOMETRIC,
             )
             else -> MainUiState.LoggedInUnlocked
         }
@@ -90,14 +110,81 @@ class MainViewModel(
             _onboardingComplete.value = onboardingPreferences.isOnboardingComplete()
         }
         viewModelScope.launch {
-            // hasEnrolledKey is suspend (platform-backed). Resolve once on init —
-            // the value only changes when the user explicitly enrols / disables
-            // biometric, both of which happen via UI flows that already navigate
-            // away from the gate, so a one-shot read is sufficient. If we ever
-            // need live updates we can lift this into a dedicated StateFlow on
-            // MasterKeyStore.
-            _hasBiometricEnrolment.value = masterKeyStore.hasEnrolledKey()
+            resolveEnrolmentAndAutoUnwrap()
         }
+    }
+
+    /**
+     * Reads the persisted enrolment kind and, when it's [EnrolmentKind.DEVICE_CREDENTIAL],
+     * silently unwraps the master key into the vault so the user lands on Home
+     * directly — no biometric prompt, no re-login.
+     *
+     * Only runs when the session is hydrated AND the user has tokens persisted: a
+     * user who logged out (or was logged out by the server) shouldn't have their
+     * vault repopulated by a stray blob, so we wait for [SessionManager.isLoggedIn]
+     * to flip true before unwrapping.
+     */
+    private suspend fun resolveEnrolmentAndAutoUnwrap() {
+        // hasEnrolledKey is suspend (platform-backed). Resolve once on init —
+        // the value only changes when the user explicitly enrols / disables an
+        // unlock kind, both of which happen via UI flows that already navigate
+        // away from the gate, so a one-shot read is sufficient.
+        val kind = try {
+            masterKeyStore.enrolledKind()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (t: Throwable) {
+            logger.w(t) { "Failed to read enrolledKind; treating as no enrolment" }
+            null
+        }
+
+        if (kind != EnrolmentKind.DEVICE_CREDENTIAL) {
+            // Either no enrolment (user must log in) or BIOMETRIC enrolment (the
+            // gate will route to BiometricUnlockRoute and the user-driven unwrap
+            // happens there). Just publish and return.
+            _enrolledKind.value = EnrolmentKindResolution.Resolved(kind)
+            return
+        }
+
+        // DEVICE_CREDENTIAL: gate the silent unwrap on session hydration AND
+        // logged-in. If the user isn't logged in (e.g. uninstall + reinstall left
+        // a stale blob, or logout failed to clear the blob), wipe the blob to
+        // restore the canonical "not enrolled" state.
+        sessionManager.isHydrated.first { it }
+        if (!sessionManager.isLoggedIn.value) {
+            // Defensive cleanup — keeps the gate consistent.
+            try {
+                masterKeyStore.clear()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) { /* best effort */ }
+            _enrolledKind.value = EnrolmentKindResolution.Resolved(null)
+            return
+        }
+
+        try {
+            val masterKey = masterKeyStore.unwrap()
+            masterKeyVault.set(masterKey)
+            _enrolledKind.value = EnrolmentKindResolution.Resolved(
+                EnrolmentKind.DEVICE_CREDENTIAL,
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (t: Throwable) {
+            // Hardware error / blob corruption / KEY_INVALIDATED. Clear the bad
+            // blob and route the user back to Login so they re-derive the master
+            // key from password.
+            logger.w(t) { "Silent device-credential unwrap failed; clearing enrolment" }
+            try {
+                masterKeyStore.clear()
+            } catch (_: Throwable) { /* best effort */ }
+            _enrolledKind.value = EnrolmentKindResolution.Resolved(null)
+        }
+    }
+
+    private sealed interface EnrolmentKindResolution {
+        data object Pending : EnrolmentKindResolution
+        data class Resolved(val kind: EnrolmentKind?) : EnrolmentKindResolution
     }
 }
 

@@ -995,7 +995,7 @@ fun FoldioEncryptionStatusCardReencryptingPreview() {
 
 @PreviewTest
 @Preview(
-    name = "Inline card - WARNING INFO ERROR",
+    name = "Inline card - WARNING INFO ERROR SUCCESS",
     showBackground = true,
     uiMode = Configuration.UI_MODE_NIGHT_YES,
     widthDp = PREVIEW_WIDTH_PHONE,
@@ -1008,6 +1008,8 @@ fun FoldioInlineCardPreview() {
                 FoldioInlineCard(text = "Some uploads queued", kind = InlineCardKind.WARNING)
                 FoldioInlineCard(text = "New version available", kind = InlineCardKind.INFO)
                 FoldioInlineCard(text = "Failed to load folder", kind = InlineCardKind.ERROR)
+                // FIX-LOOP-2 #2: SUCCESS variant used by Verify Email — Resent (458:14).
+                FoldioInlineCard(text = "Verification email sent.", kind = InlineCardKind.SUCCESS)
             }
         }
     }

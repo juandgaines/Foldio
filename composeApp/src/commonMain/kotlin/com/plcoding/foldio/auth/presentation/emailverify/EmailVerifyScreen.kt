@@ -8,9 +8,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ErrorOutline
@@ -45,8 +43,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import com.plcoding.foldio.core.designsystem.components.FoldioAuthLayout
+import com.plcoding.foldio.core.designsystem.components.FoldioInlineCard
 import com.plcoding.foldio.core.designsystem.components.FoldioPrimaryButton
 import com.plcoding.foldio.core.designsystem.components.FoldioScaffold
+import com.plcoding.foldio.core.designsystem.components.InlineCardKind
 import com.plcoding.foldio.core.designsystem.components.VerticalSpacer
 import com.plcoding.foldio.core.designsystem.theme.FoldioTheme
 import com.plcoding.foldio.core.designsystem.theme.extended
@@ -57,10 +58,14 @@ import foldio.composeapp.generated.resources.email_verify_error_title
 import foldio.composeapp.generated.resources.email_verify_pending_description
 import foldio.composeapp.generated.resources.email_verify_pending_title
 import foldio.composeapp.generated.resources.email_verify_resend_button
+import foldio.composeapp.generated.resources.email_verify_resend_confirmation
+import foldio.composeapp.generated.resources.email_verify_resend_cooldown
+import foldio.composeapp.generated.resources.email_verify_spam_hint
 import foldio.composeapp.generated.resources.email_verify_success_action
 import foldio.composeapp.generated.resources.email_verify_success_description
 import foldio.composeapp.generated.resources.email_verify_success_title
 import foldio.composeapp.generated.resources.email_verify_verifying
+import kotlin.time.Duration
 import org.jetbrains.compose.resources.stringResource
 
 /**
@@ -83,10 +88,10 @@ fun EmailVerifyScreenRoot(
         when (event) {
             EmailVerifyEvent.NavigateToLogin -> onNavigateToLogin()
             EmailVerifyEvent.ResendConfirmed -> {
-                scope.launch {
-                    val message = getString(Res.string.email_verify_resend_confirmation)
-                    snackbarHostState.showSnackbar(message)
-                }
+                // FIX-LOOP-2 #2: success is surfaced by the inline banner in
+                // [PendingContent], not a transient snackbar. We keep the event
+                // so other consumers (e.g. analytics, accessibility announce)
+                // can still react, but no UI side-effect lives here.
             }
             is EmailVerifyEvent.ShowError -> {
                 scope.launch {
@@ -127,19 +132,18 @@ fun EmailVerifyScreen(
     val spacing = FoldioTheme.spacing
 
     FoldioScaffold(snackbarHostState = snackbarHostState) { innerPadding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = spacing.lg, vertical = spacing.lg),
-            horizontalAlignment = Alignment.CenterHorizontally,
+        // FIX-LOOP-2 #1: tablet/landscape responsive container.
+        FoldioAuthLayout(
+            modifier = Modifier.padding(innerPadding),
+            verticalArrangement = Arrangement.Center,
         ) {
             when (state.stage) {
                 EmailVerifyState.Stage.Pending -> PendingContent(
                     email = state.email,
                     isResending = state.isResending,
                     isResendOnCooldown = state.isResendOnCooldown,
+                    showResendBanner = state.showResendBanner,
+                    cooldownRemaining = state.cooldownRemaining,
                     onAction = onAction,
                 )
                 EmailVerifyState.Stage.Verifying -> VerifyingContent()
@@ -147,6 +151,8 @@ fun EmailVerifyScreen(
                 EmailVerifyState.Stage.Error -> ErrorContent(
                     isResending = state.isResending,
                     isResendOnCooldown = state.isResendOnCooldown,
+                    showResendBanner = state.showResendBanner,
+                    cooldownRemaining = state.cooldownRemaining,
                     onAction = onAction,
                 )
             }
@@ -159,6 +165,8 @@ private fun PendingContent(
     email: String,
     isResending: Boolean,
     isResendOnCooldown: Boolean,
+    showResendBanner: Boolean,
+    cooldownRemaining: Duration?,
     onAction: (EmailVerifyAction) -> Unit,
 ) {
     val spacing = FoldioTheme.spacing
@@ -202,8 +210,21 @@ private fun PendingContent(
 
         VerticalSpacer(height = spacing.xl)
 
+        // FIX-LOOP-2 #2: inline success banner above the button after resend
+        // (Figma `Verify Email — Resent` 458:14). Persists for the cooldown
+        // window — does not fade like a snackbar — and is dismissable.
+        if (showResendBanner) {
+            FoldioInlineCard(
+                text = stringResource(Res.string.email_verify_resend_confirmation),
+                kind = InlineCardKind.SUCCESS,
+                onDismiss = { onAction(EmailVerifyAction.OnDismissResendBanner) },
+                modifier = Modifier.fillMaxWidth(),
+            )
+            VerticalSpacer(height = spacing.md)
+        }
+
         FoldioPrimaryButton(
-            text = stringResource(Res.string.email_verify_resend_button),
+            text = resendButtonText(isResendOnCooldown, cooldownRemaining),
             onClick = { onAction(EmailVerifyAction.OnResendClick) },
             // UPG-001-013: rapid double-tap dedupe — disable while in-flight or on cooldown.
             enabled = !isResending && !isResendOnCooldown,
@@ -220,6 +241,17 @@ private fun PendingContent(
                 color = MaterialTheme.colorScheme.primary,
             )
         }
+
+        VerticalSpacer(height = spacing.md)
+
+        // FIX-LOOP-2 #2: helper hint below "Back to sign in" (Figma `Verify Email
+        // — Pending (Default)` 455:14). Stays visible across all pending sub-states.
+        Text(
+            text = stringResource(Res.string.email_verify_spam_hint),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+        )
     }
 }
 
@@ -289,6 +321,8 @@ private fun SuccessContent(onAction: (EmailVerifyAction) -> Unit) {
 private fun ErrorContent(
     isResending: Boolean,
     isResendOnCooldown: Boolean,
+    showResendBanner: Boolean,
+    cooldownRemaining: Duration?,
     onAction: (EmailVerifyAction) -> Unit,
 ) {
     val spacing = FoldioTheme.spacing
@@ -326,8 +360,18 @@ private fun ErrorContent(
 
         VerticalSpacer(height = spacing.xl)
 
+        if (showResendBanner) {
+            FoldioInlineCard(
+                text = stringResource(Res.string.email_verify_resend_confirmation),
+                kind = InlineCardKind.SUCCESS,
+                onDismiss = { onAction(EmailVerifyAction.OnDismissResendBanner) },
+                modifier = Modifier.fillMaxWidth(),
+            )
+            VerticalSpacer(height = spacing.md)
+        }
+
         FoldioPrimaryButton(
-            text = stringResource(Res.string.email_verify_resend_button),
+            text = resendButtonText(isResendOnCooldown, cooldownRemaining),
             onClick = { onAction(EmailVerifyAction.OnResendClick) },
             enabled = !isResending && !isResendOnCooldown,
             isLoading = isResending,
@@ -344,6 +388,36 @@ private fun ErrorContent(
             )
         }
     }
+}
+
+/**
+ * Returns the resend CTA copy based on cooldown state. While the timer is ticking
+ * we render "Resend email in M:SS"; once it expires (or has never started) we
+ * fall back to the static "Resend email" label. FIX-LOOP-2 #2.
+ */
+@Composable
+private fun resendButtonText(
+    isResendOnCooldown: Boolean,
+    cooldownRemaining: Duration?,
+): String = if (isResendOnCooldown && cooldownRemaining != null) {
+    stringResource(
+        Res.string.email_verify_resend_cooldown,
+        formatCooldown(cooldownRemaining),
+    )
+} else {
+    stringResource(Res.string.email_verify_resend_button)
+}
+
+/**
+ * Formats a [Duration] as `M:SS`. Rounds up to the next whole second so the
+ * countdown never displays "0:00" while the cooldown is still active.
+ */
+private fun formatCooldown(remaining: Duration): String {
+    val totalSeconds = ((remaining.inWholeMilliseconds + 999) / 1000).toInt().coerceAtLeast(0)
+    val minutes = totalSeconds / 60
+    val seconds = totalSeconds % 60
+    val secondsStr = if (seconds < 10) "0$seconds" else seconds.toString()
+    return "$minutes:$secondsStr"
 }
 
 @Composable
