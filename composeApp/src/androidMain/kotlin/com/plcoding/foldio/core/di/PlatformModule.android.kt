@@ -9,6 +9,7 @@ import com.plcoding.foldio.auth.data.token.EncryptedSessionDataSerializer
 import com.plcoding.foldio.auth.data.token.SecureTokenStorage
 import com.plcoding.foldio.auth.data.token.SecureTokenStore
 import com.plcoding.foldio.auth.data.token.SessionData
+import com.plcoding.foldio.auth.data.token.SessionDataStore
 import com.plcoding.foldio.auth.platform.AuthDeepLinkRouter
 import com.plcoding.foldio.auth.platform.BiometricActivityHolder
 import com.plcoding.foldio.core.data.encryption.CryptoProvider
@@ -56,15 +57,20 @@ private fun provideOnboardingDataStore(context: Context): DataStore<Preferences>
  * then wrapped in [CryptoProvider]'s AES-256-CBC envelope via
  * [EncryptedSessionDataSerializer] before being written — one encrypt +
  * one write per save instead of four.
+ *
+ * Returned wrapped in [SessionDataStore] so Koin can resolve it without
+ * colliding with the `DataStore<Preferences>` binding (both erase to the
+ * same `DataStore` class on the JVM).
  */
 private fun provideSessionDataStore(
     context: Context,
     cryptoProvider: CryptoProvider,
-): DataStore<SessionData> {
-    return DataStoreFactory.create(
+): SessionDataStore {
+    val delegate: DataStore<SessionData> = DataStoreFactory.create(
         serializer = EncryptedSessionDataSerializer(cryptoProvider),
         produceFile = { context.filesDir.resolve(SESSION_DATASTORE_FILE) },
     )
+    return SessionDataStore(delegate)
 }
 
 actual val platformModule: Module = module {
@@ -81,11 +87,11 @@ actual val platformModule: Module = module {
     single<MasterKeyStore> { AndroidMasterKeyStore(androidContext(), get(), get()) }
 
     single<DataStore<Preferences>> { provideOnboardingDataStore(androidContext()) }
-    single<DataStore<SessionData>> { provideSessionDataStore(androidContext(), get()) }
+    single { provideSessionDataStore(androidContext(), get()) }
 
     single {
         SecureTokenStorage(
-            dataStore = get(),
+            sessionDataStore = get(),
             dispatchers = get<DispatcherProvider>(),
         )
     } bind SecureTokenStore::class

@@ -1,6 +1,5 @@
 package com.plcoding.foldio.auth.data.token
 
-import androidx.datastore.core.DataStore
 import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
@@ -31,9 +30,13 @@ import kotlinx.coroutines.withContext
  * defensively so a slow decrypt doesn't block the caller's coroutine.
  */
 actual class SecureTokenStorage(
-    private val dataStore: DataStore<SessionData>,
+    sessionDataStore: SessionDataStore,
     private val dispatchers: DispatcherProvider,
 ) : SecureTokenStore {
+
+    // Unwrap the Koin-disambiguation wrapper once; the rest of the class treats
+    // it as a plain DataStore<SessionData>.
+    private val dataStore = sessionDataStore.delegate
 
     actual override suspend fun saveTokens(
         accessToken: String,
