@@ -20,7 +20,7 @@ import kotlinx.cinterop.ptr
 import kotlinx.cinterop.reinterpret
 import kotlinx.cinterop.usePinned
 import kotlinx.cinterop.value
-import kotlinx.coroutines.Dispatchers
+import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
 import kotlinx.coroutines.withContext
 
 /**
@@ -37,7 +37,9 @@ import kotlinx.coroutines.withContext
  *   on Apple platforms.
  */
 @OptIn(ExperimentalForeignApi::class)
-actual open class PasswordKdf actual constructor() {
+actual open class PasswordKdf actual constructor(
+    private val dispatchers: DispatcherProvider,
+) {
 
     init {
         // Idempotent. Returns 0 on success, 1 if already initialized, -1 on hard failure.
@@ -47,7 +49,7 @@ actual open class PasswordKdf actual constructor() {
     actual open suspend fun derive(
         password: String,
         params: KdfParams,
-    ): ByteArray = withContext(Dispatchers.Default) {
+    ): ByteArray = withContext(dispatchers.default) {
         require(params.kdfFunction == KdfParams.ARGON2ID) {
             "unsupported KDF: ${params.kdfFunction}"
         }
@@ -87,7 +89,7 @@ actual open class PasswordKdf actual constructor() {
     actual open suspend fun wrapMasterKey(
         masterKey: MasterKey,
         wrappingKey: ByteArray,
-    ): WrappedMasterKey = withContext(Dispatchers.Default) {
+    ): WrappedMasterKey = withContext(dispatchers.default) {
         require(wrappingKey.size == crypto_aead_aes256gcm_KEYBYTES.toInt()) {
             "wrapping key must be ${crypto_aead_aes256gcm_KEYBYTES} bytes"
         }
@@ -137,7 +139,7 @@ actual open class PasswordKdf actual constructor() {
     actual open suspend fun unwrapMasterKey(
         wrapped: WrappedMasterKey,
         wrappingKey: ByteArray,
-    ): MasterKey = withContext(Dispatchers.Default) {
+    ): MasterKey = withContext(dispatchers.default) {
         require(wrappingKey.size == crypto_aead_aes256gcm_KEYBYTES.toInt()) {
             "wrapping key must be ${crypto_aead_aes256gcm_KEYBYTES} bytes"
         }

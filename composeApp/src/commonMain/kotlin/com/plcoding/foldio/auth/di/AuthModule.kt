@@ -3,8 +3,11 @@ package com.plcoding.foldio.auth.di
 import com.plcoding.foldio.MainViewModel
 import com.plcoding.foldio.auth.data.AuthApiService
 import com.plcoding.foldio.auth.data.AuthRepositoryImpl
+import com.plcoding.foldio.auth.data.DataStoreKdfParamsCache
+import com.plcoding.foldio.auth.data.KdfParamsCache
 import com.plcoding.foldio.auth.data.SessionManagerImpl
 import com.plcoding.foldio.auth.domain.AuthRepository
+import com.plcoding.foldio.auth.domain.BiometricEnrolmentSignal
 import com.plcoding.foldio.auth.domain.SessionEventBus
 import com.plcoding.foldio.auth.domain.SessionManager
 import com.plcoding.foldio.auth.presentation.biometric.BiometricUnlockViewModel
@@ -53,11 +56,21 @@ val authModule = module {
     singleOf(::SessionManagerImpl) bind SessionManager::class
     singleOf(::AuthApiService)
 
-    // PasswordKdf is `expect class PasswordKdf()` with a no-arg constructor, so Koin
-    // can instantiate it from commonMain — expect/actual resolves to the platform
-    // `actual` implementation transparently at runtime. Single-bound here to avoid
-    // duplicate platform bindings.
-    single { PasswordKdf() }
+    // EXT-004 — KDF params cache. Backed by the same DataStore the rest of the
+    // app uses for non-sensitive preferences (registered in the platform
+    // modules). Holding the per-account Argon2id params + salt in plain
+    // OS-encrypted storage skips the `/auth/params` round-trip on every login
+    // and removes one in-memory copy of the salt from the heap (EXT-004 from
+    // the Phase 6c external review).
+    singleOf(::DataStoreKdfParamsCache) bind KdfParamsCache::class
+
+    // PasswordKdf is `expect class PasswordKdf(dispatchers: DispatcherProvider)` —
+    // expect/actual resolves to the platform `actual` implementation transparently
+    // at runtime. Single-bound here to avoid duplicate platform bindings. The
+    // DispatcherProvider injection (EXT-001/007/009) replaces every prior raw
+    // `Dispatchers.Default` reference in the actuals so tests can swap to a
+    // TestDispatcherProvider without monkey-patching.
+    single { PasswordKdf(get()) }
 
     // Process-lifetime in-memory holder for the unwrapped master key.
     // [InMemoryMasterKeyVault] is internal; bind via the public [MasterKeyVault]
@@ -76,6 +89,7 @@ val authModule = module {
             passwordKdf = get(),
             masterKeyVault = get(),
             masterKeyStore = get(),
+            kdfParamsCache = get(),
             applicationScope = get(qualifier = ApplicationScopeQualifier),
         )
     }
@@ -87,6 +101,13 @@ val authModule = module {
     // InactivityExpired, etc.) emitted by the token interceptor; consumed by App.kt.
     single { SessionEventBus() }
 
+    // FIX-LOOP-4 #28: process-wide signal for the post-login biometric
+    // enrolment prompt. Owned at the root so the dialog overlays whatever
+    // screen the user lands on — fixes the race where the prompt's old
+    // owner (LoginViewModel) was already destroyed by the time the prompt
+    // tried to show.
+    singleOf(::BiometricEnrolmentSignal)
+
     // Presentation layer
     viewModelOf(::MainViewModel)
     viewModelOf(::LoginViewModel)
@@ -97,16 +118,23 @@ val authModule = module {
     // EmailVerifyViewModel + PasswordChangeConfirmViewModel take primitive route
     // arguments (email/token), passed via Koin parametersOf at the composable
     // layer so the ViewModel never depends on navigation Route classes.
+    //
+    // BUGFIX 2026-05-08: parametersOf is positional, but `params.getOrNull()`
+    // (no index) returns the first match BY TYPE — with two String? args, both
+    // calls resolved to index 0 (the email), and EmailVerifyViewModel's
+    // onStart() fired `verifyEmail(email)` thinking it was the deep-link
+    // token. Indexed lookups via DefinitionParameters[i] route each constructor
+    // arg to its correct slot.
     viewModel { params ->
         EmailVerifyViewModel(
-            email = params.getOrNull(),
-            token = params.getOrNull(),
+            email = params.values.getOrNull(0) as? String,
+            token = params.values.getOrNull(1) as? String,
             authRepository = get(),
         )
     }
     viewModel { params ->
         PasswordChangeConfirmViewModel(
-            token = params.getOrNull(),
+            token = params.values.getOrNull(0) as? String,
             authRepository = get(),
         )
     }

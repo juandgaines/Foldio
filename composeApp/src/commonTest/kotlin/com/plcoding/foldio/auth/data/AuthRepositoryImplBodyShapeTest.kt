@@ -396,12 +396,14 @@ class AuthRepositoryImplBodyShapeTest {
         sessionManager: FakeSessionManager = FakeSessionManager(),
         vault: FakeMasterKeyVault = FakeMasterKeyVault(),
         store: FakeMasterKeyStore = FakeMasterKeyStore(),
+        kdfParamsCache: KdfParamsCache = InMemoryKdfParamsCache(),
     ): AuthRepositoryImpl = AuthRepositoryImpl(
         authApiService = api,
         sessionManager = sessionManager,
         passwordKdf = DeterministicPasswordKdf(),
         masterKeyVault = vault,
         masterKeyStore = store,
+        kdfParamsCache = kdfParamsCache,
         // WARN-002: bind the test scheduler explicitly. backgroundScope is
         // auto-cancelled by runTest at end of test.
         applicationScope = backgroundScope,
@@ -504,7 +506,7 @@ class AuthRepositoryImplBodyShapeTest {
      * round-trip. This is sufficient for the body-shape assertions: tests only
      * check sizes + that distinct salts produce distinct authKeys.
      */
-    private class DeterministicPasswordKdf : PasswordKdf() {
+    private class DeterministicPasswordKdf : PasswordKdf(TestDispatcherProvider()) {
         override suspend fun derive(password: String, params: KdfParams): ByteArray {
             val pw = password.encodeToByteArray()
             val out = ByteArray(KdfParams.OUTPUT_BYTES)

@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentSize
@@ -64,6 +65,21 @@ fun FoldioAuthAdaptiveLayout(
     modifier: Modifier = Modifier,
     brand: (@Composable ColumnScope.() -> Unit)? = null,
     horizontalPadding: Dp = FoldioTheme.spacing.lg,
+    /**
+     * Vertical stacking inside the inner column. Default `Top` keeps the
+     * existing layout for screens with a brand header (Login, Register,
+     * PasswordChange) — content sits below the safe-area inset and grows
+     * downward.
+     *
+     * Pass `Arrangement.Center` for screens whose Figma frame centers content
+     * vertically (Verify Email, Password Change Confirm, Biometric Unlock).
+     * The phone-portrait composition uses a `BoxWithConstraints`-driven
+     * `heightIn(min = viewport)` trick so `Center` actually centers the
+     * column inside its scrollable parent — without that, `verticalScroll`
+     * collapses the column to its content height and `Center` has nothing to
+     * arrange against.
+     */
+    verticalArrangement: Arrangement.Vertical = Arrangement.Top,
     form: @Composable ColumnScope.() -> Unit,
 ) {
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
@@ -76,6 +92,7 @@ fun FoldioAuthAdaptiveLayout(
             maxHeight < 600.dp -> HeightClass.Compact
             else -> HeightClass.Regular
         }
+        val viewportHeight = maxHeight
 
         when {
             widthClass == WidthClass.Compact ->
@@ -83,6 +100,8 @@ fun FoldioAuthAdaptiveLayout(
                     brand = brand,
                     form = form,
                     horizontalPadding = horizontalPadding,
+                    verticalArrangement = verticalArrangement,
+                    viewportHeight = viewportHeight,
                 )
 
             heightClass == HeightClass.Compact ->
@@ -103,19 +122,30 @@ fun FoldioAuthAdaptiveLayout(
 /**
  * Phone-portrait composition — edge-to-edge column, no card. Brand and form are
  * stacked vertically with the existing horizontal padding.
+ *
+ * The Column is given `Modifier.heightIn(min = viewportHeight)` so its
+ * intrinsic height is at least the available viewport even inside
+ * `verticalScroll`. That makes [Arrangement.Center] meaningful — without it,
+ * the scrollable column would collapse to wrap-content height and `Center`
+ * would have nothing to center against (the bug behind the
+ * EmailVerifyScreen "stuck at top" report).
  */
 @Composable
 private fun PhonePortraitLayout(
     brand: (@Composable ColumnScope.() -> Unit)?,
     form: @Composable ColumnScope.() -> Unit,
     horizontalPadding: Dp,
+    verticalArrangement: Arrangement.Vertical,
+    viewportHeight: Dp,
 ) {
     Column(
         modifier = Modifier
-            .fillMaxSize()
+            .fillMaxWidth()
+            .heightIn(min = viewportHeight)
             .verticalScroll(rememberScrollState())
             .padding(horizontal = horizontalPadding),
         horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = verticalArrangement,
     ) {
         CompositionLocalProvider(LocalAuthSurfaceKind provides AuthSurfaceKind.PhonePortrait) {
             brand?.invoke(this@Column)

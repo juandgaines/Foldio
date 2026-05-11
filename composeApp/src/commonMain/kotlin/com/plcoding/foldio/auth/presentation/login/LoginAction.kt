@@ -7,8 +7,8 @@ sealed interface LoginAction {
     data object OnLoginClick : LoginAction
     data object OnRegisterClick : LoginAction
     data object OnDismissInlineError : LoginAction
-    /** UPG-001-027 — user accepted the biometric enrolment prompt. */
-    data object OnEnrolBiometric : LoginAction
-    /** UPG-001-027 — user dismissed the biometric enrolment prompt. */
-    data object OnDismissBiometricPrompt : LoginAction
+    // FIX-LOOP-4 #28: OnEnrolBiometric / OnDismissBiometricPrompt removed.
+    // The biometric enrolment prompt is now a root overlay driven by
+    // BiometricEnrolmentSignal — App.kt owns the dialog and forwards the
+    // user's choice straight to the signal.
 }

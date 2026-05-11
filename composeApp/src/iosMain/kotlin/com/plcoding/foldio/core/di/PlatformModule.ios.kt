@@ -1,5 +1,8 @@
 package com.plcoding.foldio.core.di
 
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import com.plcoding.foldio.auth.data.token.SecureTokenStorage
 import com.plcoding.foldio.auth.data.token.SecureTokenStore
 import com.plcoding.foldio.auth.platform.AuthDeepLinkRouter
@@ -13,9 +16,42 @@ import com.plcoding.foldio.core.domain.crypto.IosMasterKeyStore
 import com.plcoding.foldio.core.domain.crypto.MasterKeyStore
 import com.plcoding.foldio.core.preferences.OnboardingPreferences
 import com.plcoding.foldio.core.preferences.OnboardingPreferencesImpl
+import okio.Path.Companion.toPath
 import org.koin.core.module.Module
 import org.koin.dsl.bind
 import org.koin.dsl.module
+import platform.Foundation.NSDocumentDirectory
+import platform.Foundation.NSFileManager
+import platform.Foundation.NSUserDomainMask
+
+private const val SESSION_DATASTORE_FILE = "session.preferences_pb"
+
+@OptIn(kotlinx.cinterop.ExperimentalForeignApi::class)
+private fun documentDirectory(): String {
+    val url = NSFileManager.defaultManager.URLForDirectory(
+        directory = NSDocumentDirectory,
+        inDomain = NSUserDomainMask,
+        appropriateForURL = null,
+        create = false,
+        error = null,
+    )?.path
+    return requireNotNull(url) { "iOS NSDocumentDirectory unavailable" }
+}
+
+/**
+ * iOS counterpart to Android's `provideSessionDataStore`. Creates the same
+ * `DataStore<Preferences>` instance the rest of the KMP code expects (used by
+ * `DataStoreSyncPreferences` + the new `DataStoreKdfParamsCache`). Backed by an
+ * okio file in the app's `NSDocumentDirectory` — sandboxed to Foldio, wiped on
+ * uninstall like every other auth-relevant artifact.
+ */
+private fun provideSessionDataStore(): DataStore<Preferences> {
+    return PreferenceDataStoreFactory.createWithPath(
+        produceFile = {
+            "${documentDirectory()}/$SESSION_DATASTORE_FILE".toPath()
+        },
+    )
+}
 
 actual val platformModule: Module = module {
     single { CryptoProvider() }
@@ -29,13 +65,18 @@ actual val platformModule: Module = module {
     // platform module does NOT bind it (would be a duplicate definition).
     // MasterKeyStore IS bound here because the iOS actual takes no constructor args
     // but needs platform-specific selection (IosMasterKeyStore vs AndroidMasterKeyStore).
-    single<MasterKeyStore> { IosMasterKeyStore() }
+    single<MasterKeyStore> { IosMasterKeyStore(get(), get()) }
 
     // iOS SecureTokenStorage uses Keychain directly — no DataStore or CryptoProvider
     // needed, since Keychain entries are already encrypted at rest by the OS.
     single {
         SecureTokenStorage(dispatchers = get<DispatcherProvider>())
     } bind SecureTokenStore::class
+
+    // Shared session DataStore for KMP-ported code that wants a `DataStore<Preferences>`
+    // — non-sensitive only (sync cursor, KDF params cache). Sensitive bytes go through
+    // SecureTokenStorage / MasterKeyStore (Keychain-backed) instead. EXT-004.
+    single<DataStore<Preferences>> { provideSessionDataStore() }
 
     // Onboarding flag is device-local (AC-001-059). NSUserDefaults is scoped to the
     // app bundle and cleared on uninstall, satisfying AC-001-060.

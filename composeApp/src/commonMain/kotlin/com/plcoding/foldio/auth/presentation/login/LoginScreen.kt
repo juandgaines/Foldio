@@ -13,7 +13,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.plcoding.foldio.auth.presentation.biometric.BiometricEnrolmentDialog
 import com.plcoding.foldio.core.designsystem.components.FoldioAuthAdaptiveLayout
 import com.plcoding.foldio.core.designsystem.components.FoldioBrandHeader
 import com.plcoding.foldio.core.designsystem.components.FoldioInlineErrorBanner
@@ -27,7 +26,9 @@ import com.plcoding.foldio.core.designsystem.theme.FoldioTheme
 import com.plcoding.foldio.core.presentation.util.ObserveAsEvents
 import foldio.composeapp.generated.resources.Res
 import foldio.composeapp.generated.resources.action_retry
+import foldio.composeapp.generated.resources.auth_email_placeholder
 import foldio.composeapp.generated.resources.auth_kdf_deriving
+import foldio.composeapp.generated.resources.auth_password_placeholder
 import foldio.composeapp.generated.resources.auth_tab_create_account
 import foldio.composeapp.generated.resources.auth_tab_sign_in
 import foldio.composeapp.generated.resources.email_label
@@ -137,7 +138,7 @@ fun LoginScreen(
                 value = state.email,
                 onValueChange = { onAction(LoginAction.OnEmailChange(it)) },
                 label = stringResource(Res.string.email_label),
-                placeholder = "your@email.com",
+                placeholder = stringResource(Res.string.auth_email_placeholder),
                 error = state.emailError?.asString(),
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -148,7 +149,7 @@ fun LoginScreen(
                 value = state.password,
                 onValueChange = { onAction(LoginAction.OnPasswordChange(it)) },
                 label = stringResource(Res.string.password_label),
-                placeholder = "••••••••",
+                placeholder = stringResource(Res.string.auth_password_placeholder),
                 isPasswordVisible = state.isPasswordVisible,
                 onTogglePasswordVisibility = {
                     onAction(LoginAction.OnTogglePasswordVisibility)
@@ -200,14 +201,10 @@ fun LoginScreen(
             VerticalSpacer(height = spacing.xl)
         }
 
-        // UPG-001-027: biometric enrolment one-shot prompt after first successful
-        // login. The screen routes to Home only after the user picks Enable or
-        // Maybe-later — see [LoginViewModel.enrolBiometric] / OnDismissBiometricPrompt.
-        if (state.showBiometricEnrolmentPrompt) {
-            BiometricEnrolmentDialog(
-                onEnable = { onAction(LoginAction.OnEnrolBiometric) },
-                onDismiss = { onAction(LoginAction.OnDismissBiometricPrompt) },
-            )
-        }
+        // FIX-LOOP-4 #28: BiometricEnrolmentDialog removed from this screen.
+        // The dialog now lives at the root composition (App.kt) so it
+        // overlays HomeGraph after login success — putting it on LoginScreen
+        // meant the dialog never showed because LoginScreen was popped off
+        // the back stack before LoginViewModel could set the visibility flag.
     }
 }

@@ -1,6 +1,7 @@
 package com.plcoding.foldio.auth.presentation.biometric
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -81,6 +82,7 @@ fun BiometricUnlockScreen(
         // routes back to LoginScreen via the secondary CTA.
         FoldioAuthAdaptiveLayout(
             modifier = Modifier.padding(innerPadding),
+            verticalArrangement = Arrangement.Center,
             brand = {
                 Box(
                     modifier = Modifier

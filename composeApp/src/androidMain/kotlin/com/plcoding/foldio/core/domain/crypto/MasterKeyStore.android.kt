@@ -11,7 +11,7 @@ import androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_STRONG
 import androidx.biometric.BiometricPrompt
 import androidx.fragment.app.FragmentActivity
 import com.plcoding.foldio.auth.platform.BiometricActivityHolder
-import kotlinx.coroutines.Dispatchers
+import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -39,6 +39,7 @@ import kotlin.coroutines.resumeWithException
 class AndroidMasterKeyStore(
     private val context: Context,
     private val activityHolder: BiometricActivityHolder,
+    private val dispatchers: DispatcherProvider,
 ) : MasterKeyStore {
 
     private val biometricManager: BiometricManager
@@ -47,11 +48,11 @@ class AndroidMasterKeyStore(
     private fun blobFile(kind: EnrolmentKind): File =
         File(context.filesDir, blobFilenameFor(kind))
 
-    override suspend fun isBiometricAvailable(): Boolean = withContext(Dispatchers.Default) {
+    override suspend fun isBiometricAvailable(): Boolean = withContext(dispatchers.default) {
         biometricManager.canAuthenticate(BIOMETRIC_STRONG) == BiometricManager.BIOMETRIC_SUCCESS
     }
 
-    override suspend fun enrolledKind(): EnrolmentKind? = withContext(Dispatchers.IO) {
+    override suspend fun enrolledKind(): EnrolmentKind? = withContext(dispatchers.io) {
         // DEVICE_CREDENTIAL is checked first because it's the more common case
         // (default "remember me" path). Returning the first match is fine: enroll()
         // wipes the other kind so only one is ever present.
@@ -92,7 +93,7 @@ class AndroidMasterKeyStore(
         } finally {
             keyBytes.fill(0)
         }
-        withContext(Dispatchers.IO) {
+        withContext(dispatchers.io) {
             blobFile(kind).writeBytes(blob)
         }
     }
@@ -107,7 +108,7 @@ class AndroidMasterKeyStore(
         if (kind == EnrolmentKind.BIOMETRIC && !isBiometricAvailable()) {
             throw BiometricUnwrapException(BiometricUnwrapFailure.UNAVAILABLE)
         }
-        val blob = withContext(Dispatchers.IO) {
+        val blob = withContext(dispatchers.io) {
             val f = blobFile(kind)
             if (!f.exists()) null else f.readBytes()
         } ?: throw BiometricUnwrapException(BiometricUnwrapFailure.KEY_INVALIDATED)
@@ -141,7 +142,7 @@ class AndroidMasterKeyStore(
         }
     }
 
-    override suspend fun clear() = withContext(Dispatchers.IO) {
+    override suspend fun clear() = withContext(dispatchers.io) {
         clearInternal()
     }
 

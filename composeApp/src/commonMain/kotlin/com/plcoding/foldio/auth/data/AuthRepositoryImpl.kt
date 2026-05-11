@@ -19,6 +19,7 @@ import com.plcoding.foldio.core.domain.crypto.WrappedMasterKey
 import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.EmptyResult
 import com.plcoding.foldio.core.domain.util.Result
+import com.plcoding.foldio.core.domain.util.getOrElse
 import com.plcoding.foldio.core.domain.util.map
 import com.plcoding.foldio.core.domain.util.onSuccess
 import kotlinx.coroutines.CoroutineScope
@@ -57,6 +58,12 @@ internal class AuthRepositoryImpl(
     private val passwordKdf: PasswordKdf,
     private val masterKeyVault: MasterKeyVault,
     private val masterKeyStore: MasterKeyStore,
+    // EXT-004 — per-account Argon2id params + salt cached in plain
+    // OS-encrypted storage. Looked up before every login() to skip the
+    // /auth/params round-trip on cache hit; written on register success and
+    // login success; cleared on confirmPasswordChange() (salt rotation) and
+    // SessionManager.clearSession() (logout / token reuse / inactivity).
+    private val kdfParamsCache: KdfParamsCache,
     // Application-lifetime scope used to detach the logout sequence from the
     // caller's coroutine scope so navigation cancellation cannot abort the server
     // call + local clear mid-flight. REQUIRED — production wiring supplies the
@@ -71,19 +78,23 @@ internal class AuthRepositoryImpl(
         email: String,
         password: String,
     ): Result<AuthInfo, DataError> {
-        // 1. Fetch KDF params (synthetic salt for unknown emails — same code path
-        //    either way; the failure is surfaced uniformly via AUTH_INVALID_CREDENTIALS
-        //    on the subsequent /auth/login call).
-        val paramsResult = authApiService.getAuthParams(email)
-        val params = when (paramsResult) {
-            is Result.Success -> paramsResult.data
-            is Result.Failure -> return Result.Failure(paramsResult.error)
+        // 1. Resolve KDF params. EXT-004: try the persistent cache first so a
+        //    repeat login on the same device skips the /auth/params round-trip
+        //    entirely; on miss, fall through to the network and warm the cache
+        //    on the next successful login. Synthetic salts for unknown emails
+        //    are cache-MISS by design (the server returns a deterministic
+        //    synthetic salt that we never persist).
+        val cached = kdfParamsCache.get(email)
+        val kdfParams: KdfParams = if (cached != null) {
+            cached
+        } else {
+            val params = authApiService.getAuthParams(email)
+                .getOrElse { return Result.Failure(it) }
+            val serverSalt = decodeBase64OrNull(params.salt)
+                ?: return Result.Failure(AuthError.KdfMismatch)
+            params.toKdfParams(serverSalt)
+                ?: return Result.Failure(AuthError.KdfMismatch)
         }
-
-        val serverSalt = decodeBase64OrNull(params.salt)
-            ?: return Result.Failure(AuthError.KdfMismatch)
-        val kdfParams = params.toKdfParams(serverSalt)
-            ?: return Result.Failure(AuthError.KdfMismatch)
 
         // 2. Derive authKey + wrappingKey from the same plaintext password under
         //    domain-separated salts. Argon2id is CPU-bound; PasswordKdf actuals
@@ -93,16 +104,12 @@ internal class AuthRepositoryImpl(
         val wrappingKey = passwordKdf.derive(password, kdfParams.forWrappingKey())
 
         // 3. Send authKey to the server.
-        val loginResult = authApiService.loginZk(
+        val response = authApiService.loginZk(
             LoginRequestDto(
                 email = email,
                 authKey = Base64.encode(authKey),
             ),
-        )
-        val response = when (loginResult) {
-            is Result.Success -> loginResult.data
-            is Result.Failure -> return Result.Failure(loginResult.error)
-        }
+        ).getOrElse { return Result.Failure(it) }
 
         // 4. Unwrap the wrappedMasterKey under the wrappingKey we just derived.
         val wrappedBytes = decodeBase64OrNull(response.wrappedMasterKey)
@@ -132,6 +139,10 @@ internal class AuthRepositoryImpl(
         // returns 202 PENDING_VERIFICATION; the user is not yet logged in. Email
         // persists at the next successful login.
         sessionManager.setSession(authInfo, email = email)
+        // EXT-004 — warm the KDF params cache so the next login on this device
+        // skips the /auth/params round-trip. Always-write keeps the entry fresh
+        // when the server rotates canonical Argon2id parameters.
+        kdfParamsCache.put(email, kdfParams)
         return Result.Success(authInfo)
     }
 
@@ -144,11 +155,8 @@ internal class AuthRepositoryImpl(
         //    the server returns a deterministic synthetic salt — we don't use that
         //    salt for the new account since the server picks the real salt during
         //    registration. We still need the canonical kdf* values though.)
-        val paramsResult = authApiService.getAuthParams(email)
-        val canonicalParams = when (paramsResult) {
-            is Result.Success -> paramsResult.data
-            is Result.Failure -> return Result.Failure(paramsResult.error)
-        }
+        val canonicalParams = authApiService.getAuthParams(email)
+            .getOrElse { return Result.Failure(it) }
 
         // 2. Generate a fresh client-side salt + master key.
         val clientSalt = passwordKdf.generateSalt()
@@ -177,10 +185,16 @@ internal class AuthRepositoryImpl(
                 wrappedMasterKey = Base64.encode(wrappedMasterKey.copyBytes()),
             ),
         )
-        return when (registerResult) {
-            is Result.Success -> Result.Success(RegisterResult.PendingVerification(email))
-            is Result.Failure -> Result.Failure(registerResult.error)
-        }
+        return registerResult
+            .onSuccess {
+                // EXT-004 — warm the cache with the parameters the server will
+                // use for this account. The user is not yet logged in (the 202
+                // PENDING_VERIFICATION response gates that on the email link),
+                // but the salt + Argon2id constants are now bound to this
+                // email and won't change until a password change rotates them.
+                kdfParamsCache.put(email = email, params = kdfParams)
+            }
+            .map { RegisterResult.PendingVerification(email) }
     }
 
     override suspend fun verifyEmail(token: String): EmptyResult<DataError> {
@@ -202,11 +216,8 @@ internal class AuthRepositoryImpl(
         val email = currentUserEmail()
             ?: return Result.Failure(AuthError.InvalidCredentials)
 
-        val paramsResult = authApiService.getAuthParams(email)
-        val currentParams = when (paramsResult) {
-            is Result.Success -> paramsResult.data
-            is Result.Failure -> return Result.Failure(paramsResult.error)
-        }
+        val currentParams = authApiService.getAuthParams(email)
+            .getOrElse { return Result.Failure(it) }
         val currentSalt = decodeBase64OrNull(currentParams.salt)
             ?: return Result.Failure(AuthError.KdfMismatch)
         val currentKdfParams = currentParams.toKdfParams(currentSalt)
@@ -247,9 +258,17 @@ internal class AuthRepositoryImpl(
             // proactively clears its local session. This wipes tokens, the
             // master-key vault, and the biometric-wrapped key. The user must
             // re-authenticate with the new password to resume.
+            // EXT-004 — also invalidate the cached KDF params for this email:
+            // the server has rotated the salt as part of the password change,
+            // so the cached entry is now stale and would force a /auth/params
+            // re-fetch on next login anyway.
+            val email = sessionManager.getEmail()
             masterKeyVault.clear()
             masterKeyStore.clear()
             sessionManager.clearSession()
+            if (!email.isNullOrBlank()) {
+                kdfParamsCache.remove(email)
+            }
         }
         return result
     }
@@ -258,12 +277,18 @@ internal class AuthRepositoryImpl(
         return applicationScope.async {
             val accessToken = sessionManager.getAccessToken()
             val refreshToken = sessionManager.getRefreshToken()
+            val email = sessionManager.getEmail()
 
             // Always clear the master key first — even if we can't reach the
             // server, the user wants to log out locally; leaving the master key
             // in memory would defeat that.
             masterKeyVault.clear()
             masterKeyStore.clear()
+            // EXT-004 — drop the cached KDF entry for this account so a stale
+            // logout doesn't leave per-account residue on disk.
+            if (!email.isNullOrBlank()) {
+                kdfParamsCache.remove(email)
+            }
 
             if (accessToken.isNullOrBlank() || refreshToken.isNullOrBlank()) {
                 sessionManager.clearSession()

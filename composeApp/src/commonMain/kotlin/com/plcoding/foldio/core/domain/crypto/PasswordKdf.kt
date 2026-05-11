@@ -1,5 +1,7 @@
 package com.plcoding.foldio.core.domain.crypto
 
+import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
+
 /**
  * Platform-backed Argon2id key derivation + AES-256-GCM master-key wrapping.
  *
@@ -23,9 +25,9 @@ package com.plcoding.foldio.core.domain.crypto
  * - Argon2id implementation must be **constant-time** and audited (e.g. libsodium,
  *   BouncyCastle 1.66+). Hand-rolled implementations are not acceptable.
  * - [derive] is CPU-intensive (≈500ms–2s on mid-range devices). Actuals MUST dispatch
- *   the work to a background dispatcher (`Dispatchers.Default` or equivalent) — the
+ *   the work via the injected [DispatcherProvider]'s `default` dispatcher — the
  *   function is `suspend` so callers can call it from a ViewModel without blocking
- *   the main thread (UPG-001-006, PERF-002).
+ *   the main thread (UPG-001-006, PERF-002, EXT-009).
  * - Random sources for [generateSalt] / [generateMasterKey] / IV inside
  *   [wrapMasterKey] MUST be cryptographically secure (`SecureRandom` on JVM,
  *   `SecRandomCopyBytes` on Apple platforms).
@@ -33,7 +35,7 @@ package com.plcoding.foldio.core.domain.crypto
  *   before they reach [MasterKey]) SHOULD be zeroed after use where the platform
  *   permits (best-effort).
  */
-expect open class PasswordKdf() {
+expect open class PasswordKdf(dispatchers: DispatcherProvider) {
 
     open suspend fun derive(password: String, params: KdfParams): ByteArray
 

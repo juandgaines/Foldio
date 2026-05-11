@@ -88,9 +88,10 @@ fun FoldioDialog(
             shape = FoldioTheme.shapes.dialogShape,
             color = MaterialTheme.colorScheme.surfaceVariant,
         ) {
-            // Figma `dialog` (820:244) centers the icon plate + title + body
-            // for the Horizontal layout and left-aligns them for Stacked. The
-            // horizontalAlignment switch keeps both layouts in one Column.
+            // Figma `dialog` (820:244): the icon plate is centered for BOTH
+            // layouts. Text + CTAs follow layout (centered for Horizontal,
+            // start-aligned for Stacked). Override the column's start
+            // alignment for the icon via `Modifier.align(CenterHorizontally)`.
             val isHorizontal = layout == FoldioDialogLayout.HORIZONTAL
             Column(
                 modifier = Modifier
@@ -98,7 +99,10 @@ fun FoldioDialog(
                     .padding(24.dp),
                 horizontalAlignment = if (isHorizontal) Alignment.CenterHorizontally else Alignment.Start,
             ) {
-                DialogIconPlate(kind = effectiveKind)
+                DialogIconPlate(
+                    kind = effectiveKind,
+                    modifier = Modifier.align(Alignment.CenterHorizontally),
+                )
                 VerticalSpacer(height = 16.dp)
 
                 Text(
@@ -141,10 +145,13 @@ fun FoldioDialog(
 }
 
 @Composable
-private fun DialogIconPlate(kind: FoldioDialogKind) {
+private fun DialogIconPlate(
+    kind: FoldioDialogKind,
+    modifier: Modifier = Modifier,
+) {
     val (icon, tint) = kindIconAndTint(kind)
     Box(
-        modifier = Modifier
+        modifier = modifier
             .size(52.dp)
             .clip(RoundedCornerShape(16.dp))
             .background(tint.copy(alpha = 0.12f)),

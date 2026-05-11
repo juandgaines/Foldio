@@ -23,3 +23,22 @@ fun <E : Error> Result<*, E>.asEmptyResult(): EmptyResult<E> {
         is Result.Failure -> Result.Failure(error)
     }
 }
+
+/**
+ * Unwraps a [Result.Success] or hands the [Result.Failure]'s error to the caller
+ * via [onFailure], which MUST diverge (`return` / `throw`) — Kotlin's `Nothing`
+ * return type enforces this at the type level.
+ *
+ * Lets call sites flatten the common "early-return on failure, continue with the
+ * unwrapped value" pattern from a `when (result) { Success -> ...; Failure -> return ... }`
+ * ladder to a single line:
+ *
+ *     val params = paramsResult.getOrElse { return Result.Failure(it) }
+ *
+ * EXT-005 from the Phase 6c external review.
+ */
+inline fun <D, E : Error> Result<D, E>.getOrElse(onFailure: (E) -> Nothing): D =
+    when (this) {
+        is Result.Success -> data
+        is Result.Failure -> onFailure(error)
+    }
