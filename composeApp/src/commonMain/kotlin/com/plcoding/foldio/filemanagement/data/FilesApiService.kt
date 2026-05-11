@@ -8,6 +8,7 @@ import com.plcoding.foldio.core.data.network.responseToResult
 import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.EmptyResult
 import com.plcoding.foldio.core.domain.util.Result
+import com.plcoding.foldio.core.domain.util.map
 import com.plcoding.foldio.filemanagement.data.dto.ContentItemDto
 import com.plcoding.foldio.filemanagement.data.dto.CreateItemRequest
 import com.plcoding.foldio.filemanagement.data.dto.ErrorResponseDto
@@ -50,13 +51,22 @@ internal class FilesApiService(
     ): Result<ContentItemDto, DataError.Remote> =
         httpClient.get<ContentItemDto>(route = "/files/$id")
 
+    /**
+     * GET `/files/recents` returns a paginated `FileListDto` envelope per
+     * `docs/backend-api/03-items.md` — same shape as `GET /files`. The
+     * recents UI only consumes a flat list, so this method unwraps the
+     * envelope and returns the items directly. Pagination cursors are
+     * intentionally discarded (the recents endpoint caps at 20 items and
+     * the spec doesn't expose paging at the UI layer in this iteration —
+     * see UPG-002 R3 PR1 commit 1 spec correction).
+     */
     suspend fun getRecents(
         limit: Int,
     ): Result<List<ContentItemDto>, DataError.Remote> =
-        httpClient.get<List<ContentItemDto>>(
+        httpClient.get<PaginatedItemsDto>(
             route = "/files/recents",
             queryParams = mapOf("limit" to limit),
-        )
+        ).map { it.items }
 
     suspend fun search(
         query: String,
