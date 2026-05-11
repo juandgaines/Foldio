@@ -19,16 +19,36 @@ data object RegisterRoute
 @Serializable
 data object OnboardingRoute
 
-@Serializable
-data object ForgotPasswordRoute
-
 /**
- * Reset-password route reached via deep link from the reset email.
- * [token] is nullable — a missing or malformed deep link lands on the screen with
- * `token == null`, which surfaces the invalid-token state immediately (AC-001-051).
+ * UPG-001: in-session password change (phase 1).
+ * Reached from Settings; requires authenticated session.
  */
 @Serializable
-data class ResetPasswordRoute(val token: String? = null)
+data object PasswordChangeRoute
+
+/**
+ * UPG-001: password change confirm (phase 2) — sessionless deep-link target
+ * from `/auth/password-change/confirm`. Token arrives via custom scheme
+ * `foldio://auth/password-change/confirm?token=...` or Universal Link
+ * `https://foldio.app/auth/password-change/confirm?token=...`.
+ */
+@Serializable
+data class PasswordChangeConfirmRoute(val token: String? = null)
+
+/**
+ * UPG-001: email verification screen shown after register (PENDING_VERIFICATION).
+ * Also re-entered from a deep link `foldio://auth/verify?token=...` /
+ * `https://foldio.app/auth/verify?token=...`.
+ */
+@Serializable
+data class EmailVerifyRoute(val email: String? = null, val token: String? = null)
+
+/**
+ * UPG-001: cold-start biometric unlock gate when biometric enrolment is enabled.
+ * Routed from the root session gate when isHydrated && hasEnroledBiometric.
+ */
+@Serializable
+data object BiometricUnlockRoute
 
 // Home screen routes
 

@@ -78,11 +78,10 @@ class LoginViewModel(
                 }
             }
 
-            LoginAction.OnForgotPasswordClick -> {
-                viewModelScope.launch {
-                    eventChannel.send(LoginEvent.NavigateToForgotPassword)
-                }
-            }
+            // UPG-001: OnForgotPasswordClick removed — forgot-password flow is gone in
+            // the new spec. Users with an authenticated session can change their
+            // password via PasswordChangeScreen (Settings entry); users locked out
+            // have no in-app self-recovery in this iteration.
 
             LoginAction.OnDismissInlineError -> {
                 _state.update { it.copy(inlineError = null) }

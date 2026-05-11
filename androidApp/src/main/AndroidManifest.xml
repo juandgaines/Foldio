@@ -3,6 +3,7 @@
 
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
 
     <application
         android:name=".FoldioApplication"
@@ -15,12 +16,42 @@
         android:theme="@style/Theme.Foldio">
         <activity
             android:exported="true"
+            android:launchMode="singleTask"
             android:windowSoftInputMode="adjustResize"
             android:name=".MainActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
 
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+
+            <!--
+              Custom-scheme deep links (UPG-001-010, UPG-001-044) for email-verify
+              and password-change-confirm. Guaranteed in-app path regardless of App
+              Links verification status.
+            -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="foldio" android:host="auth" />
+            </intent-filter>
+
+            <!--
+              App Links (GAP-UPG-001-A). autoVerify routes https://foldio.app/auth/*
+              into the app without the chooser dialog when verification succeeds.
+
+              TODO(ops): server must publish the digital asset links file at
+                https://foldio.app/.well-known/assetlinks.json
+              with this app's package + signing-cert SHA-256 before autoVerify
+              returns true on install. Until then, https links open in the browser
+              and the custom scheme above remains the in-app path.
+            -->
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="foldio.app" android:pathPrefix="/auth/" />
             </intent-filter>
         </activity>
     </application>

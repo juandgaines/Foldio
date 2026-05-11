@@ -33,6 +33,7 @@
     <string name="confirm_password_label">CONFIRM PASSWORD</string>
     <string name="login_button">Sign In</string>
     <string name="register_button">Create Account</string>
+    <!-- TODO(UPG-001): remove `forgot_password` once LoginScreen drops the link (forgot-password is now Settings-only). -->
     <string name="forgot_password">Forgot password?</string>
     <string name="dont_have_account">Don\'t have an account? Register</string>
     <string name="already_have_account">Already have an account? Sign In</string>
@@ -64,26 +65,71 @@
     <string name="onboarding_skip">Skip</string>
     <string name="onboarding_next">Next</string>
 
-    <!-- Auth: forgot password -->
-    <string name="forgot_password_title">Reset your password</string>
-    <string name="forgot_password_description">Enter your email and we\'ll send you a reset link.</string>
-    <string name="forgot_password_send_link">Send reset link</string>
-    <string name="forgot_password_email_sent_title">Check your email</string>
-    <string name="forgot_password_email_sent_description">We sent a reset link to %1$s. It may take a few minutes.</string>
-    <string name="forgot_password_back_to_login">Back to sign in</string>
+    <!-- UPG-001: email verification (two-phase registration) -->
+    <string name="email_verify_pending_title">Check your email</string>
+    <!-- UPG-001-008/-012/-062: enumeration-resistant copy. Same string for all states. -->
+    <string name="email_verify_pending_description">We sent a verification link to %1$s. Tap the link in the email to activate your account.</string>
+    <string name="email_verify_resend_button">Resend verification email</string>
+    <string name="email_verify_resend_confirmation">Verification email sent.</string>
+    <string name="email_verify_back_to_login">Back to sign in</string>
+    <string name="email_verify_success_title">Email verified</string>
+    <string name="email_verify_success_description">Your account is ready. Sign in to continue.</string>
+    <string name="email_verify_success_action">Sign in</string>
+    <string name="email_verify_error_title">Verification link expired</string>
+    <string name="email_verify_error_description">This verification link is no longer valid. Request a new one and try again.</string>
+    <string name="email_verify_verifying">Verifying your email…</string>
 
-    <!-- Auth: reset password -->
-    <string name="reset_password_title">Set new password</string>
-    <string name="reset_password_body">Enter your new password below.</string>
-    <string name="reset_password_new_password_label">NEW PASSWORD</string>
-    <string name="reset_password_confirm_password_label">CONFIRM PASSWORD</string>
-    <string name="reset_password_submit">Reset Password</string>
-    <string name="reset_password_success_title">Password updated</string>
-    <string name="reset_password_success_description">Your password has been reset. Please sign in with your new password.</string>
-    <string name="reset_password_success_go_to_login">Go to sign in</string>
-    <string name="reset_password_invalid_token_title">Link expired</string>
-    <string name="reset_password_invalid_token_description">This reset link has expired or is invalid. Please request a new one.</string>
-    <string name="reset_password_request_new_link">Request new link</string>
+    <!-- UPG-001: password change phase 1 (authenticated) -->
+    <string name="password_change_title">Change passphrase</string>
+    <string name="password_change_body">Enter your current passphrase and choose a new one.</string>
+    <string name="password_change_current_label">CURRENT PASSPHRASE</string>
+    <string name="password_change_new_label">NEW PASSPHRASE</string>
+    <string name="password_change_confirm_label">CONFIRM NEW PASSPHRASE</string>
+    <string name="password_change_submit">Change passphrase</string>
+    <string name="password_change_pending_title">Check your email to confirm</string>
+    <string name="password_change_pending_description">We sent a confirmation link to your email. Tap it to finish changing your passphrase.</string>
+    <string name="password_change_pending_resend">Resend confirmation email</string>
+    <!-- UPG-001-040 -->
+    <string name="error_current_password_incorrect">Current passphrase is incorrect.</string>
+    <string name="error_current_password_required">Enter your current passphrase.</string>
+
+    <!-- UPG-001: password change confirm phase 2 (sessionless deep link) -->
+    <string name="password_change_confirm_in_progress">Confirming your new passphrase…</string>
+    <string name="password_change_confirm_success_title">Passphrase changed</string>
+    <string name="password_change_confirm_success_description">Sign in with your new passphrase to continue.</string>
+    <string name="password_change_confirm_success_action">Sign in</string>
+    <string name="password_change_confirm_error_title">Link expired</string>
+    <string name="password_change_confirm_error_description">This confirmation link is no longer valid. Request a new one to change your passphrase.</string>
+    <string name="password_change_confirm_request_new_link">Request a new link</string>
+
+    <!-- UPG-001: biometric enrolment + unlock -->
+    <string name="biometric_enrol_title">Enable biometric unlock?</string>
+    <string name="biometric_enrol_body">Use Face ID or fingerprint to unlock Foldio faster next time.</string>
+    <string name="biometric_enrol_enable">Enable</string>
+    <string name="biometric_enrol_decline">Maybe later</string>
+    <string name="biometric_unlock_title">Unlock Foldio</string>
+    <string name="biometric_unlock_body">Use your fingerprint or face to unlock.</string>
+    <string name="biometric_unlock_action">Unlock</string>
+    <string name="biometric_unlock_use_password">Use passphrase instead</string>
+    <string name="biometric_unlock_failed">Biometric unlock failed. Try again or use your passphrase.</string>
+    <string name="biometric_settings_label">Unlock with biometric</string>
+    <string name="biometric_settings_description">Use Face ID or fingerprint to unlock Foldio.</string>
+
+    <!-- UPG-001: KDF derivation loading state (UPG-001-021) -->
+    <string name="auth_kdf_deriving">Securing your session…</string>
+
+    <!-- UPG-001: typed auth errors (DEV-001 / DEV-002) -->
+    <string name="error_auth_kdf_mismatch">This app is out of date and cannot sign in. Please update Foldio.</string>
+    <string name="error_auth_account_pending_verification">Verify your email to sign in. We sent a link when you registered.</string>
+    <string name="error_auth_verification_token_invalid">Verification link expired or invalid.</string>
+    <string name="error_auth_password_change_token_invalid">Confirmation link expired or invalid.</string>
+    <!-- UPG-001-049 — security-specific snackbar after AUTH_TOKEN_REUSE -->
+    <string name="error_auth_token_reuse">Session terminated due to suspicious activity. Please sign in again.</string>
+    <!-- UPG-001-055 -->
+    <string name="error_auth_inactivity_expired">Your session expired due to inactivity. Please sign in again.</string>
+    <!-- UPG-001-063 / -064 — rate-limit copy -->
+    <string name="error_rate_limited_with_retry">Too many attempts. Try again in %1$d seconds.</string>
+    <string name="error_rate_limited_generic">Too many attempts. Please try again shortly.</string>
 
     <!-- Offline + retry affordances -->
     <string name="offline_banner">You\'re offline. Connect to the internet to continue.</string>
