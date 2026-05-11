@@ -27,21 +27,18 @@ import org.koin.core.module.Module
 import org.koin.dsl.bind
 import org.koin.dsl.module
 
-// Legacy DataStore file (per-field encrypted Preferences). FIX-LOOP-7 (2b)
-// replaced it with [SESSION_V2_DATASTORE_FILE]. Kept as a binding only so
-// other consumers (e.g. onboarding flag) can keep using a Preferences-backed
-// store on the same file without contention from SecureTokenStorage writes.
-private const val ONBOARDING_DATASTORE_FILE = "foldio_session.preferences_pb"
+// Onboarding flag (Preferences-backed). Separate file from the session
+// blob so SecureTokenStorage writes don't contend with onboarding flag
+// reads.
+private const val ONBOARDING_DATASTORE_FILE = "foldio_onboarding.preferences_pb"
 
-// New single-blob DataStore<SessionData> file. Different filename so the
-// legacy per-field Preferences file becomes inert — no migration needed
-// (the previous schema never shipped to production).
-private const val SESSION_V2_DATASTORE_FILE = "foldio_session_v2.pb"
+// Single-blob DataStore<SessionData> file. JSON-encoded then wrapped in
+// CryptoProvider's AES-256-CBC envelope before writing.
+private const val SESSION_DATASTORE_FILE = "foldio_session.pb"
 
 /**
- * Onboarding-flag DataStore (Preferences-backed). The session token store
- * moved to a typed `DataStore<SessionData>` in FIX-LOOP-7 (2b); this file
- * now only holds the device-local onboarding flag (AC-001-059).
+ * Onboarding-flag DataStore (Preferences-backed). Holds the device-local
+ * onboarding flag (AC-001-059) only.
  */
 private fun provideOnboardingDataStore(context: Context): DataStore<Preferences> {
     return PreferenceDataStoreFactory.createWithPath(
@@ -60,13 +57,13 @@ private fun provideOnboardingDataStore(context: Context): DataStore<Preferences>
  * [EncryptedSessionDataSerializer] before being written — one encrypt +
  * one write per save instead of four.
  */
-private fun provideSessionV2DataStore(
+private fun provideSessionDataStore(
     context: Context,
     cryptoProvider: CryptoProvider,
 ): DataStore<SessionData> {
     return DataStoreFactory.create(
         serializer = EncryptedSessionDataSerializer(cryptoProvider),
-        produceFile = { context.filesDir.resolve(SESSION_V2_DATASTORE_FILE) },
+        produceFile = { context.filesDir.resolve(SESSION_DATASTORE_FILE) },
     )
 }
 
@@ -84,7 +81,7 @@ actual val platformModule: Module = module {
     single<MasterKeyStore> { AndroidMasterKeyStore(androidContext(), get(), get()) }
 
     single<DataStore<Preferences>> { provideOnboardingDataStore(androidContext()) }
-    single<DataStore<SessionData>> { provideSessionV2DataStore(androidContext(), get()) }
+    single<DataStore<SessionData>> { provideSessionDataStore(androidContext(), get()) }
 
     single {
         SecureTokenStorage(

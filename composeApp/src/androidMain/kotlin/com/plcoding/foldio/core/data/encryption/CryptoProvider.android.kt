@@ -16,10 +16,10 @@ import javax.crypto.spec.IvParameterSpec
  * [TOKEN_DATA_KEY_ALIAS] = `"foldio_token_data_aes"`, NOT the master key.
  * The actual master key is wrapped under separate Keystore aliases inside
  * [com.plcoding.foldio.core.domain.crypto.AndroidMasterKeyStore]
- * (`foldio_master_key_biometric` / `foldio_master_key_device`). The legacy
- * alias `foldio_master_key` was misnamed — kept as a *fallback read alias*
- * only for the next-launch transparent rotation; new entries always write
- * under [TOKEN_DATA_KEY_ALIAS] going forward.
+ * (`foldio_master_key_biometric` / `foldio_master_key_device`). The
+ * previous alias `foldio_master_key` was misnamed and never shipped to
+ * production, so there is no fallback read path — a fresh install / app
+ * reopen after this change derives a new key under the canonical alias.
  */
 actual class CryptoProvider {
 
@@ -70,24 +70,14 @@ actual class CryptoProvider {
     }
 
     private fun getKey(): SecretKey {
-        // Prefer the canonical alias; transparently fall back to the legacy
-        // alias if a prior install wrote entries under it. The fallback path
-        // exists so a session installed under the old name still decrypts on
-        // the first launch after this rename.
-        val canonical = keyStore.getEntry(TOKEN_DATA_KEY_ALIAS, null)
+        val entry = keyStore.getEntry(TOKEN_DATA_KEY_ALIAS, null)
             as? KeyStore.SecretKeyEntry
-        if (canonical != null) return canonical.secretKey
-        val legacy = keyStore.getEntry(LEGACY_KEY_ALIAS, null)
-            as? KeyStore.SecretKeyEntry
-        return legacy?.secretKey ?: createKey()
+        return entry?.secretKey ?: createKey()
     }
 
     private companion object {
         const val KEYSTORE_TYPE = "AndroidKeyStore"
         const val TOKEN_DATA_KEY_ALIAS = "foldio_token_data_aes"
-        // Legacy alias — never delete from this constant; used only as a
-        // fallback read path for sessions persisted before the rename.
-        const val LEGACY_KEY_ALIAS = "foldio_master_key"
         const val KEY_SIZE = 256
         const val IV_SIZE = 16
         const val TRANSFORMATION = "AES/CBC/PKCS7Padding"

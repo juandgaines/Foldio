@@ -1,25 +1,27 @@
 package com.plcoding.foldio.auth.data.token
 
 /**
- * Platform-specific encrypted storage for the 3 session values the app cares about
- * (access token, refresh token, user id).
+ * Platform-specific encrypted storage for the 4 session values the app cares about
+ * (access token, refresh token, user id, email).
  *
  * Spec 015 mandates that session tokens are encrypted at rest. Each platform
  * satisfies that rule differently:
  *
- * - Android: the values are encrypted with a Keystore-backed AES-256 key (via
- *   [com.plcoding.foldio.core.data.encryption.CryptoProvider]) and the resulting
- *   ciphertext is written to DataStore Preferences as a Base64 string.
+ * - Android: the full [SessionData] is JSON-encoded then wrapped in a
+ *   Keystore-backed AES-256-CBC envelope by
+ *   [com.plcoding.foldio.core.data.encryption.CryptoProvider] and written to a
+ *   single typed `DataStore<SessionData>` file.
  *
- * - iOS: the values are stored as Keychain generic-password items, which the OS
- *   already encrypts at rest. No application-level encryption is required.
+ * - iOS: the JSON-encoded [SessionData] is stored as a single Keychain
+ *   generic-password item, which the OS already encrypts at rest. No
+ *   application-level encryption is required.
  *
  * Operations are `suspend` to keep callers main-safe; implementations may perform
  * synchronous crypto on a background dispatcher internally.
  *
- * All three values are treated as a single atomic session: [saveTokens] writes all
- * three, [clearTokens] removes all three, and reading back any of them while the
- * others are missing must return `null` for consistency.
+ * All four values are treated as a single atomic session: [saveTokens] writes
+ * them as one blob, [clearTokens] removes the blob, and reading back any field
+ * while the others are missing must return `null` for consistency.
  */
 expect class SecureTokenStorage : SecureTokenStore {
 

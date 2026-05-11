@@ -65,11 +65,9 @@ import platform.Security.kSecValueData
  * `CryptoProvider` AES envelope because DataStore writes to a plain file in
  * the app sandbox; iOS doesn't need that extra layer.)
  *
- * Legacy migration: the 4 old per-field accounts (`session.accessToken`,
- * `session.refreshToken`, `session.userId`, `session.email`) are
- * best-effort `SecItemDelete`d on the first save under the new schema —
- * idempotent and cheap. Never shipped to production, so no compatibility
- * window is needed beyond that.
+ * No legacy-account migration is performed: the previous per-field schema
+ * never shipped to production, so a reinstall / app reopen after this
+ * change starts from a clean slate under the new account name.
  *
  * All Keychain calls are C interop and synchronous. We wrap them on
  * [DispatcherProvider.io] so callers can treat this class as main-safe.
@@ -86,7 +84,6 @@ actual class SecureTokenStorage(
 
     // null = not yet loaded from Keychain; SessionData.EMPTY = loaded, no session.
     private var cached: SessionData? = null
-    private var legacyPurged = false
 
     actual override suspend fun saveTokens(
         accessToken: String,
@@ -103,7 +100,6 @@ actual class SecureTokenStorage(
             )
             writeSession(session)
             cached = session
-            purgeLegacyAccountsIfNeeded()
         }
     }
 
@@ -150,24 +146,6 @@ actual class SecureTokenStorage(
     private fun writeSession(session: SessionData) {
         val json = SessionData.Json.encodeToString(session)
         setItem(ACCOUNT_SESSION_V2, json)
-    }
-
-    /**
-     * Best-effort delete of the 4 legacy per-field accounts on first save
-     * under the new schema. Idempotent — `errSecItemNotFound` is treated as
-     * success. Only runs once per process to keep saves cheap.
-     */
-    private fun purgeLegacyAccountsIfNeeded() {
-        if (legacyPurged) return
-        legacyPurged = true
-        LEGACY_ACCOUNTS.forEach { account ->
-            try {
-                deleteItem(account)
-            } catch (_: Throwable) {
-                // Legacy entries that fail to delete are harmless — the new
-                // single-account read path doesn't consult them. Swallow.
-            }
-        }
     }
 
     private fun setItem(account: String, value: String) {
@@ -299,11 +277,5 @@ actual class SecureTokenStorage(
     private companion object {
         const val KEYCHAIN_SERVICE = "com.plcoding.foldio"
         const val ACCOUNT_SESSION_V2 = "session.v2"
-        val LEGACY_ACCOUNTS = listOf(
-            "session.accessToken",
-            "session.refreshToken",
-            "session.userId",
-            "session.email",
-        )
     }
 }
