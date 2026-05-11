@@ -30,7 +30,7 @@ import kotlinx.coroutines.withContext
  * defensively so a slow decrypt doesn't block the caller's coroutine.
  */
 actual class SecureTokenStorage(
-    sessionDataStore: SessionDataStore,
+    private val sessionDataStore: SessionDataStore,
     private val dispatchers: DispatcherProvider,
 ) : SecureTokenStore {
 
