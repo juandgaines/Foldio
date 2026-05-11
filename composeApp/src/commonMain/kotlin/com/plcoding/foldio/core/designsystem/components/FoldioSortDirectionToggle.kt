@@ -1,28 +1,32 @@
 package com.plcoding.foldio.core.designsystem.components
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowDownward
-import androidx.compose.material.icons.filled.ArrowUpward
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import foldio.composeapp.generated.resources.Res
+import foldio.composeapp.generated.resources.ds_sort_direction_ascending
+import foldio.composeapp.generated.resources.ds_sort_direction_descending
+import org.jetbrains.compose.resources.stringResource
 
 /**
- * Two-option Asc/Desc segmented toggle per Figma `sort-direction-toggle`
- * (825:257).
+ * Two outline chips for Asc / Desc selection per Figma `sort-direction-toggle`
+ * (lives inside `sort-filter-sheet` `1152:2587`). Selected chip uses
+ * `primary @ 16% alpha` fill, `primary` border, and `primary` text. Unselected
+ * chip is transparent with an `outline` border.
  */
 enum class SortDirection {
     ASC,
@@ -34,60 +38,61 @@ fun FoldioSortDirectionToggle(
     direction: SortDirection,
     onDirectionChange: (SortDirection) -> Unit,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
 ) {
     Row(
-        modifier = modifier
-            .height(45.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant)
-            .padding(3.dp),
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        DirectionPill(
-            label = "Asc",
-            icon = Icons.Default.ArrowUpward,
+        DirectionChip(
+            label = stringResource(Res.string.ds_sort_direction_ascending),
             selected = direction == SortDirection.ASC,
             onClick = { onDirectionChange(SortDirection.ASC) },
+            enabled = enabled,
         )
-        DirectionPill(
-            label = "Desc",
-            icon = Icons.Default.ArrowDownward,
+        DirectionChip(
+            label = stringResource(Res.string.ds_sort_direction_descending),
             selected = direction == SortDirection.DESC,
             onClick = { onDirectionChange(SortDirection.DESC) },
+            enabled = enabled,
         )
     }
 }
 
 @Composable
-private fun DirectionPill(
+private fun DirectionChip(
     label: String,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
     selected: Boolean,
     onClick: () -> Unit,
+    enabled: Boolean,
 ) {
-    val bg = if (selected) MaterialTheme.colorScheme.primary else androidx.compose.ui.graphics.Color.Transparent
-    val fg = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
+    val primary = MaterialTheme.colorScheme.primary
+    val outline = MaterialTheme.colorScheme.outline
+    val onSurface = MaterialTheme.colorScheme.onSurface
+
+    val containerColor = if (selected) primary.copy(alpha = 0.16f) else Color.Transparent
+    val borderColor = if (selected) primary else outline
+    val textColor = if (selected) primary else onSurface
+    val alpha = if (enabled) 1f else 0.38f
 
     Row(
         modifier = Modifier
-            .clip(RoundedCornerShape(9.dp))
-            .background(bg)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 6.dp),
+            .clip(RoundedCornerShape(18.dp))
+            .background(containerColor.copy(alpha = containerColor.alpha * alpha))
+            .border(
+                border = BorderStroke(1.dp, borderColor.copy(alpha = alpha)),
+                shape = RoundedCornerShape(18.dp),
+            )
+            .clickable(enabled = enabled, onClick = onClick)
+            .heightIn(min = 36.dp)
+            .padding(start = 12.dp, end = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = fg,
-            modifier = Modifier.size(14.dp),
-        )
         Text(
             text = label,
             style = MaterialTheme.typography.labelMedium,
-            color = fg,
+            color = textColor.copy(alpha = alpha),
         )
     }
 }

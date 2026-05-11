@@ -515,35 +515,69 @@ fun FoldioScopeChipsPreview() {
 
 @PreviewTest
 @Preview(
-    name = "Sort direction toggle",
+    name = "Sort direction toggle - asc",
     showBackground = true,
     uiMode = Configuration.UI_MODE_NIGHT_YES,
 )
 @Composable
-fun FoldioSortDirectionTogglePreview() {
+fun FoldioSortDirectionToggleAscPreview() {
     FoldioTheme(darkTheme = true) {
         DarkSurface {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                FoldioSortDirectionToggle(direction = SortDirection.ASC, onDirectionChange = {})
-                FoldioSortDirectionToggle(direction = SortDirection.DESC, onDirectionChange = {})
-            }
+            FoldioSortDirectionToggle(direction = SortDirection.ASC, onDirectionChange = {})
         }
     }
 }
 
 @PreviewTest
 @Preview(
-    name = "Sort filter summary",
+    name = "Sort direction toggle - desc",
     showBackground = true,
     uiMode = Configuration.UI_MODE_NIGHT_YES,
 )
 @Composable
-fun FoldioSortFilterSummaryPreview() {
+fun FoldioSortDirectionToggleDescPreview() {
+    FoldioTheme(darkTheme = true) {
+        DarkSurface {
+            FoldioSortDirectionToggle(direction = SortDirection.DESC, onDirectionChange = {})
+        }
+    }
+}
+
+@PreviewTest
+@Preview(
+    name = "Sort filter summary - default",
+    showBackground = true,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+)
+@Composable
+fun FoldioSortFilterSummaryDefaultPreview() {
     FoldioTheme(darkTheme = true) {
         DarkSurface {
             FoldioSortFilterSummary(
-                label = "Sort: Modified, Newest first",
-                onClick = {},
+                sortLabel = "Name ↑",
+                kindLabel = "All types",
+                onSortClick = {},
+                onFilterClick = {},
+            )
+        }
+    }
+}
+
+@PreviewTest
+@Preview(
+    name = "Sort filter summary - active",
+    showBackground = true,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+)
+@Composable
+fun FoldioSortFilterSummaryActivePreview() {
+    FoldioTheme(darkTheme = true) {
+        DarkSurface {
+            FoldioSortFilterSummary(
+                sortLabel = "Date ↓",
+                kindLabel = "Images",
+                onSortClick = {},
+                onFilterClick = {},
             )
         }
     }
