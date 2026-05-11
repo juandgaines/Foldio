@@ -9,3 +9,4 @@
 - [2026-05-07 Cache Regen](project_2026_05_07_cache_regen.md) — Batch 1: auth.md complete (9 screens); home.md BLOCKED (Home metadata too large to enumerate without shell)
 - [No Shell, No curl](feedback_no_shell_curl_blocker.md) — Designer cannot land PNG bytes on disk; capture URLs in Provenance table and require shell follow-up
 - [Section Metadata Too Large](feedback_section_metadata_too_large.md) — get_metadata on big sections (74K+ chars) blows past tool-output limit; sequential ID probing only goes so far; document partial enumeration
+- [UPG-001 Design Audit](project_upg001_design_audit.md) — 2026-05-07 audit of auth section: 9 frames captured, 16 UPG-001 screens/states NOT drawn (EmailVerify, PasswordChange, PasswordChangeConfirm, Biometric); R2 partially blocked
