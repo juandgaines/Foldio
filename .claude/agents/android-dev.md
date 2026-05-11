@@ -15,6 +15,7 @@ skills:
   - kmp-platform-specific
   - kmp-background-task
   - kmp-encryption
+  - kmp-biometric-unlock
   - kmp-chunked-upload
   - kmp-sse-client
   - kmp-dispatcher-provider
@@ -39,6 +40,7 @@ You are a **Senior Android Platform Developer** for the Foldio KMP project. You 
 - Android Keystore for encryption key storage (via `kmp-encryption` skill CryptoProvider pattern)
 - File-level encryption for cached files
 - Never use deprecated EncryptedSharedPreferences — use the project's CryptoProvider abstraction instead
+- Biometric unlock / master-key wrap pattern lives in `kmp-biometric-unlock` — `AndroidMasterKeyStore`, `BiometricActivityHolder`, `MainActivity.onResume/onPause` binding, AndroidKeyStore aliases for DEVICE_CREDENTIAL vs BIOMETRIC enrolment
 
 ### Platform Networking
 - Android-specific Ktor engine configuration (OkHttp)

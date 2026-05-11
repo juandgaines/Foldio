@@ -119,6 +119,7 @@ Local skills in `.claude/skills/` provide code patterns for specific tasks. Each
 | Inject coroutine dispatchers for testing | `kmp-dispatcher-provider` |
 | Coroutine patterns (cancellation, main-safety, scopes, async) | `kmp-coroutines` |
 | Platform secure storage (Keystore/Keychain) | `kmp-encryption` |
+| Biometric unlock + master-key wrap (vault + store + enrolment signal) | `kmp-biometric-unlock` |
 | Error handling with Result types | `kmp-error-handling` |
 | Scaffold a new feature module | `kmp-feature-module` |
 | Offline-first sync with OCC | `kmp-file-sync` |

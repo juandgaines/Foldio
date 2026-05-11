@@ -21,6 +21,7 @@ skills:
   - kmp-coroutines
   - kmp-error-handling
   - kmp-observe-events
+  - kmp-biometric-unlock
   - kmp-compose-screenshot
   - kmp-visual-comparison
 ---
@@ -97,6 +98,8 @@ if (hasMore && !isLoadingMore) {
     LaunchedEffect(Unit) { onAction(FeatureAction.LoadMore) }
 }
 ```
+
+**Biometric unlock + post-login enrolment dialog.** When building unlock screens or the "Enable biometric?" offer, follow `kmp-biometric-unlock`: the `BiometricUnlockViewModel` reads `MasterKeyStore.enrolledKind()` to decide whether to show the biometric button, calls `unwrap()` then `vault.set()` (in that order — vault populates only after success), and gates input behind `Stage.Authenticating`. The enrolment dialog renders from the **root composition** (`App.kt`) driven by `BiometricEnrolmentSignal.pending`, NOT from `LoginViewModel` state — that state dies on the post-login nav transition.
 
 **Design-system components are STATELESS.** Never `remember` / `mutableStateOf` / `rememberXxxState()` inside `core/designsystem/` components. Hoist state to callers via parameters with sensible defaults. If a DS component needs `SheetState` / `ScrollState` / `FocusRequester`, expose it as a parameter.
 

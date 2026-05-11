@@ -24,6 +24,7 @@ skills:
   - kmp-token-management
   - kmp-pagination
   - kmp-data-encryption
+  - kmp-biometric-unlock
   - kmp-architecture
 ---
 
@@ -86,6 +87,8 @@ If a suspend-returning repository is required by other constraints, the ViewMode
 **Database encryption is mandatory for user data.** Any DAO storing user files, names, folder structures, or personally identifiable data MUST use either SQLCipher (via `openHelperFactory` with a key from platform secure storage) OR column-level `@TypeConverter` encryption. CLAUDE.md §Security: "All locally cached files encrypted at rest." Plain `Room.databaseBuilder(...)` fails this requirement. Apply the `kmp-data-encryption` skill every time you touch `core/database/` or a feature's `database/` subdir.
 
 **Typed API error parsing.** If a 409 response has distinct conflict subtypes (e.g., DUPLICATE_NAME, CIRCULAR_MOVE, VERSION_CONFLICT, ACTIVE_UPLOAD), represent them as a `DataError.ItemConflict` sealed interface with variants, not as a single `DataError.Remote.CONFLICT`. The UI needs the variant to render the right inline error / snackbar message.
+
+**Master-key / biometric domain shape.** When the secret-management layer needs to be touched (auth, session lock, content-key wrap), follow the three-tier separation in `kmp-biometric-unlock`: an opaque secret type (`MasterKey`) → in-memory holder (`MasterKeyVault`) → hardware-backed store (`MasterKeyStore` with `EnrolmentKind.DEVICE_CREDENTIAL` and `EnrolmentKind.BIOMETRIC`). The signal-at-root pattern (`BiometricEnrolmentSignal` as a Koin `single`) is what lets the post-login enrolment dialog survive nav transitions. Never collapse vault and store into one type, and ensure `SessionManager.clearSession()` clears both.
 
 ## Expect/Actual Protocol
 

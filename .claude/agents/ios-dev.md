@@ -15,6 +15,7 @@ skills:
   - kmp-platform-specific
   - kmp-background-task
   - kmp-encryption
+  - kmp-biometric-unlock
   - kmp-chunked-upload
   - kmp-sse-client
   - kmp-dispatcher-provider
@@ -40,6 +41,7 @@ You are a **Senior iOS Platform Developer** for the Foldio KMP project. You own 
 - iOS Keychain for encryption key storage and sensitive data
 - Data Protection API for file-level encryption
 - kSecAttrAccessible flags for appropriate access levels
+- Biometric unlock / master-key wrap pattern lives in `kmp-biometric-unlock` — `IosMasterKeyStore` using Keychain generic-password items + `LAContext.evaluatePolicy`, with `kSecAccessControlBiometryCurrentSet` on the BIOMETRIC item and `kSecAttrSynchronizable=false` + `WhenUnlockedThisDeviceOnly` on both kinds
 
 ### Platform Networking
 - iOS-specific Ktor engine configuration (Darwin)
