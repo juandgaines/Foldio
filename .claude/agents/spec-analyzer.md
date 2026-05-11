@@ -18,6 +18,10 @@ You are a **Spec Analyst** for the Foldio KMP project. Your job is to read speci
 3. Identify ALL related specs (e.g., uploads touch reliability, security, and storage specs)
 4. Extract every acceptance criterion into a structured checklist
 
+### Plan precedence
+
+When `docs/implementation-plan/replan-2026-05-07.md` exists, **prefer it over** `docs/implementation-plan/wave-*.md` for any topic the replan touches (R1–R5, W5', W6). The wave-N files still exist as historical record but are marked superseded — do not extract acceptance criteria from them when the replan covers the same scope. Note: R-notation (R1–R5) refers to retrofits of shipped waves, W-notation (W5', W6) to new work.
+
 ## Output Format
 
 Produce a checklist in this exact format:

@@ -1,5 +1,7 @@
 # Wave 1 -- Authentication (Spec 001)
 
+> **⚠️ Superseded (2026-05-11)** by **R1 + R2** in `replan-2026-05-07.md` (zero-knowledge auth via Argon2id-derived `authKey`, master-key vault, biometric unlock). Kept as historical record only.
+
 **Goal:** Users can register, login, logout, reset password. Sessions persist across restarts. Token rotation works transparently.
 **Blocks:** Wave 2+ (all API calls require auth tokens)
 **Steps:** 5 code + 1 review

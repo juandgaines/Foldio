@@ -7,6 +7,8 @@ description: Orchestrate a multi-agent development pipeline (PLAN → DESIGN →
 
 The canonical end-to-end flow for shipping a unit of work through the 8-agent team (spec-analyzer, designer, 4 dev agents, code-reviewer, acceptance-verifier). "Unit of work" means whatever the project calls it — feature, wave, epic, functionality — as long as it's big enough that the full pipeline is worth the coordination cost.
 
+> **Foldio note:** Post-replan (2026-05-07), the project labels units with two letters: **R1–R5** for retrofits of already-shipped waves and **W5' / W6** for net-new work. Prompts like "tackle R5" or "start W5'" route here the same way as "do wave 5". See `docs/implementation-plan/replan-2026-05-07.md`.
+
 ## When to load this skill
 
 | Trigger phrase | Load? |

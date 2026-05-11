@@ -1,5 +1,7 @@
 # 2. File & Folder Management
 
+> **Note (2026-05-11):** Migrated from `/items` → `/files` (and `FILE` enum → `REGULAR`) per R3 in `docs/implementation-plan/replan-2026-05-07.md`. This section now reflects the new API surface.
+
 ## 2.1 Overview
 
 **Problem statement**
@@ -14,7 +16,7 @@ Files are only useful if users can organize, find, and act on them quickly. The 
 - Communicate available account storage
 
 **Out of scope**
-- Sorting by criteria other than name, date, and size
+- Sorting by criteria other than name, date, size, and type
 - Folder sharing or collaboration
 - Tagging or metadata beyond file name and type
 
@@ -70,6 +72,11 @@ Files are only useful if users can organize, find, and act on them quickly. The 
 - [ ] Refining the search term narrows results to only the files that match
 - [ ] Searching for a term with no matches shows an empty state with no error
 
+**Sort and filter**
+- [ ] A user can sort the browser by name, date, size, or type and toggle ascending/descending
+- [ ] A user can filter the browser by `FileKind` (e.g., IMAGE, DOCUMENT, VIDEO)
+- [ ] Folders sort before files regardless of the active sort parameter
+
 **Storage and recents**
 - [ ] The user's available account storage is visible and accurately reflects current usage
 - [ ] Recently modified files are surfaced without requiring the user to navigate to their original folder
@@ -85,26 +92,45 @@ Files are only useful if users can organize, find, and act on them quickly. The 
 **Unified content item model**
 
 Folders and files share a single entity (`ContentItem`) and a single API base path:
-`/api/v1/items`. There are no separate `/folders` or `/files` endpoints. Both types are
+`/api/v1/files`. There are no separate `/folders` or `/items` endpoints (the legacy
+`/items` path is retired — see R3 in `replan-2026-05-07.md`). Both types are
 returned in the same list, always ordered folders-before-files regardless of sort parameter.
+The file type enum is `REGULAR` (legacy `FILE` is retired); folders use `FOLDER`.
 Response shape: `{ items: [...], nextCursor, hasMore }`.
+
+**Sort, order, and kind filter**
+
+`GET /api/v1/files` accepts three query parameters:
+- `sort = name | date | size | type` (default `name`)
+- `order = asc | desc` (default `asc`)
+- `kind = <FileKind>` — optional filter on the typed file kind (IMAGE, DOCUMENT, VIDEO, etc.). Omit to return all.
+
+Folders always sort before files regardless of `sort` / `order`.
 
 **List/grid view** is client-side only — the server returns the same data regardless.
 
 **Recents** are ordered by `updatedAt DESC` (server-side, modification-only — no
 write-on-read). Reading a file does not move it into recents. Maximum 20 items.
-`GET /api/v1/items/recents` returns a plain `ContentItemDto[]` array (not a paginated
+`GET /api/v1/files/recents` returns a plain `ContentItemDto[]` array (not a paginated
 envelope). There is no cursor or `hasMore` field — the server returns up to 20 items
 in a single response.
 
-**Batch operations — always async**
+**Optimistic concurrency on writes**
 
-All batch operations use async endpoints (no sync variants):
-- `POST /api/v1/items/batch-delete-async { itemIds }` → `202 { operationId }`
-- `POST /api/v1/items/batch-move-async { itemIds, targetParentId }` → `202 { operationId }`
+`PATCH /api/v1/files/{id}` requires `baseVersionId` in the request body to enforce OCC.
+`DELETE /api/v1/files/{id}` likewise requires `baseVersionId` (R3 — pending backend confirmation,
+see `docs/backend-api/03-items.md` and replan §R3). Conflicts return `409 FILE_VERSION_CONFLICT`.
+
+**Batch operations**
+
+Batch endpoints support both synchronous (≤100 items, blocking) and asynchronous variants:
+- Sync: `POST /api/v1/files/batch-delete { fileIds }` → `200 { results }`
+- Sync: `POST /api/v1/files/batch-move { fileIds, targetParentId }` → `200 { results }`
+- Async: `POST /api/v1/files/batch-delete-async { fileIds }` → `202 { operationId }`
+- Async: `POST /api/v1/files/batch-move-async { fileIds, targetParentId }` → `202 { operationId }`
 
 SSE events during async operations: `OPERATION_PROGRESS`, `OPERATION_COMPLETED`,
-`OPERATION_FAILED`. Poll `GET /api/v1/items/batch-{type}-async/{operationId}` for status.
+`OPERATION_FAILED`. Poll `GET /api/v1/files/batch-{type}-async/{operationId}` for status.
 
 **Storage breakdown**
 

@@ -1,5 +1,7 @@
 # Wave 5 -- Versioning + Conflict Resolution + Preview (Specs 005, 007, 004)
 
+> **⚠️ Rewritten (2026-05-11)** as **W5'** in `replan-2026-05-07.md` (drops `/fork`; stateless conflict resolution via three resolve endpoints; KEEP_BOTH is client-orchestrated re-upload). Kept as historical record only.
+
 **Goal:** Version history browsing, conflict resolution on upload, file preview for images/PDF/video/audio.
 **Steps:** 6 code + 1 review
 

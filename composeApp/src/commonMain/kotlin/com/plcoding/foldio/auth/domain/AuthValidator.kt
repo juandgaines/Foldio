@@ -77,11 +77,6 @@ object AuthValidator {
         ),
     )
 
-    /**
-     * True when every password rule passes. Kept for backwards compatibility
-     * with existing ViewModel callers (LoginViewModel, RegisterViewModel,
-     * ResetPasswordViewModel) which only need a single boolean.
-     */
     fun validatePassword(password: String): Boolean {
         return evaluatePasswordRules(password).all { it.passed }
     }

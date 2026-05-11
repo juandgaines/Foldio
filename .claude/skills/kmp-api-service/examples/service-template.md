@@ -2,6 +2,8 @@
 
 Complete code example for a feature API service. For networking infrastructure (safeCall, platformSafeCall, etc.), see `../networking-infrastructure.md`.
 
+> **Project note (Foldio, 2026-05-11):** This template uses `/items` as a generic example noun. For Foldio code, R3 in `docs/implementation-plan/replan-2026-05-07.md` retires the legacy `/items` path and `FILE` enum — implement against `/files` and `REGULAR` instead. Treat the snippets below as structure only, not literal route strings.
+
 ## Part A: Domain Service Interface
 
 **File:** `feature/items/domain/src/commonMain/kotlin/com/plcoding/items/domain/items/ItemService.kt`
