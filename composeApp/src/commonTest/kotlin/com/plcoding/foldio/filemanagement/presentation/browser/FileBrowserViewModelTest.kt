@@ -5,8 +5,6 @@ import com.plcoding.foldio.auth.test.FakeNetworkObserver
 import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.EmptyResult
 import com.plcoding.foldio.core.domain.util.Result
-import com.plcoding.foldio.filemanagement.domain.BatchOperationHandle
-import com.plcoding.foldio.filemanagement.domain.BatchOperationStatus
 import com.plcoding.foldio.filemanagement.domain.FileKind
 import com.plcoding.foldio.filemanagement.domain.FileRepository
 import com.plcoding.foldio.filemanagement.domain.Item
@@ -208,10 +206,7 @@ class FileBrowserViewModelTest {
     // Per `FileRepository.BATCH_SYNC_THRESHOLD` (= 100) the sync endpoint is taken
     // when `selection.size ≤ 100`. The server hard-cap also lives at 100, so the
     // VM rejects anything strictly greater (>100) before any wire call —
-    // covered by the over-100 test below. There is no "above-threshold but
-    // accepted" range to route to async; the async path in the VM is currently
-    // unreachable. Flagging this as a Phase 6 finding rather than asserting on
-    // an unreachable branch here.
+    // covered by the over-100 test below.
 
     @Test
     fun `batchDelete at threshold routes to sync batchDelete`() = runTest {
@@ -228,7 +223,6 @@ class FileBrowserViewModelTest {
 
         assertEquals(1, repository.batchDeleteCalls.size, "must hit sync batchDelete at threshold")
         assertEquals(items.map { it.id }, repository.batchDeleteCalls.single())
-        assertTrue(repository.batchDeleteAsyncCalls.isEmpty(), "must NOT hit async path at threshold")
     }
 
     @Test
@@ -246,7 +240,6 @@ class FileBrowserViewModelTest {
 
         assertEquals(1, repository.batchDeleteCalls.size)
         assertEquals(items.map { it.id }.toSet(), repository.batchDeleteCalls.single().toSet())
-        assertTrue(repository.batchDeleteAsyncCalls.isEmpty())
     }
 
     @Test
@@ -266,7 +259,6 @@ class FileBrowserViewModelTest {
         val (ids, target) = repository.batchMoveCalls.single()
         assertEquals(items.map { it.id }.toSet(), ids.toSet())
         assertEquals("target-folder", target)
-        assertTrue(repository.batchMoveAsyncCalls.isEmpty(), "must NOT hit async path at threshold")
     }
 
     @Test
@@ -285,7 +277,6 @@ class FileBrowserViewModelTest {
         assertEquals(1, repository.batchMoveCalls.size)
         val (_, target) = repository.batchMoveCalls.single()
         assertNull(target)
-        assertTrue(repository.batchMoveAsyncCalls.isEmpty())
     }
 
     // --- UPG-002-031: Hard cap at 100 ----------------------------------------
@@ -310,10 +301,6 @@ class FileBrowserViewModelTest {
             repository.batchDeleteCalls.isEmpty(),
             "must NOT call sync batchDelete for selections > 100 (UPG-002-031)",
         )
-        assertTrue(
-            repository.batchDeleteAsyncCalls.isEmpty(),
-            "must NOT call async batchDelete for selections > 100 (UPG-002-031)",
-        )
         val errors = emitted.filterIsInstance<FileBrowserEvent.ShowError>()
         assertEquals(1, errors.size, "must surface a single client-side rejection error")
 
@@ -337,7 +324,6 @@ class FileBrowserViewModelTest {
         runCurrent()
 
         assertTrue(repository.batchMoveCalls.isEmpty())
-        assertTrue(repository.batchMoveAsyncCalls.isEmpty())
         val errors = emitted.filterIsInstance<FileBrowserEvent.ShowError>()
         assertEquals(1, errors.size)
 
@@ -389,15 +375,9 @@ private class FakeFileRepository : FileRepository {
     val pagedItemsCalls = mutableListOf<PagedItemsCall>()
     val batchDeleteCalls = mutableListOf<List<String>>()
     val batchMoveCalls = mutableListOf<Pair<List<String>, String?>>()
-    val batchDeleteAsyncCalls = mutableListOf<List<String>>()
-    val batchMoveAsyncCalls = mutableListOf<Pair<List<String>, String?>>()
 
     var nextBatchDeleteResult: EmptyResult<DataError> = Result.Success(Unit)
     var nextBatchMoveResult: EmptyResult<DataError> = Result.Success(Unit)
-    var nextBatchDeleteAsyncResult: Result<BatchOperationHandle, DataError> =
-        Result.Success(BatchOperationHandle("op-1", 0))
-    var nextBatchMoveAsyncResult: Result<BatchOperationHandle, DataError> =
-        Result.Success(BatchOperationHandle("op-1", 0))
 
     override fun pagedItems(
         parentId: String?,
@@ -456,29 +436,6 @@ private class FakeFileRepository : FileRepository {
         batchMoveCalls += itemIds to targetParentId
         return nextBatchMoveResult
     }
-
-    override suspend fun batchDeleteAsync(
-        itemIds: List<String>,
-    ): Result<BatchOperationHandle, DataError> {
-        batchDeleteAsyncCalls += itemIds
-        return nextBatchDeleteAsyncResult
-    }
-
-    override suspend fun batchMoveAsync(
-        itemIds: List<String>,
-        targetParentId: String?,
-    ): Result<BatchOperationHandle, DataError> {
-        batchMoveAsyncCalls += itemIds to targetParentId
-        return nextBatchMoveAsyncResult
-    }
-
-    override suspend fun pollBatchDeleteStatus(
-        operationId: String,
-    ): Result<BatchOperationStatus, DataError> = Result.Failure(DataError.Remote.UNKNOWN)
-
-    override suspend fun pollBatchMoveStatus(
-        operationId: String,
-    ): Result<BatchOperationStatus, DataError> = Result.Failure(DataError.Remote.UNKNOWN)
 
     override suspend fun countChildren(parentId: String): Int = 0
 

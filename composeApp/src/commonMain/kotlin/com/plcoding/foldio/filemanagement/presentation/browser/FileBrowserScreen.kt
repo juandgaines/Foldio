@@ -35,6 +35,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SheetState
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
@@ -80,13 +81,8 @@ import foldio.composeapp.generated.resources.ds_sort_option_name
 import foldio.composeapp.generated.resources.ds_sort_option_size
 import foldio.composeapp.generated.resources.ds_sort_option_type
 import foldio.composeapp.generated.resources.error_unknown
-import foldio.composeapp.generated.resources.files_batch_completed_delete
-import foldio.composeapp.generated.resources.files_batch_completed_move
 import foldio.composeapp.generated.resources.files_batch_delete
-import foldio.composeapp.generated.resources.files_batch_dismiss
 import foldio.composeapp.generated.resources.files_batch_move
-import foldio.composeapp.generated.resources.files_batch_progress_delete
-import foldio.composeapp.generated.resources.files_batch_progress_move
 import foldio.composeapp.generated.resources.files_batch_selected_count
 import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
@@ -136,6 +132,7 @@ fun FileBrowserScreen(
     snackbarHostState: SnackbarHostState? = null,
 ) {
     val items: LazyPagingItems<Item> = pagedItems.collectAsLazyPagingItems()
+    val sortFilterSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     // VM-initiated refresh (pull-to-refresh action, post-CRUD). Paging listens to
     // Room changes automatically, so most CRUDs refresh without this — but some
@@ -272,15 +269,6 @@ fun FileBrowserScreen(
                 modifier = Modifier.align(Alignment.BottomCenter),
             )
         }
-
-        // UPG-002-029: in-flight async batch progress card.
-        state.activeBatchOperation?.let { progress ->
-            BatchProgressCard(
-                progress = progress,
-                onDismiss = { onAction(FileBrowserAction.DismissBatchProgress) },
-                modifier = Modifier.align(Alignment.BottomCenter),
-            )
-        }
       }
     }
 
@@ -330,7 +318,11 @@ fun FileBrowserScreen(
     }
 
     if (state.showSortFilterSheet) {
-        SortFilterSheet(state = state, onAction = onAction)
+        SortFilterSheet(
+            state = state,
+            sheetState = sortFilterSheetState,
+            onAction = onAction,
+        )
     }
 }
 
@@ -339,20 +331,17 @@ fun FileBrowserScreen(
  * files-browsing-r3-delta §2.3 the sheet hosts radios for sort key + chip
  * pair for direction + chip row for kind filter, plus Reset/Apply.
  *
- * Hoists [SheetState] internally (default `rememberModalBottomSheetState`)
- * — the DS component [FoldioSortFilterSheet] requires it as a non-default
- * parameter per `feedback_no_remember_in_ds_components` so the caller can
- * pre-configure expansion. The screen takes ownership here because the
- * sheet's lifetime is tied to a single state.showSortFilterSheet edge.
+ * [sheetState] is hoisted to the caller (FileBrowserScreen) per
+ * `feedback_no_remember_in_ds_components` so the screen owns the expansion
+ * anchoring and the sheet stays stateless.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SortFilterSheet(
     state: FileBrowserState,
+    sheetState: SheetState,
     onAction: (FileBrowserAction) -> Unit,
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-
     FoldioSortFilterSheet(
         title = stringResource(Res.string.ds_sort_filter_title),
         sheetState = sheetState,
@@ -512,74 +501,6 @@ private fun BatchActionBar(
                 imageVector = Icons.Default.Delete,
                 contentDescription = stringResource(Res.string.files_batch_delete),
                 tint = MaterialTheme.colorScheme.error,
-            )
-        }
-    }
-}
-
-/**
- * In-flight async batch progress card (UPG-002-029). Renders progress
- * percent + status label, plus a dismiss affordance once the operation
- * completes. Updates flow in from `observeBatchSyncEvents` in the VM.
- */
-@Composable
-private fun BatchProgressCard(
-    progress: BatchProgress,
-    onDismiss: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val statusLabel = when {
-        progress.isComplete -> when (progress.kind) {
-            BatchKind.DELETE -> stringResource(
-                Res.string.files_batch_completed_delete,
-                progress.totalItems,
-            )
-            BatchKind.MOVE -> stringResource(
-                Res.string.files_batch_completed_move,
-                progress.totalItems,
-            )
-        }
-        else -> when (progress.kind) {
-            BatchKind.DELETE -> stringResource(
-                Res.string.files_batch_progress_delete,
-                progress.totalItems,
-            )
-            BatchKind.MOVE -> stringResource(
-                Res.string.files_batch_progress_move,
-                progress.totalItems,
-            )
-        }
-    }
-
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.surfaceVariant)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                text = statusLabel,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.weight(1f),
-            )
-            if (progress.isComplete) {
-                IconButton(onClick = onDismiss) {
-                    Icon(
-                        imageVector = Icons.Default.Delete,
-                        contentDescription = stringResource(Res.string.files_batch_dismiss),
-                        tint = MaterialTheme.colorScheme.onSurface,
-                    )
-                }
-            }
-        }
-        if (!progress.isComplete) {
-            androidx.compose.material3.LinearProgressIndicator(
-                progress = { progress.progress / 100f },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 8.dp),
             )
         }
     }
