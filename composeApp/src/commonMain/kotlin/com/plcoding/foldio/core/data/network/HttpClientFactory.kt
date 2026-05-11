@@ -4,6 +4,7 @@ import co.touchlab.kermit.Logger as KermitLogger
 import io.ktor.client.HttpClient
 import io.ktor.client.HttpClientConfig
 import io.ktor.client.engine.HttpClientEngineFactory
+import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.client.plugins.defaultRequest
 import io.ktor.client.plugins.logging.LogLevel
@@ -86,7 +87,7 @@ fun createHttpClient(
             // to ALL builds, not release-only. Keeping this unconditional guarantees a
             // debug build (or a future release configured with isDebug=true by mistake)
             // cannot leak credentials.
-            level = LogLevel.HEADERS
+            level = LogLevel.BODY
         }
         defaultRequest {
             url("$BASE_URL_HTTP/")
