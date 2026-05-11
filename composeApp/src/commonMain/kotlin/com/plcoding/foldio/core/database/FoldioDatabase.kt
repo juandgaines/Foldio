@@ -15,7 +15,7 @@ import com.plcoding.foldio.filemanagement.data.database.ItemEntity
         RemoteKeysEntity::class,
         ItemEntity::class,
     ],
-    version = 3
+    version = 4
 )
 @ConstructedBy(FoldioDatabaseConstructor::class)
 abstract class FoldioDatabase : RoomDatabase() {

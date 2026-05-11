@@ -39,3 +39,25 @@ val MIGRATION_2_3 = object : Migration(2, 3) {
         )
     }
 }
+
+/**
+ * UPG-002 R3 (UPG-002-009 / -010): rewrite the `items.type` discriminator
+ * from the legacy `"FILE"` string to `"REGULAR"`. The backend renamed the
+ * enum value (FILE -> REGULAR) and the domain enum + DTO mapping follow
+ * suit; this migration brings the cache forward so post-upgrade reads
+ * don't see the old string at all.
+ *
+ * Folder rows are left untouched — `"FOLDER"` is unchanged, and the
+ * `ORDER BY CASE WHEN type='FOLDER' THEN 0 ELSE 1 END` clause in
+ * `ItemDao.pagingSource` continues to put folders first (UPG-002-010).
+ *
+ * `parseItemType` still maps `"FILE"` -> `ItemType.REGULAR` as a
+ * defensive dual-read for the short window where the app may run on
+ * a device where the migration hasn't executed yet (e.g. crash on
+ * first launch after upgrade).
+ */
+val MIGRATION_3_4 = object : Migration(3, 4) {
+    override fun migrate(connection: SQLiteConnection) {
+        connection.execSQL("UPDATE `items` SET `type` = 'REGULAR' WHERE `type` = 'FILE'")
+    }
+}

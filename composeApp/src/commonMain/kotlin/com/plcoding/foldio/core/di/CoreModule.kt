@@ -11,6 +11,7 @@ import com.plcoding.foldio.core.database.DatabaseFactory
 import com.plcoding.foldio.core.database.FoldioDatabase
 import com.plcoding.foldio.core.database.MIGRATION_1_2
 import com.plcoding.foldio.core.database.MIGRATION_2_3
+import com.plcoding.foldio.core.database.MIGRATION_3_4
 import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
 import com.plcoding.foldio.core.logging.FoldioLogger
 import com.plcoding.foldio.core.logging.KermitFoldioLogger
@@ -46,7 +47,7 @@ val coreModule = module {
 
     single<FoldioDatabase> {
         get<DatabaseFactory>().create()
-            .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+            .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
             .build()
     }
 
