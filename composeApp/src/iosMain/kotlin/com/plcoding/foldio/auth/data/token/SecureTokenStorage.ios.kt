@@ -1,7 +1,7 @@
 package com.plcoding.foldio.auth.data.token
 
-import co.touchlab.kermit.Logger
 import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
+import com.plcoding.foldio.core.logging.FoldioLogger
 import kotlinx.cinterop.BetaInteropApi
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.addressOf
@@ -77,9 +77,9 @@ import platform.Security.kSecValueData
 @OptIn(ExperimentalForeignApi::class, BetaInteropApi::class)
 actual class SecureTokenStorage(
     private val dispatchers: DispatcherProvider,
+    private val logger: FoldioLogger,
 ) : SecureTokenStore {
 
-    private val logger = Logger.withTag("SecureTokenStorage")
     private val mutex = Mutex()
 
     // null = not yet loaded from Keychain; SessionData.EMPTY = loaded, no session.
@@ -138,7 +138,7 @@ actual class SecureTokenStorage(
         return try {
             SessionData.Json.decodeFromString<SessionData>(bytes.decodeToString())
         } catch (_: SerializationException) {
-            logger.e { "Failed to decode session JSON from Keychain — treating as logged out" }
+            logger.error(TAG, "Failed to decode session JSON from Keychain — treating as logged out")
             SessionData.EMPTY
         }
     }
@@ -179,9 +179,7 @@ actual class SecureTokenStorage(
 
                 val status = SecItemAdd(query, null)
                 if (status != errSecSuccess) {
-                    logger.e {
-                        "SecItemAdd failed for account=$account (OSStatus=$status)"
-                    }
+                    logger.error(TAG, "SecItemAdd failed for account=$account (OSStatus=$status)")
                     throw IllegalStateException(
                         "Keychain write failed for $account: OSStatus=$status",
                     )
@@ -217,9 +215,7 @@ actual class SecureTokenStorage(
                 errSecSuccess -> Unit
                 errSecItemNotFound -> return@memScoped null
                 else -> {
-                    logger.e {
-                        "SecItemCopyMatching failed for account=$account (OSStatus=$status)"
-                    }
+                    logger.error(TAG, "SecItemCopyMatching failed for account=$account (OSStatus=$status)")
                     return@memScoped null
                 }
             }
@@ -259,9 +255,7 @@ actual class SecureTokenStorage(
                 val status = SecItemDelete(query)
                 // errSecItemNotFound is expected when no prior value exists — treat as success.
                 if (status != errSecSuccess && status != errSecItemNotFound) {
-                    logger.e {
-                        "SecItemDelete failed for account=$account (OSStatus=$status)"
-                    }
+                    logger.error(TAG, "SecItemDelete failed for account=$account (OSStatus=$status)")
                     throw IllegalStateException(
                         "Keychain delete failed for $account: OSStatus=$status",
                     )
@@ -275,6 +269,7 @@ actual class SecureTokenStorage(
     }
 
     private companion object {
+        const val TAG = "SecureTokenStorage"
         const val KEYCHAIN_SERVICE = "com.plcoding.foldio"
         const val ACCOUNT_SESSION_V2 = "session.v2"
     }

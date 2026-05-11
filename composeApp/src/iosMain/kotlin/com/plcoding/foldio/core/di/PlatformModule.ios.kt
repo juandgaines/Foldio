@@ -70,7 +70,10 @@ actual val platformModule: Module = module {
     // iOS SecureTokenStorage uses Keychain directly — no DataStore or CryptoProvider
     // needed, since Keychain entries are already encrypted at rest by the OS.
     single {
-        SecureTokenStorage(dispatchers = get<DispatcherProvider>())
+        SecureTokenStorage(
+            dispatchers = get<DispatcherProvider>(),
+            logger = get(),
+        )
     } bind SecureTokenStore::class
 
     // Shared session DataStore for KMP-ported code that wants a `DataStore<Preferences>`
