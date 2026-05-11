@@ -1,15 +1,16 @@
 package com.plcoding.foldio.auth.data
 
-import com.plcoding.foldio.auth.data.dto.AuthParamsResponseDto
 import com.plcoding.foldio.auth.data.dto.LoginRequestDto
-import com.plcoding.foldio.auth.data.dto.LoginResponseDto
 import com.plcoding.foldio.auth.data.dto.PasswordChangeRequestDto
 import com.plcoding.foldio.auth.data.dto.RegisterRequestDto
+import com.plcoding.foldio.auth.data.mappers.toAuthInfo
+import com.plcoding.foldio.auth.data.mappers.toKdfParams
 import com.plcoding.foldio.auth.domain.AuthError
 import com.plcoding.foldio.auth.domain.AuthInfo
 import com.plcoding.foldio.auth.domain.AuthRepository
 import com.plcoding.foldio.auth.domain.RegisterResult
 import com.plcoding.foldio.auth.domain.SessionManager
+import com.plcoding.foldio.core.domain.crypto.EnrolmentKind
 import com.plcoding.foldio.core.domain.crypto.KdfParams
 import com.plcoding.foldio.core.domain.crypto.MasterKey
 import com.plcoding.foldio.core.domain.crypto.MasterKeyStore
@@ -24,6 +25,7 @@ import com.plcoding.foldio.core.domain.util.map
 import com.plcoding.foldio.core.domain.util.onSuccess
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.async
+import kotlin.coroutines.cancellation.CancellationException
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
 
@@ -119,13 +121,13 @@ internal class AuthRepositoryImpl(
         }
         val masterKey: MasterKey = try {
             passwordKdf.unwrapMasterKey(WrappedMasterKey(wrappedBytes), wrappingKey)
-        } catch (cancellation: kotlinx.coroutines.CancellationException) {
+        } catch (cancellation: CancellationException) {
             throw cancellation
         } catch (_: Exception) {
             return Result.Failure(AuthError.MasterKeyUnwrapFailed)
         }
 
-        // 5. Publish the master key to the in-memory vault, then persist tokens.
+        // 5. Publish the master key to the in-memory the vault, then persist tokens.
         //    Order matters: the vault is set BEFORE setSession() flips
         //    isLoggedIn=true, so any observer reacting to isLoggedIn already sees a
         //    populated MasterKeyVault.
@@ -354,7 +356,7 @@ internal class AuthRepositoryImpl(
         val wrappingKey = passwordKdf.derive(password, kdfParams.forWrappingKey())
         val masterKey: MasterKey = try {
             passwordKdf.unwrapMasterKey(WrappedMasterKey(wrappedBytes), wrappingKey)
-        } catch (cancellation: kotlinx.coroutines.CancellationException) {
+        } catch (cancellation: CancellationException) {
             // EXT — never swallow cancellation; let the calling scope unwind.
             throw cancellation
         } catch (_: Exception) {
@@ -369,7 +371,7 @@ internal class AuthRepositoryImpl(
         try {
             masterKeyStore.enroll(
                 masterKey,
-                com.plcoding.foldio.core.domain.crypto.EnrolmentKind.DEVICE_CREDENTIAL,
+                EnrolmentKind.DEVICE_CREDENTIAL,
             )
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
@@ -384,28 +386,7 @@ internal class AuthRepositoryImpl(
     }
 }
 
-/**
- * Maps the [AuthParamsResponseDto] to a [KdfParams] domain value. Returns null if
- * the server-sent KDF set deviates from the canonical [KdfParams] defaults (which
- * would mean an [AuthError.KdfMismatch] anyway — the data layer surfaces this
- * eagerly).
- */
-private fun AuthParamsResponseDto.toKdfParams(salt: ByteArray): KdfParams? {
-    if (salt.size != KdfParams.SALT_BYTES) return null
-    if (kdfFunction != KdfParams.ARGON2ID) return null
-    if (kdfMemoryKb != KdfParams.MEMORY_KB) return null
-    if (kdfIterations != KdfParams.ITERATIONS) return null
-    if (kdfParallelism != KdfParams.PARALLELISM) return null
-    if (outputBytes != KdfParams.OUTPUT_BYTES) return null
-    return KdfParams(
-        salt = salt,
-        kdfFunction = kdfFunction,
-        kdfMemoryKb = kdfMemoryKb,
-        kdfIterations = kdfIterations,
-        kdfParallelism = kdfParallelism,
-        outputBytes = outputBytes,
-    )
-}
+
 
 /**
  * Returns a copy of these params with the salt's first byte XOR-flipped, used as
