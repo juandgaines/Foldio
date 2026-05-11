@@ -9,11 +9,11 @@ import javax.crypto.Cipher
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
-actual class PasswordKdf actual constructor() {
+actual open class PasswordKdf actual constructor() {
 
     private val secureRandom: SecureRandom = SecureRandom()
 
-    actual suspend fun derive(
+    actual open suspend fun derive(
         password: String,
         params: KdfParams,
     ): ByteArray = withContext(Dispatchers.Default) {
@@ -39,7 +39,7 @@ actual class PasswordKdf actual constructor() {
         }
     }
 
-    actual suspend fun wrapMasterKey(
+    actual open suspend fun wrapMasterKey(
         masterKey: MasterKey,
         wrappingKey: ByteArray,
     ): WrappedMasterKey = withContext(Dispatchers.Default) {
@@ -66,7 +66,7 @@ actual class PasswordKdf actual constructor() {
         }
     }
 
-    actual suspend fun unwrapMasterKey(
+    actual open suspend fun unwrapMasterKey(
         wrapped: WrappedMasterKey,
         wrappingKey: ByteArray,
     ): MasterKey = withContext(Dispatchers.Default) {
@@ -91,10 +91,10 @@ actual class PasswordKdf actual constructor() {
         }
     }
 
-    actual fun generateSalt(): ByteArray =
+    actual open fun generateSalt(): ByteArray =
         ByteArray(KdfParams.SALT_BYTES).also(secureRandom::nextBytes)
 
-    actual fun generateMasterKey(): MasterKey {
+    actual open fun generateMasterKey(): MasterKey {
         val bytes = ByteArray(MasterKey.BYTES).also(secureRandom::nextBytes)
         return try {
             MasterKey(bytes)

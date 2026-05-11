@@ -9,6 +9,7 @@ import com.plcoding.foldio.core.data.network.NetworkObserverImpl
 import com.plcoding.foldio.core.database.DatabaseFactory
 import com.plcoding.foldio.core.database.DatabasePassphraseProvider
 import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
+import com.plcoding.foldio.core.domain.crypto.IosMasterKeyStore
 import com.plcoding.foldio.core.domain.crypto.MasterKeyStore
 import com.plcoding.foldio.core.domain.crypto.PasswordKdf
 import com.plcoding.foldio.core.preferences.OnboardingPreferences
@@ -25,7 +26,7 @@ actual val platformModule: Module = module {
 
     single { AuthDeepLinkRouter() }
     single { PasswordKdf() }
-    single { MasterKeyStore() }
+    single<MasterKeyStore> { IosMasterKeyStore() }
 
     // iOS SecureTokenStorage uses Keychain directly — no DataStore or CryptoProvider
     // needed, since Keychain entries are already encrypted at rest by the OS.

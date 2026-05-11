@@ -3,6 +3,7 @@ package com.plcoding.foldio.auth.data
 import com.plcoding.foldio.auth.data.token.SecureTokenStore
 import com.plcoding.foldio.auth.domain.AuthInfo
 import com.plcoding.foldio.auth.domain.SessionManager
+import com.plcoding.foldio.core.domain.crypto.MasterKeyVault
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -28,6 +29,7 @@ import kotlinx.coroutines.sync.withLock
  */
 internal class SessionManagerImpl(
     private val secureTokenStorage: SecureTokenStore,
+    private val masterKeyVault: MasterKeyVault,
     private val applicationScope: CoroutineScope,
 ) : SessionManager {
 
@@ -85,6 +87,15 @@ internal class SessionManagerImpl(
             secureTokenStorage.clearTokens()
             _currentToken.value = null
         }
+        // UPG-001-024 / -025 / -026: clearing the session also wipes the in-memory
+        // master key so a subsequent attempt to encrypt/decrypt content cannot
+        // proceed with a stale vault entry. The biometric-wrapped blob in
+        // [MasterKeyStore] is cleared by the call site that triggered the
+        // session clear (AuthRepositoryImpl.logout / .confirmPasswordChange,
+        // TokenInterceptor on AUTH_TOKEN_REUSE etc.) — keeping the platform-
+        // backed store out of [SessionManager] avoids forcing an `expect class`
+        // dependency into the test surface.
+        masterKeyVault.clear()
     }
 
     override suspend fun getAccessToken(): String? {

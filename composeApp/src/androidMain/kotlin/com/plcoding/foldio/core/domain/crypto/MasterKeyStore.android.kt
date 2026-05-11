@@ -33,10 +33,10 @@ import kotlin.coroutines.resumeWithException
  * manifest gives the backup-exclusion guarantee (UPG-001-033). StrongBox is preferred
  * on supported hardware; the implementation falls back to TEE on older devices.
  */
-actual class MasterKeyStore(
+class AndroidMasterKeyStore(
     private val context: Context,
     private val activityHolder: BiometricActivityHolder,
-) {
+) : MasterKeyStore {
 
     private val biometricManager: BiometricManager
         get() = BiometricManager.from(context)
@@ -44,15 +44,15 @@ actual class MasterKeyStore(
     private val blobFile: File
         get() = File(context.filesDir, BLOB_FILENAME)
 
-    actual suspend fun isBiometricAvailable(): Boolean = withContext(Dispatchers.Default) {
+    override suspend fun isBiometricAvailable(): Boolean = withContext(Dispatchers.Default) {
         biometricManager.canAuthenticate(BIOMETRIC_STRONG) == BiometricManager.BIOMETRIC_SUCCESS
     }
 
-    actual suspend fun hasEnrolledKey(): Boolean = withContext(Dispatchers.IO) {
+    override suspend fun hasEnrolledKey(): Boolean = withContext(Dispatchers.IO) {
         keystoreContainsAlias() && blobFile.exists()
     }
 
-    actual suspend fun enroll(masterKey: MasterKey) {
+    override suspend fun enroll(masterKey: MasterKey) {
         if (!isBiometricAvailable()) {
             throw BiometricUnwrapException(BiometricUnwrapFailure.UNAVAILABLE)
         }
@@ -84,7 +84,7 @@ actual class MasterKeyStore(
         }
     }
 
-    actual suspend fun unwrap(): MasterKey {
+    override suspend fun unwrap(): MasterKey {
         if (!isBiometricAvailable()) {
             throw BiometricUnwrapException(BiometricUnwrapFailure.UNAVAILABLE)
         }
@@ -117,7 +117,7 @@ actual class MasterKeyStore(
         }
     }
 
-    actual suspend fun clear() = withContext(Dispatchers.IO) {
+    override suspend fun clear() = withContext(Dispatchers.IO) {
         clearInternal()
     }
 

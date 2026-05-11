@@ -2,7 +2,9 @@ package com.plcoding.foldio.core.di
 
 import com.plcoding.foldio.auth.data.AuthApiService
 import com.plcoding.foldio.auth.data.token.installTokenInterceptor
+import com.plcoding.foldio.auth.domain.SessionEventBus
 import com.plcoding.foldio.auth.domain.SessionManager
+import com.plcoding.foldio.core.domain.crypto.MasterKeyStore
 import com.plcoding.foldio.core.data.coroutines.StandardDispatcherProvider
 import com.plcoding.foldio.core.data.network.createHttpClient
 import com.plcoding.foldio.core.database.DatabaseFactory
@@ -32,6 +34,8 @@ val coreModule = module {
         createHttpClient(isDebug = get(IsDebugBuildQualifier)) {
             installTokenInterceptor(
                 sessionManager = get<SessionManager>(),
+                sessionEventBus = get<SessionEventBus>(),
+                masterKeyStore = get<MasterKeyStore>(),
                 authApiServiceProvider = { get<AuthApiService>() },
             )
         }

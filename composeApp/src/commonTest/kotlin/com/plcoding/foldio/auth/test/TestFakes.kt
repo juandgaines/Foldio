@@ -3,7 +3,11 @@ package com.plcoding.foldio.auth.test
 import com.plcoding.foldio.auth.data.token.SecureTokenStore
 import com.plcoding.foldio.auth.domain.AuthInfo
 import com.plcoding.foldio.auth.domain.AuthRepository
+import com.plcoding.foldio.auth.domain.RegisterResult
 import com.plcoding.foldio.auth.domain.SessionManager
+import com.plcoding.foldio.core.domain.crypto.MasterKey
+import com.plcoding.foldio.core.domain.crypto.MasterKeyStore
+import com.plcoding.foldio.core.domain.crypto.MasterKeyVault
 import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.EmptyResult
 import com.plcoding.foldio.core.domain.util.Result
@@ -23,24 +27,21 @@ import kotlinx.coroutines.flow.asStateFlow
 // region FakeAuthRepository
 
 /**
- * Scriptable [AuthRepository] fake. Each method returns whatever the test sets in the
- * corresponding `nextXxxResult` field, and records its inputs for later assertions.
- *
- * Intended for use by ViewModel tests — the tests inject this fake instead of a real
- * repository and verify that the ViewModel maps Result.Success / Result.Failure to the
- * expected state transitions and side effects.
+ * Scriptable [AuthRepository] fake. Each method returns whatever the test sets in
+ * the corresponding `nextXxxResult` field, and records its inputs for later
+ * assertions.
  */
 class FakeAuthRepository : AuthRepository {
 
-    var nextLoginResult: Result<AuthInfo, DataError.Remote> =
-        Result.Success(defaultAuthInfo())
-    var nextRegisterResult: Result<AuthInfo, DataError.Remote> =
-        Result.Success(defaultAuthInfo())
+    var nextLoginResult: Result<AuthInfo, DataError> = Result.Success(defaultAuthInfo())
+    var nextRegisterResult: Result<RegisterResult, DataError> =
+        Result.Success(RegisterResult.PendingVerification(email = "user@example.com"))
     var nextLogoutResult: EmptyResult<DataError.Remote> = Result.Success(Unit)
-    var nextRequestPasswordResetResult: EmptyResult<DataError.Remote> = Result.Success(Unit)
-    var nextConfirmPasswordResetResult: EmptyResult<DataError.Remote> = Result.Success(Unit)
-    var nextRefreshTokenResult: Result<AuthInfo, DataError.Remote> =
-        Result.Success(defaultAuthInfo())
+    var nextVerifyEmailResult: EmptyResult<DataError> = Result.Success(Unit)
+    var nextResendVerificationResult: EmptyResult<DataError> = Result.Success(Unit)
+    var nextChangePasswordResult: EmptyResult<DataError> = Result.Success(Unit)
+    var nextConfirmPasswordChangeResult: EmptyResult<DataError> = Result.Success(Unit)
+    var nextRefreshTokenResult: Result<AuthInfo, DataError> = Result.Success(defaultAuthInfo())
 
     var loginCallCount: Int = 0
         private set
@@ -59,16 +60,26 @@ class FakeAuthRepository : AuthRepository {
     var logoutCallCount: Int = 0
         private set
 
-    var requestPasswordResetCallCount: Int = 0
+    var verifyEmailCallCount: Int = 0
         private set
-    var lastRequestPasswordResetEmail: String? = null
+    var lastVerifyEmailToken: String? = null
         private set
 
-    var confirmPasswordResetCallCount: Int = 0
+    var resendVerificationCallCount: Int = 0
         private set
-    var lastConfirmPasswordResetToken: String? = null
+    var lastResendVerificationEmail: String? = null
         private set
-    var lastConfirmPasswordResetNewPassword: String? = null
+
+    var changePasswordCallCount: Int = 0
+        private set
+    var lastChangeOldPassword: String? = null
+        private set
+    var lastChangeNewPassword: String? = null
+        private set
+
+    var confirmPasswordChangeCallCount: Int = 0
+        private set
+    var lastConfirmPasswordChangeToken: String? = null
         private set
 
     var refreshTokenCallCount: Int = 0
@@ -77,7 +88,7 @@ class FakeAuthRepository : AuthRepository {
     override suspend fun login(
         email: String,
         password: String,
-    ): Result<AuthInfo, DataError.Remote> {
+    ): Result<AuthInfo, DataError> {
         loginCallCount++
         lastLoginEmail = email
         lastLoginPassword = password
@@ -87,11 +98,39 @@ class FakeAuthRepository : AuthRepository {
     override suspend fun register(
         email: String,
         password: String,
-    ): Result<AuthInfo, DataError.Remote> {
+    ): Result<RegisterResult, DataError> {
         registerCallCount++
         lastRegisterEmail = email
         lastRegisterPassword = password
         return nextRegisterResult
+    }
+
+    override suspend fun verifyEmail(token: String): EmptyResult<DataError> {
+        verifyEmailCallCount++
+        lastVerifyEmailToken = token
+        return nextVerifyEmailResult
+    }
+
+    override suspend fun resendVerification(email: String): EmptyResult<DataError> {
+        resendVerificationCallCount++
+        lastResendVerificationEmail = email
+        return nextResendVerificationResult
+    }
+
+    override suspend fun changePassword(
+        oldPassword: String,
+        newPassword: String,
+    ): EmptyResult<DataError> {
+        changePasswordCallCount++
+        lastChangeOldPassword = oldPassword
+        lastChangeNewPassword = newPassword
+        return nextChangePasswordResult
+    }
+
+    override suspend fun confirmPasswordChange(token: String): EmptyResult<DataError> {
+        confirmPasswordChangeCallCount++
+        lastConfirmPasswordChangeToken = token
+        return nextConfirmPasswordChangeResult
     }
 
     override suspend fun logout(): EmptyResult<DataError.Remote> {
@@ -99,25 +138,7 @@ class FakeAuthRepository : AuthRepository {
         return nextLogoutResult
     }
 
-    override suspend fun requestPasswordReset(
-        email: String,
-    ): EmptyResult<DataError.Remote> {
-        requestPasswordResetCallCount++
-        lastRequestPasswordResetEmail = email
-        return nextRequestPasswordResetResult
-    }
-
-    override suspend fun confirmPasswordReset(
-        token: String,
-        newPassword: String,
-    ): EmptyResult<DataError.Remote> {
-        confirmPasswordResetCallCount++
-        lastConfirmPasswordResetToken = token
-        lastConfirmPasswordResetNewPassword = newPassword
-        return nextConfirmPasswordResetResult
-    }
-
-    override suspend fun refreshToken(): Result<AuthInfo, DataError.Remote> {
+    override suspend fun refreshToken(): Result<AuthInfo, DataError> {
         refreshTokenCallCount++
         return nextRefreshTokenResult
     }
@@ -153,25 +174,13 @@ class FakeSessionManager(
     private val _isLoggedIn = MutableStateFlow(initialAccessToken != null)
     override val isLoggedIn: StateFlow<Boolean> = _isLoggedIn.asStateFlow()
 
-    // Fakes are hydrated immediately by default — tests that need to exercise the
-    // pre-hydration loading state (e.g. MainViewModelTest) can pass
-    // `initialIsHydrated = false` and flip it later via [setHydrated].
     private val _isHydrated = MutableStateFlow(initialIsHydrated)
     override val isHydrated: StateFlow<Boolean> = _isHydrated.asStateFlow()
 
-    /**
-     * Flips the `isHydrated` flag from a test. Used to simulate the moment a real
-     * SessionManagerImpl finishes its init-block read of encrypted storage.
-     */
     fun setHydrated(value: Boolean) {
         _isHydrated.value = value
     }
 
-    /**
-     * Flips the `isLoggedIn` flag without going through [setSession] / [clearSession].
-     * Used by tests that need to simulate a session-state change without also moving
-     * the stored access token (e.g. MainViewModelTest's logged-in-to-logged-out test).
-     */
     fun setLoggedIn(value: Boolean) {
         _isLoggedIn.value = value
     }
@@ -217,11 +226,6 @@ class FakeSessionManager(
 
 // region FakeSecureTokenStorage
 
-/**
- * In-memory [SecureTokenStore] used by SessionManagerImplTest. Persists all writes in
- * three nullable fields so tests can assert storage state without relying on
- * DataStore / Keychain.
- */
 class FakeSecureTokenStorage : SecureTokenStore {
 
     var accessToken: String? = null
@@ -236,11 +240,6 @@ class FakeSecureTokenStorage : SecureTokenStore {
     var clearTokensCallCount: Int = 0
         private set
 
-    /**
-     * Pre-seeds the in-memory state without going through [saveTokens]. Used by tests
-     * that need to simulate "storage already contained tokens when SessionManagerImpl
-     * was constructed".
-     */
     fun seed(
         accessToken: String?,
         refreshToken: String?,
@@ -277,6 +276,75 @@ class FakeSecureTokenStorage : SecureTokenStore {
 }
 
 // endregion FakeSecureTokenStorage
+
+// region FakeMasterKeyVault + FakeMasterKeyStore
+
+/**
+ * In-memory [MasterKeyVault] fake. Tracks set/get/clear call counts so tests can
+ * assert that login populates the vault and logout / token-reuse clears it.
+ */
+class FakeMasterKeyVault(initial: MasterKey? = null) : MasterKeyVault {
+    private var ref: MasterKey? = initial
+
+    var setCallCount: Int = 0
+        private set
+    var clearCallCount: Int = 0
+        private set
+
+    override fun set(masterKey: MasterKey) {
+        setCallCount++
+        ref = masterKey
+    }
+
+    override fun get(): MasterKey? = ref
+
+    override fun clear() {
+        clearCallCount++
+        ref = null
+    }
+}
+
+/**
+ * In-memory [MasterKeyStore] fake for commonTest. Records call counts; the
+ * actual hardware-backed flows (biometric prompt, Keychain, Keystore) live in
+ * the platform actuals and are tested at the platform layer.
+ */
+class FakeMasterKeyStore(
+    private var enrolled: MasterKey? = null,
+    private var biometricAvailable: Boolean = true,
+) : MasterKeyStore {
+
+    var clearCallCount: Int = 0
+        private set
+    var enrollCallCount: Int = 0
+        private set
+    var unwrapCallCount: Int = 0
+        private set
+
+    override suspend fun isBiometricAvailable(): Boolean = biometricAvailable
+
+    override suspend fun hasEnrolledKey(): Boolean = enrolled != null
+
+    override suspend fun enroll(masterKey: MasterKey) {
+        enrollCallCount++
+        enrolled = masterKey
+    }
+
+    override suspend fun unwrap(): MasterKey {
+        unwrapCallCount++
+        return enrolled
+            ?: throw com.plcoding.foldio.core.domain.crypto.BiometricUnwrapException(
+                com.plcoding.foldio.core.domain.crypto.BiometricUnwrapFailure.KEY_INVALIDATED,
+            )
+    }
+
+    override suspend fun clear() {
+        clearCallCount++
+        enrolled = null
+    }
+}
+
+// endregion FakeMasterKeyVault
 
 // FakeNetworkObserver lives in its own file alongside this one — see
 // FakeNetworkObserver.kt in the same package.

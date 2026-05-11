@@ -33,21 +33,21 @@ package com.plcoding.foldio.core.domain.crypto
  *   before they reach [MasterKey]) SHOULD be zeroed after use where the platform
  *   permits (best-effort).
  */
-expect class PasswordKdf() {
+expect open class PasswordKdf() {
 
-    suspend fun derive(password: String, params: KdfParams): ByteArray
+    open suspend fun derive(password: String, params: KdfParams): ByteArray
 
-    suspend fun wrapMasterKey(
+    open suspend fun wrapMasterKey(
         masterKey: MasterKey,
         wrappingKey: ByteArray,
     ): WrappedMasterKey
 
-    suspend fun unwrapMasterKey(
+    open suspend fun unwrapMasterKey(
         wrapped: WrappedMasterKey,
         wrappingKey: ByteArray,
     ): MasterKey
 
-    fun generateSalt(): ByteArray
+    open fun generateSalt(): ByteArray
 
-    fun generateMasterKey(): MasterKey
+    open fun generateMasterKey(): MasterKey
 }

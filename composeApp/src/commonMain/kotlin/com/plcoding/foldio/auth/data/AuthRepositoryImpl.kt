@@ -273,7 +273,7 @@ internal class AuthRepositoryImpl(
         }.await()
     }
 
-    override suspend fun refreshToken(): Result<AuthInfo, DataError.Remote> {
+    override suspend fun refreshToken(): Result<AuthInfo, DataError> {
         val refreshToken = sessionManager.getRefreshToken()
             ?: return Result.Failure(DataError.Remote.UNAUTHORIZED)
 
