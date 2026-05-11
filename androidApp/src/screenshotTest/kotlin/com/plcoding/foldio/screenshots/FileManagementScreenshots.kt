@@ -78,7 +78,7 @@ private fun sampleFile(
 ): Item = Item(
     id = id,
     name = name,
-    type = ItemType.FILE,
+    type = ItemType.REGULAR,
     parentId = null,
     mimeType = mimeType,
     sizeBytes = sizeBytes,
@@ -302,7 +302,7 @@ fun MovePickerExpandedLightPreview() {
     val itemToMove = Item(
         id = "item-being-moved",
         name = "Q1_Report.pdf",
-        type = ItemType.FILE,
+        type = ItemType.REGULAR,
         parentId = "archive",
         mimeType = "application/pdf",
         sizeBytes = 1_800_000L,
@@ -350,7 +350,7 @@ fun MovePickerExpandedDarkPreview() {
     val itemToMove = Item(
         id = "item-being-moved",
         name = "Q1_Report.pdf",
-        type = ItemType.FILE,
+        type = ItemType.REGULAR,
         parentId = "archive",
         mimeType = "application/pdf",
         sizeBytes = 1_800_000L,
