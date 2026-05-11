@@ -146,8 +146,12 @@ fun OnboardingScreenDarkPreview() {
 
 private const val TABLET_W = 834
 private const val TABLET_H = 1194
-private const val LANDSCAPE_W = 844
-private const val LANDSCAPE_H = 390
+// FIX-LOOP-6: bumped from 844×390 (phone landscape) to 972×518 so the canvas
+// matches the Figma `Sign In — Landscape` 467:2 frame (tablet-class landscape)
+// and falls into DeviceConfiguration.TABLET_LANDSCAPE — phone-class landscape
+// stays phone-portrait composition by design.
+private const val LANDSCAPE_W = 972
+private const val LANDSCAPE_H = 518
 
 @PreviewTest
 @Preview(

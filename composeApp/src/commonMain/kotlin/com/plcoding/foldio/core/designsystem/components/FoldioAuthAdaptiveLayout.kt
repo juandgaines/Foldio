@@ -27,6 +27,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.plcoding.foldio.core.designsystem.theme.FoldioTheme
+import com.plcoding.foldio.core.designsystem.util.DeviceConfiguration
+import com.plcoding.foldio.core.designsystem.util.currentDeviceConfiguration
 
 /**
  * Adaptive layout primitive for the auth flow (FIX-LOOP-3 #1, replaces
@@ -82,35 +84,31 @@ fun FoldioAuthAdaptiveLayout(
     verticalArrangement: Arrangement.Vertical = Arrangement.Top,
     form: @Composable ColumnScope.() -> Unit,
 ) {
+    // FIX-LOOP-6 — switched off hand-rolled inline breakpoints onto the
+    // canonical DeviceConfiguration enum (Material 3 WindowSizeClass
+    // breakpoints, KMP-friendly). PhonePortraitLayout still needs the
+    // BoxWithConstraints' maxHeight to drive `heightIn(min = viewport)` so
+    // `Arrangement.Center` works inside `verticalScroll`.
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
-        val widthClass = when {
-            maxWidth < 600.dp -> WidthClass.Compact
-            maxWidth < 840.dp -> WidthClass.Medium
-            else -> WidthClass.Expanded
-        }
-        val heightClass = when {
-            maxHeight < 600.dp -> HeightClass.Compact
-            else -> HeightClass.Regular
-        }
-        val viewportHeight = maxHeight
-
-        when {
-            widthClass == WidthClass.Compact ->
+        when (val config = currentDeviceConfiguration()) {
+            DeviceConfiguration.MOBILE_PORTRAIT,
+            DeviceConfiguration.MOBILE_LANDSCAPE ->
                 PhonePortraitLayout(
                     brand = brand,
                     form = form,
                     horizontalPadding = horizontalPadding,
                     verticalArrangement = verticalArrangement,
-                    viewportHeight = viewportHeight,
+                    viewportHeight = maxHeight,
                 )
 
-            heightClass == HeightClass.Compact ->
+            DeviceConfiguration.TABLET_LANDSCAPE,
+            DeviceConfiguration.DESKTOP ->
                 LandscapeCardLayout(
                     brand = brand,
                     form = form,
                 )
 
-            else ->
+            DeviceConfiguration.TABLET_PORTRAIT ->
                 TabletPortraitCardLayout(
                     brand = brand,
                     form = form,
@@ -296,9 +294,6 @@ fun authStageMaxSizeModifier(): Modifier =
         AuthSurfaceKind.PhonePortrait -> Modifier.fillMaxSize()
         AuthSurfaceKind.Card -> Modifier.wrapContentSize().fillMaxWidth()
     }
-
-private enum class WidthClass { Compact, Medium, Expanded }
-private enum class HeightClass { Compact, Regular }
 
 // Card sizing tuned against the Figma frames:
 //  - Tablet portrait card width on a 834dp canvas ≈ 480dp (Figma `479:2`)
