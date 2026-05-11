@@ -5,6 +5,7 @@ import io.ktor.client.HttpClient
 import io.ktor.client.HttpClientConfig
 import io.ktor.client.engine.HttpClientEngineFactory
 import io.ktor.client.plugins.HttpTimeout
+import io.ktor.client.plugins.HttpTimeoutConfig
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.client.plugins.defaultRequest
 import io.ktor.client.plugins.logging.LogLevel
@@ -78,14 +79,26 @@ fun createHttpClient(
         // streams from `text/event-stream` endpoints and auto-sends `Last-Event-ID`
         // on reconnect. Consumers open SSE sessions via `HttpClient.sse { ... }`.
         install(SSE)
-        // HttpTimeout sets sensible per-engine defaults (OkHttp's default readTimeout
-        // is 10s — too short for the SSE endpoint whose backend heartbeats every 30s).
-        // Regular API calls get these defaults; the SSE consumer in KtorSyncRepository
-        // overrides `socketTimeoutMillis` to INFINITE on its sse() call because the
-        // app-level [HEARTBEAT_TIMEOUT] watchdog already covers idle detection.
+        // HttpTimeout is required so the SSE consumer can `timeout { … }` per request
+        // (see KtorSyncRepository.openSseFlow). The globals below tune regular HTTP
+        // requests; **SSE is completely independent** and overrides both fields to
+        // INFINITE on its per-request `timeout { … }` block.
+        //
+        //   requestTimeoutMillis = INFINITE: HTTP has no end-to-end cap. The ZK login
+        //     can sit waiting on slow server-side verification — capping the whole
+        //     request just produces false timeouts. socketTimeoutMillis below catches
+        //     genuinely dead connections.
+        //   socketTimeoutMillis = 60s: 60s of no bytes from the server = dead socket.
+        //     Generous enough for slow auth/upload responses, tight enough that a real
+        //     drop fails to retry in reasonable time.
+        //   connectTimeoutMillis = 15s: fail fast on bad DNS / unreachable host.
+        //
+        // SSE timeouts live in KtorSyncRepository.openSseFlow's `timeout { … }` block
+        // and use INFINITE because idle detection for SSE is owned by the app-level
+        // HEARTBEAT_TIMEOUT watchdog, not the HTTP layer.
         install(HttpTimeout) {
-            requestTimeoutMillis = 30.seconds.inWholeMilliseconds
-            socketTimeoutMillis = 30.seconds.inWholeMilliseconds
+            requestTimeoutMillis = HttpTimeoutConfig.INFINITE_TIMEOUT_MS
+            socketTimeoutMillis = 60.seconds.inWholeMilliseconds
             connectTimeoutMillis = 15.seconds.inWholeMilliseconds
         }
         install(Logging) {
