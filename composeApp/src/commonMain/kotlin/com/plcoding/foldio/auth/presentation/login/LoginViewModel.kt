@@ -12,7 +12,8 @@ import com.plcoding.foldio.core.domain.crypto.EnrolmentKind
 import com.plcoding.foldio.core.domain.crypto.MasterKeyStore
 import com.plcoding.foldio.core.domain.crypto.MasterKeyVault
 import com.plcoding.foldio.core.domain.util.DataError
-import com.plcoding.foldio.core.domain.util.Result
+import com.plcoding.foldio.core.domain.util.onFailure
+import com.plcoding.foldio.core.domain.util.onSuccess
 import com.plcoding.foldio.core.presentation.util.UiText
 import com.plcoding.foldio.core.presentation.util.isRetryable
 import foldio.composeapp.generated.resources.Res
@@ -139,10 +140,9 @@ class LoginViewModel(
                 it.copy(isLoading = false, showKdfProgressLabel = false)
             }
 
-            when (result) {
-                is Result.Success -> handleLoginSuccess()
-                is Result.Failure -> handleLoginFailure(result.error)
-            }
+            result
+                .onSuccess { handleLoginSuccess() }
+                .onFailure { error -> handleLoginFailure(error) }
         }
     }
 
