@@ -111,11 +111,20 @@ class RegisterViewModelTest {
         assertEquals(0, repository.registerCallCount)
     }
 
-    // --- OnRegisterClick happy path -----------------------------------------
+    // --- UPG-001-007: PendingVerification --> NavigateToEmailVerify(email) ---
+    // Carve-out: legacy test asserted RegisterEvent.RegisterSuccess; the ZK flow
+    // always returns 202 PENDING_VERIFICATION instead, so the new contract is
+    // NavigateToEmailVerify(email).
 
     @Test
-    fun `OnRegisterClick happy path toggles loading and emits RegisterSuccess`() = runTest {
-        val repository = FakeAuthRepository()
+    fun `OnRegisterClick happy path emits NavigateToEmailVerify with the email`() = runTest {
+        val repository = FakeAuthRepository().apply {
+            nextRegisterResult = Result.Success(
+                com.plcoding.foldio.auth.domain.RegisterResult.PendingVerification(
+                    email = validEmail,
+                ),
+            )
+        }
         val viewModel = createViewModel(authRepository = repository)
         val emitted = mutableListOf<RegisterEvent>()
         val job = launch { viewModel.events.toList(emitted) }
@@ -129,8 +138,37 @@ class RegisterViewModelTest {
         assertEquals(1, repository.registerCallCount)
         assertEquals(validEmail, repository.lastRegisterEmail)
         assertEquals(validPassword, repository.lastRegisterPassword)
-        assertEquals(1, emitted.size)
-        assertEquals(RegisterEvent.RegisterSuccess, emitted.first())
+
+        val navEvent = emitted.filterIsInstance<RegisterEvent.NavigateToEmailVerify>().single()
+        assertEquals(validEmail, navEvent.email)
+
+        job.cancel()
+    }
+
+    // --- UPG-001-019: AuthError.EmailConflict --> inline emailError, no nav --
+
+    @Test
+    fun `OnRegisterClick AuthError EmailConflict sets emailError and emits no nav`() = runTest {
+        val repository = FakeAuthRepository().apply {
+            nextRegisterResult = Result.Failure(
+                com.plcoding.foldio.auth.domain.AuthError.EmailConflict,
+            )
+        }
+        val viewModel = createViewModel(authRepository = repository)
+        val emitted = mutableListOf<RegisterEvent>()
+        val job = launch { viewModel.events.toList(emitted) }
+
+        viewModel.onAction(RegisterAction.OnEmailChange(validEmail))
+        viewModel.onAction(RegisterAction.OnPasswordChange(validPassword))
+        viewModel.onAction(RegisterAction.OnRegisterClick)
+        runCurrent()
+
+        assertResourceEquals(
+            Res.string.error_email_already_registered,
+            viewModel.state.value.emailError,
+        )
+        assertTrue(emitted.none { it is RegisterEvent.NavigateToEmailVerify })
+        assertTrue(emitted.none { it is RegisterEvent.ShowError })
 
         job.cancel()
     }

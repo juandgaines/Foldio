@@ -3,7 +3,9 @@ package com.plcoding.foldio.auth.data.token
 import com.plcoding.foldio.auth.data.AuthApiService
 import com.plcoding.foldio.auth.data.SessionManagerImpl
 import com.plcoding.foldio.auth.data.dto.TokenResponseDto
+import com.plcoding.foldio.auth.domain.AuthError
 import com.plcoding.foldio.auth.domain.AuthInfo
+import com.plcoding.foldio.auth.domain.SessionEvent
 import com.plcoding.foldio.auth.domain.SessionEventBus
 import com.plcoding.foldio.auth.test.FakeMasterKeyStore
 import com.plcoding.foldio.auth.test.FakeMasterKeyVault
@@ -29,6 +31,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
@@ -304,6 +307,109 @@ class TokenInterceptorTest {
         assertEquals(0, fakeApi.callCount)
     }
 
+    /**
+     * UPG-001-048 — On 401 `AUTH_TOKEN_REUSE` returned from `/auth/refresh`, the
+     * interceptor must clear the session, the master-key store, and emit
+     * [SessionEvent.TokenReuse] so the UI can render the security-specific
+     * banner before routing the user to login. DEV-002 closure.
+     */
+    @Test
+    fun `refresh failure with token reuse clears state and emits TokenReuse`() = runTest {
+        val scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler))
+        runRefreshFailureScenario(
+            scope = scope,
+            error = AuthError.TokenReuse,
+            expected = SessionEvent.TokenReuse,
+        )
+    }
+
+    /**
+     * UPG-001-049 — On 401 `AUTH_INACTIVITY_EXPIRED`, same clear path + emits
+     * [SessionEvent.InactivityExpired] (gentle "session expired due to
+     * inactivity" copy).
+     */
+    @Test
+    fun `refresh failure with inactivity expired clears state and emits InactivityExpired`() = runTest {
+        val scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler))
+        runRefreshFailureScenario(
+            scope = scope,
+            error = AuthError.InactivityExpired,
+            expected = SessionEvent.InactivityExpired,
+        )
+    }
+
+    /**
+     * UPG-001-050 — On 401 `AUTH_TOKEN_EXPIRED`, same clear path + emits
+     * [SessionEvent.TokenExpired] (neutral "please sign in again" copy).
+     */
+    @Test
+    fun `refresh failure with token expired clears state and emits TokenExpired`() = runTest {
+        val scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler))
+        runRefreshFailureScenario(
+            scope = scope,
+            error = AuthError.TokenExpired,
+            expected = SessionEvent.TokenExpired,
+        )
+    }
+
+    /**
+     * Drives the interceptor's `/auth/refresh` failure path with a typed
+     * [AuthError] and asserts the resulting [SessionEvent] + the side-effects on
+     * SecureTokenStorage + MasterKeyStore. Subscribes to the bus BEFORE the
+     * request so the (replay = 0, buffer = 1) emission is observed.
+     */
+    private suspend fun runRefreshFailureScenario(
+        scope: CoroutineScope,
+        error: DataError,
+        expected: SessionEvent,
+    ) {
+        val (storage, sessionManager) = buildSessionManager(
+            initialAccess = "stale-access",
+            initialRefresh = "stale-refresh",
+            scope = scope,
+        )
+        val fakeApi = FakeRefreshService(nextResult = Result.Failure(error))
+        val sessionEventBus = SessionEventBus()
+        val masterKeyStore = FakeMasterKeyStore()
+
+        // Subscribe before triggering the refresh — extraBufferCapacity = 1
+        // means a not-yet-subscribed collector misses the emission entirely.
+        val received = mutableListOf<SessionEvent>()
+        val collectorJob = scope.launch {
+            sessionEventBus.events.collect { received.add(it) }
+        }
+
+        val client = clientWithInterceptor(
+            sessionManager = sessionManager,
+            apiProvider = { fakeApi },
+            engine = MockEngine { _ ->
+                respond(
+                    content = """{"error":"expired"}""",
+                    status = HttpStatusCode.Unauthorized,
+                    headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()),
+                )
+            },
+            sessionEventBus = sessionEventBus,
+            masterKeyStore = masterKeyStore,
+        )
+
+        val response: HttpResponse = client.get("https://example.com/api/v1/files")
+
+        assertEquals(HttpStatusCode.Unauthorized, response.status)
+        assertEquals(1, fakeApi.callCount)
+        // Session tokens cleared on refresh failure → UI routes to login.
+        assertNull(storage.accessToken)
+        assertNull(storage.refreshToken)
+        // Master-key store cleared so the biometric-wrapped key cannot be used
+        // to silently continue the session under the new token. UPG-001-024..026.
+        assertEquals(1, masterKeyStore.clearCallCount)
+        // Exactly one event emitted, of the expected variant.
+        assertEquals(1, received.size, "expected one SessionEvent, got $received")
+        assertEquals(expected, received.first())
+
+        collectorJob.cancel()
+    }
+
     // region test helpers
 
     private fun buildSessionManager(
@@ -328,14 +434,16 @@ class TokenInterceptorTest {
         sessionManager: SessionManagerImpl,
         apiProvider: () -> AuthApiService,
         engine: MockEngine,
+        sessionEventBus: SessionEventBus = SessionEventBus(),
+        masterKeyStore: FakeMasterKeyStore = FakeMasterKeyStore(),
     ): HttpClient = HttpClient(engine) {
         install(ContentNegotiation) {
             json(Json { ignoreUnknownKeys = true })
         }
         installTokenInterceptor(
             sessionManager = sessionManager,
-            sessionEventBus = SessionEventBus(),
-            masterKeyStore = FakeMasterKeyStore(),
+            sessionEventBus = sessionEventBus,
+            masterKeyStore = masterKeyStore,
             authApiServiceProvider = apiProvider,
         )
     }

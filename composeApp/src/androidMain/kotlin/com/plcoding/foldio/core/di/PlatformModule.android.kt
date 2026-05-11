@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
 import com.plcoding.foldio.auth.data.token.SecureTokenStorage
 import com.plcoding.foldio.auth.data.token.SecureTokenStore
+import com.plcoding.foldio.auth.platform.AuthDeepLinkRouter
 import com.plcoding.foldio.auth.platform.BiometricActivityHolder
 import com.plcoding.foldio.core.data.encryption.CryptoProvider
 import com.plcoding.foldio.core.data.network.NetworkObserver
@@ -47,7 +48,7 @@ actual val platformModule: Module = module {
     single { DatabasePassphraseProvider(androidContext(), get()) }
     single { DatabaseFactory(androidContext(), get()) }
     single { NetworkObserverImpl(androidContext()) } bind NetworkObserver::class
-
+    single { AuthDeepLinkRouter() }
     single { BiometricActivityHolder() }
     // PasswordKdf + AuthDeepLinkRouter are registered in authModule (commonMain).
     single<MasterKeyStore> { AndroidMasterKeyStore(androidContext(), get()) }

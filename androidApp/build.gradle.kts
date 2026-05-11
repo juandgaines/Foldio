@@ -105,4 +105,13 @@ dependencies {
     screenshotTestImplementation(libs.compose.ui)
     screenshotTestImplementation(libs.paging.common)
     screenshotTestImplementation(libs.paging.compose)
+
+    // Unit tests for the platform-backed Argon2id KDF actual. Lives in
+    // `androidApp/src/test/` because the new `com.android.kotlin.multiplatform.library`
+    // plugin used in :composeApp does not generate Android JVM unit-test
+    // tasks (only iosSimulatorArm64Test). Kept JVM-only since BouncyCastle
+    // is the underlying engine and is not iOS-compatible.
+    testImplementation(libs.kotlin.testJunit)
+    testImplementation(libs.junit)
+    testImplementation(libs.kotlinx.coroutines.test)
 }
