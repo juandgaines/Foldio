@@ -8,9 +8,12 @@ import com.plcoding.foldio.core.data.network.NetworkObserver
 import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.onFailure
 import com.plcoding.foldio.core.domain.util.onSuccess
+import com.plcoding.foldio.filemanagement.domain.FileKind
 import com.plcoding.foldio.filemanagement.domain.FileRepository
 import com.plcoding.foldio.filemanagement.domain.Item
 import com.plcoding.foldio.filemanagement.domain.ItemType
+import com.plcoding.foldio.filemanagement.domain.SortBy
+import com.plcoding.foldio.filemanagement.domain.SortOrder
 import com.plcoding.foldio.filemanagement.presentation.util.toDispatchedUiText
 import com.plcoding.foldio.sync.domain.SyncRepository
 import com.plcoding.foldio.sync.domain.SyncStatus
@@ -23,6 +26,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
@@ -65,13 +70,45 @@ class FileBrowserViewModel(
     val events = eventChannel.receiveAsFlow()
 
     private val parentIdFlow = MutableStateFlow<String?>(null)
+    private val sortByFlow = MutableStateFlow(SortBy.NAME)
+    private val sortOrderFlow = MutableStateFlow(SortOrder.ASC)
+    private val kindFilterFlow = MutableStateFlow<FileKind?>(null)
 
     private val _refreshSignal = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     val refreshSignal = _refreshSignal.asSharedFlow()
 
-    val pagedItems: Flow<PagingData<Item>> = parentIdFlow
-        .flatMapLatest { parentId -> fileRepository.pagedItems(parentId) }
+    /**
+     * UPG-002-016: combine parent + sort + order + kind into a single
+     * `PagedQuery` flow, then `flatMapLatest` so the Paging stream is rebuilt
+     * (cursors reset, mediator re-fetched) whenever any of the four inputs
+     * change. `distinctUntilChanged` avoids re-emitting on no-op state
+     * updates from `_state.update {}` for unrelated fields.
+     */
+    val pagedItems: Flow<PagingData<Item>> = combine(
+        parentIdFlow,
+        sortByFlow,
+        sortOrderFlow,
+        kindFilterFlow,
+    ) { parentId, sortBy, sortOrder, kindFilter ->
+        PagedQuery(parentId, sortBy, sortOrder, kindFilter)
+    }
+        .distinctUntilChanged()
+        .flatMapLatest { query ->
+            fileRepository.pagedItems(
+                parentId = query.parentId,
+                sortBy = query.sortBy,
+                sortOrder = query.sortOrder,
+                kindFilter = query.kindFilter,
+            )
+        }
         .cachedIn(viewModelScope)
+
+    private data class PagedQuery(
+        val parentId: String?,
+        val sortBy: SortBy,
+        val sortOrder: SortOrder,
+        val kindFilter: FileKind?,
+    )
 
     private fun observeNetworkStatus() {
         networkObserver.isConnected
@@ -150,17 +187,18 @@ class FileBrowserViewModel(
                 _state.update { it.copy(showSortFilterSheet = action.open) }
             }
             is FileBrowserAction.SetSort -> {
-                // C3 lands the state update; C4 wires the pagedItems restart
-                // via a new sortFlow + flatMapLatest.
                 _state.update {
                     it.copy(
                         sortBy = action.sortBy,
                         sortOrder = action.sortOrder,
                     )
                 }
+                sortByFlow.value = action.sortBy
+                sortOrderFlow.value = action.sortOrder
             }
             is FileBrowserAction.SetKindFilter -> {
                 _state.update { it.copy(kindFilter = action.kind) }
+                kindFilterFlow.value = action.kind
             }
         }
     }
