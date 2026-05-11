@@ -15,8 +15,11 @@ import com.plcoding.foldio.core.domain.util.onSuccess
 import com.plcoding.foldio.filemanagement.data.database.ItemDao
 import com.plcoding.foldio.filemanagement.data.dto.CreateItemRequest
 import com.plcoding.foldio.filemanagement.data.dto.UpdateItemRequest
+import com.plcoding.foldio.filemanagement.domain.BatchOperationHandle
+import com.plcoding.foldio.filemanagement.domain.BatchOperationStatus
 import com.plcoding.foldio.filemanagement.domain.FileKind
 import com.plcoding.foldio.filemanagement.domain.FileRepository
+import com.plcoding.foldio.filemanagement.domain.FileRepository.Companion.BATCH_SYNC_THRESHOLD
 import com.plcoding.foldio.filemanagement.domain.Item
 import com.plcoding.foldio.filemanagement.domain.PaginatedItems
 import com.plcoding.foldio.filemanagement.domain.SortBy
@@ -198,6 +201,79 @@ internal class FileRepositoryImpl(
             }
             is Result.Failure -> apiResult
         }
+    }
+
+    // --- Batch operations (UPG-002 R3) ---
+    //
+    // Per UPG-002-027 the selection-size threshold for sync-vs-async is
+    // BATCH_SYNC_THRESHOLD (100, mirroring the server cap). At-or-below
+    // the threshold callers see a blocking sync response; above it they
+    // get an operationId and follow the work via SSE / poll.
+    //
+    // The repository does NOT do client-side cap enforcement (UPG-002-031)
+    // — the ViewModel rejects > 100 selections before reaching here so
+    // the user gets a friendlier message than a 4xx.
+
+    override suspend fun batchDelete(itemIds: List<String>): EmptyResult<DataError> {
+        return when (val apiResult = filesApiService.batchDelete(itemIds)) {
+            is Result.Success -> {
+                // Drop every cached row + every remote-keys entry the batch
+                // touched. The repository can't know which parents the items
+                // belonged to without an extra fetch, but the per-id deletes
+                // are cheap and Room auto-invalidates the affected
+                // pagingSources so the browser re-queries.
+                itemIds.forEach { id ->
+                    itemDao.deleteById(id)
+                    remoteKeysDao.deleteById(id)
+                }
+                Result.Success(Unit)
+            }
+            is Result.Failure -> apiResult
+        }
+    }
+
+    override suspend fun batchMove(
+        itemIds: List<String>,
+        targetParentId: String?,
+    ): EmptyResult<DataError> {
+        return when (val apiResult = filesApiService.batchMove(itemIds, targetParentId)) {
+            is Result.Success -> {
+                // After a move the RemoteKeysDao JOIN on parentId would let
+                // the old parent's cursor bleed into the new parent's paging
+                // (same hazard as single-item moveItem above). Clear the
+                // remote-keys rows for everything we moved; SSE
+                // ITEM_UPDATED events will refresh the item rows themselves
+                // with the new parentId.
+                itemIds.forEach { id -> remoteKeysDao.deleteById(id) }
+                Result.Success(Unit)
+            }
+            is Result.Failure -> apiResult
+        }
+    }
+
+    override suspend fun batchDeleteAsync(
+        itemIds: List<String>,
+    ): Result<BatchOperationHandle, DataError> {
+        return filesApiService.batchDeleteAsync(itemIds).map { it.toDomain() }
+    }
+
+    override suspend fun batchMoveAsync(
+        itemIds: List<String>,
+        targetParentId: String?,
+    ): Result<BatchOperationHandle, DataError> {
+        return filesApiService.batchMoveAsync(itemIds, targetParentId).map { it.toDomain() }
+    }
+
+    override suspend fun pollBatchDeleteStatus(
+        operationId: String,
+    ): Result<BatchOperationStatus, DataError> {
+        return filesApiService.pollBatchDelete(operationId).map { it.toDomain() }
+    }
+
+    override suspend fun pollBatchMoveStatus(
+        operationId: String,
+    ): Result<BatchOperationStatus, DataError> {
+        return filesApiService.pollBatchMove(operationId).map { it.toDomain() }
     }
 
     // --- Cache invalidation (Wave 3) ---
