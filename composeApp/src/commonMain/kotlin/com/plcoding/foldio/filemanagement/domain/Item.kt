@@ -14,4 +14,4 @@ data class Item(
     val updatedAt: Instant,
 )
 
-enum class ItemType { FILE, FOLDER }
+enum class ItemType { REGULAR, FOLDER }

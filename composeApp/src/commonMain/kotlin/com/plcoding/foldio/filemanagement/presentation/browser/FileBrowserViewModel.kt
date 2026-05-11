@@ -241,7 +241,7 @@ class FileBrowserViewModel(
     private fun onItemClick(item: Item) {
         when (item.type) {
             ItemType.FOLDER -> navigateToFolder(item)
-            ItemType.FILE -> {
+            ItemType.REGULAR -> {
                 viewModelScope.launch {
                     eventChannel.send(FileBrowserEvent.NavigateToFileDetail(item.id))
                 }

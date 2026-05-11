@@ -55,12 +55,21 @@ internal fun ItemEntity.toDomain(): Item = Item(
 /**
  * Single source of truth for `String → ItemType` resolution — both the DTO
  * and the Room entity carry the type as a raw string, so keep the mapping
- * centralized. An unknown value (e.g. a backend adding SHORTCUT/LINK later)
- * falls back to FILE explicitly; if we ever want this to be a fatal
- * signal instead, flip the `else` to `error(...)` here and callers see it.
+ * centralized.
+ *
+ * Dual-read for the legacy `"FILE"` discriminator: rows cached before the
+ * type-column migration ran still carry `"FILE"` in `ItemEntity.type`.
+ * Map those to `REGULAR` so cached reads don't crash or fall through to
+ * the catch branch during the transition window (UPG-002-007).
+ *
+ * An unknown value (e.g. a backend adding SHORTCUT/LINK later) falls back
+ * to REGULAR explicitly; flip the fallback to `error(...)` if we ever want
+ * unknowns to be a fatal signal.
  */
-private fun parseItemType(raw: String): ItemType =
-    runCatching { ItemType.valueOf(raw) }.getOrDefault(ItemType.FILE)
+private fun parseItemType(raw: String): ItemType {
+    if (raw == "FILE") return ItemType.REGULAR
+    return runCatching { ItemType.valueOf(raw) }.getOrDefault(ItemType.REGULAR)
+}
 
 internal fun StorageUsageDto.toDomain(): StorageUsage = StorageUsage(
     totalBytes = totalBytes,

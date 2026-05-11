@@ -666,7 +666,7 @@ private fun DeleteConfirmationDialog(
     // fall back to the with-contents body (conservative — safer to warn about
     // contents that might exist than to undersell what "delete" will remove).
     val body = when {
-        item.type == ItemType.FILE -> stringResource(Res.string.delete_file_body)
+        item.type == ItemType.REGULAR -> stringResource(Res.string.delete_file_body)
         childCount == 0 -> stringResource(Res.string.delete_folder_empty_body)
         else -> stringResource(Res.string.delete_folder_body)
     }
