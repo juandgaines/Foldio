@@ -4,7 +4,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -43,8 +42,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
-import com.plcoding.foldio.core.designsystem.components.FoldioAuthLayout
+import com.plcoding.foldio.core.designsystem.components.FoldioAuthAdaptiveLayout
 import com.plcoding.foldio.core.designsystem.components.FoldioInlineCard
+import com.plcoding.foldio.core.designsystem.components.authStageMaxSizeModifier
 import com.plcoding.foldio.core.designsystem.components.FoldioPrimaryButton
 import com.plcoding.foldio.core.designsystem.components.FoldioScaffold
 import com.plcoding.foldio.core.designsystem.components.InlineCardKind
@@ -132,11 +132,10 @@ fun EmailVerifyScreen(
     val spacing = FoldioTheme.spacing
 
     FoldioScaffold(snackbarHostState = snackbarHostState) { innerPadding ->
-        // FIX-LOOP-2 #1: tablet/landscape responsive container.
-        FoldioAuthLayout(
-            modifier = Modifier.padding(innerPadding),
-            verticalArrangement = Arrangement.Center,
-        ) {
+        // FIX-LOOP-3 #1: adaptive layout — Verify Email has no brand pane on
+        // landscape (Figma `Verify Email — Pending — Landscape` 472:2 is a
+        // single centered card) so we pass `brand = null`.
+        FoldioAuthAdaptiveLayout(modifier = Modifier.padding(innerPadding)) {
             when (state.stage) {
                 EmailVerifyState.Stage.Pending -> PendingContent(
                     email = state.email,
@@ -172,7 +171,7 @@ private fun PendingContent(
     val spacing = FoldioTheme.spacing
 
     Column(
-        modifier = Modifier.fillMaxSize(),
+        modifier = authStageMaxSizeModifier(),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
@@ -258,7 +257,7 @@ private fun PendingContent(
 @Composable
 private fun VerifyingContent() {
     Column(
-        modifier = Modifier.fillMaxSize(),
+        modifier = authStageMaxSizeModifier(),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
@@ -276,7 +275,7 @@ private fun VerifyingContent() {
 private fun SuccessContent(onAction: (EmailVerifyAction) -> Unit) {
     val spacing = FoldioTheme.spacing
     Column(
-        modifier = Modifier.fillMaxSize(),
+        modifier = authStageMaxSizeModifier(),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
@@ -327,7 +326,7 @@ private fun ErrorContent(
 ) {
     val spacing = FoldioTheme.spacing
     Column(
-        modifier = Modifier.fillMaxSize(),
+        modifier = authStageMaxSizeModifier(),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {

@@ -29,7 +29,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.plcoding.foldio.core.designsystem.components.FoldioAuthLayout
+import com.plcoding.foldio.core.designsystem.components.FoldioAuthAdaptiveLayout
+import com.plcoding.foldio.core.designsystem.components.FoldioBrandHeader
 import com.plcoding.foldio.core.designsystem.components.FoldioInlineErrorBanner
 import com.plcoding.foldio.core.designsystem.components.FoldioPasswordRulesChecklist
 import com.plcoding.foldio.core.designsystem.components.FoldioPasswordTextField
@@ -110,8 +111,16 @@ fun PasswordChangeScreen(
     val spacing = FoldioTheme.spacing
 
     FoldioScaffold(snackbarHostState = snackbarHostState) { innerPadding ->
-        // FIX-LOOP-2 #1: tablet/landscape responsive container.
-        FoldioAuthLayout(modifier = Modifier.padding(innerPadding)) {
+        // FIX-LOOP-3 #1: adaptive layout (`Passphrase — Tablet Portrait` 499:4,
+        // `Passphrase — Landscape` 491:4 — Foldio brand left, form right).
+        FoldioAuthAdaptiveLayout(
+            modifier = Modifier.padding(innerPadding),
+            brand = {
+                VerticalSpacer(height = 40.dp)
+                FoldioBrandHeader()
+                VerticalSpacer(height = 36.dp)
+            },
+        ) {
             when (state.stage) {
                 PasswordChangeState.Stage.Form -> FormContent(state = state, onAction = onAction)
                 PasswordChangeState.Stage.Pending -> PendingContent(onAction = onAction)
