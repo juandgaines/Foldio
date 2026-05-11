@@ -1,19 +1,9 @@
 package com.plcoding.foldio.filemanagement.data
 
 import com.plcoding.foldio.filemanagement.data.database.ItemEntity
-import com.plcoding.foldio.filemanagement.data.dto.BatchDeleteAcceptedDto
-import com.plcoding.foldio.filemanagement.data.dto.BatchDeleteStatusDto
-import com.plcoding.foldio.filemanagement.data.dto.BatchFailedItemDto
-import com.plcoding.foldio.filemanagement.data.dto.BatchMoveAcceptedDto
-import com.plcoding.foldio.filemanagement.data.dto.BatchMoveStatusDto
 import com.plcoding.foldio.filemanagement.data.dto.ContentItemDto
 import com.plcoding.foldio.filemanagement.data.dto.PaginatedItemsDto
 import com.plcoding.foldio.filemanagement.data.dto.StorageUsageDto
-import com.plcoding.foldio.filemanagement.domain.BatchFailedItem
-import com.plcoding.foldio.filemanagement.domain.BatchFailureKind
-import com.plcoding.foldio.filemanagement.domain.BatchOperationHandle
-import com.plcoding.foldio.filemanagement.domain.BatchOperationStatus
-import com.plcoding.foldio.filemanagement.domain.BatchStatus
 import com.plcoding.foldio.filemanagement.domain.Item
 import com.plcoding.foldio.filemanagement.domain.ItemType
 import com.plcoding.foldio.filemanagement.domain.PaginatedItems
@@ -86,45 +76,3 @@ internal fun StorageUsageDto.toDomain(): StorageUsage = StorageUsage(
     usedBytes = usedBytes,
     versionHistoryBytes = versionHistoryBytes,
 )
-
-internal fun BatchDeleteAcceptedDto.toDomain(): BatchOperationHandle =
-    BatchOperationHandle(operationId = operationId, totalItems = totalItems)
-
-internal fun BatchMoveAcceptedDto.toDomain(): BatchOperationHandle =
-    BatchOperationHandle(operationId = operationId, totalItems = totalItems)
-
-internal fun BatchDeleteStatusDto.toDomain(): BatchOperationStatus = BatchOperationStatus(
-    operationId = operationId,
-    status = parseBatchStatus(status),
-    totalItems = totalItems,
-    processedItems = processedItems,
-    failedItemsCount = failedItems,
-    failureKind = parseBatchFailureKind(failureKind),
-    errorCode = errorCode,
-    failedItems = failedItemsDetail.map { it.toDomain() },
-)
-
-internal fun BatchMoveStatusDto.toDomain(): BatchOperationStatus = BatchOperationStatus(
-    operationId = operationId,
-    status = parseBatchStatus(status),
-    totalItems = totalItems,
-    processedItems = processedItems,
-    failedItemsCount = failedItems,
-    failureKind = parseBatchFailureKind(failureKind),
-    errorCode = errorCode,
-    failedItems = failedItemsDetail.map { it.toDomain() },
-)
-
-internal fun BatchFailedItemDto.toDomain(): BatchFailedItem = BatchFailedItem(
-    itemId = itemId,
-    errorCode = errorCode,
-    name = name,
-)
-
-private fun parseBatchStatus(raw: String): BatchStatus =
-    runCatching { BatchStatus.valueOf(raw) }.getOrDefault(BatchStatus.UNKNOWN)
-
-private fun parseBatchFailureKind(raw: String?): BatchFailureKind? {
-    if (raw == null) return null
-    return runCatching { BatchFailureKind.valueOf(raw) }.getOrDefault(BatchFailureKind.UNKNOWN)
-}

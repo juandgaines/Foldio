@@ -10,12 +10,8 @@ import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.EmptyResult
 import com.plcoding.foldio.core.domain.util.Result
 import com.plcoding.foldio.core.domain.util.map
-import com.plcoding.foldio.filemanagement.data.dto.BatchDeleteAcceptedDto
 import com.plcoding.foldio.filemanagement.data.dto.BatchDeleteRequestDto
-import com.plcoding.foldio.filemanagement.data.dto.BatchDeleteStatusDto
-import com.plcoding.foldio.filemanagement.data.dto.BatchMoveAcceptedDto
 import com.plcoding.foldio.filemanagement.data.dto.BatchMoveRequestDto
-import com.plcoding.foldio.filemanagement.data.dto.BatchMoveStatusDto
 import com.plcoding.foldio.filemanagement.data.dto.ContentItemDto
 import com.plcoding.foldio.filemanagement.data.dto.CreateItemRequest
 import com.plcoding.foldio.filemanagement.data.dto.ErrorResponseDto
@@ -195,7 +191,8 @@ internal class FilesApiService(
     /**
      * Synchronous batch delete (`POST /files/batch-delete`). Server blocks
      * until all items are deleted and returns `204 No Content`. Capped at
-     * 100 entries — callers above this threshold must use [batchDeleteAsync].
+     * 100 entries per request — callers must reject larger selections
+     * client-side before reaching this endpoint (UPG-002-031).
      */
     suspend fun batchDelete(
         itemIds: List<String>,
@@ -217,57 +214,6 @@ internal class FilesApiService(
         httpClient.postEmpty(
             route = "/files/batch-move",
             body = BatchMoveRequestDto(itemIds = itemIds, targetParentId = targetParentId),
-        )
-
-    /**
-     * Asynchronous batch delete (`POST /files/batch-delete-async`). Server
-     * returns `202 Accepted` with an operationId; progress is delivered via
-     * SSE (`OPERATION_PROGRESS` / `OPERATION_COMPLETED` / `OPERATION_FAILED`)
-     * and the same operationId is queryable via [pollBatchDelete] as a
-     * fallback when SSE drops mid-batch.
-     */
-    suspend fun batchDeleteAsync(
-        itemIds: List<String>,
-    ): Result<BatchDeleteAcceptedDto, DataError.Remote> =
-        httpClient.post<BatchDeleteRequestDto, BatchDeleteAcceptedDto>(
-            route = "/files/batch-delete-async",
-            body = BatchDeleteRequestDto(itemIds = itemIds),
-        )
-
-    /**
-     * Asynchronous batch move (`POST /files/batch-move-async`). See
-     * [batchDeleteAsync] for the operation-id / SSE contract.
-     */
-    suspend fun batchMoveAsync(
-        itemIds: List<String>,
-        targetParentId: String?,
-    ): Result<BatchMoveAcceptedDto, DataError.Remote> =
-        httpClient.post<BatchMoveRequestDto, BatchMoveAcceptedDto>(
-            route = "/files/batch-move-async",
-            body = BatchMoveRequestDto(itemIds = itemIds, targetParentId = targetParentId),
-        )
-
-    /**
-     * Poll endpoint for an async batch-delete operation
-     * (`GET /files/batch-delete-async/{operationId}`). Used as an SSE
-     * fallback per UPG-002-030 when the live connection drops.
-     */
-    suspend fun pollBatchDelete(
-        operationId: String,
-    ): Result<BatchDeleteStatusDto, DataError.Remote> =
-        httpClient.get<BatchDeleteStatusDto>(
-            route = "/files/batch-delete-async/$operationId",
-        )
-
-    /**
-     * Poll endpoint for an async batch-move operation
-     * (`GET /files/batch-move-async/{operationId}`).
-     */
-    suspend fun pollBatchMove(
-        operationId: String,
-    ): Result<BatchMoveStatusDto, DataError.Remote> =
-        httpClient.get<BatchMoveStatusDto>(
-            route = "/files/batch-move-async/$operationId",
         )
 
     /**
