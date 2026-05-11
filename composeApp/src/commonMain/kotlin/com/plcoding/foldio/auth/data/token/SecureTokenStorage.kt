@@ -24,12 +24,13 @@ package com.plcoding.foldio.auth.data.token
 expect class SecureTokenStorage : SecureTokenStore {
 
     /**
-     * Persists the 3 session values, overwriting any previously stored session.
+     * Persists the 4 session values, overwriting any previously stored session.
      */
     override suspend fun saveTokens(
         accessToken: String,
         refreshToken: String,
         userId: String,
+        email: String,
     )
 
     /** Returns the current access token, or `null` when the user is logged out. */
@@ -40,6 +41,9 @@ expect class SecureTokenStorage : SecureTokenStore {
 
     /** Returns the authenticated user id, or `null` when the user is logged out. */
     override suspend fun getUserId(): String?
+
+    /** Returns the authenticated user's email, or `null` when the user is logged out. */
+    override suspend fun getEmail(): String?
 
     /** Removes all persisted session values. Safe to call when already cleared. */
     override suspend fun clearTokens()

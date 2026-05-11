@@ -16,6 +16,7 @@ import com.plcoding.foldio.auth.presentation.passwordchangeconfirm.PasswordChang
 import com.plcoding.foldio.auth.presentation.register.RegisterViewModel
 import com.plcoding.foldio.core.domain.crypto.InMemoryMasterKeyVault
 import com.plcoding.foldio.core.domain.crypto.MasterKeyVault
+import com.plcoding.foldio.core.domain.crypto.PasswordKdf
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -52,8 +53,11 @@ val authModule = module {
     singleOf(::SessionManagerImpl) bind SessionManager::class
     singleOf(::AuthApiService)
 
-    // PasswordKdf is bound by each platform module since `expect class PasswordKdf()`
-    // can only be instantiated from the platform sources. See PlatformModule.{android,ios}.kt.
+    // PasswordKdf is `expect class PasswordKdf()` with a no-arg constructor, so Koin
+    // can instantiate it from commonMain — expect/actual resolves to the platform
+    // `actual` implementation transparently at runtime. Single-bound here to avoid
+    // duplicate platform bindings.
+    single { PasswordKdf() }
 
     // Process-lifetime in-memory holder for the unwrapped master key.
     // [InMemoryMasterKeyVault] is internal; bind via the public [MasterKeyVault]

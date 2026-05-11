@@ -71,12 +71,17 @@ internal class SessionManagerImpl(
         }
     }
 
-    override suspend fun setSession(authInfo: AuthInfo) {
+    override suspend fun setSession(authInfo: AuthInfo, email: String?) {
         writeMutex.withLock {
+            // Refresh paths don't carry the email; preserve whatever was previously
+            // persisted so the password-change phase-1 lookup keeps working across
+            // refreshes. Login passes the email it just received from the user.
+            val resolvedEmail = email ?: secureTokenStorage.getEmail() ?: ""
             secureTokenStorage.saveTokens(
                 accessToken = authInfo.accessToken,
                 refreshToken = authInfo.refreshToken,
                 userId = authInfo.userId,
+                email = resolvedEmail,
             )
             _currentToken.value = authInfo.accessToken
         }
@@ -122,5 +127,9 @@ internal class SessionManagerImpl(
 
     override suspend fun getUserId(): String? = writeMutex.withLock {
         secureTokenStorage.getUserId()
+    }
+
+    override suspend fun getEmail(): String? = writeMutex.withLock {
+        secureTokenStorage.getEmail()
     }
 }

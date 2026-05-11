@@ -22,8 +22,6 @@ import com.plcoding.foldio.core.domain.util.Result
 import com.plcoding.foldio.core.domain.util.map
 import com.plcoding.foldio.core.domain.util.onSuccess
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
@@ -61,9 +59,12 @@ internal class AuthRepositoryImpl(
     private val masterKeyStore: MasterKeyStore,
     // Application-lifetime scope used to detach the logout sequence from the
     // caller's coroutine scope so navigation cancellation cannot abort the server
-    // call + local clear mid-flight.
-    private val applicationScope: CoroutineScope =
-        CoroutineScope(SupervisorJob() + Dispatchers.Default),
+    // call + local clear mid-flight. REQUIRED — production wiring supplies the
+    // Koin-bound application scope (see AuthModule), tests must supply a TestScope
+    // (e.g. `TestScope(UnconfinedTestDispatcher(testScheduler))`) so logout's
+    // `async { }.await()` resolves under the test scheduler instead of
+    // Dispatchers.Default. WARN-002 in the UPG-001 review.
+    private val applicationScope: CoroutineScope,
 ) : AuthRepository {
 
     override suspend fun login(
@@ -125,7 +126,12 @@ internal class AuthRepositoryImpl(
             refreshToken = response.refreshToken,
             userId = response.userId,
         )
-        sessionManager.setSession(authInfo)
+        // Persist the email alongside the tokens so changePassword() can later
+        // recover it to fetch /auth/params for the user's current KDF set.
+        // UPG-001-036/-037/-038. Register does NOT persist email here — register
+        // returns 202 PENDING_VERIFICATION; the user is not yet logged in. Email
+        // persists at the next successful login.
+        sessionManager.setSession(authInfo, email = email)
         return Result.Success(authInfo)
     }
 
@@ -283,14 +289,13 @@ internal class AuthRepositoryImpl(
     }
 
     /**
-     * Returns the user's email if known. The email is not currently persisted —
-     * the password-change flow needs it to fetch /auth/params for the current
-     * KDF set. For now we return null and rely on callers (PasswordChangeViewModel)
-     * to provide the email separately. A follow-up will persist the email
-     * alongside the access token in [SessionManager] / [SecureTokenStore] once
-     * presentation-dev wires the flow.
+     * Returns the user's email if known. Persisted alongside the tokens by
+     * [login] (and preserved across refreshes by [SessionManagerImpl.setSession]),
+     * so this is non-null whenever the user is logged in. The password-change
+     * flow uses it to fetch `/auth/params` for the current KDF set.
+     * UPG-001-036/-037/-038.
      */
-    private suspend fun currentUserEmail(): String? = null
+    private suspend fun currentUserEmail(): String? = sessionManager.getEmail()
 
     private fun decodeBase64OrNull(input: String): ByteArray? = try {
         Base64.decode(input)

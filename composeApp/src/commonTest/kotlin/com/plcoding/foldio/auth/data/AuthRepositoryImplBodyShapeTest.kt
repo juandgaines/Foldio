@@ -26,6 +26,8 @@ import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
@@ -60,7 +62,7 @@ import kotlin.test.assertTrue
  *  - UPG-001-042 — confirmPasswordChange clears vault + masterKeyStore + session
  *    on 204
  */
-@OptIn(ExperimentalEncodingApi::class)
+@OptIn(ExperimentalEncodingApi::class, ExperimentalCoroutinesApi::class)
 class AuthRepositoryImplBodyShapeTest {
 
     /**
@@ -266,6 +268,7 @@ class AuthRepositoryImplBodyShapeTest {
             initialAccessToken = "access",
             initialRefreshToken = "refresh",
             initialUserId = "user",
+            initialEmail = "user@example.com",
         )
         val vault = FakeMasterKeyVault(initial = initialMasterKey)
         val store = FakeMasterKeyStore()
@@ -275,21 +278,87 @@ class AuthRepositoryImplBodyShapeTest {
         }
         val repo = repository(api, sessionManager, vault, store)
 
-        // The repository's `currentUserEmail()` returns null today, so this exercise
-        // asserts the early-return path. We extend it via the email-aware path
-        // once SessionManager persists the email — until then, the body-shape
-        // assertion below is staged for that follow-up.
         val result = repo.changePassword(oldPassword = "old-pw", newPassword = "new-pw")
 
-        // Today: the repo returns InvalidCredentials because email is null.
-        // This pins the current behavior so the body-shape assertion lights up
-        // once SessionManager.getEmail() is wired (UPG-001-040 follow-up). When
-        // that happens, this test becomes the body-shape assertion.
+        assertTrue(result is Result.Success)
+        assertEquals(1, api.changePasswordCallCount)
+        val body = api.lastChangePasswordRequest
+        assertNotNull(body)
+        // base64 round-trips back to the documented byte sizes for both authKeys
+        // and the wrappedMasterKey.
+        assertEquals(KdfParams.OUTPUT_BYTES, Base64.decode(body.oldAuthKey).size)
+        assertEquals(KdfParams.OUTPUT_BYTES, Base64.decode(body.newAuthKey).size)
+        assertEquals(KdfParams.SALT_BYTES, Base64.decode(body.newSalt).size)
+        assertEquals(WrappedMasterKey.BYTES, Base64.decode(body.newWrappedMasterKey).size)
+        // newSalt must differ from the server's old salt so the new authKey is
+        // domain-separated from the old.
+        val oldSalt = ByteArray(KdfParams.SALT_BYTES) { (it + 0x10).toByte() }
+        assertTrue(
+            !Base64.decode(body.newSalt).contentEquals(oldSalt),
+            "newSalt must differ from the old server salt",
+        )
+        // Canonical KDF params on the new bundle.
+        assertEquals(KdfParams.ARGON2ID, body.newKdfFunction)
+        assertEquals(KdfParams.MEMORY_KB, body.newKdfMemoryKb)
+        assertEquals(KdfParams.ITERATIONS, body.newKdfIterations)
+        assertEquals(KdfParams.PARALLELISM, body.newKdfParallelism)
+        // Master key in the vault is the same instance — phase 1 only re-wraps,
+        // it never rotates the master key (rotation happens server-side at
+        // confirm).
+        assertEquals(initialMasterKey, vault.get())
+    }
+
+    /**
+     * UPG-001-036 regression — when no email is persisted in the session (e.g.
+     * the user logged in before the email was added to SecureTokenStore and never
+     * logged out / back in), `changePassword` must still safely short-circuit
+     * with InvalidCredentials rather than make a bogus `/auth/params` call.
+     */
+    @Test
+    fun `changePassword without persisted email returns InvalidCredentials`() = runTest {
+        val initialMasterKey = MasterKey(ByteArray(MasterKey.BYTES) { (it + 1).toByte() })
+        val sessionManager = FakeSessionManager(
+            initialAccessToken = "access",
+            initialRefreshToken = "refresh",
+            initialUserId = "user",
+            initialEmail = null,
+        )
+        val vault = FakeMasterKeyVault(initial = initialMasterKey)
+        val store = FakeMasterKeyStore()
+        val api = CapturingAuthApi().apply {
+            nextAuthParamsResult = Result.Success(canonicalAuthParamsDto())
+            nextChangePasswordResult = Result.Success(Unit)
+        }
+        val repo = repository(api, sessionManager, vault, store)
+
+        val result = repo.changePassword(oldPassword = "old", newPassword = "new")
+
         assertTrue(result is Result.Failure)
         assertEquals(AuthError.InvalidCredentials, result.error)
         assertEquals(0, api.changePasswordCallCount)
-        // Master key in the vault is untouched.
-        assertEquals(initialMasterKey, vault.get())
+    }
+
+    /**
+     * UPG-001-036 — login persists the email alongside the tokens so a later
+     * `changePassword` call can recover it via `SessionManager.getEmail()`. This
+     * pins the wire: login receives an email, the session manager records it.
+     */
+    @Test
+    fun `login persists email on the session manager`() = runTest {
+        val sessionManager = FakeSessionManager()
+        val vault = FakeMasterKeyVault()
+        val store = FakeMasterKeyStore()
+        val api = CapturingAuthApi().apply {
+            nextAuthParamsResult = Result.Success(canonicalAuthParamsDto())
+            nextLoginResult = Result.Success(canonicalLoginResponseDto())
+        }
+        val repo = repository(api, sessionManager, vault, store)
+
+        val result = repo.login("user@example.com", "pw")
+
+        assertTrue(result is Result.Success)
+        assertEquals("user@example.com", sessionManager.lastSetSessionEmail)
+        assertEquals("user@example.com", sessionManager.getEmail())
     }
 
     /**
@@ -322,7 +391,7 @@ class AuthRepositoryImplBodyShapeTest {
 
     // region helpers
 
-    private fun repository(
+    private fun TestScope.repository(
         api: CapturingAuthApi,
         sessionManager: FakeSessionManager = FakeSessionManager(),
         vault: FakeMasterKeyVault = FakeMasterKeyVault(),
@@ -333,6 +402,9 @@ class AuthRepositoryImplBodyShapeTest {
         passwordKdf = DeterministicPasswordKdf(),
         masterKeyVault = vault,
         masterKeyStore = store,
+        // WARN-002: bind the test scheduler explicitly. backgroundScope is
+        // auto-cancelled by runTest at end of test.
+        applicationScope = backgroundScope,
     )
 
     private fun canonicalAuthParamsDto(saltSeed: Int = 0): AuthParamsResponseDto =
