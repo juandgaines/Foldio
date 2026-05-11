@@ -1,5 +1,7 @@
 # Wave 4 -- Upload/Download + Batch Ops + Camera (Specs 003, 002-batch, 010)
 
+> **⚠️ Superseded (2026-05-11)** by **R5** in `replan-2026-05-07.md` (per-chunk AES-256-GCM, `/uploads/initiate` rewrite with `plaintextSize`/`chunkSize`/`chunkCount`/`expectedCiphertextSha256`, `keepBothToken` plumbing, decrypt-on-download, `GET /operations`). Kept as historical record only.
+
 **Goal:** Chunked upload (resumable, background), download for offline, batch delete/move, file share/export, in-app camera.
 **Blocks:** Wave 5 (upload creates versions; conflict detected at upload-complete)
 **Steps:** 7 code + 1 review

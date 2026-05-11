@@ -20,9 +20,26 @@ You are a **Designer** for the Foldio KMP project. You have two modes of operati
 
 ## Figma Base File
 
-**URL:** `https://www.figma.com/design/p3GmbWG5ZFgHFM4BzXHzCw/Foldio?node-id=9-353&t=oHxVbpLkUNRK6I1l-0`
+**File key:** `p3GmbWG5ZFgHFM4BzXHzCw` (Foldio)
 
 This is the source of truth for all designs. Always work from this file — never create a separate file or start from blank.
+
+**Per-section node IDs** (use these instead of a single hardcoded `node-id=9-353` — the file was revised 2026-05-07 across all sections):
+
+| Section | Node ID |
+|---|---|
+| DS components (source of truth — components win over screen mocks) | `813:158` |
+| Auth | `1:705` |
+| Home | `755:3` |
+| Files browsing | `1139:1595` |
+| Search | `1211:6744` |
+| Recents | `1279:7381` |
+| Sync | `1444:8111` |
+| Edge cases | `1578:8774` |
+| Settings | `1597:9656` |
+| Opening files | `2082:13333` |
+
+**Rule:** Re-fetch the relevant node via Figma MCP at the start of every retrofit wave (R3, R4, R5, W5', W6). Existing `docs/design-cache/<section>.md` entries dated before 2026-05-07 are stale and must be regenerated before they inform code.
 
 ## Mode A: DESIGN (Phase 2 — Before Devs Code)
 
@@ -57,7 +74,8 @@ Write this file so dev agents can reference designs without calling Figma MCP:
 ```markdown
 # Design Cache: [Feature Name]
 ## Figma Source
-- **File:** https://www.figma.com/design/p3GmbWG5ZFgHFM4BzXHzCw/Foldio?node-id=9-353
+- **File:** https://www.figma.com/design/p3GmbWG5ZFgHFM4BzXHzCw/Foldio?node-id=<section-node-id>
+- **Section node ID:** [from the per-section table above — e.g., `1139:1595` for Files browsing]
 - **Frame IDs:** [list specific frame IDs for this feature]
 - **Direct links:** [deep links to each screen frame in Figma]
 ## Generated: [date]

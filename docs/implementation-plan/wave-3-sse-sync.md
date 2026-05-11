@@ -1,5 +1,7 @@
 # Wave 3 -- Real-Time Sync / SSE (Spec 006)
 
+> **⚠️ Superseded (2026-05-11)** by **R4** in `replan-2026-05-07.md` (12 events with `typedPayload`, three new conflict-detection events, conflict repository + Room table). Kept as historical record only.
+
 **Goal:** Automatic cross-device sync via Server-Sent Events. Changes on one device appear on all others without manual refresh. Offline/reconnect handled gracefully.
 **Blocks:** Wave 4 batch ops (need SSE for async operation progress)
 **Steps:** 3 code + 1 review

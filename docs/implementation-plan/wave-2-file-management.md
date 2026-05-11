@@ -1,5 +1,7 @@
 # Wave 2 -- File Management (Spec 002)
 
+> **⚠️ Superseded (2026-05-11)** by **R3** in `replan-2026-05-07.md` (`/items` → `/files`, `FILE` → `REGULAR`, new `sort`/`order`/`kind` filters, `baseVersionId` on PATCH/DELETE). Kept as historical record only.
+
 **Goal:** Users can browse, create, rename, move, and delete files and folders. Search and recents surface content. Offline folder structure cached in Room. No real-time sync yet — pull-to-refresh for updates.
 **Blocks:** Wave 3 (SSE connects to file repository), Wave 4 (upload needs folder selection)
 **Steps:** 5 code + 1 review

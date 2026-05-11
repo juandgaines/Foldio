@@ -4,6 +4,8 @@
 ## Created: 2026-04-09
 ## Figma Location: Color System node `5:15` in file `p3GmbWG5ZFgHFM4BzXHzCw`
 
+> **Note (2026-05-11):** Dark-only this iteration — see auto-memory `feedback_dark_only_this_iteration.md`. Light variants are NOT blocking R3+. Keep this task open for when light theme returns.
+
 ---
 
 ## Problem

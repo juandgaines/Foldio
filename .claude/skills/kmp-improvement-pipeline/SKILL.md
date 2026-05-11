@@ -7,6 +7,8 @@ description: Orchestrate the 8-agent team for changes to the already-shipped app
 
 The canonical flow for improving an already-shipped app via the 8-agent team. Same agents as `kmp-feature-pipeline` (spec-analyzer, designer, 4 dev agents, code-reviewer, acceptance-verifier), but routed through **three tracks** — Bugfix, Design System Migration, Feature Upgrade — each with a track-specific Phase 1 (triage / audit / delta) and Phase 7 (acceptance shape).
 
+> **Foldio note:** Post-replan (2026-05-07), retrofits of already-shipped waves are labeled **R1–R5** (R3 = Files API path migration, R4 = SSE retrofit, R5 = upload E2E). These route through this pipeline (Feature Upgrade track). New-work units **W5'** and **W6** route through `kmp-feature-pipeline` instead. See `docs/implementation-plan/replan-2026-05-07.md`.
+
 ## When to load this skill
 
 | Trigger phrase | Track |

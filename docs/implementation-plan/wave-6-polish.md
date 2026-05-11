@@ -1,5 +1,7 @@
 # Wave 6 -- Settings + Storage + Compatibility + Performance (Specs 011, 009, 012, 013)
 
+> **⚠️ Adapted (2026-05-11)** as **W6** in `replan-2026-05-07.md` (Storage UI adapted to per-`FileKind` breakdown; new "Biometric unlock" toggle and "Background tasks" entry from `GET /operations`). Kept as historical record only.
+
 **Goal:** Polish wave. Settings screen, storage management, adaptive layouts for tablets, performance audit.
 **Steps:** 4 code + 1 review
 **All four tracks run fully in parallel.**

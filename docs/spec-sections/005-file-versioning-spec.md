@@ -77,8 +77,9 @@ All version endpoints are under `/api/v1/content-items/{contentItemId}/versions`
 | `/content-items/{id}/versions/{vId}/restore` | POST | Restore a past version as the new current version (creates a new version entry — copy-on-restore). Triggers SSE `ITEM_UPDATED` |
 | `/content-items/{id}/versions/{vId}` | PATCH | Pin or unpin a version (set `isPinned`). Pinned versions are protected from cleanup |
 | `/content-items/{id}/versions/{vId}` | DELETE | Delete a specific non-current, non-pinned version. Returns `409 VERSION_IS_CURRENT` or `409 VERSION_IS_PINNED` if constraints are violated |
-| `/content-items/{id}/versions/{vId}/fork` | POST | Fork a version into a new independent file in the same folder. Triggers SSE `ITEM_CREATED` |
 | `/content-items/{id}/versions/cleanup` | POST | Bulk delete all non-current, non-pinned versions for a file. Returns `deletedCount` |
+
+> **Note (2026-05-11):** The previous `POST /content-items/{id}/versions/{vId}/fork` endpoint has been **removed** per spec 015 (per-chunk AAD binding prevents server-side ciphertext copy). "Keep both" conflict resolution now uses a client-orchestrated re-upload via `keepBothToken` — see conflict resolution spec 007 §7.4 and `docs/backend-api/10-conflict-resolution.md`.
 
 ### Version DTO Fields
 

@@ -1,5 +1,18 @@
 # Foldio Implementation Plan -- Index
 
+> **⚠️ Superseded notice (2026-05-11):** Most of this plan has been retrofitted by **`replan-2026-05-07.md`** following the 2026-05-07 backend rewrite (zero-knowledge auth, per-chunk encryption, `/items` → `/files` path migration, typed SSE, removed `/fork`). For current work, read the **replan first**. The wave files below remain as historical record only.
+>
+> | Original wave | Status | See instead |
+> |---|---|---|
+> | wave-1-auth.md | Superseded | R1 + R2 in `replan-2026-05-07.md` |
+> | wave-2-file-management.md | Superseded | R3 |
+> | wave-3-sse-sync.md | Superseded | R4 |
+> | wave-4-upload-batch-camera.md | Superseded | R5 |
+> | wave-5-version-conflict-preview.md | Rewritten | W5' |
+> | wave-6-polish.md | Adapted | W6 |
+>
+> `docs/inconsistency-report.md` (2026-04-09) was a pre-replan artifact and has been removed; its findings were consumed by the replan.
+
 > **Created:** 2026-04-09 | **Updated:** 2026-04-13 | **Agents:** 8 | **Specs:** 16 | **Steps:** 46 (39 code + 7 reviews)
 
 **Load only the wave you're working on.** This index gives the overview; each wave file has full step details.
