@@ -127,11 +127,24 @@ internal class AuthRepositoryImpl(
             return Result.Failure(AuthError.MasterKeyUnwrapFailed)
         }
 
-        // 5. Publish the master key to the in-memory the vault, then persist tokens.
+        // 5. Publish the master key to the in-memory vault, then persist tokens.
         //    Order matters: the vault is set BEFORE setSession() flips
         //    isLoggedIn=true, so any observer reacting to isLoggedIn already sees a
         //    populated MasterKeyVault.
         masterKeyVault.set(masterKey)
+        // FIX-LOOP-7 (4) — enrol the DEVICE_CREDENTIAL blob here so "successful
+        // login" has a single canonical post-condition at the data boundary:
+        // vault populated + Keystore wrapped + session persisted + KDF cache
+        // warmed, all in one place. The biometric upgrade prompt stays in the
+        // VM (BiometricEnrolmentSignal) because it depends on user gesture.
+        // Failure is non-fatal — the worst case is the user re-logs on next
+        // cold start (no DEVICE_CREDENTIAL blob means no silent unwrap).
+        try {
+            masterKeyStore.enroll(masterKey, EnrolmentKind.DEVICE_CREDENTIAL)
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (_: Throwable) { /* non-fatal */ }
+
         val authInfo = AuthInfo(
             accessToken = response.accessToken,
             refreshToken = response.refreshToken,
