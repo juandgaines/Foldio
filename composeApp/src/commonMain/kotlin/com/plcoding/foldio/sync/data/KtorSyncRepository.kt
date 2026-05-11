@@ -10,7 +10,9 @@ import com.plcoding.foldio.sync.domain.SyncPreferences
 import com.plcoding.foldio.sync.domain.SyncRepository
 import com.plcoding.foldio.sync.domain.SyncStatus
 import io.ktor.client.HttpClient
+import io.ktor.client.plugins.HttpTimeoutConfig
 import io.ktor.client.plugins.sse.sse
+import io.ktor.client.plugins.timeout
 import io.ktor.client.request.header
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -166,6 +168,14 @@ internal class KtorSyncRepository(
                 if (resumeFromId != null) {
                     header("Last-Event-ID", resumeFromId)
                 }
+                // SSE is a long-lived stream: idle detection is owned by the app-level
+                // [HEARTBEAT_TIMEOUT] watchdog in [consumeSession], not by the socket.
+                // Override the client-wide HttpTimeout defaults (30s) so OkHttp/Darwin
+                // don't close the socket between the backend's 30s heartbeats.
+                timeout {
+                    socketTimeoutMillis = HttpTimeoutConfig.INFINITE_TIMEOUT_MS
+                    requestTimeoutMillis = HttpTimeoutConfig.INFINITE_TIMEOUT_MS
+                }
             },
         ) {
             _status.value = SyncStatus.SYNCED
@@ -195,10 +205,24 @@ internal class KtorSyncRepository(
         }
         try {
             while (currentCoroutineContext()[Job]?.isActive == true) {
-                val frame = withTimeoutOrNull(HEARTBEAT_TIMEOUT) {
-                    frames.receiveOrNull()
+                // Two outcomes from this receive:
+                //   1. `withTimeoutOrNull` returns `null` ⇒ no frame within HEARTBEAT_TIMEOUT
+                //      ⇒ throw HeartbeatTimeoutException so retryWhen reconnects.
+                //   2. The wrapped `receiveCatching` returns a closed result ⇒ upstream Ktor
+                //      flow ended (server hung up or socket dropped). Throw the upstream
+                //      cause if present, or a sentinel SseStreamClosedException so retryWhen
+                //      can still reconnect — but NEVER mislabel a stream-close as a
+                //      heartbeat timeout (that hid a Ktor `LogLevel.BODY` regression for days).
+                val result = withTimeoutOrNull(HEARTBEAT_TIMEOUT) {
+                    frames.receiveCatching()
                 } ?: throw HeartbeatTimeoutException()
 
+                if (result.isClosed) {
+                    val cause = result.exceptionOrNull()
+                    throw cause ?: SseStreamClosedException()
+                }
+
+                val frame = result.getOrThrow()
                 val raw = frame.data ?: continue // comment/heartbeat
                 val domainEvent = parseToDomain(raw) ?: continue
 
@@ -216,18 +240,6 @@ internal class KtorSyncRepository(
             }
         } finally {
             collectorJob.cancel()
-        }
-    }
-
-    /**
-     * Channel-equivalent of `Flow.firstOrNull` for our idle-timeout case. Returns
-     * `null` when the channel is closed (stream ended cleanly).
-     */
-    private suspend fun <T> Channel<T>.receiveOrNull(): T? {
-        return try {
-            receive()
-        } catch (_: kotlinx.coroutines.channels.ClosedReceiveChannelException) {
-            null
         }
     }
 
@@ -296,3 +308,6 @@ private data class GateDecision(
 
 /** Sentinel exception used to trigger a reconnect when no activity arrives within the heartbeat window. */
 private class HeartbeatTimeoutException : Exception("No SSE activity within heartbeat window")
+
+/** Sentinel exception used when the upstream Ktor SSE flow ends without an upstream cause. */
+private class SseStreamClosedException : Exception("SSE stream closed by upstream")

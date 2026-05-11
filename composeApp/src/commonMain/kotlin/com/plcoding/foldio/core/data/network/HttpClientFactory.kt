@@ -15,6 +15,7 @@ import io.ktor.http.ContentType
 import io.ktor.http.contentType
 import io.ktor.serialization.kotlinx.json.json
 import kotlinx.serialization.json.Json
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * Platform-specific HTTP client engine factory.
@@ -77,19 +78,33 @@ fun createHttpClient(
         // streams from `text/event-stream` endpoints and auto-sends `Last-Event-ID`
         // on reconnect. Consumers open SSE sessions via `HttpClient.sse { ... }`.
         install(SSE)
+        // HttpTimeout sets sensible per-engine defaults (OkHttp's default readTimeout
+        // is 10s — too short for the SSE endpoint whose backend heartbeats every 30s).
+        // Regular API calls get these defaults; the SSE consumer in KtorSyncRepository
+        // overrides `socketTimeoutMillis` to INFINITE on its sse() call because the
+        // app-level [HEARTBEAT_TIMEOUT] watchdog already covers idle detection.
+        install(HttpTimeout) {
+            requestTimeoutMillis = 30.seconds.inWholeMilliseconds
+            socketTimeoutMillis = 30.seconds.inWholeMilliseconds
+            connectTimeoutMillis = 15.seconds.inWholeMilliseconds
+        }
         install(Logging) {
             // FoldioLogger-backed logger — writes to Logcat on Android (tag `KtorHttp`)
             // and to stdout on iOS (captured by Xcode's debug console) via Kermit.
             logger = ktorLogger(foldioLogger)
 
             // SECURITY (spec 015 / AC-001-042): LogLevel.HEADERS always — never log
-            // request/response bodies. Auth endpoints include plaintext email/password
-            // in request bodies; Ktor does not redact request bodies, only the
-            // Authorization header. AC-001-042: "No credentials appear in logs" applies
-            // to ALL builds, not release-only. Keeping this unconditional guarantees a
-            // debug build (or a future release configured with isDebug=true by mistake)
-            // cannot leak credentials.
-            level = LogLevel.BODY
+            // request/response bodies. Even under ZK auth where the wire carries
+            // `authKey` (Argon2id-derived) instead of the plaintext password, request
+            // bodies still expose email + verification tokens + master-key wrap
+            // material. Keep credentials out of logs across all builds.
+            //
+            // STREAMING (KTOR-7160): LogLevel.BODY also breaks SSE because the Logging
+            // plugin drains the response body for logging, which kills the live event
+            // stream. HEADERS is the only safe level when the same client services
+            // both REST endpoints and `/sync/events`. Do NOT raise this without first
+            // splitting SSE onto its own HttpClient.
+            level = LogLevel.HEADERS
         }
         defaultRequest {
             url("$BASE_URL_HTTP/")
