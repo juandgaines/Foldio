@@ -29,7 +29,7 @@ import com.plcoding.foldio.filemanagement.data.database.ItemEntity
 @OptIn(ExperimentalPagingApi::class)
 internal class ItemsRemoteMediator(
     private val parentId: String?,
-    private val itemsApiService: ItemsApiService,
+    private val filesApiService: FilesApiService,
     private val database: FoldioDatabase,
     private val itemDao: ItemDao,
     private val remoteKeysDao: RemoteKeysDao,
@@ -69,7 +69,7 @@ internal class ItemsRemoteMediator(
             }
         }
 
-        val apiResult = itemsApiService.getItems(
+        val apiResult = filesApiService.getItems(
             parentId = parentId,
             cursor = cursor,
             limit = state.config.pageSize,

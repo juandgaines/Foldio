@@ -19,7 +19,7 @@ import com.plcoding.foldio.filemanagement.domain.Item
  */
 internal class SearchPagingSource(
     private val query: String,
-    private val itemsApiService: ItemsApiService,
+    private val filesApiService: FilesApiService,
 ) : PagingSource<String, Item>() {
 
     override fun getRefreshKey(state: PagingState<String, Item>): String? {
@@ -36,7 +36,7 @@ internal class SearchPagingSource(
         }
 
         val cursor = params.key
-        val apiResult = itemsApiService.search(
+        val apiResult = filesApiService.search(
             query = query,
             cursor = cursor,
             limit = params.loadSize,

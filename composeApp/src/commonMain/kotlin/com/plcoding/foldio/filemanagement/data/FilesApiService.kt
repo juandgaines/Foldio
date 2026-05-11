@@ -25,7 +25,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.jsonPrimitive
 
-internal class ItemsApiService(
+internal class FilesApiService(
     private val httpClient: HttpClient,
 ) {
 
@@ -36,7 +36,7 @@ internal class ItemsApiService(
         sort: String = "name",
     ): Result<PaginatedItemsDto, DataError.Remote> =
         httpClient.get<PaginatedItemsDto>(
-            route = "/items",
+            route = "/files",
             queryParams = buildMap {
                 parentId?.let { put("parentId", it) }
                 cursor?.let { put("cursor", it) }
@@ -48,13 +48,13 @@ internal class ItemsApiService(
     suspend fun getItem(
         id: String,
     ): Result<ContentItemDto, DataError.Remote> =
-        httpClient.get<ContentItemDto>(route = "/items/$id")
+        httpClient.get<ContentItemDto>(route = "/files/$id")
 
     suspend fun getRecents(
         limit: Int,
     ): Result<List<ContentItemDto>, DataError.Remote> =
         httpClient.get<List<ContentItemDto>>(
-            route = "/items/recents",
+            route = "/files/recents",
             queryParams = mapOf("limit" to limit),
         )
 
@@ -76,7 +76,7 @@ internal class ItemsApiService(
         request: CreateItemRequest,
     ): Result<ContentItemDto, DataError.Remote> =
         httpClient.post<CreateItemRequest, ContentItemDto>(
-            route = "/items",
+            route = "/files",
             body = request,
         )
 
@@ -94,7 +94,7 @@ internal class ItemsApiService(
         val result = platformSafeCall(
             execute = {
                 httpClient.patch {
-                    url(constructRoute("/items/$id"))
+                    url(constructRoute("/files/$id"))
                     setBody(request)
                 }
             },
@@ -132,7 +132,7 @@ internal class ItemsApiService(
         val result: EmptyResult<DataError> = platformSafeCall(
             execute = {
                 httpClient.delete {
-                    url(constructRoute("/items/$id"))
+                    url(constructRoute("/files/$id"))
                 }
             },
             handleResponse = { response ->

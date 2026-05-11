@@ -2,7 +2,7 @@ package com.plcoding.foldio.filemanagement.di
 
 import com.plcoding.foldio.core.database.FoldioDatabase
 import com.plcoding.foldio.filemanagement.data.FileRepositoryImpl
-import com.plcoding.foldio.filemanagement.data.ItemsApiService
+import com.plcoding.foldio.filemanagement.data.FilesApiService
 import com.plcoding.foldio.filemanagement.data.StorageApiService
 import com.plcoding.foldio.filemanagement.domain.FileRepository
 import com.plcoding.foldio.filemanagement.presentation.browser.FileBrowserViewModel
@@ -16,7 +16,7 @@ import org.koin.dsl.bind
 import org.koin.dsl.module
 
 val fileManagementModule = module {
-    singleOf(::ItemsApiService)
+    singleOf(::FilesApiService)
     singleOf(::StorageApiService)
     singleOf(::FileRepositoryImpl) bind FileRepository::class
     single { get<FoldioDatabase>().itemDao() }

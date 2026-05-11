@@ -23,7 +23,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
 internal class FileRepositoryImpl(
-    private val itemsApiService: ItemsApiService,
+    private val filesApiService: FilesApiService,
     private val storageApiService: StorageApiService,
     private val itemDao: ItemDao,
     private val remoteKeysDao: RemoteKeysDao,
@@ -43,7 +43,7 @@ internal class FileRepositoryImpl(
             ),
             remoteMediator = ItemsRemoteMediator(
                 parentId = parentId,
-                itemsApiService = itemsApiService,
+                filesApiService = filesApiService,
                 database = database,
                 itemDao = itemDao,
                 remoteKeysDao = remoteKeysDao,
@@ -62,7 +62,7 @@ internal class FileRepositoryImpl(
                 initialLoadSize = SEARCH_PAGE_SIZE,
                 enablePlaceholders = false,
             ),
-            pagingSourceFactory = { SearchPagingSource(query, itemsApiService) },
+            pagingSourceFactory = { SearchPagingSource(query, filesApiService) },
         ).flow
     }
 
@@ -78,7 +78,7 @@ internal class FileRepositoryImpl(
         cursor: String?,
         limit: Int,
     ): Result<PaginatedItems, DataError> {
-        return itemsApiService.getItems(parentId, cursor, limit)
+        return filesApiService.getItems(parentId, cursor, limit)
             .map { it.toDomain() }
             .onSuccess { paginated ->
                 itemDao.upsertAll(paginated.items.map { it.toEntity() })
@@ -88,7 +88,7 @@ internal class FileRepositoryImpl(
     override suspend fun getItem(
         id: String,
     ): Result<Item, DataError> {
-        return when (val apiResult = itemsApiService.getItem(id)) {
+        return when (val apiResult = filesApiService.getItem(id)) {
             is Result.Success -> {
                 val item = apiResult.data.toDomain()
                 itemDao.upsert(item.toEntity())
@@ -110,7 +110,7 @@ internal class FileRepositoryImpl(
     override suspend fun getRecents(
         limit: Int,
     ): Result<List<Item>, DataError> {
-        return itemsApiService.getRecents(limit)
+        return filesApiService.getRecents(limit)
             .map { list -> list.map { it.toDomain() } }
             .onSuccess { items ->
                 itemDao.upsertAll(items.map { it.toEntity() })
@@ -132,7 +132,7 @@ internal class FileRepositoryImpl(
             type = "FOLDER",
             parentId = parentId,
         )
-        return itemsApiService.createItem(request)
+        return filesApiService.createItem(request)
             .map { it.toDomain() }
             .onSuccess { item -> itemDao.upsert(item.toEntity()) }
     }
@@ -146,7 +146,7 @@ internal class FileRepositoryImpl(
             name = name,
             baseVersionId = baseVersionId,
         )
-        return itemsApiService.updateItem(id, request)
+        return filesApiService.updateItem(id, request)
             .map { it.toDomain() }
             .onSuccess { item -> itemDao.upsert(item.toEntity()) }
     }
@@ -160,7 +160,7 @@ internal class FileRepositoryImpl(
             parentId = targetParentId,
             baseVersionId = baseVersionId,
         )
-        return itemsApiService.updateItem(id, request)
+        return filesApiService.updateItem(id, request)
             .map { it.toDomain() }
             .onSuccess { item ->
                 itemDao.upsert(item.toEntity())
@@ -177,7 +177,7 @@ internal class FileRepositoryImpl(
     override suspend fun deleteItem(
         id: String,
     ): EmptyResult<DataError> {
-        return when (val apiResult = itemsApiService.deleteItem(id)) {
+        return when (val apiResult = filesApiService.deleteItem(id)) {
             is Result.Success -> {
                 itemDao.deleteById(id)
                 // Clear the corresponding remote_keys row so orphans don't
