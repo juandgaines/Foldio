@@ -119,6 +119,8 @@ internal class AuthRepositoryImpl(
         }
         val masterKey: MasterKey = try {
             passwordKdf.unwrapMasterKey(WrappedMasterKey(wrappedBytes), wrappingKey)
+        } catch (cancellation: kotlinx.coroutines.CancellationException) {
+            throw cancellation
         } catch (_: Exception) {
             return Result.Failure(AuthError.MasterKeyUnwrapFailed)
         }
@@ -352,6 +354,9 @@ internal class AuthRepositoryImpl(
         val wrappingKey = passwordKdf.derive(password, kdfParams.forWrappingKey())
         val masterKey: MasterKey = try {
             passwordKdf.unwrapMasterKey(WrappedMasterKey(wrappedBytes), wrappingKey)
+        } catch (cancellation: kotlinx.coroutines.CancellationException) {
+            // EXT — never swallow cancellation; let the calling scope unwind.
+            throw cancellation
         } catch (_: Exception) {
             // AEAD tag mismatch → the user typed the wrong password. Surface
             // as InvalidCredentials so the screen can render the standard

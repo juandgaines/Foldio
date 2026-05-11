@@ -1,10 +1,10 @@
 package com.plcoding.foldio.auth.domain
 
-import co.touchlab.kermit.Logger
 import com.plcoding.foldio.core.domain.crypto.BiometricUnwrapException
 import com.plcoding.foldio.core.domain.crypto.EnrolmentKind
 import com.plcoding.foldio.core.domain.crypto.MasterKeyStore
 import com.plcoding.foldio.core.domain.crypto.MasterKeyVault
+import com.plcoding.foldio.core.logging.FoldioLogger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -37,9 +37,9 @@ import kotlinx.coroutines.flow.asStateFlow
 class BiometricEnrolmentSignal(
     private val masterKeyVault: MasterKeyVault,
     private val masterKeyStore: MasterKeyStore,
+    private val logger: FoldioLogger,
 ) {
 
-    private val logger = Logger.withTag("BiometricEnrolmentSignal")
     private val _pending = MutableStateFlow(false)
 
     /**
@@ -68,18 +68,23 @@ class BiometricEnrolmentSignal(
     suspend fun confirm() {
         try {
             val masterKey = masterKeyVault.get() ?: run {
-                logger.w { "confirm() called with empty vault — dismissing offer" }
+                logger.warn(LOG_TAG, "confirm() called with empty vault — dismissing offer")
                 return
             }
             masterKeyStore.enroll(masterKey, EnrolmentKind.BIOMETRIC)
-        } catch (e: CancellationException) {
-            throw e
+        } catch (cancellation: CancellationException) {
+            // Never swallow coroutine cancellation — let the caller's scope unwind.
+            throw cancellation
         } catch (e: BiometricUnwrapException) {
-            logger.w { "Biometric enrolment cancelled / failed: ${e.reason}" }
+            logger.warn(LOG_TAG, "Biometric enrolment cancelled / failed: ${e.reason}")
             // Non-fatal — DEVICE_CREDENTIAL stays in place so the user can
             // retry from Settings later.
         } catch (t: Throwable) {
-            logger.e(t) { "Unexpected error during biometric enrolment" }
+            // CancellationException would already be caught above, but keep the
+            // explicit re-throw defensive against future subclasses that bypass
+            // the standard CancellationException hierarchy.
+            if (t is CancellationException) throw t
+            logger.error(LOG_TAG, "Unexpected error during biometric enrolment", t)
         } finally {
             _pending.value = false
         }
@@ -92,5 +97,9 @@ class BiometricEnrolmentSignal(
      */
     fun dismiss() {
         _pending.value = false
+    }
+
+    private companion object {
+        const val LOG_TAG = "BiometricEnrolmentSignal"
     }
 }

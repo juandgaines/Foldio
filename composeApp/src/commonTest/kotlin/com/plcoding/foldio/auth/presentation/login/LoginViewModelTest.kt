@@ -52,7 +52,11 @@ class LoginViewModelTest {
         masterKeyVault: com.plcoding.foldio.auth.test.FakeMasterKeyVault =
             com.plcoding.foldio.auth.test.FakeMasterKeyVault(),
         biometricEnrolmentSignal: com.plcoding.foldio.auth.domain.BiometricEnrolmentSignal =
-            com.plcoding.foldio.auth.domain.BiometricEnrolmentSignal(masterKeyVault, masterKeyStore),
+            com.plcoding.foldio.auth.domain.BiometricEnrolmentSignal(
+                masterKeyVault,
+                masterKeyStore,
+                com.plcoding.foldio.core.logging.KermitFoldioLogger(),
+            ),
     ) = LoginViewModel(
         authRepository = authRepository,
         masterKeyStore = masterKeyStore,
@@ -421,7 +425,9 @@ class LoginViewModelTest {
                 enrolled = null,
             )
             val signal = com.plcoding.foldio.auth.domain.BiometricEnrolmentSignal(
-                masterKeyVault, store,
+                masterKeyVault,
+                store,
+                com.plcoding.foldio.core.logging.KermitFoldioLogger(),
             )
             val viewModel = createViewModel(
                 authRepository = repository,
@@ -459,7 +465,11 @@ class LoginViewModelTest {
                 ByteArray(com.plcoding.foldio.core.domain.crypto.MasterKey.BYTES) { 7 },
             ),
         )
-        val signal = com.plcoding.foldio.auth.domain.BiometricEnrolmentSignal(vault, store)
+        val signal = com.plcoding.foldio.auth.domain.BiometricEnrolmentSignal(
+            vault,
+            store,
+            com.plcoding.foldio.core.logging.KermitFoldioLogger(),
+        )
         val viewModel = createViewModel(
             authRepository = repository,
             masterKeyStore = store,
