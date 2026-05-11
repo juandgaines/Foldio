@@ -19,9 +19,20 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.plcoding.foldio.core.presentation.util.ObserveAsEvents
+import foldio.composeapp.generated.resources.action_retry
+import foldio.composeapp.generated.resources.email_verify_resend_confirmation
+import kotlinx.coroutines.launch
+import org.jetbrains.compose.resources.getString
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -53,12 +64,59 @@ import foldio.composeapp.generated.resources.email_verify_verifying
 import org.jetbrains.compose.resources.stringResource
 
 /**
+ * Root host — wires the [EmailVerifyViewModel] to the screen, runs `onStart()`
+ * on entry (which fires the verifyEmail call when a deep-link token is present),
+ * and renders snackbars for [EmailVerifyEvent.ResendConfirmed] / [EmailVerifyEvent.ShowError].
+ */
+@Composable
+fun EmailVerifyScreenRoot(
+    viewModel: EmailVerifyViewModel,
+    onNavigateToLogin: () -> Unit,
+) {
+    val state by viewModel.state.collectAsStateWithLifecycle()
+    val snackbarHostState = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+
+    LaunchedEffect(Unit) { viewModel.onStart() }
+
+    ObserveAsEvents(viewModel.events) { event ->
+        when (event) {
+            EmailVerifyEvent.NavigateToLogin -> onNavigateToLogin()
+            EmailVerifyEvent.ResendConfirmed -> {
+                scope.launch {
+                    val message = getString(Res.string.email_verify_resend_confirmation)
+                    snackbarHostState.showSnackbar(message)
+                }
+            }
+            is EmailVerifyEvent.ShowError -> {
+                scope.launch {
+                    val retryLabel = if (event.isRetryable) {
+                        getString(Res.string.action_retry)
+                    } else null
+                    val result = snackbarHostState.showSnackbar(
+                        message = event.error.asStringAsync(),
+                        actionLabel = retryLabel,
+                    )
+                    if (result == SnackbarResult.ActionPerformed && event.isRetryable) {
+                        viewModel.onAction(EmailVerifyAction.OnResendClick)
+                    }
+                }
+            }
+        }
+    }
+
+    EmailVerifyScreen(
+        state = state,
+        snackbarHostState = snackbarHostState,
+        onAction = viewModel::onAction,
+    )
+}
+
+/**
  * EmailVerifyScreen — UPG-001-008 to -013.
  *
  * NOTE: Designer-debt. No Figma frame exists for this screen. Layout reuses the
- * structure from [com.plcoding.foldio.auth.presentation.passwordreset.ForgotPasswordScreen]'s
- * "EmailSent" sub-state (icon plate + heading + body + CTA) per design-cache
- * recommendation A.
+ * icon-plate + heading + body + CTA pattern.
  */
 @Composable
 fun EmailVerifyScreen(

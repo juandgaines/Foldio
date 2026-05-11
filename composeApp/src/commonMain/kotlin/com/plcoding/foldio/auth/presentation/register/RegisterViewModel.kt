@@ -2,14 +2,16 @@ package com.plcoding.foldio.auth.presentation.register
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.plcoding.foldio.auth.domain.AuthError
 import com.plcoding.foldio.auth.domain.AuthRepository
 import com.plcoding.foldio.auth.domain.AuthValidator
+import com.plcoding.foldio.auth.domain.RegisterResult
+import com.plcoding.foldio.auth.presentation.toAuthUiText
 import com.plcoding.foldio.core.data.network.NetworkObserver
 import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.Result
 import com.plcoding.foldio.core.presentation.util.UiText
 import com.plcoding.foldio.core.presentation.util.isRetryable
-import com.plcoding.foldio.core.presentation.util.toUiText
 import foldio.composeapp.generated.resources.Res
 import foldio.composeapp.generated.resources.error_email_already_registered
 import foldio.composeapp.generated.resources.error_invalid_email
@@ -122,13 +124,22 @@ class RegisterViewModel(
 
             when (result) {
                 is Result.Success -> {
-                    eventChannel.send(RegisterEvent.RegisterSuccess)
+                    // UPG-001-006 / -007: register no longer auto-logs the user in.
+                    // 202 PENDING_VERIFICATION → route to EmailVerify with the email.
+                    when (val r = result.data) {
+                        is RegisterResult.PendingVerification -> {
+                            eventChannel.send(
+                                RegisterEvent.NavigateToEmailVerify(email = r.email)
+                            )
+                        }
+                    }
                 }
 
                 is Result.Failure -> {
-                    when (result.error) {
-                        DataError.Remote.CONFLICT -> {
-                            // 409 -- show email field-level error (AC-001-009)
+                    when {
+                        result.error is AuthError.EmailConflict ||
+                            result.error == DataError.Remote.CONFLICT -> {
+                            // 409 — email field-level error (AC-001-009).
                             _state.update {
                                 it.copy(
                                     emailError = UiText.Resource(
@@ -137,11 +148,10 @@ class RegisterViewModel(
                                 )
                             }
                         }
-
                         else -> {
                             eventChannel.send(
                                 RegisterEvent.ShowError(
-                                    error = result.error.toUiText(),
+                                    error = result.error.toAuthUiText(),
                                     isRetryable = result.error.isRetryable(),
                                 )
                             )

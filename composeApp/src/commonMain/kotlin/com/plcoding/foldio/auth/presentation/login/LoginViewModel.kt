@@ -2,18 +2,23 @@ package com.plcoding.foldio.auth.presentation.login
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.plcoding.foldio.auth.domain.AuthError
 import com.plcoding.foldio.auth.domain.AuthRepository
 import com.plcoding.foldio.auth.domain.AuthValidator
+import com.plcoding.foldio.auth.presentation.toAuthUiText
 import com.plcoding.foldio.core.data.network.NetworkObserver
+import com.plcoding.foldio.core.domain.crypto.BiometricUnwrapException
+import com.plcoding.foldio.core.domain.crypto.MasterKeyStore
+import com.plcoding.foldio.core.domain.crypto.MasterKeyVault
 import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.Result
 import com.plcoding.foldio.core.presentation.util.UiText
 import com.plcoding.foldio.core.presentation.util.isRetryable
-import com.plcoding.foldio.core.presentation.util.toUiText
 import foldio.composeapp.generated.resources.Res
 import foldio.composeapp.generated.resources.error_invalid_credentials
 import foldio.composeapp.generated.resources.error_invalid_email
 import foldio.composeapp.generated.resources.error_password_requirements
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -25,6 +30,8 @@ import kotlinx.coroutines.launch
 
 class LoginViewModel(
     private val authRepository: AuthRepository,
+    private val masterKeyStore: MasterKeyStore,
+    private val masterKeyVault: MasterKeyVault,
     networkObserver: NetworkObserver,
 ) : ViewModel() {
 
@@ -78,13 +85,15 @@ class LoginViewModel(
                 }
             }
 
-            // UPG-001: OnForgotPasswordClick removed — forgot-password flow is gone in
-            // the new spec. Users with an authenticated session can change their
-            // password via PasswordChangeScreen (Settings entry); users locked out
-            // have no in-app self-recovery in this iteration.
-
             LoginAction.OnDismissInlineError -> {
                 _state.update { it.copy(inlineError = null) }
+            }
+
+            LoginAction.OnEnrolBiometric -> enrolBiometric()
+
+            LoginAction.OnDismissBiometricPrompt -> {
+                _state.update { it.copy(showBiometricEnrolmentPrompt = false) }
+                viewModelScope.launch { eventChannel.send(LoginEvent.LoginSuccess) }
             }
         }
     }
@@ -114,9 +123,12 @@ class LoginViewModel(
         }
 
         viewModelScope.launch {
+            // UPG-001-021: surface the KDF-deriving label whenever a login is in
+            // flight so the ~500ms-2s Argon2id derivation isn't perceived as a freeze.
             _state.update {
                 it.copy(
                     isLoading = true,
+                    showKdfProgressLabel = true,
                     emailError = null,
                     passwordError = null,
                     inlineError = null,
@@ -128,45 +140,86 @@ class LoginViewModel(
                 password = currentState.password
             )
 
-            _state.update { it.copy(isLoading = false) }
+            _state.update {
+                it.copy(isLoading = false, showKdfProgressLabel = false)
+            }
 
             when (result) {
-                is Result.Success -> {
-                    eventChannel.send(LoginEvent.LoginSuccess)
-                }
+                is Result.Success -> handleLoginSuccess()
+                is Result.Failure -> handleLoginFailure(result.error)
+            }
+        }
+    }
 
-                is Result.Failure -> {
-                    when (result.error) {
-                        // Anti-enumeration (AC-001-015): same generic message for
-                        // 401 AND 404. Surfaced as an inline banner (not a snackbar)
-                        // per delta LOGIN-ERR-1 so the error stays visible while
-                        // the user corrects the form. Password field border also
-                        // flips to red via [passwordError] (LOGIN-ERR-2).
-                        DataError.Remote.UNAUTHORIZED,
-                        DataError.Remote.NOT_FOUND -> {
-                            _state.update {
-                                it.copy(
-                                    inlineError = UiText.Resource(
-                                        Res.string.error_invalid_credentials
-                                    ),
-                                    passwordError = UiText.Resource(
-                                        Res.string.error_invalid_credentials
-                                    ),
-                                )
-                            }
-                        }
+    private suspend fun handleLoginSuccess() {
+        // UPG-001-027 / -034: prompt the user to enrol biometrics on first login,
+        // but only if the platform has biometrics enrolled and the user hasn't
+        // already opted in. Falling out of either branch routes to LoginSuccess.
+        val canEnrol = try {
+            masterKeyStore.isBiometricAvailable() && !masterKeyStore.hasEnrolledKey()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            false
+        }
 
-                        else -> {
-                            eventChannel.send(
-                                LoginEvent.ShowError(
-                                    error = result.error.toUiText(),
-                                    isRetryable = result.error.isRetryable(),
-                                )
-                            )
-                        }
-                    }
+        if (canEnrol) {
+            _state.update { it.copy(showBiometricEnrolmentPrompt = true) }
+        } else {
+            eventChannel.send(LoginEvent.LoginSuccess)
+        }
+    }
+
+    private suspend fun handleLoginFailure(error: DataError) {
+        when {
+            // Anti-enumeration (AC-001-015): same generic message for 401 + 404
+            // (or AuthError.InvalidCredentials, which the new ZK flow returns).
+            error is AuthError.InvalidCredentials ||
+                error == DataError.Remote.UNAUTHORIZED ||
+                error == DataError.Remote.NOT_FOUND -> {
+                _state.update {
+                    it.copy(
+                        inlineError = UiText.Resource(Res.string.error_invalid_credentials),
+                        passwordError = UiText.Resource(Res.string.error_invalid_credentials),
+                    )
                 }
             }
+
+            else -> {
+                eventChannel.send(
+                    LoginEvent.ShowError(
+                        error = error.toAuthUiText(),
+                        isRetryable = error.isRetryable(),
+                    )
+                )
+            }
+        }
+    }
+
+    private fun enrolBiometric() {
+        viewModelScope.launch {
+            val masterKey = masterKeyVault.get()
+            // Vault-empty defense: shouldn't happen between login success and this
+            // dialog, but if the user backgrounded long enough for SESSION_REVOKED
+            // to fire, just route to Home and let the root gate re-enter Login.
+            if (masterKey == null) {
+                _state.update { it.copy(showBiometricEnrolmentPrompt = false) }
+                eventChannel.send(LoginEvent.LoginSuccess)
+                return@launch
+            }
+            try {
+                masterKeyStore.enroll(masterKey)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: BiometricUnwrapException) {
+                // User cancelled the platform prompt — silently fall through to
+                // LoginSuccess (they can opt in later from Settings).
+            } catch (_: Throwable) {
+                // Any other enrolment failure is non-fatal; same fallthrough.
+            } finally {
+                _state.update { it.copy(showBiometricEnrolmentPrompt = false) }
+            }
+            eventChannel.send(LoginEvent.LoginSuccess)
         }
     }
 }
