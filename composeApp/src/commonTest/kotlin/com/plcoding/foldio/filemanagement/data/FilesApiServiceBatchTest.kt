@@ -49,7 +49,7 @@ class FilesApiServiceBatchTest {
     }
 
     @Test
-    fun `batchMove sync sends itemIds and targetParentId, parses 204 as Success`() = runTest {
+    fun `batchMove sync sends itemIds and targetParentId and parses 204 as Success`() = runTest {
         var capturedBody: String? = null
         val service = serviceCapturing(status = HttpStatusCode.NoContent, body = "") { request ->
             capturedBody = request.body.toByteArray().decodeToString()
