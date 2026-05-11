@@ -1,7 +1,7 @@
 <resources>
     <string name="error_bad_request">Invalid request. Please try again.</string>
     <string name="error_unauthorized">Session expired. Please log in again.</string>
-    <string name="error_forbidden">You don\'t have permission to perform this action.</string>
+    <string name="error_forbidden">You don't have permission to perform this action.</string>
     <string name="error_not_found">The requested resource was not found.</string>
     <string name="error_request_timeout">Request timed out. Please try again.</string>
     <string name="error_conflict">A conflict occurred. Please refresh and try again.</string>
@@ -21,7 +21,7 @@
     <!-- Auth: validation errors -->
     <string name="error_invalid_email">Please enter a valid email address.</string>
     <string name="error_password_requirements">Password must be at least 9 characters and include uppercase, lowercase, digit, and special character.</string>
-    <string name="error_passwords_dont_match">Passwords don\'t match.</string>
+    <string name="error_passwords_dont_match">Passwords don't match.</string>
     <string name="error_email_already_registered">An account with this email already exists.</string>
     <string name="error_invalid_credentials">Incorrect email or password. Please try again.</string>
 
@@ -35,7 +35,7 @@
     <string name="register_button">Create Account</string>
     <!-- TODO(UPG-001): remove `forgot_password` once LoginScreen drops the link (forgot-password is now Settings-only). -->
     <string name="forgot_password">Forgot password?</string>
-    <string name="dont_have_account">Don\'t have an account? Register</string>
+    <string name="dont_have_account">Don't have an account? Register</string>
     <string name="already_have_account">Already have an account? Sign In</string>
     <string name="app_name">Foldio</string>
 
@@ -74,15 +74,15 @@
     <string name="auth_password_placeholder">••••••••</string>
     <!-- FIX-LOOP-5: "Have you saved your passphrase?" gate before register / password change submit. -->
     <string name="passphrase_save_check_title">Have you saved your passphrase?</string>
-    <string name="passphrase_save_check_body">Make sure you\'ve written it down somewhere safe. There is no way to recover it if lost.</string>
-    <string name="passphrase_save_check_confirm">Yes, I\'ve saved it</string>
-    <string name="passphrase_save_check_dismiss">I haven\'t saved it</string>
+    <string name="passphrase_save_check_body">Make sure you've written it down somewhere safe. There is no way to recover it if lost.</string>
+    <string name="passphrase_save_check_confirm">Yes, I've saved it</string>
+    <string name="passphrase_save_check_dismiss">I haven't saved it</string>
     <string name="email_verify_resend_button">Resend email</string>
     <string name="email_verify_resend_confirmation">Verification email sent.</string>
     <!-- FIX-LOOP-2 #2: countdown CTA (Figma `Verify Email — Pending (Cooldown 2:00)` 455:41) -->
     <string name="email_verify_resend_cooldown">Resend email in %1$s</string>
     <!-- FIX-LOOP-2 #2: helper text below the back-to-sign-in link (Figma `Verify Email — Pending (Default)`). -->
-    <string name="email_verify_spam_hint">Didn\'t receive it? Check your spam folder.</string>
+    <string name="email_verify_spam_hint">Didn't receive it? Check your spam folder.</string>
     <string name="email_verify_back_to_login">Back to sign in</string>
     <string name="email_verify_success_title">Email verified</string>
     <string name="email_verify_success_description">Your account is ready. Sign in to continue.</string>
@@ -157,8 +157,8 @@
     <string name="error_rate_limited_generic">Too many attempts. Please try again shortly.</string>
 
     <!-- Offline + retry affordances -->
-    <string name="offline_banner">You\'re offline. Connect to the internet to continue.</string>
-    <string name="offline_banner_cached">You\'re offline — showing cached files</string>
+    <string name="offline_banner">You're offline. Connect to the internet to continue.</string>
+    <string name="offline_banner_cached">You're offline — showing cached files</string>
     <string name="action_retry">Retry</string>
 
     <!-- File management: browser -->
@@ -168,7 +168,7 @@
     <string name="empty_root_title">No files yet</string>
     <string name="empty_root_subtitle">Create a folder to get started</string>
     <string name="empty_root_action">Create folder</string>
-    <string name="error_load_files">Couldn\'t load files</string>
+    <string name="error_load_files">Couldn't load files</string>
     <string name="error_load_files_subtitle">Check your connection and try again</string>
 
     <!-- File management: dialogs -->
@@ -236,7 +236,7 @@
     <!-- File management: search -->
     <string name="search_placeholder">Search files…</string>
     <string name="search_start_typing">Start typing to search</string>
-    <string name="search_no_results">No results for \'%1$s\'</string>
+    <string name="search_no_results">No results for '%1$s'</string>
     <string name="search_scope_in_folder">Searching in %1$s</string>
     <string name="search_scope_everywhere">Search everywhere</string>
 
