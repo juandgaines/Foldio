@@ -12,7 +12,8 @@ import com.plcoding.foldio.core.domain.crypto.EnrolmentKind
 import com.plcoding.foldio.core.domain.crypto.MasterKeyStore
 import com.plcoding.foldio.core.domain.crypto.MasterKeyVault
 import com.plcoding.foldio.core.domain.util.DataError
-import com.plcoding.foldio.core.domain.util.Result
+import com.plcoding.foldio.core.domain.util.onFailure
+import com.plcoding.foldio.core.domain.util.onSuccess
 import com.plcoding.foldio.core.presentation.util.UiText
 import com.plcoding.foldio.core.presentation.util.isRetryable
 import foldio.composeapp.generated.resources.Res
@@ -139,30 +140,18 @@ class LoginViewModel(
                 it.copy(isLoading = false, showKdfProgressLabel = false)
             }
 
-            when (result) {
-                is Result.Success -> handleLoginSuccess()
-                is Result.Failure -> handleLoginFailure(result.error)
-            }
+            result
+                .onSuccess { handleLoginSuccess() }
+                .onFailure { error -> handleLoginFailure(error) }
         }
     }
 
     private suspend fun handleLoginSuccess() {
-        // FIX-LOOP-2 #3: ALWAYS enroll a DEVICE_CREDENTIAL blob on login success so
-        // the cold-start gate in [com.plcoding.foldio.MainViewModel] can silently
-        // unwrap the master key and route the user to Home without re-login.
-        // This is the "remember me" baseline and runs without any user prompt
-        // because the wrapping key is hardware-backed (Keystore on Android, the
-        // Keychain class key on iOS) but not biometric-gated. Failures here are
-        // logged but non-fatal — worst case the user has to log in next time.
-        try {
-            val masterKey = masterKeyVault.get()
-            if (masterKey != null) {
-                masterKeyStore.enroll(masterKey, EnrolmentKind.DEVICE_CREDENTIAL)
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Throwable) { /* non-fatal */ }
-
+        // FIX-LOOP-7 (4): DEVICE_CREDENTIAL enrolment moved into
+        // AuthRepositoryImpl.login() so "successful login" has a single
+        // canonical post-condition at the data boundary. This VM now only
+        // handles the optional BIOMETRIC upgrade offer.
+        //
         // UPG-001-027 / -034: offer the BIOMETRIC upgrade prompt when available.
         // FIX-LOOP-4 #28: the dialog now lives at the root composition (App.kt)
         // — by the time we reach this code, AuthRepositoryImpl has already

@@ -3,7 +3,7 @@ package com.plcoding.foldio.auth.data
 import com.plcoding.foldio.core.domain.crypto.KdfParams
 
 /**
- * Persistent cache for the user's per-account [KdfParams] (FIX-LOOP-4 / EXT-004).
+ * Persistent cache for the user's per-account [com.plcoding.foldio.core.domain.crypto.KdfParams] (FIX-LOOP-4 / EXT-004).
  *
  * The Argon2id parameters and the per-user salt are **public, non-sensitive data** —
  * they are returned by the server's `/auth/params` endpoint to anyone who asks for
@@ -53,7 +53,7 @@ import com.plcoding.foldio.core.domain.crypto.KdfParams
 interface KdfParamsCache {
 
     /**
-     * Returns the cached [KdfParams] for [email], or `null` if no entry exists.
+     * Returns the cached [com.plcoding.foldio.core.domain.crypto.KdfParams] for [email], or `null` if no entry exists.
      *
      * Implementations are best-effort: a corrupted entry returns `null` (and the
      * caller falls through to the network) rather than throwing — losing the cache

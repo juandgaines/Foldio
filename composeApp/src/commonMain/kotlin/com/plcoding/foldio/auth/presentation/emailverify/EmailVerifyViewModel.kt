@@ -6,7 +6,8 @@ import com.plcoding.foldio.auth.domain.AuthError
 import com.plcoding.foldio.auth.domain.AuthRepository
 import com.plcoding.foldio.auth.presentation.toAuthUiText
 import com.plcoding.foldio.core.domain.util.DataError
-import com.plcoding.foldio.core.domain.util.Result
+import com.plcoding.foldio.core.domain.util.onFailure
+import com.plcoding.foldio.core.domain.util.onSuccess
 import com.plcoding.foldio.core.presentation.util.isRetryable
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
@@ -61,28 +62,26 @@ class EmailVerifyViewModel(
 
         val safeToken = token?.takeIf { it.isNotBlank() } ?: return
         viewModelScope.launch {
-            val result = authRepository.verifyEmail(safeToken)
-            when (result) {
-                is Result.Success -> {
+            authRepository.verifyEmail(safeToken)
+                .onSuccess {
                     _state.update { it.copy(stage = EmailVerifyState.Stage.Success) }
                 }
-                is Result.Failure -> {
-                    val isInvalid = result.error is AuthError.VerificationTokenInvalid ||
-                        result.error == DataError.Remote.UNAUTHORIZED ||
-                        result.error == DataError.Remote.BAD_REQUEST
+                .onFailure { error ->
+                    val isInvalid = error is AuthError.VerificationTokenInvalid ||
+                        error == DataError.Remote.UNAUTHORIZED ||
+                        error == DataError.Remote.BAD_REQUEST
                     if (isInvalid) {
                         _state.update { it.copy(stage = EmailVerifyState.Stage.Error) }
                     } else {
                         _state.update { it.copy(stage = EmailVerifyState.Stage.Error) }
                         eventChannel.send(
                             EmailVerifyEvent.ShowError(
-                                error = result.error.toAuthUiText(),
-                                isRetryable = result.error.isRetryable(),
+                                error = error.toAuthUiText(),
+                                isRetryable = error.isRetryable(),
                             )
                         )
                     }
                 }
-            }
         }
     }
 
@@ -112,8 +111,8 @@ class EmailVerifyViewModel(
             val result = authRepository.resendVerification(targetEmail)
             _state.update { it.copy(isResending = false) }
 
-            when (result) {
-                is Result.Success -> {
+            result
+                .onSuccess {
                     // FIX-LOOP-2 #2: surface the inline success banner ("Verification
                     // email sent.") and the per-second countdown ("Resend email in
                     // M:SS"). Banner is sticky for the full cooldown window so the
@@ -129,15 +128,14 @@ class EmailVerifyViewModel(
                     cooldownJob?.cancel()
                     cooldownJob = launch { runCooldown(RESEND_COOLDOWN) }
                 }
-                is Result.Failure -> {
+                .onFailure { error ->
                     eventChannel.send(
                         EmailVerifyEvent.ShowError(
-                            error = result.error.toAuthUiText(),
-                            isRetryable = result.error.isRetryable(),
+                            error = error.toAuthUiText(),
+                            isRetryable = error.isRetryable(),
                         )
                     )
                 }
-            }
         }
     }
 

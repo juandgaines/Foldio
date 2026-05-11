@@ -1,7 +1,7 @@
 package com.plcoding.foldio.auth.data.token
 
-import co.touchlab.kermit.Logger
 import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
+import com.plcoding.foldio.core.logging.FoldioLogger
 import kotlinx.cinterop.BetaInteropApi
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.addressOf
@@ -10,7 +10,11 @@ import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.ptr
 import kotlinx.cinterop.usePinned
 import kotlinx.cinterop.value
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.encodeToString
 import platform.CoreFoundation.CFDictionaryCreateMutable
 import platform.CoreFoundation.CFDictionarySetValue
 import platform.CoreFoundation.CFRelease
@@ -44,36 +48,42 @@ import platform.Security.kSecValueData
 /**
  * iOS implementation of [SecureTokenStorage] backed by Keychain Services.
  *
- * Each of the 3 values is stored as a `kSecClassGenericPassword` item under the
- * service `com.plcoding.foldio` with distinct `kSecAttrAccount` values. Keychain
- * entries are encrypted at rest by the OS, so we do not layer additional
- * application-level encryption on top.
+ * FIX-LOOP-7 plan (2b) — single-blob session storage. The previous iOS
+ * implementation kept 4 separate `kSecClassGenericPassword` items (one per
+ * field), incurring 4 Keychain round-trips per save/load. This rewrite
+ * serialises the whole [SessionData] as JSON and stores it as a single
+ * Keychain item under [ACCOUNT_SESSION_V2], with an in-memory cache so the
+ * 4 per-field getters resolve to cheap field reads after the first load.
  *
- * Accessibility is set to `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly` so
- * tokens are readable after the user has unlocked the device once after boot and
- * are never copied to iCloud Keychain / backups — matching the "local only"
- * expectation for session credentials in spec 015.
+ * Accessibility stays at `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`
+ * so the blob is readable after first unlock post-boot and never copied to
+ * iCloud Keychain / device backups — matching spec 015's "local only"
+ * expectation for session credentials.
+ *
+ * No app-level encryption is layered on top: Keychain's class-key encryption
+ * is the trust boundary on iOS. (Android wraps the blob in a separate
+ * `CryptoProvider` AES envelope because DataStore writes to a plain file in
+ * the app sandbox; iOS doesn't need that extra layer.)
+ *
+ * No legacy-account migration is performed: the previous per-field schema
+ * never shipped to production, so a reinstall / app reopen after this
+ * change starts from a clean slate under the new account name.
  *
  * All Keychain calls are C interop and synchronous. We wrap them on
  * [DispatcherProvider.io] so callers can treat this class as main-safe.
- *
- * Memory management notes:
- * - `CFDictionaryCreateMutable` is called with `kCFTypeDictionaryKeyCallBacks` /
- *   `kCFTypeDictionaryValueCallBacks` so Core Foundation retains/releases every
- *   value we insert. Each `CFBridgingRetain` is paired with an immediate
- *   `CFBridgingRelease` after insertion to drop our extra +1, and every mutable
- *   dictionary is released via `CFRelease` once we're done with it.
- * - Every `SecItem*` call has its `OSStatus` inspected. Writes (`SecItemAdd`) that
- *   fail for anything other than the expected "already exists" race are logged
- *   and thrown so the caller surfaces the failure instead of silently returning
- *   a broken session. Reads treat `errSecItemNotFound` as "no token persisted".
+ * Concurrent saves/reads are serialised through [mutex] to keep the
+ * in-memory cache coherent with the on-disk Keychain item.
  */
 @OptIn(ExperimentalForeignApi::class, BetaInteropApi::class)
 actual class SecureTokenStorage(
     private val dispatchers: DispatcherProvider,
+    private val logger: FoldioLogger,
 ) : SecureTokenStore {
 
-    private val logger = Logger.withTag("SecureTokenStorage")
+    private val mutex = Mutex()
+
+    // null = not yet loaded from Keychain; SessionData.EMPTY = loaded, no session.
+    private var cached: SessionData? = null
 
     actual override suspend fun saveTokens(
         accessToken: String,
@@ -81,33 +91,61 @@ actual class SecureTokenStorage(
         userId: String,
         email: String,
     ) = withContext(dispatchers.io) {
-        setItem(ACCOUNT_ACCESS_TOKEN, accessToken)
-        setItem(ACCOUNT_REFRESH_TOKEN, refreshToken)
-        setItem(ACCOUNT_USER_ID, userId)
-        setItem(ACCOUNT_EMAIL, email)
+        mutex.withLock {
+            val session = SessionData(
+                accessToken = accessToken,
+                refreshToken = refreshToken,
+                userId = userId,
+                email = email,
+            )
+            writeSession(session)
+            cached = session
+        }
     }
 
-    actual override suspend fun getAccessToken(): String? = withContext(dispatchers.io) {
-        getItem(ACCOUNT_ACCESS_TOKEN)
-    }
+    actual override suspend fun getAccessToken(): String? = readField { it.accessToken }
 
-    actual override suspend fun getRefreshToken(): String? = withContext(dispatchers.io) {
-        getItem(ACCOUNT_REFRESH_TOKEN)
-    }
+    actual override suspend fun getRefreshToken(): String? = readField { it.refreshToken }
 
-    actual override suspend fun getUserId(): String? = withContext(dispatchers.io) {
-        getItem(ACCOUNT_USER_ID)
-    }
+    actual override suspend fun getUserId(): String? = readField { it.userId }
 
-    actual override suspend fun getEmail(): String? = withContext(dispatchers.io) {
-        getItem(ACCOUNT_EMAIL)
-    }
+    actual override suspend fun getEmail(): String? = readField { it.email }
 
     actual override suspend fun clearTokens() = withContext(dispatchers.io) {
-        deleteItem(ACCOUNT_ACCESS_TOKEN)
-        deleteItem(ACCOUNT_REFRESH_TOKEN)
-        deleteItem(ACCOUNT_USER_ID)
-        deleteItem(ACCOUNT_EMAIL)
+        mutex.withLock {
+            deleteItem(ACCOUNT_SESSION_V2)
+            cached = SessionData.EMPTY
+        }
+    }
+
+    /**
+     * Returns the requested field from the cached [SessionData], loading
+     * from Keychain on first access. Empty strings become `null` so the
+     * rest of the auth flow keeps its "absent token == not logged in"
+     * semantics.
+     */
+    private suspend inline fun readField(crossinline selector: (SessionData) -> String): String? =
+        withContext(dispatchers.io) {
+            val data = mutex.withLock {
+                cached ?: loadSession().also { cached = it }
+            }
+            selector(data).takeIf { it.isNotEmpty() }
+        }
+
+    private fun loadSession(): SessionData {
+        val bytes = readItem(ACCOUNT_SESSION_V2) ?: return SessionData.EMPTY
+        if (bytes.isEmpty()) return SessionData.EMPTY
+        return try {
+            SessionData.Json.decodeFromString<SessionData>(bytes.decodeToString())
+        } catch (_: SerializationException) {
+            logger.error(TAG, "Failed to decode session JSON from Keychain — treating as logged out")
+            SessionData.EMPTY
+        }
+    }
+
+    private fun writeSession(session: SessionData) {
+        val json = SessionData.Json.encodeToString(session)
+        setItem(ACCOUNT_SESSION_V2, json)
     }
 
     private fun setItem(account: String, value: String) {
@@ -125,9 +163,6 @@ actual class SecureTokenStorage(
                 keyCallBacks = kCFTypeDictionaryKeyCallBacks.ptr,
                 valueCallBacks = kCFTypeDictionaryValueCallBacks.ptr,
             )
-            // Each CFBridgingRetain returns a +1 CFTypeRef. After CFDictionarySetValue
-            // has retained it (via the managed value callbacks), we drop our +1 with
-            // CFBridgingRelease so the only remaining retain is the dictionary's.
             val serviceRef = CFBridgingRetain(NSString.create(string = KEYCHAIN_SERVICE))
             val accountRef = CFBridgingRetain(NSString.create(string = account))
             val dataRef = CFBridgingRetain(nsData)
@@ -144,9 +179,7 @@ actual class SecureTokenStorage(
 
                 val status = SecItemAdd(query, null)
                 if (status != errSecSuccess) {
-                    logger.e {
-                        "SecItemAdd failed for account=$account (OSStatus=$status)"
-                    }
+                    logger.error(TAG, "SecItemAdd failed for account=$account (OSStatus=$status)")
                     throw IllegalStateException(
                         "Keychain write failed for $account: OSStatus=$status",
                     )
@@ -160,7 +193,7 @@ actual class SecureTokenStorage(
         }
     }
 
-    private fun getItem(account: String): String? = memScoped {
+    private fun readItem(account: String): ByteArray? = memScoped {
         val query = CFDictionaryCreateMutable(
             allocator = null,
             capacity = 5,
@@ -182,9 +215,7 @@ actual class SecureTokenStorage(
                 errSecSuccess -> Unit
                 errSecItemNotFound -> return@memScoped null
                 else -> {
-                    logger.e {
-                        "SecItemCopyMatching failed for account=$account (OSStatus=$status)"
-                    }
+                    logger.error(TAG, "SecItemCopyMatching failed for account=$account (OSStatus=$status)")
                     return@memScoped null
                 }
             }
@@ -192,13 +223,13 @@ actual class SecureTokenStorage(
             val nsData = CFBridgingRelease(result.value) as? NSData
                 ?: return@memScoped null
             val length = nsData.length.toInt()
-            if (length == 0) return@memScoped ""
+            if (length == 0) return@memScoped ByteArray(0)
 
             val bytes = ByteArray(length)
             bytes.usePinned { pinned ->
                 platform.posix.memcpy(pinned.addressOf(0), nsData.bytes, length.toULong())
             }
-            bytes.decodeToString()
+            bytes
         } finally {
             CFBridgingRelease(serviceRef)
             CFBridgingRelease(accountRef)
@@ -224,9 +255,7 @@ actual class SecureTokenStorage(
                 val status = SecItemDelete(query)
                 // errSecItemNotFound is expected when no prior value exists — treat as success.
                 if (status != errSecSuccess && status != errSecItemNotFound) {
-                    logger.e {
-                        "SecItemDelete failed for account=$account (OSStatus=$status)"
-                    }
+                    logger.error(TAG, "SecItemDelete failed for account=$account (OSStatus=$status)")
                     throw IllegalStateException(
                         "Keychain delete failed for $account: OSStatus=$status",
                     )
@@ -240,10 +269,8 @@ actual class SecureTokenStorage(
     }
 
     private companion object {
+        const val TAG = "SecureTokenStorage"
         const val KEYCHAIN_SERVICE = "com.plcoding.foldio"
-        const val ACCOUNT_ACCESS_TOKEN = "session.accessToken"
-        const val ACCOUNT_REFRESH_TOKEN = "session.refreshToken"
-        const val ACCOUNT_USER_ID = "session.userId"
-        const val ACCOUNT_EMAIL = "session.email"
+        const val ACCOUNT_SESSION_V2 = "session.v2"
     }
 }

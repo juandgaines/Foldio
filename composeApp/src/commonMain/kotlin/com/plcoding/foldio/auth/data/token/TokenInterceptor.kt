@@ -1,7 +1,7 @@
 package com.plcoding.foldio.auth.data.token
 
 import com.plcoding.foldio.auth.data.AuthApiService
-import com.plcoding.foldio.auth.data.toAuthInfo
+import com.plcoding.foldio.auth.data.mappers.toAuthInfo
 import com.plcoding.foldio.auth.domain.AuthError
 import com.plcoding.foldio.auth.domain.SessionEvent
 import com.plcoding.foldio.auth.domain.SessionEventBus

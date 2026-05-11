@@ -2,10 +2,14 @@ package com.plcoding.foldio.core.di
 
 import android.content.Context
 import androidx.datastore.core.DataStore
+import androidx.datastore.core.DataStoreFactory
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
+import com.plcoding.foldio.auth.data.token.EncryptedSessionDataSerializer
 import com.plcoding.foldio.auth.data.token.SecureTokenStorage
 import com.plcoding.foldio.auth.data.token.SecureTokenStore
+import com.plcoding.foldio.auth.data.token.SessionData
+import com.plcoding.foldio.auth.data.token.SessionDataStore
 import com.plcoding.foldio.auth.platform.AuthDeepLinkRouter
 import com.plcoding.foldio.auth.platform.BiometricActivityHolder
 import com.plcoding.foldio.core.data.encryption.CryptoProvider
@@ -24,23 +28,49 @@ import org.koin.core.module.Module
 import org.koin.dsl.bind
 import org.koin.dsl.module
 
-private const val SESSION_DATASTORE_FILE = "foldio_session.preferences_pb"
+// Onboarding flag (Preferences-backed). Separate file from the session
+// blob so SecureTokenStorage writes don't contend with onboarding flag
+// reads.
+private const val ONBOARDING_DATASTORE_FILE = "foldio_onboarding.preferences_pb"
+
+// Single-blob DataStore<SessionData> file. JSON-encoded then wrapped in
+// CryptoProvider's AES-256-CBC envelope before writing.
+private const val SESSION_DATASTORE_FILE = "foldio_session.pb"
 
 /**
- * Creates the app-wide [DataStore] that [SecureTokenStorage] writes encrypted tokens
- * to. The file lives in the app's private files directory so it is sandboxed to
- * Foldio; the data stored there is additionally AES-256 encrypted via
- * [CryptoProvider] before being written.
+ * Onboarding-flag DataStore (Preferences-backed). Holds the device-local
+ * onboarding flag (AC-001-059) only.
  */
-private fun provideSessionDataStore(context: Context): DataStore<Preferences> {
+private fun provideOnboardingDataStore(context: Context): DataStore<Preferences> {
     return PreferenceDataStoreFactory.createWithPath(
         produceFile = {
             context.filesDir
-                .resolve(SESSION_DATASTORE_FILE)
+                .resolve(ONBOARDING_DATASTORE_FILE)
                 .absolutePath
                 .toPath()
         },
     )
+}
+
+/**
+ * Single-blob session DataStore. The whole [SessionData] is JSON-encoded
+ * then wrapped in [CryptoProvider]'s AES-256-CBC envelope via
+ * [EncryptedSessionDataSerializer] before being written — one encrypt +
+ * one write per save instead of four.
+ *
+ * Returned wrapped in [SessionDataStore] so Koin can resolve it without
+ * colliding with the `DataStore<Preferences>` binding (both erase to the
+ * same `DataStore` class on the JVM).
+ */
+private fun provideSessionDataStore(
+    context: Context,
+    cryptoProvider: CryptoProvider,
+): SessionDataStore {
+    val delegate: DataStore<SessionData> = DataStoreFactory.create(
+        serializer = EncryptedSessionDataSerializer(cryptoProvider),
+        produceFile = { context.filesDir.resolve(SESSION_DATASTORE_FILE) },
+    )
+    return SessionDataStore(delegate)
 }
 
 actual val platformModule: Module = module {
@@ -56,12 +86,12 @@ actual val platformModule: Module = module {
     // MasterKeyStore IS bound here because the Android actual takes (Context, CryptoProvider).
     single<MasterKeyStore> { AndroidMasterKeyStore(androidContext(), get(), get()) }
 
-    single<DataStore<Preferences>> { provideSessionDataStore(androidContext()) }
+    single<DataStore<Preferences>> { provideOnboardingDataStore(androidContext()) }
+    single { provideSessionDataStore(androidContext(), get()) }
 
     single {
         SecureTokenStorage(
-            dataStore = get(),
-            cryptoProvider = get(),
+            sessionDataStore = get(),
             dispatchers = get<DispatcherProvider>(),
         )
     } bind SecureTokenStore::class

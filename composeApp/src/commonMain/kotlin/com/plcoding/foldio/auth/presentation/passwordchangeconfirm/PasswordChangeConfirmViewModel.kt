@@ -7,7 +7,8 @@ import com.plcoding.foldio.auth.domain.AuthRepository
 import com.plcoding.foldio.auth.presentation.toAuthUiText
 import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.EmptyResult
-import com.plcoding.foldio.core.domain.util.Result
+import com.plcoding.foldio.core.domain.util.onFailure
+import com.plcoding.foldio.core.domain.util.onSuccess
 import com.plcoding.foldio.core.presentation.util.isRetryable
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -73,14 +74,14 @@ class PasswordChangeConfirmViewModel(
         viewModelScope.launch {
             val result: EmptyResult<DataError> = authRepository.confirmPasswordChange(safeToken)
 
-            when (result) {
-                is Result.Success -> {
+            result
+                .onSuccess {
                     _state.update { it.copy(stage = PasswordChangeConfirmState.Stage.Success) }
                 }
-                is Result.Failure -> {
-                    val isInvalidToken = result.error is AuthError.InvalidPasswordChangeToken ||
-                        result.error == DataError.Remote.UNAUTHORIZED ||
-                        result.error == DataError.Remote.BAD_REQUEST
+                .onFailure { error ->
+                    val isInvalidToken = error is AuthError.InvalidPasswordChangeToken ||
+                        error == DataError.Remote.UNAUTHORIZED ||
+                        error == DataError.Remote.BAD_REQUEST
                     if (isInvalidToken) {
                         _state.update {
                             it.copy(stage = PasswordChangeConfirmState.Stage.InvalidToken)
@@ -89,13 +90,12 @@ class PasswordChangeConfirmViewModel(
                         _state.update { it.copy(stage = PasswordChangeConfirmState.Stage.Error) }
                         eventChannel.send(
                             PasswordChangeConfirmEvent.ShowError(
-                                error = result.error.toAuthUiText(),
-                                isRetryable = result.error.isRetryable(),
+                                error = error.toAuthUiText(),
+                                isRetryable = error.isRetryable(),
                             )
                         )
                     }
                 }
-            }
         }
     }
 }

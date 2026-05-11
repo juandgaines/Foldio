@@ -1,6 +1,7 @@
 package com.plcoding.foldio.auth.data
 
 import com.plcoding.foldio.auth.data.dto.TokenResponseDto
+import com.plcoding.foldio.auth.data.mappers.toAuthInfo
 import kotlin.test.Test
 import kotlin.test.assertEquals
 

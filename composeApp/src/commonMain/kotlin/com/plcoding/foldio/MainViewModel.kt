@@ -2,11 +2,11 @@ package com.plcoding.foldio
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import co.touchlab.kermit.Logger
 import com.plcoding.foldio.auth.domain.SessionManager
 import com.plcoding.foldio.core.domain.crypto.EnrolmentKind
 import com.plcoding.foldio.core.domain.crypto.MasterKeyStore
 import com.plcoding.foldio.core.domain.crypto.MasterKeyVault
+import com.plcoding.foldio.core.logging.FoldioLogger
 import com.plcoding.foldio.core.preferences.OnboardingPreferences
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -50,9 +50,8 @@ class MainViewModel(
     private val masterKeyVault: MasterKeyVault,
     private val masterKeyStore: MasterKeyStore,
     private val onboardingPreferences: OnboardingPreferences,
+    private val logger: FoldioLogger,
 ) : ViewModel() {
-
-    private val logger = Logger.withTag("MainViewModel")
 
     // Onboarding is read once at construction from persistent storage. Exposed
     // as a StateFlow so it can participate in the combine below — starts as `null`
@@ -134,7 +133,7 @@ class MainViewModel(
         } catch (e: CancellationException) {
             throw e
         } catch (t: Throwable) {
-            logger.w(t) { "Failed to read enrolledKind; treating as no enrolment" }
+            logger.warn(TAG, "Failed to read enrolledKind; treating as no enrolment", t)
             null
         }
 
@@ -174,7 +173,7 @@ class MainViewModel(
             // Hardware error / blob corruption / KEY_INVALIDATED. Clear the bad
             // blob and route the user back to Login so they re-derive the master
             // key from password.
-            logger.w(t) { "Silent device-credential unwrap failed; clearing enrolment" }
+            logger.warn(TAG, "Silent device-credential unwrap failed; clearing enrolment", t)
             try {
                 masterKeyStore.clear()
             } catch (_: Throwable) { /* best effort */ }
@@ -185,6 +184,10 @@ class MainViewModel(
     private sealed interface EnrolmentKindResolution {
         data object Pending : EnrolmentKindResolution
         data class Resolved(val kind: EnrolmentKind?) : EnrolmentKindResolution
+    }
+
+    private companion object {
+        const val TAG = "MainViewModel"
     }
 }
 

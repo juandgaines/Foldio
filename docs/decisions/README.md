@@ -7,6 +7,12 @@ Numbered records of significant technical decisions. Read when you need to under
 | # | Decision | Status | Specs |
 |---|---|---|---|
 | [001](001-knowledge-tracking-system.md) | Knowledge tracking uses Claude Code's official three-layer system | Accepted | N/A |
+| [002](002-agent-team-architecture.md) | Agent team architecture (8 agents, 5 phases) | Accepted | N/A |
+| [003](003-root-column-not-nested-scaffolds.md) | Root layout is a Column with NavHost + FoldioBottomBar (no nested Scaffolds) | Accepted | N/A |
+| [004](004-at-rest-encryption-strategy.md) | At-rest encryption (SQLCipher + Keystore/Keychain) on both platforms | Accepted | 015 |
+| [005](005-master-key-not-data-class.md) | `MasterKey` is intentionally not a data class | Accepted | 015 |
+| [006](006-master-key-vault-vs-store.md) | `MasterKeyVault` (in-memory) and `MasterKeyStore` (Keystore/Keychain) are both required | Accepted | 015 |
+| [007](007-session-storage-encryption-asymmetry.md) | Session blob: Android wraps in `CryptoProvider`, iOS writes straight to Keychain | Accepted | 015 |
 
 ## Spec Coverage
 

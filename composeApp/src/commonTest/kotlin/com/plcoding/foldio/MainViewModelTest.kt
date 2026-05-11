@@ -6,6 +6,7 @@ import com.plcoding.foldio.auth.test.FakeOnboardingPreferences
 import com.plcoding.foldio.auth.test.FakeSessionManager
 import com.plcoding.foldio.core.domain.crypto.EnrolmentKind
 import com.plcoding.foldio.core.domain.crypto.MasterKey
+import com.plcoding.foldio.core.logging.FoldioLogger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
@@ -56,7 +57,15 @@ class MainViewModelTest {
         masterKeyVault = vault,
         masterKeyStore = store,
         onboardingPreferences = prefs,
+        logger = NoOpFoldioLogger,
     )
+
+    private object NoOpFoldioLogger : FoldioLogger {
+        override fun debug(tag: String, message: String, throwable: Throwable?) = Unit
+        override fun info(tag: String, message: String, throwable: Throwable?) = Unit
+        override fun warn(tag: String, message: String, throwable: Throwable?) = Unit
+        override fun error(tag: String, message: String, throwable: Throwable?) = Unit
+    }
 
     @Test
     fun `initial state is Loading`() = runTest {

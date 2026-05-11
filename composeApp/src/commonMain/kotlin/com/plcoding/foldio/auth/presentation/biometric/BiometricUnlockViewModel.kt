@@ -10,7 +10,8 @@ import com.plcoding.foldio.core.domain.crypto.BiometricUnwrapException
 import com.plcoding.foldio.core.domain.crypto.EnrolmentKind
 import com.plcoding.foldio.core.domain.crypto.MasterKeyStore
 import com.plcoding.foldio.core.domain.crypto.MasterKeyVault
-import com.plcoding.foldio.core.domain.util.Result
+import com.plcoding.foldio.core.domain.util.onFailure
+import com.plcoding.foldio.core.domain.util.onSuccess
 import com.plcoding.foldio.core.presentation.util.UiText
 import foldio.composeapp.generated.resources.Res
 import foldio.composeapp.generated.resources.biometric_unlock_failed
@@ -97,17 +98,15 @@ class BiometricUnlockViewModel(
                     errorBanner = null,
                 )
             }
-            val result = authRepository.unlockWithPassword(current.password)
-            when (result) {
-                is Result.Success -> {
+            authRepository.unlockWithPassword(current.password)
+                .onSuccess {
                     _state.update { it.copy(stage = BiometricUnlockState.Stage.Unlocked) }
                     eventChannel.send(BiometricUnlockEvent.Unlocked)
-                }
-                is Result.Failure -> {
-                    val text = if (result.error is AuthError.InvalidCredentials) {
+                }.onFailure { error ->
+                    val text = if (error is AuthError.InvalidCredentials) {
                         UiText.Resource(Res.string.error_invalid_credentials)
                     } else {
-                        result.error.toAuthUiText()
+                        error.toAuthUiText()
                     }
                     _state.update {
                         it.copy(
@@ -116,7 +115,7 @@ class BiometricUnlockViewModel(
                         )
                     }
                 }
-            }
+
         }
     }
 

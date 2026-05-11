@@ -1,15 +1,16 @@
 package com.plcoding.foldio.auth.data
 
-import com.plcoding.foldio.auth.data.dto.AuthParamsResponseDto
 import com.plcoding.foldio.auth.data.dto.LoginRequestDto
-import com.plcoding.foldio.auth.data.dto.LoginResponseDto
 import com.plcoding.foldio.auth.data.dto.PasswordChangeRequestDto
 import com.plcoding.foldio.auth.data.dto.RegisterRequestDto
+import com.plcoding.foldio.auth.data.mappers.toAuthInfo
+import com.plcoding.foldio.auth.data.mappers.toKdfParams
 import com.plcoding.foldio.auth.domain.AuthError
 import com.plcoding.foldio.auth.domain.AuthInfo
 import com.plcoding.foldio.auth.domain.AuthRepository
 import com.plcoding.foldio.auth.domain.RegisterResult
 import com.plcoding.foldio.auth.domain.SessionManager
+import com.plcoding.foldio.core.domain.crypto.EnrolmentKind
 import com.plcoding.foldio.core.domain.crypto.KdfParams
 import com.plcoding.foldio.core.domain.crypto.MasterKey
 import com.plcoding.foldio.core.domain.crypto.MasterKeyStore
@@ -24,6 +25,7 @@ import com.plcoding.foldio.core.domain.util.map
 import com.plcoding.foldio.core.domain.util.onSuccess
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.async
+import kotlin.coroutines.cancellation.CancellationException
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
 
@@ -80,36 +82,64 @@ internal class AuthRepositoryImpl(
     ): Result<AuthInfo, DataError> {
         // 1. Resolve KDF params. EXT-004: try the persistent cache first so a
         //    repeat login on the same device skips the /auth/params round-trip
-        //    entirely; on miss, fall through to the network and warm the cache
-        //    on the next successful login. Synthetic salts for unknown emails
-        //    are cache-MISS by design (the server returns a deterministic
-        //    synthetic salt that we never persist).
+        //    entirely; on miss, fall through to the network. FIX-LOOP-7 (1):
+        //    track whether we used the cache so we can retry with fresh
+        //    params if the server rejects (covers the "server rotated
+        //    Argon2id params after we last cached" case).
         val cached = kdfParamsCache.get(email)
-        val kdfParams: KdfParams = if (cached != null) {
-            cached
+        var kdfParams: KdfParams
+        var usedCachedParams: Boolean
+        if (cached != null) {
+            kdfParams = cached
+            usedCachedParams = true
         } else {
-            val params = authApiService.getAuthParams(email)
+            kdfParams = fetchFreshKdfParams(email)
                 .getOrElse { return Result.Failure(it) }
-            val serverSalt = decodeBase64OrNull(params.salt)
-                ?: return Result.Failure(AuthError.KdfMismatch)
-            params.toKdfParams(serverSalt)
-                ?: return Result.Failure(AuthError.KdfMismatch)
+            usedCachedParams = false
         }
 
         // 2. Derive authKey + wrappingKey from the same plaintext password under
         //    domain-separated salts. Argon2id is CPU-bound; PasswordKdf actuals
         //    dispatch the work onto a background dispatcher so the caller's
         //    coroutine doesn't pin the main thread.
-        val authKey = passwordKdf.derive(password, kdfParams)
-        val wrappingKey = passwordKdf.derive(password, kdfParams.forWrappingKey())
+        var authKey = passwordKdf.derive(password, kdfParams)
+        var wrappingKey = passwordKdf.derive(password, kdfParams.forWrappingKey())
 
         // 3. Send authKey to the server.
-        val response = authApiService.loginZk(
+        val loginResult = authApiService.loginZk(
             LoginRequestDto(
                 email = email,
                 authKey = Base64.encode(authKey),
             ),
-        ).getOrElse { return Result.Failure(it) }
+        )
+        val response = when (loginResult) {
+            is Result.Success -> loginResult.data
+            is Result.Failure -> {
+                // FIX-LOOP-7 (1) — stale-cache recovery. The server doesn't
+                // distinguish stale-KDF from wrong-password at /auth/login
+                // (both surface as 401 InvalidCredentials per docs/backend-api/
+                // 01-authentication.md:209). If we used the cache, treat the
+                // first InvalidCredentials as "params possibly stale": evict,
+                // refetch /auth/params, re-derive, retry exactly once.
+                val isInvalidCreds = loginResult.error is AuthError.InvalidCredentials ||
+                    loginResult.error == DataError.Remote.UNAUTHORIZED
+                if (!usedCachedParams || !isInvalidCreds) {
+                    return Result.Failure(loginResult.error)
+                }
+                kdfParamsCache.remove(email)
+                kdfParams = fetchFreshKdfParams(email)
+                    .getOrElse { return Result.Failure(it) }
+                usedCachedParams = false
+                authKey = passwordKdf.derive(password, kdfParams)
+                wrappingKey = passwordKdf.derive(password, kdfParams.forWrappingKey())
+                authApiService.loginZk(
+                    LoginRequestDto(
+                        email = email,
+                        authKey = Base64.encode(authKey),
+                    ),
+                ).getOrElse { return Result.Failure(it) }
+            }
+        }
 
         // 4. Unwrap the wrappedMasterKey under the wrappingKey we just derived.
         val wrappedBytes = decodeBase64OrNull(response.wrappedMasterKey)
@@ -119,7 +149,7 @@ internal class AuthRepositoryImpl(
         }
         val masterKey: MasterKey = try {
             passwordKdf.unwrapMasterKey(WrappedMasterKey(wrappedBytes), wrappingKey)
-        } catch (cancellation: kotlinx.coroutines.CancellationException) {
+        } catch (cancellation: CancellationException) {
             throw cancellation
         } catch (_: Exception) {
             return Result.Failure(AuthError.MasterKeyUnwrapFailed)
@@ -130,6 +160,19 @@ internal class AuthRepositoryImpl(
         //    isLoggedIn=true, so any observer reacting to isLoggedIn already sees a
         //    populated MasterKeyVault.
         masterKeyVault.set(masterKey)
+        // FIX-LOOP-7 (4) — enrol the DEVICE_CREDENTIAL blob here so "successful
+        // login" has a single canonical post-condition at the data boundary:
+        // vault populated + Keystore wrapped + session persisted + KDF cache
+        // warmed, all in one place. The biometric upgrade prompt stays in the
+        // VM (BiometricEnrolmentSignal) because it depends on user gesture.
+        // Failure is non-fatal — the worst case is the user re-logs on next
+        // cold start (no DEVICE_CREDENTIAL blob means no silent unwrap).
+        try {
+            masterKeyStore.enroll(masterKey, EnrolmentKind.DEVICE_CREDENTIAL)
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (_: Throwable) { /* non-fatal */ }
+
         val authInfo = AuthInfo(
             accessToken = response.accessToken,
             refreshToken = response.refreshToken,
@@ -354,7 +397,7 @@ internal class AuthRepositoryImpl(
         val wrappingKey = passwordKdf.derive(password, kdfParams.forWrappingKey())
         val masterKey: MasterKey = try {
             passwordKdf.unwrapMasterKey(WrappedMasterKey(wrappedBytes), wrappingKey)
-        } catch (cancellation: kotlinx.coroutines.CancellationException) {
+        } catch (cancellation: CancellationException) {
             // EXT — never swallow cancellation; let the calling scope unwind.
             throw cancellation
         } catch (_: Exception) {
@@ -369,12 +412,28 @@ internal class AuthRepositoryImpl(
         try {
             masterKeyStore.enroll(
                 masterKey,
-                com.plcoding.foldio.core.domain.crypto.EnrolmentKind.DEVICE_CREDENTIAL,
+                EnrolmentKind.DEVICE_CREDENTIAL,
             )
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (_: Throwable) { /* non-fatal */ }
         return Result.Success(Unit)
+    }
+
+    /**
+     * FIX-LOOP-7 (1) helper — single point that hits `/auth/params` and folds
+     * the response into a [KdfParams] domain value. Used both on a cache MISS
+     * during the first attempt and on a cache-INVALIDATION-then-RETRY when
+     * the server rejects the cached-params authKey.
+     */
+    private suspend fun fetchFreshKdfParams(email: String): Result<KdfParams, DataError> {
+        val params = authApiService.getAuthParams(email)
+            .getOrElse { return Result.Failure(it) }
+        val serverSalt = decodeBase64OrNull(params.salt)
+            ?: return Result.Failure(AuthError.KdfMismatch)
+        val kdfParams = params.toKdfParams(serverSalt)
+            ?: return Result.Failure(AuthError.KdfMismatch)
+        return Result.Success(kdfParams)
     }
 
     private fun decodeBase64OrNull(input: String): ByteArray? = try {
@@ -384,28 +443,7 @@ internal class AuthRepositoryImpl(
     }
 }
 
-/**
- * Maps the [AuthParamsResponseDto] to a [KdfParams] domain value. Returns null if
- * the server-sent KDF set deviates from the canonical [KdfParams] defaults (which
- * would mean an [AuthError.KdfMismatch] anyway — the data layer surfaces this
- * eagerly).
- */
-private fun AuthParamsResponseDto.toKdfParams(salt: ByteArray): KdfParams? {
-    if (salt.size != KdfParams.SALT_BYTES) return null
-    if (kdfFunction != KdfParams.ARGON2ID) return null
-    if (kdfMemoryKb != KdfParams.MEMORY_KB) return null
-    if (kdfIterations != KdfParams.ITERATIONS) return null
-    if (kdfParallelism != KdfParams.PARALLELISM) return null
-    if (outputBytes != KdfParams.OUTPUT_BYTES) return null
-    return KdfParams(
-        salt = salt,
-        kdfFunction = kdfFunction,
-        kdfMemoryKb = kdfMemoryKb,
-        kdfIterations = kdfIterations,
-        kdfParallelism = kdfParallelism,
-        outputBytes = outputBytes,
-    )
-}
+
 
 /**
  * Returns a copy of these params with the salt's first byte XOR-flipped, used as

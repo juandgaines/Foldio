@@ -2,7 +2,8 @@ package com.plcoding.foldio.sync.data
 
 import com.plcoding.foldio.auth.domain.SessionManager
 import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
-import com.plcoding.foldio.core.domain.util.Result
+import com.plcoding.foldio.core.domain.util.onFailure
+import com.plcoding.foldio.core.domain.util.onSuccess
 import com.plcoding.foldio.core.logging.FoldioLogger
 import com.plcoding.foldio.filemanagement.domain.FileRepository
 import com.plcoding.foldio.sync.domain.SyncDispatcher
@@ -125,17 +126,16 @@ internal class SyncEventDispatcher(
         withContext(dispatchers.io) {
             fileRepository.invalidateAll()
 
-            when (val status = syncApiService.getStatus()) {
-                is Result.Success -> {
+            syncApiService.getStatus()
+                .onSuccess { status ->
                     // Anchor our resume cursor so the next reconnect skips pre-fullsync events.
-                    syncPreferences.setLastEventId(status.data.latestEventId.toString())
+                    syncPreferences.setLastEventId(status.latestEventId.toString())
                     _dispatcherEvents.trySend(SyncDispatcherEvent.FullSync(success = true))
                 }
-                is Result.Failure -> {
-                    logger.debug(TAG, "Full-sync status fetch failed: ${status.error}")
+                .onFailure { error ->
+                    logger.debug(TAG, "Full-sync status fetch failed: $error")
                     _dispatcherEvents.trySend(SyncDispatcherEvent.FullSync(success = false))
                 }
-            }
         }
     }
 

@@ -31,7 +31,10 @@ val coreModule = module {
     // and AuthApiService; the interceptor resolves AuthApiService lazily to break the
     // HttpClient -> AuthApiService -> HttpClient cycle.
     single<HttpClient> {
-        createHttpClient(isDebug = get(IsDebugBuildQualifier)) {
+        createHttpClient(
+            isDebug = get(IsDebugBuildQualifier),
+            foldioLogger = get(),
+        ) {
             installTokenInterceptor(
                 sessionManager = get<SessionManager>(),
                 sessionEventBus = get<SessionEventBus>(),

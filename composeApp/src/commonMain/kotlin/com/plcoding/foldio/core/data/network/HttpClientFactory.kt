@@ -1,6 +1,6 @@
 package com.plcoding.foldio.core.data.network
 
-import co.touchlab.kermit.Logger as KermitLogger
+import com.plcoding.foldio.core.logging.FoldioLogger
 import io.ktor.client.HttpClient
 import io.ktor.client.HttpClientConfig
 import io.ktor.client.engine.HttpClientEngineFactory
@@ -23,18 +23,19 @@ import kotlinx.serialization.json.Json
 expect fun createPlatformEngine(): HttpClientEngineFactory<*>
 
 /**
- * Ktor-compatible [Logger] that delegates to Kermit. Kermit writes to Logcat on Android
- * and to `println` on iOS out of the box, so HTTP traffic becomes visible in whichever
- * console the developer is watching without any platform-specific glue code.
+ * Ktor-compatible [Logger] that delegates to [FoldioLogger]. Tagged `KtorHttp`
+ * so the developer can filter Logcat / Xcode console with `tag:KtorHttp`.
  *
- * Tagged `KtorHttp` so the developer can filter Logcat with `tag:KtorHttp`.
+ * Ktor's logger interface only models a single `log(message)` call (verbose-
+ * level by Ktor convention), so we route everything to `FoldioLogger.debug`.
  */
-private val ktorKermitLogger: Logger = object : Logger {
-    private val delegate = KermitLogger.withTag("KtorHttp")
+private fun ktorLogger(foldioLogger: FoldioLogger): Logger = object : Logger {
     override fun log(message: String) {
-        delegate.v { message }
+        foldioLogger.debug(KTOR_LOG_TAG, message)
     }
 }
+
+private const val KTOR_LOG_TAG = "KtorHttp"
 
 /**
  * Creates the shared Ktor [HttpClient] configured with:
@@ -57,6 +58,7 @@ private val ktorKermitLogger: Logger = object : Logger {
 @Suppress("UNUSED_PARAMETER")
 fun createHttpClient(
     isDebug: Boolean,
+    foldioLogger: FoldioLogger,
     extraConfig: HttpClientConfig<*>.() -> Unit = {},
 ): HttpClient {
     // isDebug retained for future build-variant behavior; logging is now unconditional
@@ -76,9 +78,9 @@ fun createHttpClient(
         // on reconnect. Consumers open SSE sessions via `HttpClient.sse { ... }`.
         install(SSE)
         install(Logging) {
-            // Kermit-backed logger — writes to Logcat on Android (tag `KtorHttp`) and to
-            // stdout on iOS (captured by Xcode's debug console).
-            logger = ktorKermitLogger
+            // FoldioLogger-backed logger — writes to Logcat on Android (tag `KtorHttp`)
+            // and to stdout on iOS (captured by Xcode's debug console) via Kermit.
+            logger = ktorLogger(foldioLogger)
 
             // SECURITY (spec 015 / AC-001-042): LogLevel.HEADERS always — never log
             // request/response bodies. Auth endpoints include plaintext email/password
