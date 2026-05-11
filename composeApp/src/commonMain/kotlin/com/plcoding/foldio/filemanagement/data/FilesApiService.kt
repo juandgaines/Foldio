@@ -174,10 +174,10 @@ internal class FilesApiService(
         return try {
             val errorBody = response.body<ErrorResponseDto>()
             when (errorBody.code) {
-                "DUPLICATE_NAME" -> Result.Failure(FileManagementError.DuplicateName)
-                "CIRCULAR_MOVE" -> Result.Failure(FileManagementError.CircularMove)
-                "ACTIVE_UPLOAD" -> Result.Failure(FileManagementError.ActiveUpload)
-                "VERSION_CONFLICT" -> {
+                "FILE_DUPLICATE_NAME" -> Result.Failure(FileManagementError.DuplicateName)
+                "FILE_CIRCULAR_MOVE" -> Result.Failure(FileManagementError.CircularMove)
+                "FILE_ACTIVE_UPLOAD" -> Result.Failure(FileManagementError.ActiveUpload)
+                "FILE_VERSION_CONFLICT" -> {
                     val currentVersionId = errorBody.details
                         ?.get("currentVersionId")
                         ?.jsonPrimitive
