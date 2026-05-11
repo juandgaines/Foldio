@@ -56,13 +56,20 @@ internal class DataStoreKdfParamsCache(
         )
     }
 
-    override suspend fun put(email: String, params: KdfParams) {
+    override suspend fun getWrappedMasterKey(email: String): ByteArray? {
+        val prefs = dataStore.data.first()
+        val b64 = prefs[wrappedKey(email)] ?: return null
+        return decodeBase64OrNull(b64)
+    }
+
+    override suspend fun put(email: String, params: KdfParams, wrappedMasterKey: ByteArray) {
         dataStore.edit { prefs ->
             prefs[saltKey(email)] = Base64.encode(params.salt)
             prefs[functionKey(email)] = params.kdfFunction
             prefs[memoryKey(email)] = params.kdfMemoryKb
             prefs[iterationsKey(email)] = params.kdfIterations
             prefs[parallelismKey(email)] = params.kdfParallelism
+            prefs[wrappedKey(email)] = Base64.encode(wrappedMasterKey)
         }
     }
 
@@ -73,6 +80,7 @@ internal class DataStoreKdfParamsCache(
             prefs.remove(memoryKey(email))
             prefs.remove(iterationsKey(email))
             prefs.remove(parallelismKey(email))
+            prefs.remove(wrappedKey(email))
         }
     }
 
@@ -105,6 +113,9 @@ internal class DataStoreKdfParamsCache(
 
     private fun parallelismKey(email: String) =
         intPreferencesKey("$KEY_PREFIX${slug(email)}_parallelism")
+
+    private fun wrappedKey(email: String) =
+        stringPreferencesKey("$KEY_PREFIX${slug(email)}_wrapped")
 
     /**
      * Stable lowercased base64url-of-bytes "slug" of the email. Not a security

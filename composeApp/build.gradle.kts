@@ -128,6 +128,11 @@ kotlin {
 
             // Kermit — KMP logger (Logcat on Android, print on iOS)
             implementation(libs.kermit)
+
+            // MoKo Permissions — KMP runtime permissions (POST_NOTIFICATIONS / UNUserNotificationCenter).
+            implementation(libs.moko.permissions)
+            implementation(libs.moko.permissions.compose)
+            implementation(libs.moko.permissions.notifications)
         }
         iosMain.dependencies {
             // Ktor iOS engine

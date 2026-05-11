@@ -3,12 +3,14 @@ package com.plcoding.foldio.auth.presentation.biometric
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Fingerprint
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHostState
@@ -24,6 +26,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.plcoding.foldio.core.designsystem.components.FoldioAuthAdaptiveLayout
+import com.plcoding.foldio.core.designsystem.components.FoldioPasswordTextField
 import com.plcoding.foldio.core.designsystem.components.FoldioPrimaryButton
 import com.plcoding.foldio.core.designsystem.components.FoldioScaffold
 import com.plcoding.foldio.core.designsystem.components.FoldioSecondaryButton
@@ -31,17 +34,26 @@ import com.plcoding.foldio.core.designsystem.components.VerticalSpacer
 import com.plcoding.foldio.core.designsystem.theme.FoldioTheme
 import com.plcoding.foldio.core.presentation.util.ObserveAsEvents
 import foldio.composeapp.generated.resources.Res
-import foldio.composeapp.generated.resources.biometric_unlock_action
-import foldio.composeapp.generated.resources.biometric_unlock_body
-import foldio.composeapp.generated.resources.biometric_unlock_title
-import foldio.composeapp.generated.resources.biometric_unlock_use_password
+import foldio.composeapp.generated.resources.auth_password_placeholder
+import foldio.composeapp.generated.resources.relock_locked_chip
+import foldio.composeapp.generated.resources.relock_master_password_label
+import foldio.composeapp.generated.resources.relock_sign_in_different_account
+import foldio.composeapp.generated.resources.relock_unlock_cta
+import foldio.composeapp.generated.resources.relock_use_biometric_cta
+import foldio.composeapp.generated.resources.relock_welcome_back
 import org.jetbrains.compose.resources.stringResource
 
 /**
- * Cold-start biometric unlock gate (UPG-001-029 to -034).
+ * Re-lock screen — Figma `Re-lock — Phone` 1949:13004.
  *
- * Designer-debt: no Figma frame exists. Layout reuses the icon-plate + heading +
- * body + CTA pattern from [com.plcoding.foldio.auth.presentation.emailverify.EmailVerifyScreen].
+ * Layout (phone portrait):
+ *  - Brand pane: "Welcome back" + cached email + "🔒 Locked" chip.
+ *  - Form: master-password field + Unlock CTA + (optional) Use biometric
+ *    + Sign in to a different account.
+ *
+ * The biometric secondary CTA is rendered only when a BIOMETRIC enrolment is
+ * on file. With DEVICE_CREDENTIAL only, the cold-start gate auto-unwraps
+ * silently and this screen is never reached.
  */
 @Composable
 fun BiometricUnlockScreenRoot(
@@ -73,80 +85,115 @@ fun BiometricUnlockScreen(
     onAction: (BiometricUnlockAction) -> Unit,
 ) {
     val spacing = FoldioTheme.spacing
+    val isAuthenticating = state.stage == BiometricUnlockState.Stage.Authenticating
 
     FoldioScaffold(snackbarHostState = snackbarHostState) { innerPadding ->
-        // FIX-LOOP-3 #1: adaptive layout (`Re-lock — Tablet Portrait` 1949:13005,
-        // `Re-lock — Landscape` 1949:13003 — brand left, form right). The Figma
-        // master-password field is intentionally not implemented in this app
-        // version; biometric is still the primary unlock and password fallback
-        // routes back to LoginScreen via the secondary CTA.
         FoldioAuthAdaptiveLayout(
             modifier = Modifier.padding(innerPadding),
             verticalArrangement = Arrangement.Center,
             brand = {
-                Box(
-                    modifier = Modifier
-                        .size(76.dp)
-                        .clip(RoundedCornerShape(22.dp))
-                        .background(MaterialTheme.colorScheme.primary),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Fingerprint,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onPrimary,
-                        modifier = Modifier.size(40.dp),
-                    )
-                }
-                VerticalSpacer(height = spacing.lg)
                 Text(
-                    text = stringResource(Res.string.biometric_unlock_title),
+                    text = stringResource(Res.string.relock_welcome_back),
                     style = MaterialTheme.typography.headlineSmall.copy(
                         fontWeight = FontWeight.ExtraBold,
                     ),
                     color = MaterialTheme.colorScheme.onBackground,
                     textAlign = TextAlign.Center,
                 )
+                VerticalSpacer(height = spacing.xs)
+                Text(
+                    text = state.email,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                )
+                VerticalSpacer(height = spacing.md)
+                LockedChip()
+                VerticalSpacer(height = spacing.xl)
             },
         ) {
-            VerticalSpacer(height = spacing.sm)
-
-            Text(
-                text = stringResource(Res.string.biometric_unlock_body),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.padding(horizontal = spacing.md),
+            FoldioPasswordTextField(
+                value = state.password,
+                onValueChange = { onAction(BiometricUnlockAction.OnPasswordChange(it)) },
+                label = stringResource(Res.string.relock_master_password_label),
+                placeholder = stringResource(Res.string.auth_password_placeholder),
+                isPasswordVisible = state.isPasswordVisible,
+                onTogglePasswordVisibility = {
+                    onAction(BiometricUnlockAction.OnTogglePasswordVisibility)
+                },
+                error = state.errorBanner?.asString(),
+                modifier = Modifier.fillMaxWidth(),
             )
-
-            if (state.errorBanner != null) {
-                VerticalSpacer(height = spacing.md)
-                Text(
-                    text = state.errorBanner.asString(),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
 
             VerticalSpacer(height = spacing.xl)
 
             FoldioPrimaryButton(
-                text = stringResource(Res.string.biometric_unlock_action),
+                text = stringResource(Res.string.relock_unlock_cta),
                 onClick = { onAction(BiometricUnlockAction.OnUnlockClick) },
-                enabled = state.stage != BiometricUnlockState.Stage.Authenticating,
-                isLoading = state.stage == BiometricUnlockState.Stage.Authenticating,
+                enabled = !isAuthenticating && state.password.isNotBlank(),
+                isLoading = isAuthenticating,
                 modifier = Modifier.fillMaxWidth(),
             )
 
-            VerticalSpacer(height = spacing.md)
+            if (state.hasBiometric) {
+                VerticalSpacer(height = spacing.md)
+                FoldioSecondaryButton(
+                    text = stringResource(Res.string.relock_use_biometric_cta),
+                    onClick = { onAction(BiometricUnlockAction.OnUseBiometricClick) },
+                    enabled = !isAuthenticating,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
 
-            FoldioSecondaryButton(
-                text = stringResource(Res.string.biometric_unlock_use_password),
-                onClick = { onAction(BiometricUnlockAction.OnUsePasswordClick) },
-                modifier = Modifier.fillMaxWidth(),
+            VerticalSpacer(height = spacing.lg)
+
+            // Tertiary text-only CTA. Implemented as a Text with clickable
+            // padding instead of a Button to match the Figma 1949:13004
+            // bottom link rendering (no surface, just centered label).
+            Text(
+                text = stringResource(Res.string.relock_sign_in_different_account),
+                style = MaterialTheme.typography.bodyMedium.copy(
+                    fontWeight = FontWeight.SemiBold,
+                ),
+                color = MaterialTheme.colorScheme.onBackground,
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = spacing.sm),
             )
         }
+    }
+}
+
+@Composable
+private fun LockedChip() {
+    val shape = RoundedCornerShape(percent = 50)
+    val accent = MaterialTheme.colorScheme.primary
+    Row(
+        modifier = Modifier
+            .clip(shape)
+            .background(accent.copy(alpha = 0.16f))
+            .padding(PaddingValues(horizontal = 12.dp, vertical = 6.dp)),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(14.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = Icons.Default.Lock,
+                contentDescription = null,
+                tint = accent,
+            )
+        }
+        VerticalSpacer(height = 0.dp)
+        Text(
+            text = " " + stringResource(Res.string.relock_locked_chip),
+            style = MaterialTheme.typography.labelMedium.copy(
+                fontWeight = FontWeight.SemiBold,
+            ),
+            color = accent,
+        )
     }
 }

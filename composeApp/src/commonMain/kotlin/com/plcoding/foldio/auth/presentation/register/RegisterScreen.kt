@@ -13,6 +13,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.plcoding.foldio.auth.presentation.PassphraseSavedDialog
 import com.plcoding.foldio.core.designsystem.components.FoldioAuthAdaptiveLayout
 import com.plcoding.foldio.core.designsystem.components.FoldioBrandHeader
 import com.plcoding.foldio.core.designsystem.components.FoldioPasswordRulesChecklist
@@ -179,5 +180,16 @@ fun RegisterScreen(
 
             VerticalSpacer(height = spacing.xl)
         }
+    }
+
+    // FIX-LOOP-5: confirmation gate before the register API call (Figma
+    // 530:74). The user must acknowledge they have a copy of the passphrase
+    // because the server cannot recover the master key once the wrapped
+    // blob is stored.
+    if (state.showPassphraseSavedDialog) {
+        PassphraseSavedDialog(
+            onConfirm = { onAction(RegisterAction.OnPassphraseSavedConfirm) },
+            onDismiss = { onAction(RegisterAction.OnPassphraseSavedDismiss) },
+        )
     }
 }

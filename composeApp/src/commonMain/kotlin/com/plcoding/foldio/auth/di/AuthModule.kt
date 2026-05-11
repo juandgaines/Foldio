@@ -13,10 +13,13 @@ import com.plcoding.foldio.auth.domain.SessionManager
 import com.plcoding.foldio.auth.presentation.biometric.BiometricUnlockViewModel
 import com.plcoding.foldio.auth.presentation.emailverify.EmailVerifyViewModel
 import com.plcoding.foldio.auth.presentation.login.LoginViewModel
+import com.plcoding.foldio.auth.presentation.notifications.NotificationsRationaleViewModel
 import com.plcoding.foldio.auth.presentation.onboarding.OnboardingViewModel
 import com.plcoding.foldio.auth.presentation.passwordchange.PasswordChangeViewModel
 import com.plcoding.foldio.auth.presentation.passwordchangeconfirm.PasswordChangeConfirmViewModel
 import com.plcoding.foldio.auth.presentation.register.RegisterViewModel
+import com.plcoding.foldio.notifications.DataStoreNotificationsRationalePreferences
+import com.plcoding.foldio.notifications.NotificationsRationalePreferences
 import com.plcoding.foldio.core.domain.crypto.InMemoryMasterKeyVault
 import com.plcoding.foldio.core.domain.crypto.MasterKeyVault
 import com.plcoding.foldio.core.domain.crypto.PasswordKdf
@@ -115,6 +118,10 @@ val authModule = module {
     viewModelOf(::OnboardingViewModel)
     viewModelOf(::PasswordChangeViewModel)
     viewModelOf(::BiometricUnlockViewModel)
+
+    // FIX-LOOP-5: notifications rationale screen + its preference store.
+    singleOf(::DataStoreNotificationsRationalePreferences) bind NotificationsRationalePreferences::class
+    viewModelOf(::NotificationsRationaleViewModel)
     // EmailVerifyViewModel + PasswordChangeConfirmViewModel take primitive route
     // arguments (email/token), passed via Koin parametersOf at the composable
     // layer so the ViewModel never depends on navigation Route classes.

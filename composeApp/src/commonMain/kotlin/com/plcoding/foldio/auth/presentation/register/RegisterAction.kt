@@ -6,4 +6,8 @@ sealed interface RegisterAction {
     data object OnTogglePasswordVisibility : RegisterAction
     data object OnRegisterClick : RegisterAction
     data object OnLoginClick : RegisterAction
+
+    // FIX-LOOP-5 — passphrase-saved gate.
+    data object OnPassphraseSavedConfirm : RegisterAction
+    data object OnPassphraseSavedDismiss : RegisterAction
 }

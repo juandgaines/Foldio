@@ -73,17 +73,35 @@ class RegisterViewModel(
                 _state.update { it.copy(isPasswordVisible = !it.isPasswordVisible) }
             }
 
-            RegisterAction.OnRegisterClick -> register()
+            RegisterAction.OnRegisterClick -> requestRegister()
 
             RegisterAction.OnLoginClick -> {
                 viewModelScope.launch {
                     eventChannel.send(RegisterEvent.NavigateToLogin)
                 }
             }
+
+            // FIX-LOOP-5: passphrase-saved gate. The "Have you saved your
+            // passphrase?" dialog confirms the user has written down the
+            // passphrase before we hit the register endpoint — once the
+            // server stores the wrappedMasterKey, only the user's own copy
+            // can unwrap it.
+            RegisterAction.OnPassphraseSavedConfirm -> {
+                _state.update { it.copy(showPassphraseSavedDialog = false) }
+                register()
+            }
+            RegisterAction.OnPassphraseSavedDismiss -> {
+                _state.update { it.copy(showPassphraseSavedDialog = false) }
+            }
         }
     }
 
-    private fun register() {
+    /**
+     * First click on the Create Account CTA. Validates the form, then opens
+     * the passphrase-saved confirmation dialog. The actual API call only
+     * fires after the user confirms — see [register].
+     */
+    private fun requestRegister() {
         val currentState = _state.value
 
         // Defense-in-depth — the CTA is already disabled by isFormValid.
@@ -105,6 +123,12 @@ class RegisterViewModel(
             }
             return
         }
+        _state.update { it.copy(showPassphraseSavedDialog = true) }
+    }
+
+    private fun register() {
+        val currentState = _state.value
+        if (!currentState.isFormValid) return
 
         viewModelScope.launch {
             _state.update {

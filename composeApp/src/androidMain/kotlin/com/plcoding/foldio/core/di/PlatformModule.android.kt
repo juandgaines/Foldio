@@ -75,4 +75,8 @@ actual val platformModule: Module = module {
             dispatchers = get<DispatcherProvider>(),
         )
     } bind OnboardingPreferences::class
+
+    // FIX-LOOP-5 — notifications rationale (Figma 1:1387). The actual
+    // OS-level permission flow is owned by MoKo Permissions inside
+    // NotificationsRationaleScreen — no platform binding needed here.
 }

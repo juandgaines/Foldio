@@ -2,12 +2,19 @@ package com.plcoding.foldio.auth.presentation.biometric
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.plcoding.foldio.auth.domain.AuthError
+import com.plcoding.foldio.auth.domain.AuthRepository
+import com.plcoding.foldio.auth.domain.SessionManager
+import com.plcoding.foldio.auth.presentation.toAuthUiText
 import com.plcoding.foldio.core.domain.crypto.BiometricUnwrapException
+import com.plcoding.foldio.core.domain.crypto.EnrolmentKind
 import com.plcoding.foldio.core.domain.crypto.MasterKeyStore
 import com.plcoding.foldio.core.domain.crypto.MasterKeyVault
+import com.plcoding.foldio.core.domain.util.Result
 import com.plcoding.foldio.core.presentation.util.UiText
 import foldio.composeapp.generated.resources.Res
 import foldio.composeapp.generated.resources.biometric_unlock_failed
+import foldio.composeapp.generated.resources.error_invalid_credentials
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -17,13 +24,22 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 /**
- * Cold-start unlock gate (UPG-001-029 to -034).
+ * Re-lock gate ViewModel (Figma `Re-lock — Phone` 1949:13004).
  *
- * The screen renders the Idle state initially and waits for the user to tap
- * Unlock — we deliberately do NOT auto-trigger the prompt on enter so the user
- * is in control (matches iOS Wallet / 1Password unlock UX).
+ * Two unlock paths:
+ *  - **Password**: re-derives the wrapping key from the user's typed
+ *    passphrase + cached KDF params, unwraps the cached `wrappedMasterKey`,
+ *    and populates [MasterKeyVault]. Offline; no network call.
+ *  - **Biometric**: only available when [MasterKeyStore.enrolledKind]
+ *    is BIOMETRIC. Triggers the system biometric prompt and unwraps the
+ *    Keystore-protected blob.
+ *
+ * The screen also offers a "Sign in to a different account" path that wipes
+ * the vault + cached params + tokens and routes back to LoginRoute.
  */
 class BiometricUnlockViewModel(
+    private val authRepository: AuthRepository,
+    private val sessionManager: SessionManager,
     private val masterKeyStore: MasterKeyStore,
     private val masterKeyVault: MasterKeyVault,
 ) : ViewModel() {
@@ -34,18 +50,77 @@ class BiometricUnlockViewModel(
     private val eventChannel = Channel<BiometricUnlockEvent>()
     val events = eventChannel.receiveAsFlow()
 
+    init {
+        viewModelScope.launch { hydrate() }
+    }
+
     fun onAction(action: BiometricUnlockAction) {
         when (action) {
-            BiometricUnlockAction.OnUnlockClick -> unlock()
-            BiometricUnlockAction.OnUsePasswordClick -> {
+            is BiometricUnlockAction.OnPasswordChange -> {
+                _state.update { it.copy(password = action.value, errorBanner = null) }
+            }
+            BiometricUnlockAction.OnTogglePasswordVisibility -> {
+                _state.update { it.copy(isPasswordVisible = !it.isPasswordVisible) }
+            }
+            BiometricUnlockAction.OnUnlockClick -> unlockWithPassword()
+            BiometricUnlockAction.OnUseBiometricClick -> unlockWithBiometric()
+            BiometricUnlockAction.OnSignInDifferentAccountClick -> {
                 viewModelScope.launch {
+                    // Switching account: drop everything tied to the current
+                    // session so LoginScreen starts clean.
+                    masterKeyVault.clear()
+                    runCatching { masterKeyStore.clear() }
+                    runCatching { sessionManager.clearSession() }
                     eventChannel.send(BiometricUnlockEvent.NavigateToLogin)
                 }
             }
         }
     }
 
-    private fun unlock() {
+    private suspend fun hydrate() {
+        val email = runCatching { sessionManager.getEmail() }.getOrNull().orEmpty()
+        val hasBiometric = runCatching {
+            masterKeyStore.enrolledKind() == EnrolmentKind.BIOMETRIC
+        }.getOrDefault(false)
+        _state.update { it.copy(email = email, hasBiometric = hasBiometric) }
+    }
+
+    private fun unlockWithPassword() {
+        val current = _state.value
+        if (current.stage == BiometricUnlockState.Stage.Authenticating) return
+        if (current.password.isBlank()) return
+
+        viewModelScope.launch {
+            _state.update {
+                it.copy(
+                    stage = BiometricUnlockState.Stage.Authenticating,
+                    errorBanner = null,
+                )
+            }
+            val result = authRepository.unlockWithPassword(current.password)
+            when (result) {
+                is Result.Success -> {
+                    _state.update { it.copy(stage = BiometricUnlockState.Stage.Unlocked) }
+                    eventChannel.send(BiometricUnlockEvent.Unlocked)
+                }
+                is Result.Failure -> {
+                    val text = if (result.error is AuthError.InvalidCredentials) {
+                        UiText.Resource(Res.string.error_invalid_credentials)
+                    } else {
+                        result.error.toAuthUiText()
+                    }
+                    _state.update {
+                        it.copy(
+                            stage = BiometricUnlockState.Stage.Cancelled,
+                            errorBanner = text,
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private fun unlockWithBiometric() {
         if (_state.value.stage == BiometricUnlockState.Stage.Authenticating) return
 
         viewModelScope.launch {
@@ -55,20 +130,14 @@ class BiometricUnlockViewModel(
                     errorBanner = null,
                 )
             }
-
             try {
-                // Populate the in-memory vault so the root session gate's
-                // observer (MainViewModel) flips from LoggedInLocked to
-                // LoggedInUnlocked and routes the user to HomeGraph. Without
-                // this set() the unlock would succeed visually but the user
-                // would stay stuck on the biometric screen.
                 val masterKey = masterKeyStore.unwrap()
                 masterKeyVault.set(masterKey)
                 _state.update { it.copy(stage = BiometricUnlockState.Stage.Unlocked) }
                 eventChannel.send(BiometricUnlockEvent.Unlocked)
             } catch (cancellation: CancellationException) {
                 throw cancellation
-            } catch (e: BiometricUnwrapException) {
+            } catch (_: BiometricUnwrapException) {
                 _state.update {
                     it.copy(
                         stage = BiometricUnlockState.Stage.Cancelled,

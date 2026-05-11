@@ -19,6 +19,10 @@ data object RegisterRoute
 @Serializable
 data object OnboardingRoute
 
+// FIX-LOOP-5: post-login notifications rationale (Figma 1:1387).
+@Serializable
+data object NotificationsRationaleRoute
+
 /**
  * UPG-001: in-session password change (phase 1).
  * Reached from Settings; requires authenticated session.

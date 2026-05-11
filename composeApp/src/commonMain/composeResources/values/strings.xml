@@ -72,6 +72,11 @@
     <!-- FIX-LOOP-4 EXT-013: shared placeholders for auth-flow text fields. -->
     <string name="auth_email_placeholder">your@email.com</string>
     <string name="auth_password_placeholder">••••••••</string>
+    <!-- FIX-LOOP-5: "Have you saved your passphrase?" gate before register / password change submit. -->
+    <string name="passphrase_save_check_title">Have you saved your passphrase?</string>
+    <string name="passphrase_save_check_body">Make sure you\'ve written it down somewhere safe. There is no way to recover it if lost.</string>
+    <string name="passphrase_save_check_confirm">Yes, I\'ve saved it</string>
+    <string name="passphrase_save_check_dismiss">I haven\'t saved it</string>
     <string name="email_verify_resend_button">Resend email</string>
     <string name="email_verify_resend_confirmation">Verification email sent.</string>
     <!-- FIX-LOOP-2 #2: countdown CTA (Figma `Verify Email — Pending (Cooldown 2:00)` 455:41) -->
@@ -120,6 +125,18 @@
     <string name="biometric_unlock_action">Unlock</string>
     <string name="biometric_unlock_use_password">Use passphrase instead</string>
     <string name="biometric_unlock_failed">Biometric unlock failed. Try again or use your passphrase.</string>
+    <!-- FIX-LOOP-5: Re-lock screen (Figma 1949:13004). -->
+    <string name="relock_welcome_back">Welcome back</string>
+    <string name="relock_locked_chip">Locked</string>
+    <string name="relock_master_password_label">MASTER PASSPHRASE</string>
+    <string name="relock_unlock_cta">Unlock</string>
+    <string name="relock_use_biometric_cta">Use biometric unlock</string>
+    <string name="relock_sign_in_different_account">Sign in to a different account</string>
+    <!-- FIX-LOOP-5: Notifications rationale screen (Figma 1:1387). -->
+    <string name="notifications_rationale_title">Stay in the loop</string>
+    <string name="notifications_rationale_body">Get notified when uploads complete or conflicts need your attention.</string>
+    <string name="notifications_rationale_allow">Allow notifications</string>
+    <string name="notifications_rationale_not_now">Not now</string>
     <string name="biometric_settings_label">Unlock with biometric</string>
     <string name="biometric_settings_description">Use Face ID or fingerprint to unlock Foldio.</string>
 

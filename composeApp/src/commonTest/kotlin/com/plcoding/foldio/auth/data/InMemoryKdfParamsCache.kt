@@ -9,7 +9,8 @@ import com.plcoding.foldio.core.domain.crypto.KdfParams
  * with `AuthRepositoryImpl`'s tests.
  */
 internal class InMemoryKdfParamsCache : KdfParamsCache {
-    private val store = mutableMapOf<String, KdfParams>()
+    private val paramsStore = mutableMapOf<String, KdfParams>()
+    private val wrappedStore = mutableMapOf<String, ByteArray>()
 
     var getCallCount: Int = 0
         private set
@@ -24,24 +25,33 @@ internal class InMemoryKdfParamsCache : KdfParamsCache {
 
     override suspend fun get(email: String): KdfParams? {
         getCallCount++
-        return store[email]
+        return paramsStore[email]
     }
 
-    override suspend fun put(email: String, params: KdfParams) {
+    override suspend fun getWrappedMasterKey(email: String): ByteArray? = wrappedStore[email]
+
+    override suspend fun put(
+        email: String,
+        params: KdfParams,
+        wrappedMasterKey: ByteArray,
+    ) {
         putCallCount++
         lastPutEmail = email
-        store[email] = params
+        paramsStore[email] = params
+        wrappedStore[email] = wrappedMasterKey
     }
 
     override suspend fun remove(email: String) {
         removeCallCount++
         lastRemovedEmail = email
-        store.remove(email)
+        paramsStore.remove(email)
+        wrappedStore.remove(email)
     }
 
     override suspend fun clearAll() {
-        store.clear()
+        paramsStore.clear()
+        wrappedStore.clear()
     }
 
-    fun snapshot(): Map<String, KdfParams> = store.toMap()
+    fun snapshot(): Map<String, KdfParams> = paramsStore.toMap()
 }
