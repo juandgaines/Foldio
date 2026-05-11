@@ -1,6 +1,9 @@
 package com.plcoding.foldio.filemanagement.presentation.browser
 
+import com.plcoding.foldio.filemanagement.domain.FileKind
 import com.plcoding.foldio.filemanagement.domain.Item
+import com.plcoding.foldio.filemanagement.domain.SortBy
+import com.plcoding.foldio.filemanagement.domain.SortOrder
 
 sealed interface FileBrowserAction {
     data class NavigateToFolder(val folder: Item) : FileBrowserAction
@@ -34,4 +37,29 @@ sealed interface FileBrowserAction {
     // Wave 3 sync indicator (AC-006-105, AC-006-101 auto-hide)
     data object RetrySyncConnection : FileBrowserAction
     data object HideSyncPill : FileBrowserAction
+
+    // UPG-002 R3: sort + filter (AC UPG-002-016, UPG-002-019..021)
+
+    /**
+     * Open / close the combined sort+filter bottom sheet. Both summary chips
+     * dispatch this; the sheet itself is the only place where SetSort /
+     * SetKindFilter are emitted from.
+     */
+    data class SetSortFilterSheetOpen(val open: Boolean) : FileBrowserAction
+
+    /**
+     * Apply a new sort key + direction (UPG-002-016). Restarts the
+     * `pagedItems` flow via the ViewModel's sortFlow, which propagates the
+     * new params to `FilesApiService.getItems`.
+     */
+    data class SetSort(
+        val sortBy: SortBy,
+        val sortOrder: SortOrder,
+    ) : FileBrowserAction
+
+    /**
+     * Apply a new kind filter (UPG-002-020). `null` = "All". Same restart
+     * semantics as [SetSort].
+     */
+    data class SetKindFilter(val kind: FileKind?) : FileBrowserAction
 }

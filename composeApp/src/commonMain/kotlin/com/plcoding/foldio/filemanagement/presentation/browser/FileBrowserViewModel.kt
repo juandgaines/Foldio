@@ -143,6 +143,25 @@ class FileBrowserViewModel(
             }
             FileBrowserAction.RetrySyncConnection -> retrySyncConnection()
             FileBrowserAction.HideSyncPill -> _state.update { it.copy(showSyncPill = false) }
+            is FileBrowserAction.SetSortFilterSheetOpen -> {
+                // UPG-002-022: don't open the sheet while offline — a sort or
+                // kind change requires a network re-fetch (CLAUDE.md §Offline).
+                if (action.open && _state.value.isOffline) return
+                _state.update { it.copy(showSortFilterSheet = action.open) }
+            }
+            is FileBrowserAction.SetSort -> {
+                // C3 lands the state update; C4 wires the pagedItems restart
+                // via a new sortFlow + flatMapLatest.
+                _state.update {
+                    it.copy(
+                        sortBy = action.sortBy,
+                        sortOrder = action.sortOrder,
+                    )
+                }
+            }
+            is FileBrowserAction.SetKindFilter -> {
+                _state.update { it.copy(kindFilter = action.kind) }
+            }
         }
     }
 
