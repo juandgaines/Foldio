@@ -14,8 +14,23 @@ interface FileRepository {
      * Offline-first paged stream of items at [parentId] (null = root).
      * Backed by Room + `FilesRemoteMediator`: emits cached rows immediately,
      * refreshes from the API, and exposes LoadState for the UI to render.
+     *
+     * [sortBy] / [sortOrder] / [kindFilter] are forwarded to
+     * `GET /files` via the mediator (UPG-002-013). [kindFilter] = null
+     * means "All" — the `kind` query param is omitted and folders are
+     * included in the result. Folders always sort before files per the
+     * server contract, regardless of [sortBy] / [sortOrder].
+     *
+     * Default parameter values keep existing callers like
+     * `pagedItems(parentId)` source-compatible; only the new sort/filter
+     * UI passes the optional arguments.
      */
-    fun pagedItems(parentId: String?): Flow<PagingData<Item>>
+    fun pagedItems(
+        parentId: String?,
+        sortBy: SortBy = SortBy.NAME,
+        sortOrder: SortOrder = SortOrder.ASC,
+        kindFilter: FileKind? = null,
+    ): Flow<PagingData<Item>>
 
     /**
      * Remote-only paged stream of search results. The returned Flow is scoped

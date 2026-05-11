@@ -33,6 +33,9 @@ internal class FilesRemoteMediator(
     private val database: FoldioDatabase,
     private val itemDao: ItemDao,
     private val remoteKeysDao: RemoteKeysDao,
+    private val sort: String = "name",
+    private val order: String = "asc",
+    private val kind: String? = null,
 ) : RemoteMediator<Int, ItemEntity>() {
 
     override suspend fun initialize(): InitializeAction {
@@ -73,6 +76,9 @@ internal class FilesRemoteMediator(
             parentId = parentId,
             cursor = cursor,
             limit = state.config.pageSize,
+            sort = sort,
+            order = order,
+            kind = kind,
         )
 
         return when (apiResult) {

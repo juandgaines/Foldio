@@ -30,11 +30,20 @@ internal class FilesApiService(
     private val httpClient: HttpClient,
 ) {
 
+    /**
+     * Lists items at [parentId] (null = root) with cursor-based pagination.
+     * Per `docs/backend-api/03-items.md` the server folds folders before
+     * files regardless of [sort] / [order]; [kind] excludes folders by
+     * definition. [kind] is omitted from the query string when null
+     * (per UPG-002-012); the server then includes folders.
+     */
     suspend fun getItems(
         parentId: String?,
         cursor: String?,
         limit: Int,
         sort: String = "name",
+        order: String = "asc",
+        kind: String? = null,
     ): Result<PaginatedItemsDto, DataError.Remote> =
         httpClient.get<PaginatedItemsDto>(
             route = "/files",
@@ -43,6 +52,8 @@ internal class FilesApiService(
                 cursor?.let { put("cursor", it) }
                 put("limit", limit)
                 put("sort", sort)
+                put("order", order)
+                kind?.let { put("kind", it) }
             },
         )
 

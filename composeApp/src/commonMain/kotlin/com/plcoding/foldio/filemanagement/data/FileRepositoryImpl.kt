@@ -15,9 +15,12 @@ import com.plcoding.foldio.core.domain.util.onSuccess
 import com.plcoding.foldio.filemanagement.data.database.ItemDao
 import com.plcoding.foldio.filemanagement.data.dto.CreateItemRequest
 import com.plcoding.foldio.filemanagement.data.dto.UpdateItemRequest
+import com.plcoding.foldio.filemanagement.domain.FileKind
 import com.plcoding.foldio.filemanagement.domain.FileRepository
 import com.plcoding.foldio.filemanagement.domain.Item
 import com.plcoding.foldio.filemanagement.domain.PaginatedItems
+import com.plcoding.foldio.filemanagement.domain.SortBy
+import com.plcoding.foldio.filemanagement.domain.SortOrder
 import com.plcoding.foldio.filemanagement.domain.StorageUsage
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -33,7 +36,12 @@ internal class FileRepositoryImpl(
     // --- Paged reads (Paging 3) ---
 
     @OptIn(ExperimentalPagingApi::class)
-    override fun pagedItems(parentId: String?): Flow<PagingData<Item>> {
+    override fun pagedItems(
+        parentId: String?,
+        sortBy: SortBy,
+        sortOrder: SortOrder,
+        kindFilter: FileKind?,
+    ): Flow<PagingData<Item>> {
         return Pager(
             config = PagingConfig(
                 pageSize = PAGE_SIZE,
@@ -47,6 +55,9 @@ internal class FileRepositoryImpl(
                 database = database,
                 itemDao = itemDao,
                 remoteKeysDao = remoteKeysDao,
+                sort = sortBy.wire,
+                order = sortOrder.wire,
+                kind = kindFilter?.wire,
             ),
             pagingSourceFactory = { itemDao.pagingSource(parentId) },
         ).flow.map { pagingData ->
