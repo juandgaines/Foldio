@@ -21,11 +21,12 @@ private val payloadJson = Json {
  * - Unrecognized `eventType` → [SyncEvent.Unknown] (ERR-001). The SSE stream is not
  *   closed; the caller logs the raw type at debug level and moves on.
  * - Malformed `payload` for progress events → conservatively returns [SyncEvent.Unknown]
- *   rather than crashing. Progress UI is Wave 4 scope, so lossy parsing here is OK
- *   for Wave 3.
+ *   rather than crashing.
  *
  * The event types with no payload (ITEM_*, FULL_SYNC_REQUIRED, SESSION_REVOKED) are
- * mapped directly from top-level DTO fields.
+ * mapped directly from top-level DTO fields. The two spec-015+ conflict events prefer
+ * `typedPayload` (UPG-R4-002); if it is null they fall back to parsing the legacy
+ * `payload` string for backward compatibility.
  */
 internal fun SyncEventDto.toDomain(): SyncEvent {
     val id = eventId.toString()
@@ -62,6 +63,17 @@ internal fun SyncEventDto.toDomain(): SyncEvent {
 
         "OPERATION_FAILED" -> parseOperationFailed(id)
 
+        // UPG-R4: spec-010 per-item failure inside an async batch. The doc shows
+        // only `payload` is populated for this event, so we don't consult
+        // `typedPayload` here (per GAP-R4-004 resolution).
+        "ITEM_OPERATION_FAILED" -> parseItemOperationFailed(id)
+
+        // UPG-R4: spec-015+ conflict events. Prefer `typedPayload` per the
+        // client-implementation-guide item 8; fall back to `payload` if only the
+        // legacy field is present (the alias window populates both).
+        "FILE_VERSION_CONFLICT_DETECTED" -> parseConflictDetected(id)
+        "FILE_VERSION_CONFLICT_RESOLVED" -> parseConflictResolved(id)
+
         "FULL_SYNC_REQUIRED" -> SyncEvent.FullSyncRequired(eventId = id)
 
         "SESSION_REVOKED" -> SyncEvent.SessionRevoked(eventId = id)
@@ -71,9 +83,6 @@ internal fun SyncEventDto.toDomain(): SyncEvent {
 }
 
 private fun SyncEventDto.parseUploadProgress(id: String): SyncEvent {
-    // Per 05-sse-events.md: payload carries `{uploadId, chunkIndex, totalChunks, fileName}`.
-    // Prefer top-level `uploadId`/`progress` if the server populates them directly;
-    // otherwise fall back to the payload JSON.
     val upload = uploadId ?: payloadString("uploadId")
     val pct = progress ?: computeUploadPercent()
     return if (upload != null && pct != null) {
@@ -84,7 +93,6 @@ private fun SyncEventDto.parseUploadProgress(id: String): SyncEvent {
 }
 
 private fun SyncEventDto.parseOperationProgress(id: String): SyncEvent {
-    // Payload: `{processed, failed, total}`. Progress = processed / total * 100.
     val op = operationId ?: payloadString("operationId")
     val pct = progress ?: computeOperationPercent()
     return if (op != null && pct != null) {
@@ -102,6 +110,68 @@ private fun SyncEventDto.parseOperationFailed(id: String): SyncEvent {
     } else {
         SyncEvent.Unknown(raw = "OPERATION_FAILED", eventId = id)
     }
+}
+
+private fun SyncEventDto.parseItemOperationFailed(id: String): SyncEvent {
+    val item = itemId ?: return SyncEvent.Unknown("ITEM_OPERATION_FAILED", id)
+    val op = operationId ?: return SyncEvent.Unknown("ITEM_OPERATION_FAILED", id)
+    val parsed = payload?.let { raw ->
+        runCatching {
+            payloadJson.decodeFromString(ItemOperationFailedPayload.serializer(), raw)
+        }.getOrNull()
+    } ?: return SyncEvent.Unknown("ITEM_OPERATION_FAILED", id)
+    return SyncEvent.ItemOperationFailed(
+        itemId = item,
+        operationId = op,
+        errorCode = parsed.errorCode,
+        eventId = id,
+    )
+}
+
+private fun SyncEventDto.parseConflictDetected(id: String): SyncEvent {
+    val parsed = decodePayload(ConflictDetectedPayload.serializer())
+        ?: return SyncEvent.Unknown("FILE_VERSION_CONFLICT_DETECTED", id)
+    return SyncEvent.FileVersionConflictDetected(
+        fileId = parsed.fileId,
+        mineVersionId = parsed.mine?.versionId,
+        mineDeviceName = parsed.mine?.deviceName,
+        mineModifiedAt = parsed.mine?.modifiedAt,
+        mineSizeBytes = parsed.mine?.sizeBytes,
+        theirsVersionId = parsed.theirs.versionId
+            ?: return SyncEvent.Unknown("FILE_VERSION_CONFLICT_DETECTED", id),
+        theirsDeviceName = parsed.theirs.deviceName,
+        theirsModifiedAt = parsed.theirs.modifiedAt,
+        theirsSizeBytes = parsed.theirs.sizeBytes,
+        eventId = id,
+    )
+}
+
+private fun SyncEventDto.parseConflictResolved(id: String): SyncEvent {
+    val parsed = decodePayload(ConflictResolvedPayload.serializer())
+        ?: return SyncEvent.Unknown("FILE_VERSION_CONFLICT_RESOLVED", id)
+    return SyncEvent.FileVersionConflictResolved(
+        fileId = parsed.fileId,
+        kind = parsed.kind,
+        keepBothState = parsed.keepBothState,
+        newFileId = parsed.newFileId,
+        eventId = id,
+    )
+}
+
+/**
+ * Prefer `typedPayload` per UPG-R4-002; fall back to the legacy `payload` JSON
+ * string when only it is populated (alias window or older replay). Returns null
+ * if neither field carries decodable content.
+ */
+private fun <T> SyncEventDto.decodePayload(
+    serializer: kotlinx.serialization.KSerializer<T>,
+): T? {
+    val fromTyped = typedPayload?.let { element ->
+        runCatching { payloadJson.decodeFromJsonElement(serializer, element) }.getOrNull()
+    }
+    if (fromTyped != null) return fromTyped
+    val raw = payload ?: return null
+    return runCatching { payloadJson.decodeFromString(serializer, raw) }.getOrNull()
 }
 
 private fun SyncEventDto.payloadString(key: String): String? {
