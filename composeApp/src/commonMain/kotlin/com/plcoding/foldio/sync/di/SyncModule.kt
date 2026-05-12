@@ -38,6 +38,8 @@ val syncModule = module {
             syncPreferences = get(),
             networkObserver = get(),
             sessionManager = get(),
+            sessionEventBus = get(),
+            tokenRefresher = get(),
             applicationScope = get(qualifier = ApplicationScopeQualifier),
             dispatchers = get(),
             logger = get(),
