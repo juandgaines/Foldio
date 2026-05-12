@@ -20,7 +20,6 @@ import com.plcoding.foldio.sync.domain.SyncEvent
 import com.plcoding.foldio.sync.domain.SyncRepository
 import com.plcoding.foldio.sync.domain.SyncStatus
 import foldio.composeapp.generated.resources.Res
-import foldio.composeapp.generated.resources.files_batch_too_many
 import foldio.composeapp.generated.resources.files_batch_failed
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
@@ -543,27 +542,19 @@ class FileBrowserViewModel(
     }
 
     /**
-     * UPG-002-027 + UPG-002-031: route by selection size. At-or-below
-     * [FileRepository.BATCH_SYNC_THRESHOLD] we block-and-refresh; above the
-     * threshold we kick the async endpoint and let the SSE listener +
-     * progress card drive the UI. > 100 items rejects client-side per the
-     * server cap.
+     * UPG-002-027 + external-review (fix-loop-1b): route by selection size.
+     * At-or-below [FileRepository.BATCH_SYNC_THRESHOLD] (= 100) we block-and-refresh
+     * via the sync endpoint, which the server hard-caps at 100 via `@Valid`.
+     * Above the threshold we route to the async endpoint, which the backend
+     * intentionally does NOT cap (the async path is the cap-bypass route by design);
+     * the operation runs server-side and we drive UI via SSE
+     * `OPERATION_PROGRESS` / `OPERATION_COMPLETED` / `OPERATION_FAILED`.
+     *
+     * No client-side >100 rejection — async is the path for large batches.
      */
     private fun batchDelete() {
         val ids = _state.value.selectedIds.toList()
         if (ids.isEmpty()) return
-        if (ids.size > FileRepository.BATCH_SYNC_THRESHOLD) {
-            // The threshold equals the server hard-cap (100), so anything
-            // larger must be rejected before any wire call.
-            viewModelScope.launch {
-                eventChannel.send(
-                    FileBrowserEvent.ShowError(
-                        UiText.Resource(Res.string.files_batch_too_many),
-                    ),
-                )
-            }
-            return
-        }
         viewModelScope.launch {
             if (ids.size <= FileRepository.BATCH_SYNC_THRESHOLD) {
                 fileRepository.batchDelete(ids)
@@ -601,16 +592,6 @@ class FileBrowserViewModel(
     private fun batchMove(targetParentId: String?) {
         val ids = _state.value.selectedIds.toList()
         if (ids.isEmpty()) return
-        if (ids.size > FileRepository.BATCH_SYNC_THRESHOLD) {
-            viewModelScope.launch {
-                eventChannel.send(
-                    FileBrowserEvent.ShowError(
-                        UiText.Resource(Res.string.files_batch_too_many),
-                    ),
-                )
-            }
-            return
-        }
         viewModelScope.launch {
             if (ids.size <= FileRepository.BATCH_SYNC_THRESHOLD) {
                 fileRepository.batchMove(ids, targetParentId)

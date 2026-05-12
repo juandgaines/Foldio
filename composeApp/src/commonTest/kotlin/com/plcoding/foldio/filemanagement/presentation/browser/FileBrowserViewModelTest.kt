@@ -203,15 +203,13 @@ class FileBrowserViewModelTest {
         assertTrue(viewModel.state.value.showSortFilterSheet)
     }
 
-    // --- UPG-002-027: Batch routing by selection size ------------------------
+    // --- UPG-002-027 + fix-loop-1b: Batch routing by selection size ----------
     //
-    // Per `FileRepository.BATCH_SYNC_THRESHOLD` (= 100) the sync endpoint is taken
-    // when `selection.size ≤ 100`. The server hard-cap also lives at 100, so the
-    // VM rejects anything strictly greater (>100) before any wire call —
-    // covered by the over-100 test below. There is no "above-threshold but
-    // accepted" range to route to async; the async path in the VM is currently
-    // unreachable. Flagging this as a Phase 6 finding rather than asserting on
-    // an unreachable branch here.
+    // Per `FileRepository.BATCH_SYNC_THRESHOLD` (= 100): selections of ≤100 take the
+    // sync endpoint (server enforces `@Valid` cap at 100); selections of >100 take
+    // the async endpoint, which the backend intentionally does NOT cap (async is
+    // the cap-bypass route by design — see external-review finding #3 on PR #54).
+    // No client-side rejection above the threshold.
 
     @Test
     fun `batchDelete at threshold routes to sync batchDelete`() = runTest {
@@ -288,16 +286,22 @@ class FileBrowserViewModelTest {
         assertTrue(repository.batchMoveAsyncCalls.isEmpty())
     }
 
-    // --- UPG-002-031: Hard cap at 100 ----------------------------------------
+    // --- fix-loop-1b: Above-threshold routing to async -----------------------
+    //
+    // Replaces the prior `over 100 emits error` tests (Rule-11 contract-change
+    // exception per fix-loop-1b brief): external-review finding #3 confirmed
+    // the backend's async endpoints don't enforce `@Valid`, so the VM now routes
+    // selections > 100 to the async path instead of rejecting.
 
     @Test
-    fun `batchDelete over 100 emits error and makes no repository call`() = runTest {
-        val repository = FakeFileRepository()
+    fun `batchDelete over threshold routes to async batchDeleteAsync and stores progress`() = runTest {
+        val repository = FakeFileRepository().apply {
+            nextBatchDeleteAsyncResult = Result.Success(
+                BatchOperationHandle(operationId = "op-del-1", totalItems = 101),
+            )
+        }
         val viewModel = createViewModel(fileRepository = repository)
         runCurrent()
-
-        val emitted = mutableListOf<FileBrowserEvent>()
-        val eventsJob = launch { viewModel.events.toList(emitted) }
 
         val items = sampleItems(count = 101)
         enterSelectionWith(viewModel, items)
@@ -308,40 +312,62 @@ class FileBrowserViewModelTest {
 
         assertTrue(
             repository.batchDeleteCalls.isEmpty(),
-            "must NOT call sync batchDelete for selections > 100 (UPG-002-031)",
+            "must NOT call sync batchDelete above threshold",
         )
-        assertTrue(
-            repository.batchDeleteAsyncCalls.isEmpty(),
-            "must NOT call async batchDelete for selections > 100 (UPG-002-031)",
+        assertEquals(
+            1,
+            repository.batchDeleteAsyncCalls.size,
+            "must call async batchDeleteAsync above threshold (server has no cap)",
         )
-        val errors = emitted.filterIsInstance<FileBrowserEvent.ShowError>()
-        assertEquals(1, errors.size, "must surface a single client-side rejection error")
+        assertEquals(items.map { it.id }.toSet(), repository.batchDeleteAsyncCalls.single().toSet())
 
-        eventsJob.cancel()
+        // VM should clear selection and store the active batch handle.
+        val state = viewModel.state.value
+        assertFalse(state.isSelectionMode, "must exit selection mode on async accept")
+        assertTrue(state.selectedIds.isEmpty())
+        val progress = state.activeBatchOperation
+        assertEquals("op-del-1", progress?.operationId)
+        assertEquals(BatchKind.DELETE, progress?.kind)
+        assertEquals(101, progress?.totalItems)
     }
 
     @Test
-    fun `batchMove over 100 emits error and makes no repository call`() = runTest {
-        val repository = FakeFileRepository()
+    fun `batchMove over threshold routes to async batchMoveAsync and stores progress`() = runTest {
+        val repository = FakeFileRepository().apply {
+            nextBatchMoveAsyncResult = Result.Success(
+                BatchOperationHandle(operationId = "op-mv-1", totalItems = 250),
+            )
+        }
         val viewModel = createViewModel(fileRepository = repository)
         runCurrent()
 
-        val emitted = mutableListOf<FileBrowserEvent>()
-        val eventsJob = launch { viewModel.events.toList(emitted) }
-
-        val items = sampleItems(count = 101)
+        val items = sampleItems(count = 250)
         enterSelectionWith(viewModel, items)
         runCurrent()
 
-        viewModel.onAction(FileBrowserAction.ConfirmBatchMove(targetParentId = "wherever"))
+        viewModel.onAction(FileBrowserAction.ConfirmBatchMove(targetParentId = "target-folder"))
         runCurrent()
 
-        assertTrue(repository.batchMoveCalls.isEmpty())
-        assertTrue(repository.batchMoveAsyncCalls.isEmpty())
-        val errors = emitted.filterIsInstance<FileBrowserEvent.ShowError>()
-        assertEquals(1, errors.size)
+        assertTrue(
+            repository.batchMoveCalls.isEmpty(),
+            "must NOT call sync batchMove above threshold",
+        )
+        assertEquals(
+            1,
+            repository.batchMoveAsyncCalls.size,
+            "must call async batchMoveAsync above threshold (server has no cap)",
+        )
+        val (ids, target) = repository.batchMoveAsyncCalls.single()
+        assertEquals(items.map { it.id }.toSet(), ids.toSet())
+        assertEquals("target-folder", target)
 
-        eventsJob.cancel()
+        val state = viewModel.state.value
+        assertFalse(state.isSelectionMode)
+        assertTrue(state.selectedIds.isEmpty())
+        val progress = state.activeBatchOperation
+        assertEquals("op-mv-1", progress?.operationId)
+        assertEquals(BatchKind.MOVE, progress?.kind)
+        assertEquals(250, progress?.totalItems)
     }
 
     // --- helpers --------------------------------------------------------------
