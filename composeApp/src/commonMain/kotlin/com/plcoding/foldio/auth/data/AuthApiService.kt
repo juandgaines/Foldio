@@ -21,6 +21,7 @@ import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.EmptyResult
 import com.plcoding.foldio.core.domain.util.Result
 import io.ktor.client.HttpClient
+import io.ktor.client.plugins.auth.AuthCircuitBreaker
 import io.ktor.client.request.header
 import kotlinx.coroutines.withContext
 
@@ -183,7 +184,23 @@ internal open class AuthApiService(
         return httpClient.postAuth<RefreshTokenRequest, TokenResponseDto>(
             route = "/auth/refresh",
             body = RefreshTokenRequest(refreshToken = refreshToken),
-        )
+        ) {
+            // Explicit circuit-breaker: tells Ktor's Bearer auth plugin to skip
+            // attaching an Authorization header AND to skip recursing into
+            // `refreshTokens { }` if this request 401s. Stronger than the
+            // path-substring guard in TokenInterceptor — survives refactors
+            // that rename the route or add other `/auth/*` endpoints that
+            // legitimately do need bearer auth.
+            //
+            // We set the attribute directly because the public marker
+            // `RefreshTokensParams.markAsRefreshTokenRequest()` is a member of
+            // `RefreshTokensParams` (only callable from inside a
+            // `refreshTokens { }` lambda) — not a free extension on
+            // `HttpRequestBuilder`. Setting [AuthCircuitBreaker] is what that
+            // function does internally; the attribute key is public API
+            // (`io.ktor.client.plugins.auth.AuthCircuitBreaker`).
+            attributes.put(AuthCircuitBreaker, Unit)
+        }
     }
 
     /**

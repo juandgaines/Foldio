@@ -1,6 +1,7 @@
 package com.plcoding.foldio.core.di
 
 import com.plcoding.foldio.auth.data.AuthApiService
+import com.plcoding.foldio.auth.data.token.TokenRefresher
 import com.plcoding.foldio.auth.data.token.installTokenInterceptor
 import com.plcoding.foldio.auth.domain.SessionEventBus
 import com.plcoding.foldio.auth.domain.SessionManager
@@ -28,9 +29,23 @@ val coreModule = module {
     single<DispatcherProvider> { StandardDispatcherProvider }
     single<FoldioLogger> { KermitFoldioLogger() }
 
+    // Shared refresh-token pipeline. Single source of truth for the
+    // `POST /auth/refresh` -> persist -> emit-SessionEvent flow, called from
+    // BOTH the REST 401 path (TokenInterceptor) and the SSE 401/403 path
+    // (KtorSyncRepository).
+    single {
+        TokenRefresher(
+            sessionManager = get<SessionManager>(),
+            sessionEventBus = get<SessionEventBus>(),
+            masterKeyStore = get<MasterKeyStore>(),
+            authApiServiceProvider = { get<AuthApiService>() },
+        )
+    }
+
     // The shared authenticated HttpClient. The auth feature contributes SessionManager
-    // and AuthApiService; the interceptor resolves AuthApiService lazily to break the
-    // HttpClient -> AuthApiService -> HttpClient cycle.
+    // and AuthApiService; the interceptor delegates token refresh to TokenRefresher
+    // (which resolves AuthApiService lazily to break the
+    // HttpClient -> AuthApiService -> HttpClient cycle).
     single<HttpClient> {
         createHttpClient(
             isDebug = get(IsDebugBuildQualifier),
@@ -38,9 +53,7 @@ val coreModule = module {
         ) {
             installTokenInterceptor(
                 sessionManager = get<SessionManager>(),
-                sessionEventBus = get<SessionEventBus>(),
-                masterKeyStore = get<MasterKeyStore>(),
-                authApiServiceProvider = { get<AuthApiService>() },
+                tokenRefresher = get<TokenRefresher>(),
             )
         }
     }
