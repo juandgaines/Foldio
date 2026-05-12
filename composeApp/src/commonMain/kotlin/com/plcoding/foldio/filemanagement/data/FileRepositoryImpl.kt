@@ -25,6 +25,9 @@ import com.plcoding.foldio.filemanagement.domain.PaginatedItems
 import com.plcoding.foldio.filemanagement.domain.SortBy
 import com.plcoding.foldio.filemanagement.domain.SortOrder
 import com.plcoding.foldio.filemanagement.domain.StorageUsage
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -222,9 +225,21 @@ internal class FileRepositoryImpl(
                 // belonged to without an extra fetch, but the per-id deletes
                 // are cheap and Room auto-invalidates the affected
                 // pagingSources so the browser re-queries.
-                itemIds.forEach { id ->
-                    itemDao.deleteById(id)
-                    remoteKeysDao.deleteById(id)
+                //
+                // Run the per-id Room deletes in parallel via structured
+                // concurrency so a 100-item batch doesn't serialize 200 DAO
+                // hops on a single thread. `coroutineScope` (not
+                // `applicationScope`) suspends until all children finish so
+                // the caller's `Result.Success` semantics stay accurate.
+                // Room KMP suspend DAOs are main-safe per
+                // `feedback_data_layer_patterns`.
+                coroutineScope {
+                    itemIds.map { id ->
+                        async {
+                            itemDao.deleteById(id)
+                            remoteKeysDao.deleteById(id)
+                        }
+                    }.awaitAll()
                 }
                 Result.Success(Unit)
             }
@@ -243,8 +258,13 @@ internal class FileRepositoryImpl(
                 // (same hazard as single-item moveItem above). Clear the
                 // remote-keys rows for everything we moved; SSE
                 // ITEM_UPDATED events will refresh the item rows themselves
-                // with the new parentId.
-                itemIds.forEach { id -> remoteKeysDao.deleteById(id) }
+                // with the new parentId. Parallelized via structured
+                // concurrency for the same reason as `batchDelete` above.
+                coroutineScope {
+                    itemIds.map { id ->
+                        async { remoteKeysDao.deleteById(id) }
+                    }.awaitAll()
+                }
                 Result.Success(Unit)
             }
             is Result.Failure -> apiResult
