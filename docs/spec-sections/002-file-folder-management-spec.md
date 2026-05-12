@@ -111,9 +111,10 @@ Folders always sort before files regardless of `sort` / `order`.
 
 **Recents** are ordered by `updatedAt DESC` (server-side, modification-only — no
 write-on-read). Reading a file does not move it into recents. Maximum 20 items.
-`GET /api/v1/files/recents` returns a plain `ContentItemDto[]` array (not a paginated
-envelope). There is no cursor or `hasMore` field — the server returns up to 20 items
-in a single response.
+`GET /api/v1/files/recents` returns a paginated `FileListDto` envelope (same shape as
+`GET /files`: `{ items, nextCursor, hasMore }`). The client extracts `items` for the
+recents list; pagination is not exposed to the UI in this iteration. See
+`docs/backend-api/03-items.md`.
 
 **Optimistic concurrency on writes**
 
@@ -123,11 +124,13 @@ see `docs/backend-api/03-items.md` and replan §R3). Conflicts return `409 FILE_
 
 **Batch operations**
 
-Batch endpoints support both synchronous (≤100 items, blocking) and asynchronous variants:
-- Sync: `POST /api/v1/files/batch-delete { fileIds }` → `200 { results }`
-- Sync: `POST /api/v1/files/batch-move { fileIds, targetParentId }` → `200 { results }`
-- Async: `POST /api/v1/files/batch-delete-async { fileIds }` → `202 { operationId }`
-- Async: `POST /api/v1/files/batch-move-async { fileIds, targetParentId }` → `202 { operationId }`
+Batch endpoints support both synchronous (≤100 items, blocking) and asynchronous variants.
+Request body field is `itemIds` (per `docs/backend-api/03-items.md`); sync variants return
+`204 No Content` (no response body):
+- Sync: `POST /api/v1/files/batch-delete { itemIds }` → `204 No Content`
+- Sync: `POST /api/v1/files/batch-move { itemIds, targetParentId }` → `204 No Content`
+- Async: `POST /api/v1/files/batch-delete-async { itemIds }` → `202 { operationId, ... }`
+- Async: `POST /api/v1/files/batch-move-async { itemIds, targetParentId }` → `202 { operationId, ... }`
 
 SSE events during async operations: `OPERATION_PROGRESS`, `OPERATION_COMPLETED`,
 `OPERATION_FAILED`. Poll `GET /api/v1/files/batch-{type}-async/{operationId}` for status.

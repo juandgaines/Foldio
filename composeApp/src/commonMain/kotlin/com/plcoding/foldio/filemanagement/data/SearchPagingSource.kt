@@ -9,7 +9,7 @@ import com.plcoding.foldio.filemanagement.domain.Item
 /**
  * Remote-only `PagingSource` for the search endpoint.
  *
- * Unlike the file-browser (which uses `ItemsRemoteMediator` + Room to cache pages),
+ * Unlike the file-browser (which uses `FilesRemoteMediator` + Room to cache pages),
  * search results are transient and not persisted — AC-002-056 requires clearing
  * the query to discard them. The `PagingSource` lifetime is scoped to a single
  * query; when the user changes the query, the `Pager` creates a fresh source.
@@ -19,7 +19,7 @@ import com.plcoding.foldio.filemanagement.domain.Item
  */
 internal class SearchPagingSource(
     private val query: String,
-    private val itemsApiService: ItemsApiService,
+    private val filesApiService: FilesApiService,
 ) : PagingSource<String, Item>() {
 
     override fun getRefreshKey(state: PagingState<String, Item>): String? {
@@ -36,7 +36,7 @@ internal class SearchPagingSource(
         }
 
         val cursor = params.key
-        val apiResult = itemsApiService.search(
+        val apiResult = filesApiService.search(
             query = query,
             cursor = cursor,
             limit = params.loadSize,

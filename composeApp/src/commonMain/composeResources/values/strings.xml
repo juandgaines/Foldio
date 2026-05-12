@@ -279,6 +279,39 @@
     <!-- DS components: sort/filter sheet -->
     <string name="ds_sort_filter_apply">Apply</string>
     <string name="ds_sort_filter_reset">Reset</string>
+    <string name="ds_sort_filter_title">Sort &amp; filter</string>
+    <string name="ds_sort_filter_section_sort_by">SORT BY</string>
+    <string name="ds_sort_filter_section_order">ORDER</string>
+    <string name="ds_sort_filter_section_filter_by_type">FILTER BY TYPE</string>
+    <string name="ds_sort_direction_ascending">Ascending</string>
+    <string name="ds_sort_direction_descending">Descending</string>
+    <string name="ds_sort_option_name">Name</string>
+    <string name="ds_sort_option_date_modified">Date modified</string>
+    <string name="ds_sort_option_size">Size</string>
+    <string name="ds_sort_option_type">Type</string>
+    <string name="ds_sort_arrow_asc">↑</string>
+    <string name="ds_sort_arrow_desc">↓</string>
+    <string name="ds_filter_kind_all">All types</string>
+    <string name="ds_filter_kind_images">Images</string>
+    <string name="ds_filter_kind_videos">Videos</string>
+    <string name="ds_filter_kind_documents">Documents</string>
+    <string name="ds_filter_kind_audio">Audio</string>
+    <string name="ds_filter_kind_archives">Archives</string>
+    <string name="ds_filter_kind_other">Other</string>
+    <string name="ds_filter_chip_all">All</string>
+
+    <!-- File browser: batch selection + ops (UPG-002-027..031) -->
+    <string name="files_batch_selected_count">%1$d selected</string>
+    <string name="files_batch_exit_selection_a11y">Exit selection</string>
+    <string name="files_batch_delete">Delete</string>
+    <string name="files_batch_move">Move</string>
+    <string name="files_batch_too_many">Maximum 100 items per operation.</string>
+    <string name="files_batch_progress_delete">Deleting %1$d items…</string>
+    <string name="files_batch_progress_move">Moving %1$d items…</string>
+    <string name="files_batch_completed_delete">Deleted %1$d items.</string>
+    <string name="files_batch_completed_move">Moved %1$d items.</string>
+    <string name="files_batch_failed">Operation failed.</string>
+    <string name="files_batch_dismiss">Dismiss</string>
 
     <!-- DS components: top bar back button content description -->
     <string name="ds_browse_top_bar_back_a11y">Back</string>

@@ -13,7 +13,7 @@ interface RemoteKeysDao {
 
     /**
      * Returns the `nextCursor` for the most-recently-inserted remote-keys row whose
-     * corresponding item belongs to the given [parentId]. Used by `ItemsRemoteMediator`
+     * corresponding item belongs to the given [parentId]. Used by `FilesRemoteMediator`
      * on APPEND to determine which page to fetch next.
      *
      * Uses a JOIN so we don't need to duplicate `parentId` into the remote-keys table.
@@ -35,7 +35,7 @@ interface RemoteKeysDao {
 
     /**
      * Clears only the remote-keys rows for items at the given parent. Called
-     * by `ItemsRemoteMediator.load(REFRESH)` before repopulating so we don't
+     * by `FilesRemoteMediator.load(REFRESH)` before repopulating so we don't
      * wipe keys for sibling parent folders.
      */
     @Query(

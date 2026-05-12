@@ -8,12 +8,19 @@ import com.plcoding.foldio.core.data.network.NetworkObserver
 import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.onFailure
 import com.plcoding.foldio.core.domain.util.onSuccess
+import com.plcoding.foldio.filemanagement.domain.FileKind
 import com.plcoding.foldio.filemanagement.domain.FileRepository
 import com.plcoding.foldio.filemanagement.domain.Item
-import com.plcoding.foldio.filemanagement.domain.ItemType
+import com.plcoding.foldio.filemanagement.domain.FileType
+import com.plcoding.foldio.filemanagement.domain.SortBy
+import com.plcoding.foldio.filemanagement.domain.SortOrder
+import com.plcoding.foldio.core.presentation.util.UiText
 import com.plcoding.foldio.filemanagement.presentation.util.toDispatchedUiText
+import com.plcoding.foldio.sync.domain.SyncEvent
 import com.plcoding.foldio.sync.domain.SyncRepository
 import com.plcoding.foldio.sync.domain.SyncStatus
+import foldio.composeapp.generated.resources.Res
+import foldio.composeapp.generated.resources.files_batch_failed
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
@@ -23,6 +30,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
@@ -53,6 +62,7 @@ class FileBrowserViewModel(
         .onStart {
             observeNetworkStatus()
             observeSyncStatus()
+            observeBatchSyncEvents()
             loadStorageUsage()
         }
         .stateIn(
@@ -65,13 +75,92 @@ class FileBrowserViewModel(
     val events = eventChannel.receiveAsFlow()
 
     private val parentIdFlow = MutableStateFlow<String?>(null)
+    private val sortByFlow = MutableStateFlow(SortBy.NAME)
+    private val sortOrderFlow = MutableStateFlow(SortOrder.ASC)
+    private val kindFilterFlow = MutableStateFlow<FileKind?>(null)
 
     private val _refreshSignal = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     val refreshSignal = _refreshSignal.asSharedFlow()
 
-    val pagedItems: Flow<PagingData<Item>> = parentIdFlow
-        .flatMapLatest { parentId -> fileRepository.pagedItems(parentId) }
+    /**
+     * UPG-002-016: combine parent + sort + order + kind into a single
+     * `PagedQuery` flow, then `flatMapLatest` so the Paging stream is rebuilt
+     * (cursors reset, mediator re-fetched) whenever any of the four inputs
+     * change. `distinctUntilChanged` avoids re-emitting on no-op state
+     * updates from `_state.update {}` for unrelated fields.
+     */
+    val pagedItems: Flow<PagingData<Item>> = combine(
+        parentIdFlow,
+        sortByFlow,
+        sortOrderFlow,
+        kindFilterFlow,
+    ) { parentId, sortBy, sortOrder, kindFilter ->
+        PagedQuery(parentId, sortBy, sortOrder, kindFilter)
+    }
+        .distinctUntilChanged()
+        .flatMapLatest { query ->
+            fileRepository.pagedItems(
+                parentId = query.parentId,
+                sortBy = query.sortBy,
+                sortOrder = query.sortOrder,
+                kindFilter = query.kindFilter,
+            )
+        }
         .cachedIn(viewModelScope)
+
+    private data class PagedQuery(
+        val parentId: String?,
+        val sortBy: SortBy,
+        val sortOrder: SortOrder,
+        val kindFilter: FileKind?,
+    )
+
+    /**
+     * UPG-002-029: subscribe to SSE batch-operation events. Only emissions
+     * matching [_state]'s active operationId are applied; everything else
+     * is ignored so two batches (own + remote) can't trample each other.
+     */
+    private fun observeBatchSyncEvents() {
+        syncRepository.events
+            .onEach { event ->
+                val active = _state.value.activeBatchOperation ?: return@onEach
+                when (event) {
+                    is SyncEvent.OperationProgress -> {
+                        if (event.operationId != active.operationId) return@onEach
+                        _state.update {
+                            val current = it.activeBatchOperation ?: return@update it
+                            it.copy(
+                                activeBatchOperation = current.copy(progress = event.progress),
+                            )
+                        }
+                    }
+                    is SyncEvent.OperationCompleted -> {
+                        if (event.operationId != active.operationId) return@onEach
+                        _state.update {
+                            val current = it.activeBatchOperation ?: return@update it
+                            it.copy(
+                                activeBatchOperation = current.copy(
+                                    progress = 100,
+                                    isComplete = true,
+                                ),
+                            )
+                        }
+                        _refreshSignal.emit(Unit)
+                    }
+                    is SyncEvent.OperationFailed -> {
+                        if (event.operationId != active.operationId) return@onEach
+                        _state.update { it.copy(activeBatchOperation = null) }
+                        eventChannel.send(
+                            FileBrowserEvent.ShowError(
+                                UiText.Resource(Res.string.files_batch_failed),
+                            ),
+                        )
+                    }
+                    else -> Unit
+                }
+            }
+            .launchIn(viewModelScope)
+    }
 
     private fun observeNetworkStatus() {
         networkObserver.isConnected
@@ -143,6 +232,56 @@ class FileBrowserViewModel(
             }
             FileBrowserAction.RetrySyncConnection -> retrySyncConnection()
             FileBrowserAction.HideSyncPill -> _state.update { it.copy(showSyncPill = false) }
+            is FileBrowserAction.SetSortFilterSheetOpen -> {
+                // UPG-002-022: don't open the sheet while offline — a sort or
+                // kind change requires a network re-fetch (CLAUDE.md §Offline).
+                if (action.open && _state.value.isOffline) return
+                _state.update { it.copy(showSortFilterSheet = action.open) }
+            }
+            is FileBrowserAction.SetSort -> {
+                _state.update {
+                    it.copy(
+                        sortBy = action.sortBy,
+                        sortOrder = action.sortOrder,
+                    )
+                }
+                sortByFlow.value = action.sortBy
+                sortOrderFlow.value = action.sortOrder
+            }
+            is FileBrowserAction.SetKindFilter -> {
+                _state.update { it.copy(kindFilter = action.kind) }
+                kindFilterFlow.value = action.kind
+            }
+            is FileBrowserAction.EnterSelectionMode -> {
+                _state.update {
+                    it.copy(
+                        isSelectionMode = true,
+                        selectedIds = setOf(action.item.id),
+                    )
+                }
+            }
+            FileBrowserAction.ExitSelectionMode -> {
+                _state.update { it.copy(isSelectionMode = false, selectedIds = emptySet()) }
+            }
+            is FileBrowserAction.ToggleItemSelected -> {
+                _state.update { current ->
+                    val nextIds = if (action.item.id in current.selectedIds) {
+                        current.selectedIds - action.item.id
+                    } else {
+                        current.selectedIds + action.item.id
+                    }
+                    // Auto-leave selection mode when the last item is removed.
+                    current.copy(
+                        selectedIds = nextIds,
+                        isSelectionMode = nextIds.isNotEmpty(),
+                    )
+                }
+            }
+            FileBrowserAction.ConfirmBatchDelete -> batchDelete()
+            is FileBrowserAction.ConfirmBatchMove -> batchMove(action.targetParentId)
+            FileBrowserAction.DismissBatchProgress -> {
+                _state.update { it.copy(activeBatchOperation = null) }
+            }
         }
     }
 
@@ -239,9 +378,15 @@ class FileBrowserViewModel(
     }
 
     private fun onItemClick(item: Item) {
+        // In selection mode, taps toggle selection instead of navigating /
+        // opening file detail (UPG-002-027 UX).
+        if (_state.value.isSelectionMode) {
+            onAction(FileBrowserAction.ToggleItemSelected(item))
+            return
+        }
         when (item.type) {
-            ItemType.FOLDER -> navigateToFolder(item)
-            ItemType.FILE -> {
+            FileType.FOLDER -> navigateToFolder(item)
+            FileType.REGULAR -> {
                 viewModelScope.launch {
                     eventChannel.send(FileBrowserEvent.NavigateToFileDetail(item.id))
                 }
@@ -250,7 +395,19 @@ class FileBrowserViewModel(
     }
 
     private fun onItemLongPress(item: Item) {
-        _state.update { it.copy(selectedItem = item) }
+        // First long-press flips the screen into selection mode + selects the
+        // pressed item. Subsequent long-presses are no-ops (taps drive the
+        // toggle from then on per `onItemClick`).
+        if (_state.value.isSelectionMode) return
+        _state.update {
+            it.copy(
+                isSelectionMode = true,
+                selectedIds = setOf(item.id),
+                // Clear the legacy single-item context menu state — the
+                // selection-mode UX supersedes it.
+                selectedItem = null,
+            )
+        }
     }
 
     private fun createFolder(name: String) {
@@ -328,7 +485,7 @@ class FileBrowserViewModel(
                 deleteTargetChildCount = null,
             )
         }
-        if (item.type == ItemType.FOLDER) {
+        if (item.type == FileType.FOLDER) {
             viewModelScope.launch {
                 val count = fileRepository.countChildren(item.id)
                 _state.update { current ->
@@ -381,6 +538,91 @@ class FileBrowserViewModel(
                 dialogError = null,
                 isDialogLoading = false,
             )
+        }
+    }
+
+    /**
+     * UPG-002-027 + external-review (fix-loop-1b): route by selection size.
+     * At-or-below [FileRepository.BATCH_SYNC_THRESHOLD] (= 100) we block-and-refresh
+     * via the sync endpoint, which the server hard-caps at 100 via `@Valid`.
+     * Above the threshold we route to the async endpoint, which the backend
+     * intentionally does NOT cap (the async path is the cap-bypass route by design);
+     * the operation runs server-side and we drive UI via SSE
+     * `OPERATION_PROGRESS` / `OPERATION_COMPLETED` / `OPERATION_FAILED`.
+     *
+     * No client-side >100 rejection — async is the path for large batches.
+     */
+    private fun batchDelete() {
+        val ids = _state.value.selectedIds.toList()
+        if (ids.isEmpty()) return
+        viewModelScope.launch {
+            if (ids.size <= FileRepository.BATCH_SYNC_THRESHOLD) {
+                fileRepository.batchDelete(ids)
+                    .onSuccess {
+                        _state.update {
+                            it.copy(isSelectionMode = false, selectedIds = emptySet())
+                        }
+                        _refreshSignal.emit(Unit)
+                    }
+                    .onFailure { error ->
+                        eventChannel.send(FileBrowserEvent.ShowError(error.toDispatchedUiText()))
+                    }
+            } else {
+                fileRepository.batchDeleteAsync(ids)
+                    .onSuccess { handle ->
+                        _state.update {
+                            it.copy(
+                                isSelectionMode = false,
+                                selectedIds = emptySet(),
+                                activeBatchOperation = BatchProgress(
+                                    operationId = handle.operationId,
+                                    kind = BatchKind.DELETE,
+                                    totalItems = handle.totalItems,
+                                ),
+                            )
+                        }
+                    }
+                    .onFailure { error ->
+                        eventChannel.send(FileBrowserEvent.ShowError(error.toDispatchedUiText()))
+                    }
+            }
+        }
+    }
+
+    private fun batchMove(targetParentId: String?) {
+        val ids = _state.value.selectedIds.toList()
+        if (ids.isEmpty()) return
+        viewModelScope.launch {
+            if (ids.size <= FileRepository.BATCH_SYNC_THRESHOLD) {
+                fileRepository.batchMove(ids, targetParentId)
+                    .onSuccess {
+                        _state.update {
+                            it.copy(isSelectionMode = false, selectedIds = emptySet())
+                        }
+                        _refreshSignal.emit(Unit)
+                    }
+                    .onFailure { error ->
+                        eventChannel.send(FileBrowserEvent.ShowError(error.toDispatchedUiText()))
+                    }
+            } else {
+                fileRepository.batchMoveAsync(ids, targetParentId)
+                    .onSuccess { handle ->
+                        _state.update {
+                            it.copy(
+                                isSelectionMode = false,
+                                selectedIds = emptySet(),
+                                activeBatchOperation = BatchProgress(
+                                    operationId = handle.operationId,
+                                    kind = BatchKind.MOVE,
+                                    totalItems = handle.totalItems,
+                                ),
+                            )
+                        }
+                    }
+                    .onFailure { error ->
+                        eventChannel.send(FileBrowserEvent.ShowError(error.toDispatchedUiText()))
+                    }
+            }
         }
     }
 

@@ -11,7 +11,7 @@ import androidx.paging.PagingData
 import com.android.tools.screenshot.PreviewTest
 import com.plcoding.foldio.core.designsystem.theme.FoldioTheme
 import com.plcoding.foldio.filemanagement.domain.Item
-import com.plcoding.foldio.filemanagement.domain.ItemType
+import com.plcoding.foldio.filemanagement.domain.FileType
 import com.plcoding.foldio.filemanagement.presentation.browser.FileBrowserScreen
 import com.plcoding.foldio.filemanagement.presentation.browser.FileBrowserState
 import com.plcoding.foldio.filemanagement.presentation.browser.ViewMode
@@ -61,7 +61,7 @@ private val FIXED_NOW = Instant.fromEpochSeconds(1_700_000_000L)
 private fun sampleFolder(id: String, name: String): Item = Item(
     id = id,
     name = name,
-    type = ItemType.FOLDER,
+    type = FileType.FOLDER,
     parentId = null,
     mimeType = null,
     sizeBytes = null,
@@ -78,7 +78,7 @@ private fun sampleFile(
 ): Item = Item(
     id = id,
     name = name,
-    type = ItemType.FILE,
+    type = FileType.REGULAR,
     parentId = null,
     mimeType = mimeType,
     sizeBytes = sizeBytes,
@@ -302,7 +302,7 @@ fun MovePickerExpandedLightPreview() {
     val itemToMove = Item(
         id = "item-being-moved",
         name = "Q1_Report.pdf",
-        type = ItemType.FILE,
+        type = FileType.REGULAR,
         parentId = "archive",
         mimeType = "application/pdf",
         sizeBytes = 1_800_000L,
@@ -350,7 +350,7 @@ fun MovePickerExpandedDarkPreview() {
     val itemToMove = Item(
         id = "item-being-moved",
         name = "Q1_Report.pdf",
-        type = ItemType.FILE,
+        type = FileType.REGULAR,
         parentId = "archive",
         mimeType = "application/pdf",
         sizeBytes = 1_800_000L,

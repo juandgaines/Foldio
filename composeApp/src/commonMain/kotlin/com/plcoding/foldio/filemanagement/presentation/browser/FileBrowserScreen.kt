@@ -39,6 +39,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -60,7 +61,33 @@ import foldio.composeapp.generated.resources.cancel_button
 import foldio.composeapp.generated.resources.delete_file_body
 import foldio.composeapp.generated.resources.delete_folder_body
 import foldio.composeapp.generated.resources.delete_folder_empty_body
+import foldio.composeapp.generated.resources.ds_filter_chip_all
+import foldio.composeapp.generated.resources.ds_filter_kind_all
+import foldio.composeapp.generated.resources.ds_filter_kind_archives
+import foldio.composeapp.generated.resources.ds_filter_kind_audio
+import foldio.composeapp.generated.resources.ds_filter_kind_documents
+import foldio.composeapp.generated.resources.ds_filter_kind_images
+import foldio.composeapp.generated.resources.ds_filter_kind_other
+import foldio.composeapp.generated.resources.ds_filter_kind_videos
+import foldio.composeapp.generated.resources.ds_sort_arrow_asc
+import foldio.composeapp.generated.resources.ds_sort_arrow_desc
+import foldio.composeapp.generated.resources.ds_sort_filter_section_filter_by_type
+import foldio.composeapp.generated.resources.ds_sort_filter_section_order
+import foldio.composeapp.generated.resources.ds_sort_filter_section_sort_by
+import foldio.composeapp.generated.resources.ds_sort_filter_title
+import foldio.composeapp.generated.resources.ds_sort_option_date_modified
+import foldio.composeapp.generated.resources.ds_sort_option_name
+import foldio.composeapp.generated.resources.ds_sort_option_size
+import foldio.composeapp.generated.resources.ds_sort_option_type
 import foldio.composeapp.generated.resources.error_unknown
+import foldio.composeapp.generated.resources.files_batch_completed_delete
+import foldio.composeapp.generated.resources.files_batch_completed_move
+import foldio.composeapp.generated.resources.files_batch_delete
+import foldio.composeapp.generated.resources.files_batch_dismiss
+import foldio.composeapp.generated.resources.files_batch_move
+import foldio.composeapp.generated.resources.files_batch_progress_delete
+import foldio.composeapp.generated.resources.files_batch_progress_move
+import foldio.composeapp.generated.resources.files_batch_selected_count
 import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
 import androidx.paging.compose.collectAsLazyPagingItems
@@ -77,15 +104,24 @@ import com.plcoding.foldio.core.designsystem.components.FoldioErrorState
 import com.plcoding.foldio.core.designsystem.components.FoldioFab
 import com.plcoding.foldio.core.designsystem.components.FoldioLoadingIndicator
 import com.plcoding.foldio.core.designsystem.components.FoldioScaffold
+import com.plcoding.foldio.core.designsystem.components.FoldioRadioRow
+import com.plcoding.foldio.core.designsystem.components.FoldioSortChipsRow
+import com.plcoding.foldio.core.designsystem.components.FoldioSortDirectionToggle
+import com.plcoding.foldio.core.designsystem.components.FoldioSortFilterSheet
+import com.plcoding.foldio.core.designsystem.components.FoldioSortFilterSummary
 import com.plcoding.foldio.core.designsystem.components.FoldioSyncErrorBanner
 import com.plcoding.foldio.core.designsystem.components.FoldioSyncStatusPill
 import com.plcoding.foldio.core.designsystem.components.FoldioTextField
+import com.plcoding.foldio.core.designsystem.components.SortDirection
 import com.plcoding.foldio.core.designsystem.components.StorageIndicator
 import com.plcoding.foldio.sync.domain.SyncStatus
 import com.plcoding.foldio.core.designsystem.theme.FoldioTheme
 import com.plcoding.foldio.core.designsystem.theme.extended
+import com.plcoding.foldio.filemanagement.domain.FileKind
 import com.plcoding.foldio.filemanagement.domain.Item
-import com.plcoding.foldio.filemanagement.domain.ItemType
+import com.plcoding.foldio.filemanagement.domain.FileType
+import com.plcoding.foldio.filemanagement.domain.SortBy
+import com.plcoding.foldio.filemanagement.domain.SortOrder
 import com.plcoding.foldio.filemanagement.presentation.util.formatFileMetadata
 import kotlinx.coroutines.flow.Flow
 
@@ -146,10 +182,13 @@ fun FileBrowserScreen(
             )
         },
     ) { padding ->
+      Box(
+          modifier = Modifier
+              .fillMaxSize()
+              .padding(padding),
+      ) {
         Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding),
+            modifier = Modifier.fillMaxSize(),
         ) {
             if (state.isOffline) OfflineBanner()
 
@@ -195,6 +234,17 @@ fun FileBrowserScreen(
                 },
             )
 
+            // UPG-002-019/020: sort+filter summary pill row, below breadcrumb,
+            // above list/grid. Per files-browsing-r3-delta cache §2.1.
+            FoldioSortFilterSummary(
+                sortLabel = formatSortChipLabel(state.sortBy, state.sortOrder),
+                kindLabel = formatKindChipLabel(state.kindFilter),
+                onSortClick = { onAction(FileBrowserAction.SetSortFilterSheetOpen(true)) },
+                onFilterClick = { onAction(FileBrowserAction.SetSortFilterSheetOpen(true)) },
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                enabled = !state.isOffline,
+            )
+
             // AC-002-070/071: display "X GB of Y GB used" in the file browser.
             // Values come from GET /api/v1/storage/usage — fetched by the VM's
             // loadStorageUsage() on start and after pull-to-refresh (AC-002-072).
@@ -211,9 +261,36 @@ fun FileBrowserScreen(
                 onAction = onAction,
             )
         }
+
+        // UPG-002-028: bottom action bar visible whenever there's at least
+        // one selected item, anchored to the screen content (over the FAB).
+        if (state.isSelectionMode && state.selectedIds.isNotEmpty()) {
+            BatchActionBar(
+                selectedCount = state.selectedIds.size,
+                onDelete = { onAction(FileBrowserAction.ConfirmBatchDelete) },
+                onMove = { onAction(FileBrowserAction.ConfirmBatchMove(state.currentFolder?.id)) },
+                modifier = Modifier.align(Alignment.BottomCenter),
+            )
+        }
+
+        // UPG-002-029: in-flight async batch progress card.
+        state.activeBatchOperation?.let { progress ->
+            BatchProgressCard(
+                progress = progress,
+                onDismiss = { onAction(FileBrowserAction.DismissBatchProgress) },
+                modifier = Modifier.align(Alignment.BottomCenter),
+            )
+        }
+      }
     }
 
-    if (state.selectedItem != null && !state.showRenameDialog && !state.showDeleteDialog) {
+    // Suppress the legacy single-item context menu while a batch selection
+    // is active — long-press is overloaded for "enter selection".
+    if (state.selectedItem != null &&
+        !state.showRenameDialog &&
+        !state.showDeleteDialog &&
+        !state.isSelectionMode
+    ) {
         FileContextMenu(
             item = state.selectedItem,
             isOffline = state.isOffline,
@@ -250,6 +327,261 @@ fun FileBrowserScreen(
             onConfirm = { onAction(FileBrowserAction.ConfirmDelete(state.selectedItem)) },
             onCancel = { onAction(FileBrowserAction.DismissDialog) },
         )
+    }
+
+    if (state.showSortFilterSheet) {
+        SortFilterSheet(state = state, onAction = onAction)
+    }
+}
+
+/**
+ * Combined sort+filter bottom sheet (UPG-002-019/020). Per
+ * files-browsing-r3-delta §2.3 the sheet hosts radios for sort key + chip
+ * pair for direction + chip row for kind filter, plus Reset/Apply.
+ *
+ * Hoists [SheetState] internally (default `rememberModalBottomSheetState`)
+ * — the DS component [FoldioSortFilterSheet] requires it as a non-default
+ * parameter per `feedback_no_remember_in_ds_components` so the caller can
+ * pre-configure expansion. The screen takes ownership here because the
+ * sheet's lifetime is tied to a single state.showSortFilterSheet edge.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SortFilterSheet(
+    state: FileBrowserState,
+    onAction: (FileBrowserAction) -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    FoldioSortFilterSheet(
+        title = stringResource(Res.string.ds_sort_filter_title),
+        sheetState = sheetState,
+        onApply = { onAction(FileBrowserAction.SetSortFilterSheetOpen(false)) },
+        onReset = {
+            onAction(FileBrowserAction.SetSort(SortBy.NAME, SortOrder.ASC))
+            onAction(FileBrowserAction.SetKindFilter(null))
+        },
+        onDismiss = { onAction(FileBrowserAction.SetSortFilterSheetOpen(false)) },
+    ) {
+        Text(
+            text = stringResource(Res.string.ds_sort_filter_section_sort_by),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        SortBy.entries.forEach { option ->
+            FoldioRadioRow(
+                selected = state.sortBy == option,
+                onSelect = { onAction(FileBrowserAction.SetSort(option, state.sortOrder)) },
+                label = sortOptionLabel(option),
+            )
+        }
+
+        Text(
+            text = stringResource(Res.string.ds_sort_filter_section_order),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        FoldioSortDirectionToggle(
+            direction = state.sortOrder.toDirection(),
+            onDirectionChange = { newDirection ->
+                onAction(FileBrowserAction.SetSort(state.sortBy, newDirection.toSortOrder()))
+            },
+        )
+
+        Text(
+            text = stringResource(Res.string.ds_sort_filter_section_filter_by_type),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        // UPG-002-020 + Phase 2 resolution: 7 chips — "All" sentinel +
+        // 6 backend FileKind values. Selected key uses null = All convention.
+        // Pre-resolve chip labels here because FoldioSortChipsRow's `label`
+        // lambda is non-composable; stringResource only works in @Composable
+        // scope.
+        val kindOptions: List<FileKind?> = listOf(null) + FileKind.entries
+        val kindLabels: Map<FileKind?, String> = kindOptions.associateWith { kindChipLabel(it) }
+        FoldioSortChipsRow(
+            options = kindOptions,
+            selected = state.kindFilter,
+            onSelect = { onAction(FileBrowserAction.SetKindFilter(it)) },
+            label = { kind -> kindLabels.getValue(kind) },
+        )
+    }
+}
+
+@Composable
+private fun formatSortChipLabel(sortBy: SortBy, sortOrder: SortOrder): String {
+    val key = sortOptionLabel(sortBy)
+    val arrow = when (sortOrder) {
+        SortOrder.ASC -> stringResource(Res.string.ds_sort_arrow_asc)
+        SortOrder.DESC -> stringResource(Res.string.ds_sort_arrow_desc)
+    }
+    return "$key $arrow"
+}
+
+@Composable
+private fun formatKindChipLabel(kind: FileKind?): String = kindLabel(kind)
+
+@Composable
+private fun sortOptionLabel(sortBy: SortBy): String = stringResource(
+    when (sortBy) {
+        SortBy.NAME -> Res.string.ds_sort_option_name
+        SortBy.DATE -> Res.string.ds_sort_option_date_modified
+        SortBy.SIZE -> Res.string.ds_sort_option_size
+        SortBy.TYPE -> Res.string.ds_sort_option_type
+    },
+)
+
+/**
+ * Label for the kind-filter chip row inside the sheet. Uses the short
+ * "All" sentinel for the null entry — distinct from the summary pill which
+ * displays the longer "All types" so the user sees what the active filter
+ * is in the collapsed view.
+ */
+@Composable
+private fun kindChipLabel(kind: FileKind?): String = stringResource(
+    when (kind) {
+        null -> Res.string.ds_filter_chip_all
+        FileKind.IMAGE -> Res.string.ds_filter_kind_images
+        FileKind.VIDEO -> Res.string.ds_filter_kind_videos
+        FileKind.DOCUMENT -> Res.string.ds_filter_kind_documents
+        FileKind.AUDIO -> Res.string.ds_filter_kind_audio
+        FileKind.ARCHIVE -> Res.string.ds_filter_kind_archives
+        FileKind.OTHER -> Res.string.ds_filter_kind_other
+    },
+)
+
+@Composable
+private fun kindLabel(kind: FileKind?): String = stringResource(
+    when (kind) {
+        null -> Res.string.ds_filter_kind_all
+        FileKind.IMAGE -> Res.string.ds_filter_kind_images
+        FileKind.VIDEO -> Res.string.ds_filter_kind_videos
+        FileKind.DOCUMENT -> Res.string.ds_filter_kind_documents
+        FileKind.AUDIO -> Res.string.ds_filter_kind_audio
+        FileKind.ARCHIVE -> Res.string.ds_filter_kind_archives
+        FileKind.OTHER -> Res.string.ds_filter_kind_other
+    },
+)
+
+private fun SortOrder.toDirection(): SortDirection = when (this) {
+    SortOrder.ASC -> SortDirection.ASC
+    SortOrder.DESC -> SortDirection.DESC
+}
+
+private fun SortDirection.toSortOrder(): SortOrder = when (this) {
+    SortDirection.ASC -> SortOrder.ASC
+    SortDirection.DESC -> SortOrder.DESC
+}
+
+/**
+ * Batch action bar (UPG-002-027/028). Anchored at the bottom of the screen
+ * while [FileBrowserState.isSelectionMode] is active and at least one item
+ * is selected. Drives sync or async batch endpoints via the ViewModel.
+ */
+@Composable
+private fun BatchActionBar(
+    selectedCount: Int,
+    onDelete: () -> Unit,
+    onMove: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = stringResource(Res.string.files_batch_selected_count, selectedCount),
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.weight(1f),
+        )
+        IconButton(onClick = onMove) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Default.DriveFileMove,
+                contentDescription = stringResource(Res.string.files_batch_move),
+                tint = MaterialTheme.colorScheme.onSurface,
+            )
+        }
+        IconButton(onClick = onDelete) {
+            Icon(
+                imageVector = Icons.Default.Delete,
+                contentDescription = stringResource(Res.string.files_batch_delete),
+                tint = MaterialTheme.colorScheme.error,
+            )
+        }
+    }
+}
+
+/**
+ * In-flight async batch progress card (UPG-002-029). Renders progress
+ * percent + status label, plus a dismiss affordance once the operation
+ * completes. Updates flow in from `observeBatchSyncEvents` in the VM.
+ */
+@Composable
+private fun BatchProgressCard(
+    progress: BatchProgress,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val statusLabel = when {
+        progress.isComplete -> when (progress.kind) {
+            BatchKind.DELETE -> stringResource(
+                Res.string.files_batch_completed_delete,
+                progress.totalItems,
+            )
+            BatchKind.MOVE -> stringResource(
+                Res.string.files_batch_completed_move,
+                progress.totalItems,
+            )
+        }
+        else -> when (progress.kind) {
+            BatchKind.DELETE -> stringResource(
+                Res.string.files_batch_progress_delete,
+                progress.totalItems,
+            )
+            BatchKind.MOVE -> stringResource(
+                Res.string.files_batch_progress_move,
+                progress.totalItems,
+            )
+        }
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = statusLabel,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.weight(1f),
+            )
+            if (progress.isComplete) {
+                IconButton(onClick = onDismiss) {
+                    Icon(
+                        imageVector = Icons.Default.Delete,
+                        contentDescription = stringResource(Res.string.files_batch_dismiss),
+                        tint = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+            }
+        }
+        if (!progress.isComplete) {
+            androidx.compose.material3.LinearProgressIndicator(
+                progress = { progress.progress / 100f },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 8.dp),
+            )
+        }
     }
 }
 
@@ -408,7 +740,7 @@ private fun FileListContent(
             FileItemRow(
                 icon = {
                     FileTypeIcon(
-                        isFolder = item.type == ItemType.FOLDER,
+                        isFolder = item.type == FileType.FOLDER,
                         extension = item.name.substringAfterLast('.', ""),
                     )
                 },
@@ -501,7 +833,7 @@ private fun FileGridCard(
             contentAlignment = Alignment.Center,
         ) {
             FileTypeIcon(
-                isFolder = item.type == ItemType.FOLDER,
+                isFolder = item.type == FileType.FOLDER,
                 extension = item.name.substringAfterLast('.', ""),
                 modifier = Modifier.size(48.dp),
             )
@@ -537,7 +869,7 @@ private fun FileContextMenu(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 FileTypeIcon(
-                    isFolder = item.type == ItemType.FOLDER,
+                    isFolder = item.type == FileType.FOLDER,
                     extension = item.name.substringAfterLast('.', ""),
                 )
                 Column(modifier = Modifier.padding(start = 12.dp)) {
@@ -666,7 +998,7 @@ private fun DeleteConfirmationDialog(
     // fall back to the with-contents body (conservative — safer to warn about
     // contents that might exist than to undersell what "delete" will remove).
     val body = when {
-        item.type == ItemType.FILE -> stringResource(Res.string.delete_file_body)
+        item.type == FileType.REGULAR -> stringResource(Res.string.delete_file_body)
         childCount == 0 -> stringResource(Res.string.delete_folder_empty_body)
         else -> stringResource(Res.string.delete_folder_body)
     }

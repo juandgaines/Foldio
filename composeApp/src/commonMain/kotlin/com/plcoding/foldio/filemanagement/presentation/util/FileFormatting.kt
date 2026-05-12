@@ -1,7 +1,7 @@
 package com.plcoding.foldio.filemanagement.presentation.util
 
 import com.plcoding.foldio.filemanagement.domain.Item
-import com.plcoding.foldio.filemanagement.domain.ItemType
+import com.plcoding.foldio.filemanagement.domain.FileType
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 import kotlin.time.Clock
@@ -10,7 +10,7 @@ import kotlin.time.Instant
 
 fun formatFileMetadata(item: Item): String {
     val dateStr = formatDate(item.updatedAt)
-    return if (item.type == ItemType.FOLDER) {
+    return if (item.type == FileType.FOLDER) {
         dateStr
     } else {
         val sizeStr = item.sizeBytes?.let { formatFileSize(it) }

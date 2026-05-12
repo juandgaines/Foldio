@@ -12,10 +12,25 @@ interface FileRepository {
 
     /**
      * Offline-first paged stream of items at [parentId] (null = root).
-     * Backed by Room + `ItemsRemoteMediator`: emits cached rows immediately,
+     * Backed by Room + `FilesRemoteMediator`: emits cached rows immediately,
      * refreshes from the API, and exposes LoadState for the UI to render.
+     *
+     * [sortBy] / [sortOrder] / [kindFilter] are forwarded to
+     * `GET /files` via the mediator (UPG-002-013). [kindFilter] = null
+     * means "All" — the `kind` query param is omitted and folders are
+     * included in the result. Folders always sort before files per the
+     * server contract, regardless of [sortBy] / [sortOrder].
+     *
+     * Default parameter values keep existing callers like
+     * `pagedItems(parentId)` source-compatible; only the new sort/filter
+     * UI passes the optional arguments.
      */
-    fun pagedItems(parentId: String?): Flow<PagingData<Item>>
+    fun pagedItems(
+        parentId: String?,
+        sortBy: SortBy = SortBy.NAME,
+        sortOrder: SortOrder = SortOrder.ASC,
+        kindFilter: FileKind? = null,
+    ): Flow<PagingData<Item>>
 
     /**
      * Remote-only paged stream of search results. The returned Flow is scoped
@@ -58,6 +73,61 @@ interface FileRepository {
 
     suspend fun deleteItem(id: String): EmptyResult<DataError>
 
+    // --- Batch operations (UPG-002 R3) ---
+    //
+    // Routing rule (UPG-002-027): selections of ≤ [BATCH_SYNC_THRESHOLD] items
+    // use the sync endpoints; larger selections fall through to async with an
+    // operationId the UI can track via SSE / polling.
+
+    /**
+     * Sync batch delete (≤ [BATCH_SYNC_THRESHOLD] items). Blocks until the
+     * server returns 204 No Content; cache cleanup happens on success.
+     */
+    suspend fun batchDelete(itemIds: List<String>): EmptyResult<DataError>
+
+    /**
+     * Sync batch move (≤ [BATCH_SYNC_THRESHOLD] items).
+     */
+    suspend fun batchMove(itemIds: List<String>, targetParentId: String?): EmptyResult<DataError>
+
+    /**
+     * Async batch delete (use for selections > [BATCH_SYNC_THRESHOLD]).
+     * Returns an operationId the caller subscribes to via SSE / polls via
+     * [pollBatchOperation]. Local cache is NOT invalidated here — the SSE
+     * `ITEM_DELETED` per-item events drive that as they arrive.
+     */
+    suspend fun batchDeleteAsync(itemIds: List<String>): Result<BatchOperationHandle, DataError>
+
+    /**
+     * Async batch move (use for selections > [BATCH_SYNC_THRESHOLD]).
+     */
+    suspend fun batchMoveAsync(
+        itemIds: List<String>,
+        targetParentId: String?,
+    ): Result<BatchOperationHandle, DataError>
+
+    /**
+     * Poll an async batch-delete operation. SSE-fallback per UPG-002-030.
+     */
+    suspend fun pollBatchDeleteStatus(operationId: String): Result<BatchOperationStatus, DataError>
+
+    /**
+     * Poll an async batch-move operation.
+     */
+    suspend fun pollBatchMoveStatus(operationId: String): Result<BatchOperationStatus, DataError>
+
+    companion object {
+        /**
+         * The server caps both sync and async batch endpoints at 100 items
+         * per request (`docs/backend-api/03-items.md`). The client uses the
+         * same value as the sync-vs-async routing threshold per UPG-002-027:
+         * at-or-below the threshold = sync, anything larger must use async.
+         * Callers should reject selections > 100 client-side before calling
+         * the data layer (UPG-002-031).
+         */
+        const val BATCH_SYNC_THRESHOLD: Int = 100
+    }
+
     /**
      * Cheap count of locally-cached child items under [parentId]. Used by the
      * delete flow (AC-002-041) to pick the empty-folder vs with-contents
@@ -75,7 +145,7 @@ interface FileRepository {
      * Called from SSE `ITEM_CREATED` / `ITEM_UPDATED` / `ITEM_DELETED` handlers in
      * `SyncEventDispatcher`. Because Room auto-invalidates any `PagingSource` whose
      * underlying query result changed, deleting the row is enough to make the paged
-     * browser re-query; the `ItemsRemoteMediator` will then re-fetch the affected
+     * browser re-query; the `FilesRemoteMediator` will then re-fetch the affected
      * parent's page on the next load.
      *
      * Silently no-ops if [itemId] is not in the cache.

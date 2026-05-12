@@ -1,11 +1,21 @@
 package com.plcoding.foldio.filemanagement.data
 
 import com.plcoding.foldio.filemanagement.data.database.ItemEntity
+import com.plcoding.foldio.filemanagement.data.dto.BatchDeleteAcceptedDto
+import com.plcoding.foldio.filemanagement.data.dto.BatchDeleteStatusDto
+import com.plcoding.foldio.filemanagement.data.dto.BatchFailedItemDto
+import com.plcoding.foldio.filemanagement.data.dto.BatchMoveAcceptedDto
+import com.plcoding.foldio.filemanagement.data.dto.BatchMoveStatusDto
 import com.plcoding.foldio.filemanagement.data.dto.ContentItemDto
 import com.plcoding.foldio.filemanagement.data.dto.PaginatedItemsDto
 import com.plcoding.foldio.filemanagement.data.dto.StorageUsageDto
+import com.plcoding.foldio.filemanagement.domain.BatchFailedItem
+import com.plcoding.foldio.filemanagement.domain.BatchFailureKind
+import com.plcoding.foldio.filemanagement.domain.BatchOperationHandle
+import com.plcoding.foldio.filemanagement.domain.BatchOperationStatus
+import com.plcoding.foldio.filemanagement.domain.BatchStatus
+import com.plcoding.foldio.filemanagement.domain.FileType
 import com.plcoding.foldio.filemanagement.domain.Item
-import com.plcoding.foldio.filemanagement.domain.ItemType
 import com.plcoding.foldio.filemanagement.domain.PaginatedItems
 import com.plcoding.foldio.filemanagement.domain.StorageUsage
 import kotlin.time.Instant
@@ -13,7 +23,7 @@ import kotlin.time.Instant
 internal fun ContentItemDto.toDomain(): Item = Item(
     id = id,
     name = name,
-    type = parseItemType(type),
+    type = parseFileType(type),
     parentId = parentId,
     mimeType = mimeType,
     sizeBytes = sizeBytes,
@@ -43,7 +53,7 @@ internal fun Item.toEntity(): ItemEntity = ItemEntity(
 internal fun ItemEntity.toDomain(): Item = Item(
     id = id,
     name = name,
-    type = parseItemType(type),
+    type = parseFileType(type),
     parentId = parentId,
     mimeType = mimeType,
     sizeBytes = sizeBytes,
@@ -53,17 +63,68 @@ internal fun ItemEntity.toDomain(): Item = Item(
 )
 
 /**
- * Single source of truth for `String → ItemType` resolution — both the DTO
+ * Single source of truth for `String → FileType` resolution — both the DTO
  * and the Room entity carry the type as a raw string, so keep the mapping
- * centralized. An unknown value (e.g. a backend adding SHORTCUT/LINK later)
- * falls back to FILE explicitly; if we ever want this to be a fatal
- * signal instead, flip the `else` to `error(...)` here and callers see it.
+ * centralized.
+ *
+ * Dual-read for the legacy `"FILE"` discriminator: rows cached before the
+ * type-column migration ran still carry `"FILE"` in `ItemEntity.type`.
+ * Map those to `REGULAR` so cached reads don't crash or fall through to
+ * the catch branch during the transition window (UPG-002-007).
+ *
+ * An unknown value (e.g. a backend adding SHORTCUT/LINK later) falls back
+ * to REGULAR explicitly; flip the fallback to `error(...)` if we ever want
+ * unknowns to be a fatal signal.
  */
-private fun parseItemType(raw: String): ItemType =
-    runCatching { ItemType.valueOf(raw) }.getOrDefault(ItemType.FILE)
+private fun parseFileType(raw: String): FileType {
+    if (raw == "FILE") return FileType.REGULAR
+    return runCatching { FileType.valueOf(raw) }.getOrDefault(FileType.REGULAR)
+}
 
 internal fun StorageUsageDto.toDomain(): StorageUsage = StorageUsage(
     totalBytes = totalBytes,
     usedBytes = usedBytes,
     versionHistoryBytes = versionHistoryBytes,
 )
+
+internal fun BatchDeleteAcceptedDto.toDomain(): BatchOperationHandle =
+    BatchOperationHandle(operationId = operationId, totalItems = totalItems)
+
+internal fun BatchMoveAcceptedDto.toDomain(): BatchOperationHandle =
+    BatchOperationHandle(operationId = operationId, totalItems = totalItems)
+
+internal fun BatchDeleteStatusDto.toDomain(): BatchOperationStatus = BatchOperationStatus(
+    operationId = operationId,
+    status = parseBatchStatus(status),
+    totalItems = totalItems,
+    processedItems = processedItems,
+    failedItemsCount = failedItems,
+    failureKind = parseBatchFailureKind(failureKind),
+    errorCode = errorCode,
+    failedItems = failedItemsDetail.map { it.toDomain() },
+)
+
+internal fun BatchMoveStatusDto.toDomain(): BatchOperationStatus = BatchOperationStatus(
+    operationId = operationId,
+    status = parseBatchStatus(status),
+    totalItems = totalItems,
+    processedItems = processedItems,
+    failedItemsCount = failedItems,
+    failureKind = parseBatchFailureKind(failureKind),
+    errorCode = errorCode,
+    failedItems = failedItemsDetail.map { it.toDomain() },
+)
+
+internal fun BatchFailedItemDto.toDomain(): BatchFailedItem = BatchFailedItem(
+    itemId = itemId,
+    errorCode = errorCode,
+    name = name,
+)
+
+private fun parseBatchStatus(raw: String): BatchStatus =
+    runCatching { BatchStatus.valueOf(raw) }.getOrDefault(BatchStatus.UNKNOWN)
+
+private fun parseBatchFailureKind(raw: String?): BatchFailureKind? {
+    if (raw == null) return null
+    return runCatching { BatchFailureKind.valueOf(raw) }.getOrDefault(BatchFailureKind.UNKNOWN)
+}

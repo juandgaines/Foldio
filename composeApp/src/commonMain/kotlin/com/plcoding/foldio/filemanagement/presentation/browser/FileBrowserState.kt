@@ -1,7 +1,10 @@
 package com.plcoding.foldio.filemanagement.presentation.browser
 
 import com.plcoding.foldio.core.presentation.util.UiText
+import com.plcoding.foldio.filemanagement.domain.FileKind
 import com.plcoding.foldio.filemanagement.domain.Item
+import com.plcoding.foldio.filemanagement.domain.SortBy
+import com.plcoding.foldio.filemanagement.domain.SortOrder
 import com.plcoding.foldio.filemanagement.domain.StorageUsage
 import com.plcoding.foldio.sync.domain.SyncStatus
 
@@ -50,6 +53,59 @@ data class FileBrowserState(
      * VM, not the component, per `feedback_no_remember_in_ds_components`.
      */
     val showSyncPill: Boolean = false,
+    /**
+     * Sort key for the active `pagedItems` flow (UPG-002-015). Default
+     * [SortBy.NAME] matches the prior baseline (no sort param sent ↔ name asc).
+     */
+    val sortBy: SortBy = SortBy.NAME,
+    /**
+     * Sort direction for the active `pagedItems` flow (UPG-002-015). Default
+     * [SortOrder.ASC] matches the prior baseline.
+     */
+    val sortOrder: SortOrder = SortOrder.ASC,
+    /**
+     * Active kind filter for the active `pagedItems` flow (UPG-002-015 +
+     * UPG-002-020). `null` means "All" — no `kind` parameter on the wire.
+     */
+    val kindFilter: FileKind? = null,
+    /**
+     * Drives the combined sort/filter bottom sheet (`FoldioSortFilterSheet`).
+     * Both summary chips open the same sheet; `false` keeps it dismissed.
+     */
+    val showSortFilterSheet: Boolean = false,
+    /**
+     * Batch selection state (UPG-002-027..031). `true` means the user is
+     * mid-selection; row taps add/remove from [selectedIds] instead of
+     * navigating. Long-press on any row in the default state turns this on
+     * and adds the long-pressed row to the set.
+     */
+    val isSelectionMode: Boolean = false,
+    /**
+     * IDs of currently-selected items in batch mode. Empty when
+     * [isSelectionMode] is false.
+     */
+    val selectedIds: Set<String> = emptySet(),
+    /**
+     * Live progress of an in-flight async batch operation (UPG-002-029).
+     * `null` between operations; populated when the user triggers an async
+     * batch that returns an operationId, then mutated by SSE
+     * `OPERATION_PROGRESS` / `OPERATION_COMPLETED` / `OPERATION_FAILED` events.
+     */
+    val activeBatchOperation: BatchProgress? = null,
 )
+
+/**
+ * Snapshot of an in-flight async batch operation (UPG-002-029). Pure VM
+ * state — no UI work in here.
+ */
+data class BatchProgress(
+    val operationId: String,
+    val kind: BatchKind,
+    val totalItems: Int,
+    val progress: Int = 0,
+    val isComplete: Boolean = false,
+)
+
+enum class BatchKind { DELETE, MOVE }
 
 enum class ViewMode { LIST, GRID }

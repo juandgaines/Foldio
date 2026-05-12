@@ -15,15 +15,24 @@ import com.plcoding.foldio.core.domain.util.onSuccess
 import com.plcoding.foldio.filemanagement.data.database.ItemDao
 import com.plcoding.foldio.filemanagement.data.dto.CreateItemRequest
 import com.plcoding.foldio.filemanagement.data.dto.UpdateItemRequest
+import com.plcoding.foldio.filemanagement.domain.BatchOperationHandle
+import com.plcoding.foldio.filemanagement.domain.BatchOperationStatus
+import com.plcoding.foldio.filemanagement.domain.FileKind
 import com.plcoding.foldio.filemanagement.domain.FileRepository
+import com.plcoding.foldio.filemanagement.domain.FileRepository.Companion.BATCH_SYNC_THRESHOLD
 import com.plcoding.foldio.filemanagement.domain.Item
 import com.plcoding.foldio.filemanagement.domain.PaginatedItems
+import com.plcoding.foldio.filemanagement.domain.SortBy
+import com.plcoding.foldio.filemanagement.domain.SortOrder
 import com.plcoding.foldio.filemanagement.domain.StorageUsage
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
 internal class FileRepositoryImpl(
-    private val itemsApiService: ItemsApiService,
+    private val filesApiService: FilesApiService,
     private val storageApiService: StorageApiService,
     private val itemDao: ItemDao,
     private val remoteKeysDao: RemoteKeysDao,
@@ -33,7 +42,12 @@ internal class FileRepositoryImpl(
     // --- Paged reads (Paging 3) ---
 
     @OptIn(ExperimentalPagingApi::class)
-    override fun pagedItems(parentId: String?): Flow<PagingData<Item>> {
+    override fun pagedItems(
+        parentId: String?,
+        sortBy: SortBy,
+        sortOrder: SortOrder,
+        kindFilter: FileKind?,
+    ): Flow<PagingData<Item>> {
         return Pager(
             config = PagingConfig(
                 pageSize = PAGE_SIZE,
@@ -41,12 +55,15 @@ internal class FileRepositoryImpl(
                 initialLoadSize = PAGE_SIZE * 2,
                 enablePlaceholders = false,
             ),
-            remoteMediator = ItemsRemoteMediator(
+            remoteMediator = FilesRemoteMediator(
                 parentId = parentId,
-                itemsApiService = itemsApiService,
+                filesApiService = filesApiService,
                 database = database,
                 itemDao = itemDao,
                 remoteKeysDao = remoteKeysDao,
+                sort = sortBy.wire,
+                order = sortOrder.wire,
+                kind = kindFilter?.wire,
             ),
             pagingSourceFactory = { itemDao.pagingSource(parentId) },
         ).flow.map { pagingData ->
@@ -62,7 +79,7 @@ internal class FileRepositoryImpl(
                 initialLoadSize = SEARCH_PAGE_SIZE,
                 enablePlaceholders = false,
             ),
-            pagingSourceFactory = { SearchPagingSource(query, itemsApiService) },
+            pagingSourceFactory = { SearchPagingSource(query, filesApiService) },
         ).flow
     }
 
@@ -78,7 +95,7 @@ internal class FileRepositoryImpl(
         cursor: String?,
         limit: Int,
     ): Result<PaginatedItems, DataError> {
-        return itemsApiService.getItems(parentId, cursor, limit)
+        return filesApiService.getItems(parentId, cursor, limit)
             .map { it.toDomain() }
             .onSuccess { paginated ->
                 itemDao.upsertAll(paginated.items.map { it.toEntity() })
@@ -88,7 +105,7 @@ internal class FileRepositoryImpl(
     override suspend fun getItem(
         id: String,
     ): Result<Item, DataError> {
-        return when (val apiResult = itemsApiService.getItem(id)) {
+        return when (val apiResult = filesApiService.getItem(id)) {
             is Result.Success -> {
                 val item = apiResult.data.toDomain()
                 itemDao.upsert(item.toEntity())
@@ -110,7 +127,7 @@ internal class FileRepositoryImpl(
     override suspend fun getRecents(
         limit: Int,
     ): Result<List<Item>, DataError> {
-        return itemsApiService.getRecents(limit)
+        return filesApiService.getRecents(limit)
             .map { list -> list.map { it.toDomain() } }
             .onSuccess { items ->
                 itemDao.upsertAll(items.map { it.toEntity() })
@@ -132,7 +149,7 @@ internal class FileRepositoryImpl(
             type = "FOLDER",
             parentId = parentId,
         )
-        return itemsApiService.createItem(request)
+        return filesApiService.createItem(request)
             .map { it.toDomain() }
             .onSuccess { item -> itemDao.upsert(item.toEntity()) }
     }
@@ -146,7 +163,7 @@ internal class FileRepositoryImpl(
             name = name,
             baseVersionId = baseVersionId,
         )
-        return itemsApiService.updateItem(id, request)
+        return filesApiService.updateItem(id, request)
             .map { it.toDomain() }
             .onSuccess { item -> itemDao.upsert(item.toEntity()) }
     }
@@ -160,7 +177,7 @@ internal class FileRepositoryImpl(
             parentId = targetParentId,
             baseVersionId = baseVersionId,
         )
-        return itemsApiService.updateItem(id, request)
+        return filesApiService.updateItem(id, request)
             .map { it.toDomain() }
             .onSuccess { item ->
                 itemDao.upsert(item.toEntity())
@@ -177,7 +194,7 @@ internal class FileRepositoryImpl(
     override suspend fun deleteItem(
         id: String,
     ): EmptyResult<DataError> {
-        return when (val apiResult = itemsApiService.deleteItem(id)) {
+        return when (val apiResult = filesApiService.deleteItem(id)) {
             is Result.Success -> {
                 itemDao.deleteById(id)
                 // Clear the corresponding remote_keys row so orphans don't
@@ -187,6 +204,96 @@ internal class FileRepositoryImpl(
             }
             is Result.Failure -> apiResult
         }
+    }
+
+    // --- Batch operations (UPG-002 R3) ---
+    //
+    // Per UPG-002-027 the selection-size threshold for sync-vs-async is
+    // BATCH_SYNC_THRESHOLD (100, mirroring the server cap). At-or-below
+    // the threshold callers see a blocking sync response; above it they
+    // get an operationId and follow the work via SSE / poll.
+    //
+    // The repository does NOT do client-side cap enforcement (UPG-002-031)
+    // — the ViewModel rejects > 100 selections before reaching here so
+    // the user gets a friendlier message than a 4xx.
+
+    override suspend fun batchDelete(itemIds: List<String>): EmptyResult<DataError> {
+        return when (val apiResult = filesApiService.batchDelete(itemIds)) {
+            is Result.Success -> {
+                // Drop every cached row + every remote-keys entry the batch
+                // touched. The repository can't know which parents the items
+                // belonged to without an extra fetch, but the per-id deletes
+                // are cheap and Room auto-invalidates the affected
+                // pagingSources so the browser re-queries.
+                //
+                // Run the per-id Room deletes in parallel via structured
+                // concurrency so a 100-item batch doesn't serialize 200 DAO
+                // hops on a single thread. `coroutineScope` (not
+                // `applicationScope`) suspends until all children finish so
+                // the caller's `Result.Success` semantics stay accurate.
+                // Room KMP suspend DAOs are main-safe per
+                // `feedback_data_layer_patterns`.
+                coroutineScope {
+                    itemIds.map { id ->
+                        async {
+                            itemDao.deleteById(id)
+                            remoteKeysDao.deleteById(id)
+                        }
+                    }.awaitAll()
+                }
+                Result.Success(Unit)
+            }
+            is Result.Failure -> apiResult
+        }
+    }
+
+    override suspend fun batchMove(
+        itemIds: List<String>,
+        targetParentId: String?,
+    ): EmptyResult<DataError> {
+        return when (val apiResult = filesApiService.batchMove(itemIds, targetParentId)) {
+            is Result.Success -> {
+                // After a move the RemoteKeysDao JOIN on parentId would let
+                // the old parent's cursor bleed into the new parent's paging
+                // (same hazard as single-item moveItem above). Clear the
+                // remote-keys rows for everything we moved; SSE
+                // ITEM_UPDATED events will refresh the item rows themselves
+                // with the new parentId. Parallelized via structured
+                // concurrency for the same reason as `batchDelete` above.
+                coroutineScope {
+                    itemIds.map { id ->
+                        async { remoteKeysDao.deleteById(id) }
+                    }.awaitAll()
+                }
+                Result.Success(Unit)
+            }
+            is Result.Failure -> apiResult
+        }
+    }
+
+    override suspend fun batchDeleteAsync(
+        itemIds: List<String>,
+    ): Result<BatchOperationHandle, DataError> {
+        return filesApiService.batchDeleteAsync(itemIds).map { it.toDomain() }
+    }
+
+    override suspend fun batchMoveAsync(
+        itemIds: List<String>,
+        targetParentId: String?,
+    ): Result<BatchOperationHandle, DataError> {
+        return filesApiService.batchMoveAsync(itemIds, targetParentId).map { it.toDomain() }
+    }
+
+    override suspend fun pollBatchDeleteStatus(
+        operationId: String,
+    ): Result<BatchOperationStatus, DataError> {
+        return filesApiService.pollBatchDelete(operationId).map { it.toDomain() }
+    }
+
+    override suspend fun pollBatchMoveStatus(
+        operationId: String,
+    ): Result<BatchOperationStatus, DataError> {
+        return filesApiService.pollBatchMove(operationId).map { it.toDomain() }
     }
 
     // --- Cache invalidation (Wave 3) ---

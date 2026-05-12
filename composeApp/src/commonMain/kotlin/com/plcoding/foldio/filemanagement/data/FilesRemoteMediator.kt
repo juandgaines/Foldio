@@ -27,12 +27,15 @@ import com.plcoding.foldio.filemanagement.data.database.ItemEntity
  * UI consumes `LoadState.Error` and Paging surfaces retry for us.
  */
 @OptIn(ExperimentalPagingApi::class)
-internal class ItemsRemoteMediator(
+internal class FilesRemoteMediator(
     private val parentId: String?,
-    private val itemsApiService: ItemsApiService,
+    private val filesApiService: FilesApiService,
     private val database: FoldioDatabase,
     private val itemDao: ItemDao,
     private val remoteKeysDao: RemoteKeysDao,
+    private val sort: String = "name",
+    private val order: String = "asc",
+    private val kind: String? = null,
 ) : RemoteMediator<Int, ItemEntity>() {
 
     override suspend fun initialize(): InitializeAction {
@@ -69,10 +72,13 @@ internal class ItemsRemoteMediator(
             }
         }
 
-        val apiResult = itemsApiService.getItems(
+        val apiResult = filesApiService.getItems(
             parentId = parentId,
             cursor = cursor,
             limit = state.config.pageSize,
+            sort = sort,
+            order = order,
+            kind = kind,
         )
 
         return when (apiResult) {

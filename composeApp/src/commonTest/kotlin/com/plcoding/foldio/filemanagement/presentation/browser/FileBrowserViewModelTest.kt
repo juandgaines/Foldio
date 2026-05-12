@@ -1,0 +1,534 @@
+package com.plcoding.foldio.filemanagement.presentation.browser
+
+import androidx.paging.PagingData
+import com.plcoding.foldio.auth.test.FakeNetworkObserver
+import com.plcoding.foldio.core.domain.util.DataError
+import com.plcoding.foldio.core.domain.util.EmptyResult
+import com.plcoding.foldio.core.domain.util.Result
+import com.plcoding.foldio.filemanagement.domain.BatchOperationHandle
+import com.plcoding.foldio.filemanagement.domain.BatchOperationStatus
+import com.plcoding.foldio.filemanagement.domain.FileKind
+import com.plcoding.foldio.filemanagement.domain.FileRepository
+import com.plcoding.foldio.filemanagement.domain.Item
+import com.plcoding.foldio.filemanagement.domain.FileType
+import com.plcoding.foldio.filemanagement.domain.PaginatedItems
+import com.plcoding.foldio.filemanagement.domain.SortBy
+import com.plcoding.foldio.filemanagement.domain.SortOrder
+import com.plcoding.foldio.filemanagement.domain.StorageUsage
+import com.plcoding.foldio.sync.domain.SyncEvent
+import com.plcoding.foldio.sync.domain.SyncRepository
+import com.plcoding.foldio.sync.domain.SyncStatus
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import kotlin.time.Instant
+import kotlin.test.AfterTest
+import kotlin.test.BeforeTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlin.test.assertFalse
+
+/**
+ * Presentation-layer tests for R3-introduced behavior on [FileBrowserViewModel]:
+ * sort/filter state transitions + paging-flow restart (UPG-002-015 / -016 / -020 /
+ * -022) and batch-operation routing by selection size (UPG-002-027 / -031).
+ *
+ * Pre-existing flows (move, rename, single delete, search, recents, sync pill) are
+ * intentionally NOT exercised here per the Phase 5 scope cap.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+class FileBrowserViewModelTest {
+
+    private val dispatcher = UnconfinedTestDispatcher()
+
+    @BeforeTest
+    fun setUp() {
+        Dispatchers.setMain(dispatcher)
+    }
+
+    @AfterTest
+    fun tearDown() {
+        Dispatchers.resetMain()
+    }
+
+    private fun createViewModel(
+        fileRepository: FakeFileRepository = FakeFileRepository(),
+        networkObserver: FakeNetworkObserver = FakeNetworkObserver(initial = true),
+        syncRepository: FakeSyncRepository = FakeSyncRepository(),
+    ) = FileBrowserViewModel(
+        fileRepository = fileRepository,
+        networkObserver = networkObserver,
+        syncRepository = syncRepository,
+    )
+
+    // --- UPG-002-015 / UPG-002-016: Sort state transitions -------------------
+
+    @Test
+    fun `default state has sortBy NAME sortOrder ASC and null kindFilter`() {
+        val viewModel = createViewModel()
+
+        val state = viewModel.state.value
+        assertEquals(SortBy.NAME, state.sortBy)
+        assertEquals(SortOrder.ASC, state.sortOrder)
+        assertNull(state.kindFilter)
+    }
+
+    @Test
+    fun `SetSort updates state and restarts paging flow with new params`() = runTest {
+        val repository = FakeFileRepository()
+        val viewModel = createViewModel(fileRepository = repository)
+
+        // Activate the paging flow so combine() resolves and fileRepository.pagedItems is invoked.
+        val pagingJob = launch { viewModel.pagedItems.toList(mutableListOf()) }
+        runCurrent()
+
+        // Baseline: at least one pagedItems call with default params.
+        assertTrue(repository.pagedItemsCalls.isNotEmpty(), "paging flow must materialize on subscribe")
+        val initial = repository.pagedItemsCalls.last()
+        assertEquals(SortBy.NAME, initial.sortBy)
+        assertEquals(SortOrder.ASC, initial.sortOrder)
+
+        viewModel.onAction(FileBrowserAction.SetSort(SortBy.DATE, SortOrder.DESC))
+        runCurrent()
+
+        assertEquals(SortBy.DATE, viewModel.state.value.sortBy)
+        assertEquals(SortOrder.DESC, viewModel.state.value.sortOrder)
+
+        // flatMapLatest must rebuild the upstream → fileRepository.pagedItems called again
+        // with the new sort params (UPG-002-016).
+        val latest = repository.pagedItemsCalls.last()
+        assertEquals(SortBy.DATE, latest.sortBy)
+        assertEquals(SortOrder.DESC, latest.sortOrder)
+        assertTrue(
+            repository.pagedItemsCalls.size >= 2,
+            "paging flow must restart on sort change (got ${repository.pagedItemsCalls.size} calls)",
+        )
+
+        pagingJob.cancel()
+    }
+
+    // --- UPG-002-016 / UPG-002-020: Kind filter state -------------------------
+
+    @Test
+    fun `SetKindFilter applies filter to state and restarts paging flow`() = runTest {
+        val repository = FakeFileRepository()
+        val viewModel = createViewModel(fileRepository = repository)
+
+        val pagingJob = launch { viewModel.pagedItems.toList(mutableListOf()) }
+        runCurrent()
+        val baselineCallCount = repository.pagedItemsCalls.size
+
+        viewModel.onAction(FileBrowserAction.SetKindFilter(FileKind.IMAGE))
+        runCurrent()
+
+        assertEquals(FileKind.IMAGE, viewModel.state.value.kindFilter)
+        val latest = repository.pagedItemsCalls.last()
+        assertEquals(FileKind.IMAGE, latest.kindFilter)
+        assertTrue(
+            repository.pagedItemsCalls.size > baselineCallCount,
+            "paging flow must restart on kind-filter change",
+        )
+
+        pagingJob.cancel()
+    }
+
+    @Test
+    fun `SetKindFilter null clears the filter and restarts paging flow with no kind`() = runTest {
+        val repository = FakeFileRepository()
+        val viewModel = createViewModel(fileRepository = repository)
+
+        val pagingJob = launch { viewModel.pagedItems.toList(mutableListOf()) }
+        runCurrent()
+
+        // First apply a filter, then clear it.
+        viewModel.onAction(FileBrowserAction.SetKindFilter(FileKind.VIDEO))
+        runCurrent()
+        assertEquals(FileKind.VIDEO, viewModel.state.value.kindFilter)
+        val countAfterApply = repository.pagedItemsCalls.size
+
+        viewModel.onAction(FileBrowserAction.SetKindFilter(null))
+        runCurrent()
+
+        assertNull(viewModel.state.value.kindFilter)
+        val latest = repository.pagedItemsCalls.last()
+        assertNull(latest.kindFilter)
+        assertTrue(
+            repository.pagedItemsCalls.size > countAfterApply,
+            "paging flow must restart on clearing kind filter",
+        )
+
+        pagingJob.cancel()
+    }
+
+    // --- UPG-002-022: Offline gating on sort-filter sheet --------------------
+
+    @Test
+    fun `SetSortFilterSheetOpen while offline does not open sheet`() = runTest {
+        val networkObserver = FakeNetworkObserver(initial = false)
+        val viewModel = createViewModel(networkObserver = networkObserver)
+        runCurrent()
+        assertTrue(viewModel.state.value.isOffline, "VM must reflect offline after observer emits")
+
+        viewModel.onAction(FileBrowserAction.SetSortFilterSheetOpen(open = true))
+        runCurrent()
+
+        assertFalse(
+            viewModel.state.value.showSortFilterSheet,
+            "Sort/filter sheet must stay closed while offline (UPG-002-022)",
+        )
+    }
+
+    @Test
+    fun `SetSortFilterSheetOpen while online opens sheet`() = runTest {
+        val viewModel = createViewModel()
+        runCurrent()
+
+        viewModel.onAction(FileBrowserAction.SetSortFilterSheetOpen(open = true))
+        runCurrent()
+
+        assertTrue(viewModel.state.value.showSortFilterSheet)
+    }
+
+    // --- UPG-002-027 + fix-loop-1b: Batch routing by selection size ----------
+    //
+    // Per `FileRepository.BATCH_SYNC_THRESHOLD` (= 100): selections of ≤100 take the
+    // sync endpoint (server enforces `@Valid` cap at 100); selections of >100 take
+    // the async endpoint, which the backend intentionally does NOT cap (async is
+    // the cap-bypass route by design — see external-review finding #3 on PR #54).
+    // No client-side rejection above the threshold.
+
+    @Test
+    fun `batchDelete at threshold routes to sync batchDelete`() = runTest {
+        val repository = FakeFileRepository()
+        val viewModel = createViewModel(fileRepository = repository)
+        runCurrent()
+
+        val items = sampleItems(count = FileRepository.BATCH_SYNC_THRESHOLD)
+        enterSelectionWith(viewModel, items)
+        runCurrent()
+
+        viewModel.onAction(FileBrowserAction.ConfirmBatchDelete)
+        runCurrent()
+
+        assertEquals(1, repository.batchDeleteCalls.size, "must hit sync batchDelete at threshold")
+        assertEquals(items.map { it.id }, repository.batchDeleteCalls.single())
+        assertTrue(repository.batchDeleteAsyncCalls.isEmpty(), "must NOT hit async path at threshold")
+    }
+
+    @Test
+    fun `batchDelete well below threshold routes to sync batchDelete`() = runTest {
+        val repository = FakeFileRepository()
+        val viewModel = createViewModel(fileRepository = repository)
+        runCurrent()
+
+        val items = sampleItems(count = 3)
+        enterSelectionWith(viewModel, items)
+        runCurrent()
+
+        viewModel.onAction(FileBrowserAction.ConfirmBatchDelete)
+        runCurrent()
+
+        assertEquals(1, repository.batchDeleteCalls.size)
+        assertEquals(items.map { it.id }.toSet(), repository.batchDeleteCalls.single().toSet())
+        assertTrue(repository.batchDeleteAsyncCalls.isEmpty())
+    }
+
+    @Test
+    fun `batchMove at threshold routes to sync batchMove`() = runTest {
+        val repository = FakeFileRepository()
+        val viewModel = createViewModel(fileRepository = repository)
+        runCurrent()
+
+        val items = sampleItems(count = FileRepository.BATCH_SYNC_THRESHOLD)
+        enterSelectionWith(viewModel, items)
+        runCurrent()
+
+        viewModel.onAction(FileBrowserAction.ConfirmBatchMove(targetParentId = "target-folder"))
+        runCurrent()
+
+        assertEquals(1, repository.batchMoveCalls.size, "must hit sync batchMove at threshold")
+        val (ids, target) = repository.batchMoveCalls.single()
+        assertEquals(items.map { it.id }.toSet(), ids.toSet())
+        assertEquals("target-folder", target)
+        assertTrue(repository.batchMoveAsyncCalls.isEmpty(), "must NOT hit async path at threshold")
+    }
+
+    @Test
+    fun `batchMove well below threshold routes to sync batchMove with target null`() = runTest {
+        val repository = FakeFileRepository()
+        val viewModel = createViewModel(fileRepository = repository)
+        runCurrent()
+
+        val items = sampleItems(count = 5)
+        enterSelectionWith(viewModel, items)
+        runCurrent()
+
+        viewModel.onAction(FileBrowserAction.ConfirmBatchMove(targetParentId = null))
+        runCurrent()
+
+        assertEquals(1, repository.batchMoveCalls.size)
+        val (_, target) = repository.batchMoveCalls.single()
+        assertNull(target)
+        assertTrue(repository.batchMoveAsyncCalls.isEmpty())
+    }
+
+    // --- fix-loop-1b: Above-threshold routing to async -----------------------
+    //
+    // Replaces the prior `over 100 emits error` tests (Rule-11 contract-change
+    // exception per fix-loop-1b brief): external-review finding #3 confirmed
+    // the backend's async endpoints don't enforce `@Valid`, so the VM now routes
+    // selections > 100 to the async path instead of rejecting.
+
+    @Test
+    fun `batchDelete over threshold routes to async batchDeleteAsync and stores progress`() = runTest {
+        val repository = FakeFileRepository().apply {
+            nextBatchDeleteAsyncResult = Result.Success(
+                BatchOperationHandle(operationId = "op-del-1", totalItems = 101),
+            )
+        }
+        val viewModel = createViewModel(fileRepository = repository)
+        runCurrent()
+
+        val items = sampleItems(count = 101)
+        enterSelectionWith(viewModel, items)
+        runCurrent()
+
+        viewModel.onAction(FileBrowserAction.ConfirmBatchDelete)
+        runCurrent()
+
+        assertTrue(
+            repository.batchDeleteCalls.isEmpty(),
+            "must NOT call sync batchDelete above threshold",
+        )
+        assertEquals(
+            1,
+            repository.batchDeleteAsyncCalls.size,
+            "must call async batchDeleteAsync above threshold (server has no cap)",
+        )
+        assertEquals(items.map { it.id }.toSet(), repository.batchDeleteAsyncCalls.single().toSet())
+
+        // VM should clear selection and store the active batch handle.
+        val state = viewModel.state.value
+        assertFalse(state.isSelectionMode, "must exit selection mode on async accept")
+        assertTrue(state.selectedIds.isEmpty())
+        val progress = state.activeBatchOperation
+        assertEquals("op-del-1", progress?.operationId)
+        assertEquals(BatchKind.DELETE, progress?.kind)
+        assertEquals(101, progress?.totalItems)
+    }
+
+    @Test
+    fun `batchMove over threshold routes to async batchMoveAsync and stores progress`() = runTest {
+        val repository = FakeFileRepository().apply {
+            nextBatchMoveAsyncResult = Result.Success(
+                BatchOperationHandle(operationId = "op-mv-1", totalItems = 250),
+            )
+        }
+        val viewModel = createViewModel(fileRepository = repository)
+        runCurrent()
+
+        val items = sampleItems(count = 250)
+        enterSelectionWith(viewModel, items)
+        runCurrent()
+
+        viewModel.onAction(FileBrowserAction.ConfirmBatchMove(targetParentId = "target-folder"))
+        runCurrent()
+
+        assertTrue(
+            repository.batchMoveCalls.isEmpty(),
+            "must NOT call sync batchMove above threshold",
+        )
+        assertEquals(
+            1,
+            repository.batchMoveAsyncCalls.size,
+            "must call async batchMoveAsync above threshold (server has no cap)",
+        )
+        val (ids, target) = repository.batchMoveAsyncCalls.single()
+        assertEquals(items.map { it.id }.toSet(), ids.toSet())
+        assertEquals("target-folder", target)
+
+        val state = viewModel.state.value
+        assertFalse(state.isSelectionMode)
+        assertTrue(state.selectedIds.isEmpty())
+        val progress = state.activeBatchOperation
+        assertEquals("op-mv-1", progress?.operationId)
+        assertEquals(BatchKind.MOVE, progress?.kind)
+        assertEquals(250, progress?.totalItems)
+    }
+
+    // --- helpers --------------------------------------------------------------
+
+    private fun enterSelectionWith(viewModel: FileBrowserViewModel, items: List<Item>) {
+        require(items.isNotEmpty())
+        viewModel.onAction(FileBrowserAction.EnterSelectionMode(items.first()))
+        items.drop(1).forEach { viewModel.onAction(FileBrowserAction.ToggleItemSelected(it)) }
+    }
+
+    private fun sampleItems(count: Int): List<Item> = (0 until count).map { idx ->
+        Item(
+            id = "item-$idx",
+            name = "Item $idx",
+            type = FileType.REGULAR,
+            parentId = null,
+            mimeType = "application/octet-stream",
+            sizeBytes = 1024L,
+            currentVersionId = "v-$idx",
+            createdAt = Instant.fromEpochMilliseconds(0L),
+            updatedAt = Instant.fromEpochMilliseconds(0L),
+        )
+    }
+}
+
+// region FakeFileRepository ----------------------------------------------------
+
+/**
+ * Minimal hand-rolled [FileRepository] fake recording the call args we assert on
+ * in this test file. Only the methods reachable from [FileBrowserViewModel] under
+ * the scenarios above are meaningfully implemented; the rest return safe defaults.
+ *
+ * MockK / Mockito are NOT KMP-compatible, so this stays a plain class
+ * (per `feedback_presentation_patterns` and Phase 5 dispatch rules).
+ */
+private class FakeFileRepository : FileRepository {
+
+    data class PagedItemsCall(
+        val parentId: String?,
+        val sortBy: SortBy,
+        val sortOrder: SortOrder,
+        val kindFilter: FileKind?,
+    )
+
+    val pagedItemsCalls = mutableListOf<PagedItemsCall>()
+    val batchDeleteCalls = mutableListOf<List<String>>()
+    val batchMoveCalls = mutableListOf<Pair<List<String>, String?>>()
+    val batchDeleteAsyncCalls = mutableListOf<List<String>>()
+    val batchMoveAsyncCalls = mutableListOf<Pair<List<String>, String?>>()
+
+    var nextBatchDeleteResult: EmptyResult<DataError> = Result.Success(Unit)
+    var nextBatchMoveResult: EmptyResult<DataError> = Result.Success(Unit)
+    var nextBatchDeleteAsyncResult: Result<BatchOperationHandle, DataError> =
+        Result.Success(BatchOperationHandle("op-1", 0))
+    var nextBatchMoveAsyncResult: Result<BatchOperationHandle, DataError> =
+        Result.Success(BatchOperationHandle("op-1", 0))
+
+    override fun pagedItems(
+        parentId: String?,
+        sortBy: SortBy,
+        sortOrder: SortOrder,
+        kindFilter: FileKind?,
+    ): Flow<PagingData<Item>> {
+        pagedItemsCalls += PagedItemsCall(parentId, sortBy, sortOrder, kindFilter)
+        return flowOf(PagingData.empty())
+    }
+
+    override fun searchPaged(query: String): Flow<PagingData<Item>> = flowOf(PagingData.empty())
+
+    override suspend fun getItems(
+        parentId: String?,
+        cursor: String?,
+        limit: Int,
+    ): Result<PaginatedItems, DataError> =
+        Result.Success(PaginatedItems(emptyList(), null, hasMore = false))
+
+    override suspend fun getItem(id: String): Result<Item, DataError> =
+        Result.Failure(DataError.Remote.NOT_FOUND)
+
+    override suspend fun getRecents(limit: Int): Result<List<Item>, DataError> =
+        Result.Success(emptyList())
+
+    override suspend fun getStorageUsage(): Result<StorageUsage, DataError> =
+        Result.Success(StorageUsage(totalBytes = 0L, usedBytes = 0L, versionHistoryBytes = 0L))
+
+    override suspend fun createFolder(name: String, parentId: String?): Result<Item, DataError> =
+        Result.Failure(DataError.Remote.UNKNOWN)
+
+    override suspend fun renameItem(
+        id: String,
+        name: String,
+        baseVersionId: String?,
+    ): Result<Item, DataError> = Result.Failure(DataError.Remote.UNKNOWN)
+
+    override suspend fun moveItem(
+        id: String,
+        targetParentId: String,
+        baseVersionId: String?,
+    ): Result<Item, DataError> = Result.Failure(DataError.Remote.UNKNOWN)
+
+    override suspend fun deleteItem(id: String): EmptyResult<DataError> = Result.Success(Unit)
+
+    override suspend fun batchDelete(itemIds: List<String>): EmptyResult<DataError> {
+        batchDeleteCalls += itemIds
+        return nextBatchDeleteResult
+    }
+
+    override suspend fun batchMove(
+        itemIds: List<String>,
+        targetParentId: String?,
+    ): EmptyResult<DataError> {
+        batchMoveCalls += itemIds to targetParentId
+        return nextBatchMoveResult
+    }
+
+    override suspend fun batchDeleteAsync(
+        itemIds: List<String>,
+    ): Result<BatchOperationHandle, DataError> {
+        batchDeleteAsyncCalls += itemIds
+        return nextBatchDeleteAsyncResult
+    }
+
+    override suspend fun batchMoveAsync(
+        itemIds: List<String>,
+        targetParentId: String?,
+    ): Result<BatchOperationHandle, DataError> {
+        batchMoveAsyncCalls += itemIds to targetParentId
+        return nextBatchMoveAsyncResult
+    }
+
+    override suspend fun pollBatchDeleteStatus(
+        operationId: String,
+    ): Result<BatchOperationStatus, DataError> = Result.Failure(DataError.Remote.UNKNOWN)
+
+    override suspend fun pollBatchMoveStatus(
+        operationId: String,
+    ): Result<BatchOperationStatus, DataError> = Result.Failure(DataError.Remote.UNKNOWN)
+
+    override suspend fun countChildren(parentId: String): Int = 0
+
+    override suspend fun invalidateItem(itemId: String) = Unit
+
+    override suspend fun invalidateAll() = Unit
+}
+
+// endregion
+
+// region FakeSyncRepository ----------------------------------------------------
+
+private class FakeSyncRepository : SyncRepository {
+    private val _status = MutableStateFlow(SyncStatus.SYNCED)
+    override val events: Flow<SyncEvent> = emptyFlow()
+    override val status: StateFlow<SyncStatus> = _status.asStateFlow()
+    override val lastEventId: Flow<String?> = flowOf(null)
+
+    var retryCallCount: Int = 0
+        private set
+
+    override fun retry() {
+        retryCallCount++
+    }
+}
+
+// endregion

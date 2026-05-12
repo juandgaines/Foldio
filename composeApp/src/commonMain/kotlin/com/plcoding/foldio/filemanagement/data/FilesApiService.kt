@@ -4,10 +4,18 @@ import com.plcoding.foldio.core.data.network.constructRoute
 import com.plcoding.foldio.core.data.network.get
 import com.plcoding.foldio.core.data.network.platformSafeCall
 import com.plcoding.foldio.core.data.network.post
+import com.plcoding.foldio.core.data.network.postEmpty
 import com.plcoding.foldio.core.data.network.responseToResult
 import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.EmptyResult
 import com.plcoding.foldio.core.domain.util.Result
+import com.plcoding.foldio.core.domain.util.map
+import com.plcoding.foldio.filemanagement.data.dto.BatchDeleteAcceptedDto
+import com.plcoding.foldio.filemanagement.data.dto.BatchDeleteRequestDto
+import com.plcoding.foldio.filemanagement.data.dto.BatchDeleteStatusDto
+import com.plcoding.foldio.filemanagement.data.dto.BatchMoveAcceptedDto
+import com.plcoding.foldio.filemanagement.data.dto.BatchMoveRequestDto
+import com.plcoding.foldio.filemanagement.data.dto.BatchMoveStatusDto
 import com.plcoding.foldio.filemanagement.data.dto.ContentItemDto
 import com.plcoding.foldio.filemanagement.data.dto.CreateItemRequest
 import com.plcoding.foldio.filemanagement.data.dto.ErrorResponseDto
@@ -25,38 +33,58 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.jsonPrimitive
 
-internal class ItemsApiService(
+internal class FilesApiService(
     private val httpClient: HttpClient,
 ) {
 
+    /**
+     * Lists items at [parentId] (null = root) with cursor-based pagination.
+     * Per `docs/backend-api/03-items.md` the server folds folders before
+     * files regardless of [sort] / [order]; [kind] excludes folders by
+     * definition. [kind] is omitted from the query string when null
+     * (per UPG-002-012); the server then includes folders.
+     */
     suspend fun getItems(
         parentId: String?,
         cursor: String?,
         limit: Int,
         sort: String = "name",
+        order: String = "asc",
+        kind: String? = null,
     ): Result<PaginatedItemsDto, DataError.Remote> =
         httpClient.get<PaginatedItemsDto>(
-            route = "/items",
+            route = "/files",
             queryParams = buildMap {
                 parentId?.let { put("parentId", it) }
                 cursor?.let { put("cursor", it) }
                 put("limit", limit)
                 put("sort", sort)
+                put("order", order)
+                kind?.let { put("kind", it) }
             },
         )
 
     suspend fun getItem(
         id: String,
     ): Result<ContentItemDto, DataError.Remote> =
-        httpClient.get<ContentItemDto>(route = "/items/$id")
+        httpClient.get<ContentItemDto>(route = "/files/$id")
 
+    /**
+     * GET `/files/recents` returns a paginated `FileListDto` envelope per
+     * `docs/backend-api/03-items.md` — same shape as `GET /files`. The
+     * recents UI only consumes a flat list, so this method unwraps the
+     * envelope and returns the items directly. Pagination cursors are
+     * intentionally discarded (the recents endpoint caps at 20 items and
+     * the spec doesn't expose paging at the UI layer in this iteration —
+     * see UPG-002 R3 PR1 commit 1 spec correction).
+     */
     suspend fun getRecents(
         limit: Int,
     ): Result<List<ContentItemDto>, DataError.Remote> =
-        httpClient.get<List<ContentItemDto>>(
-            route = "/items/recents",
+        httpClient.get<PaginatedItemsDto>(
+            route = "/files/recents",
             queryParams = mapOf("limit" to limit),
-        )
+        ).map { it.items }
 
     suspend fun search(
         query: String,
@@ -76,7 +104,7 @@ internal class ItemsApiService(
         request: CreateItemRequest,
     ): Result<ContentItemDto, DataError.Remote> =
         httpClient.post<CreateItemRequest, ContentItemDto>(
-            route = "/items",
+            route = "/files",
             body = request,
         )
 
@@ -94,7 +122,7 @@ internal class ItemsApiService(
         val result = platformSafeCall(
             execute = {
                 httpClient.patch {
-                    url(constructRoute("/items/$id"))
+                    url(constructRoute("/files/$id"))
                     setBody(request)
                 }
             },
@@ -132,7 +160,7 @@ internal class ItemsApiService(
         val result: EmptyResult<DataError> = platformSafeCall(
             execute = {
                 httpClient.delete {
-                    url(constructRoute("/items/$id"))
+                    url(constructRoute("/files/$id"))
                 }
             },
             handleResponse = { response ->
@@ -162,6 +190,86 @@ internal class ItemsApiService(
         }
     }
 
+    // --- Batch operations (sync + async per `docs/backend-api/03-items.md`) ---
+
+    /**
+     * Synchronous batch delete (`POST /files/batch-delete`). Server blocks
+     * until all items are deleted and returns `204 No Content`. Capped at
+     * 100 entries — callers above this threshold must use [batchDeleteAsync].
+     */
+    suspend fun batchDelete(
+        itemIds: List<String>,
+    ): EmptyResult<DataError.Remote> =
+        httpClient.postEmpty(
+            route = "/files/batch-delete",
+            body = BatchDeleteRequestDto(itemIds = itemIds),
+        )
+
+    /**
+     * Synchronous batch move (`POST /files/batch-move`). Server blocks
+     * until all items are moved and returns `204 No Content`. Capped at
+     * 100 entries.
+     */
+    suspend fun batchMove(
+        itemIds: List<String>,
+        targetParentId: String?,
+    ): EmptyResult<DataError.Remote> =
+        httpClient.postEmpty(
+            route = "/files/batch-move",
+            body = BatchMoveRequestDto(itemIds = itemIds, targetParentId = targetParentId),
+        )
+
+    /**
+     * Asynchronous batch delete (`POST /files/batch-delete-async`). Server
+     * returns `202 Accepted` with an operationId; progress is delivered via
+     * SSE (`OPERATION_PROGRESS` / `OPERATION_COMPLETED` / `OPERATION_FAILED`)
+     * and the same operationId is queryable via [pollBatchDelete] as a
+     * fallback when SSE drops mid-batch.
+     */
+    suspend fun batchDeleteAsync(
+        itemIds: List<String>,
+    ): Result<BatchDeleteAcceptedDto, DataError.Remote> =
+        httpClient.post<BatchDeleteRequestDto, BatchDeleteAcceptedDto>(
+            route = "/files/batch-delete-async",
+            body = BatchDeleteRequestDto(itemIds = itemIds),
+        )
+
+    /**
+     * Asynchronous batch move (`POST /files/batch-move-async`). See
+     * [batchDeleteAsync] for the operation-id / SSE contract.
+     */
+    suspend fun batchMoveAsync(
+        itemIds: List<String>,
+        targetParentId: String?,
+    ): Result<BatchMoveAcceptedDto, DataError.Remote> =
+        httpClient.post<BatchMoveRequestDto, BatchMoveAcceptedDto>(
+            route = "/files/batch-move-async",
+            body = BatchMoveRequestDto(itemIds = itemIds, targetParentId = targetParentId),
+        )
+
+    /**
+     * Poll endpoint for an async batch-delete operation
+     * (`GET /files/batch-delete-async/{operationId}`). Used as an SSE
+     * fallback per UPG-002-030 when the live connection drops.
+     */
+    suspend fun pollBatchDelete(
+        operationId: String,
+    ): Result<BatchDeleteStatusDto, DataError.Remote> =
+        httpClient.get<BatchDeleteStatusDto>(
+            route = "/files/batch-delete-async/$operationId",
+        )
+
+    /**
+     * Poll endpoint for an async batch-move operation
+     * (`GET /files/batch-move-async/{operationId}`).
+     */
+    suspend fun pollBatchMove(
+        operationId: String,
+    ): Result<BatchMoveStatusDto, DataError.Remote> =
+        httpClient.get<BatchMoveStatusDto>(
+            route = "/files/batch-move-async/$operationId",
+        )
+
     /**
      * Parses a 409 response body into a typed [FileManagementError]. Catches
      * [SerializationException] for malformed bodies only — [CancellationException]
@@ -174,10 +282,10 @@ internal class ItemsApiService(
         return try {
             val errorBody = response.body<ErrorResponseDto>()
             when (errorBody.code) {
-                "DUPLICATE_NAME" -> Result.Failure(FileManagementError.DuplicateName)
-                "CIRCULAR_MOVE" -> Result.Failure(FileManagementError.CircularMove)
-                "ACTIVE_UPLOAD" -> Result.Failure(FileManagementError.ActiveUpload)
-                "VERSION_CONFLICT" -> {
+                "FILE_DUPLICATE_NAME" -> Result.Failure(FileManagementError.DuplicateName)
+                "FILE_CIRCULAR_MOVE" -> Result.Failure(FileManagementError.CircularMove)
+                "FILE_ACTIVE_UPLOAD" -> Result.Failure(FileManagementError.ActiveUpload)
+                "FILE_VERSION_CONFLICT" -> {
                     val currentVersionId = errorBody.details
                         ?.get("currentVersionId")
                         ?.jsonPrimitive
