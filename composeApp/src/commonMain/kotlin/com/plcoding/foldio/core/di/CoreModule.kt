@@ -19,6 +19,7 @@ import com.plcoding.foldio.core.logging.KermitFoldioLogger
 import io.ktor.client.HttpClient
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.serialization.json.Json
 import org.koin.core.qualifier.named
 import org.koin.dsl.module
 
@@ -28,6 +29,19 @@ val IsDebugBuildQualifier = named("isDebugBuild")
 val coreModule = module {
     single<DispatcherProvider> { StandardDispatcherProvider }
     single<FoldioLogger> { KermitFoldioLogger() }
+
+    // Shared kotlinx.serialization Json configuration. Used directly by callers
+    // that need to parse raw payloads outside Ktor's ContentNegotiation pipeline
+    // (e.g. `KtorSyncRepository.parseToDomain` reading SSE event `data` strings).
+    // The HttpClient's ContentNegotiation has its own equivalent config — they
+    // could be unified in a future refactor, but for now this is the only shared
+    // binding consumers can inject.
+    single<Json> {
+        Json {
+            ignoreUnknownKeys = true
+            isLenient = true
+        }
+    }
 
     // Shared refresh-token pipeline. Single source of truth for the
     // `POST /auth/refresh` -> persist -> emit-SessionEvent flow, called from

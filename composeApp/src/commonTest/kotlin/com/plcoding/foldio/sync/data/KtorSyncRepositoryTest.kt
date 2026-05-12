@@ -11,6 +11,7 @@ import com.plcoding.foldio.core.logging.FoldioLogger
 import com.plcoding.foldio.core.test.TestDispatcherProvider
 import com.plcoding.foldio.sync.domain.SyncPreferences
 import io.ktor.client.HttpClient
+import kotlinx.serialization.json.Json
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
 import io.ktor.client.plugins.auth.providers.BearerTokens
@@ -202,6 +203,7 @@ class KtorSyncRepositoryTest {
         httpClient = HttpClient(MockEngine { _ ->
             respond("", HttpStatusCode.OK, headersOf())
         }),
+        payloadJson = Json { ignoreUnknownKeys = true; isLenient = true },
         syncPreferences = FakeSyncPreferences(),
         networkObserver = FakeNetworkObserver(initial = true),
         sessionManager = sessionManager,

@@ -98,6 +98,7 @@ import kotlin.time.Duration.Companion.seconds
 @OptIn(ExperimentalCoroutinesApi::class)
 internal class KtorSyncRepository(
     private val httpClient: HttpClient,
+    private val payloadJson: Json,
     private val syncPreferences: SyncPreferences,
     private val networkObserver: NetworkObserver,
     private val sessionManager: SessionManager,
@@ -107,11 +108,6 @@ internal class KtorSyncRepository(
     private val dispatchers: DispatcherProvider,
     private val logger: FoldioLogger,
 ) : SyncRepository {
-
-    private val payloadJson = Json {
-        ignoreUnknownKeys = true
-        isLenient = true
-    }
 
     private val retryTrigger = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     private val sessionRevoked = MutableStateFlow(false)
