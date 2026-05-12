@@ -13,6 +13,7 @@ The numbering is monotonically increasing per kind. Check this index before star
 
 | ID | Kind | Title | Track | Status | Phase 1 doc |
 |---|---|---|---|---|---|
+| BUG-002 | BUG | SSE reconnect loops forever with stale 403 — token never refreshed | Bugfix (standard) | Phase 1 complete | `docs/improvements/BUG-002-sse-401-403-no-token-refresh.md` |
 | DSM-002 | DSM | Auth light-mode migration (rewire AuthTheme + 5 auth screens + onboarding illustrations off auth-palette constants) | DS Migration | Phase 0 | _(pending Phase 1)_ |
 
 ## Recently closed
