@@ -1,42 +1,18 @@
 package com.plcoding.foldio.auth.data.token
 
 import com.plcoding.foldio.auth.data.AuthApiService
-import com.plcoding.foldio.auth.data.mappers.toAuthInfo
-import com.plcoding.foldio.auth.domain.AuthError
-import com.plcoding.foldio.auth.domain.SessionEvent
 import com.plcoding.foldio.auth.domain.SessionEventBus
 import com.plcoding.foldio.auth.domain.SessionManager
 import com.plcoding.foldio.core.domain.crypto.MasterKeyStore
-import com.plcoding.foldio.core.domain.util.Result
 import io.ktor.client.HttpClientConfig
 import io.ktor.client.plugins.auth.Auth
 import io.ktor.client.plugins.auth.providers.BearerTokens
 import io.ktor.client.plugins.auth.providers.bearer
 import io.ktor.client.statement.request
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
-
-/**
- * Mutex that guards the persistence side of a token refresh.
- *
- * Ktor's built-in Bearer auth plugin already serializes concurrent `refreshTokens { }`
- * callbacks internally, but we still need our own lock around the
- * `SessionManager.setSession()` / `clearSession()` calls to guarantee:
- *
- * 1. If 10 coroutines see a 401 at the same time, only ONE network refresh is made.
- *    (Ktor's internal lock handles this.)
- * 2. While one coroutine is writing new tokens to SecureTokenStorage, no other
- *    coroutine can read half-written values. (This mutex handles it.)
- *
- * These guarantees are critical because `POST /auth/refresh` consumes the supplied
- * refresh token on the server. Sending it twice triggers reuse-detection and revokes
- * every session for the user (see spec 001 §1.4).
- */
-private val refreshMutex = Mutex()
 
 /**
  * Installs Ktor's native Bearer auth plugin, wired to [SessionManager] and the
- * [AuthApiService] refresh endpoint.
+ * shared [TokenRefresher].
  *
  * Behavior:
  *
@@ -47,21 +23,47 @@ private val refreshMutex = Mutex()
  *   `/auth/` in `sendWithoutRequest` and return `false` there so we never attach a
  *   token to auth endpoints.
  *
- * - `refreshTokens`: called on 401. Acquires [refreshMutex] to serialize the
- *   persistence step, re-reads the current refresh token (a previous waiter may have
- *   already refreshed while we were queued), and calls `POST /auth/refresh`. On
- *   success, persists via [SessionManager.setSession] and returns the new pair. On
- *   failure, clears the session and returns `null` so the request propagates the
- *   original 401 to the caller.
+ * - `refreshTokens`: called on 401. Defensively guards against `/auth/` paths
+ *   (the explicit `markAsRefreshTokenRequest()` on
+ *   [com.plcoding.foldio.auth.data.AuthApiService.refreshToken] is the primary
+ *   circuit-breaker; the path check stays as belt-and-suspenders) and then
+ *   delegates to [TokenRefresher.tryRefresh]. The refresher owns the mutex,
+ *   the multi-waiter short-circuit, the master-key clear, and the
+ *   SessionEvent emission — so the REST and SSE refresh paths share a single
+ *   implementation.
  *
  * The plugin skips `/auth/` routes entirely so the refresh call itself never
  * recurses.
+ */
+/**
+ * Backwards-compatible overload that constructs a [TokenRefresher] from the
+ * legacy three-dependency shape. Production call sites in [CoreModule] should
+ * prefer the [installTokenInterceptor] overload that takes an explicit
+ * [TokenRefresher] (so the refresher is also injectable into
+ * `KtorSyncRepository`). This overload exists so the pre-BUG-002 test setup
+ * — which knew nothing about [TokenRefresher] — still compiles without
+ * modification (Rule 11).
  */
 internal fun HttpClientConfig<*>.installTokenInterceptor(
     sessionManager: SessionManager,
     sessionEventBus: SessionEventBus,
     masterKeyStore: MasterKeyStore,
     authApiServiceProvider: () -> AuthApiService,
+) {
+    installTokenInterceptor(
+        sessionManager = sessionManager,
+        tokenRefresher = TokenRefresher(
+            sessionManager = sessionManager,
+            sessionEventBus = sessionEventBus,
+            masterKeyStore = masterKeyStore,
+            authApiServiceProvider = authApiServiceProvider,
+        ),
+    )
+}
+
+internal fun HttpClientConfig<*>.installTokenInterceptor(
+    sessionManager: SessionManager,
+    tokenRefresher: TokenRefresher,
 ) {
     install(Auth) {
         bearer {
@@ -77,70 +79,20 @@ internal fun HttpClientConfig<*>.installTokenInterceptor(
 
             refreshTokens {
                 // Never attempt to refresh on an auth endpoint — the interceptor is
-                // never the source of the 401 there.
+                // never the source of the 401 there. (Defensive: the refresh POST
+                // itself is also explicitly marked via markAsRefreshTokenRequest()
+                // in AuthApiService.refreshToken, which is the primary
+                // circuit-breaker; this path check guards any future caller that
+                // forgets the marker.)
                 val path = response.request.url.encodedPath
                 if (path.contains("/auth/")) {
                     return@refreshTokens null
                 }
 
-                refreshMutex.withLock {
-                    // Another waiter may already have completed a refresh while we were
-                    // queued. If the stored token differs from the one we sent with the
-                    // failing request, just use the new one instead of making another
-                    // network call.
-                    val failedAccessToken = oldTokens?.accessToken
-                    val currentAccessToken = sessionManager.getAccessToken()
-                    val currentRefreshToken = sessionManager.getRefreshToken()
-
-                    if (
-                        currentAccessToken != null &&
-                        currentRefreshToken != null &&
-                        currentAccessToken != failedAccessToken
-                    ) {
-                        return@withLock BearerTokens(
-                            accessToken = currentAccessToken,
-                            refreshToken = currentRefreshToken,
-                        )
-                    }
-
-                    if (currentRefreshToken.isNullOrBlank()) {
-                        masterKeyStore.clear()
-                        sessionManager.clearSession()
-                        return@withLock null
-                    }
-
-                    // Lazy service resolution breaks the HttpClient -> AuthApiService
-                    // -> HttpClient dependency cycle in Koin.
-                    when (val refreshResult =
-                        authApiServiceProvider().refreshToken(currentRefreshToken)) {
-                        is Result.Success -> {
-                            val authInfo = refreshResult.data.toAuthInfo()
-                            sessionManager.setSession(authInfo)
-                            BearerTokens(
-                                accessToken = authInfo.accessToken,
-                                refreshToken = authInfo.refreshToken,
-                            )
-                        }
-
-                        is Result.Failure -> {
-                            // Branch on the typed AuthError so the UI snackbar can
-                            // render the right message before the user lands on
-                            // login. SessionManager.clearSession() additionally
-                            // clears MasterKeyVault + MasterKeyStore (UPG-001-024
-                            // through UPG-001-026).
-                            val event: SessionEvent = when (refreshResult.error) {
-                                is AuthError.TokenReuse -> SessionEvent.TokenReuse
-                                is AuthError.InactivityExpired -> SessionEvent.InactivityExpired
-                                is AuthError.TokenExpired -> SessionEvent.TokenExpired
-                                is AuthError.TokenInvalid -> SessionEvent.TokenInvalid
-                                else -> SessionEvent.TokenInvalid
-                            }
-                            masterKeyStore.clear()
-                            sessionManager.clearSession()
-                            sessionEventBus.tryEmit(event)
-                            null
-                        }
-                    }
+                when (val outcome = tokenRefresher.tryRefresh(oldTokens?.accessToken)) {
+                    is TokenRefresher.Outcome.Refreshed -> outcome.tokens
+                    is TokenRefresher.Outcome.AlreadyRotated -> outcome.tokens
+                    TokenRefresher.Outcome.Failed -> null
                 }
             }
 

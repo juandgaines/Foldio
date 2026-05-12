@@ -1,5 +1,8 @@
 package com.plcoding.foldio.sync.data
 
+import com.plcoding.foldio.auth.data.token.TokenRefresher
+import com.plcoding.foldio.auth.domain.SessionEvent
+import com.plcoding.foldio.auth.domain.SessionEventBus
 import com.plcoding.foldio.auth.domain.SessionManager
 import com.plcoding.foldio.core.data.network.NetworkObserver
 import com.plcoding.foldio.core.data.network.constructRoute
@@ -11,6 +14,7 @@ import com.plcoding.foldio.sync.domain.SyncRepository
 import com.plcoding.foldio.sync.domain.SyncStatus
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.HttpTimeoutConfig
+import io.ktor.client.plugins.sse.SSEClientException
 import io.ktor.client.plugins.sse.sse
 import io.ktor.client.plugins.timeout
 import io.ktor.client.request.header
@@ -69,9 +73,12 @@ import kotlin.time.Duration.Companion.seconds
  *
  * ### Reconnect & backoff (AC-006-015..017)
  * Exponential: 1s → 2s → 4s → 8s → 16s → 30s cap, implemented inside `retryWhen`.
- * Successfully receiving any event resets the counter. Token refresh is driven by the
- * shared Ktor Auth plugin (`HttpClientFactory.installTokenInterceptor`) which loads
- * the latest token before each attempt — no separate refresh call here (AC-006-017).
+ * Successfully receiving any event resets the counter. Token refresh on SSE 401/403 is
+ * delegated to [TokenRefresher.tryRefresh] from inside [shouldRetry] — Ktor's Bearer
+ * Auth plugin does NOT intercept SSE responses (the plugin only triggers `refreshTokens`
+ * on REST 401s), so we explicitly route auth failures through the shared refresh
+ * pipeline. A second 401/403 after a successful refresh is treated as terminal (BUG-002,
+ * AC-006-017).
  *
  * ### Heartbeat detection (AC-006-020..021)
  * Each incoming frame's wait is wrapped in [withTimeoutOrNull]. A timeout throws
@@ -91,22 +98,30 @@ import kotlin.time.Duration.Companion.seconds
 @OptIn(ExperimentalCoroutinesApi::class)
 internal class KtorSyncRepository(
     private val httpClient: HttpClient,
+    private val payloadJson: Json,
     private val syncPreferences: SyncPreferences,
     private val networkObserver: NetworkObserver,
     private val sessionManager: SessionManager,
+    private val sessionEventBus: SessionEventBus,
+    private val tokenRefresher: TokenRefresher,
     private val applicationScope: CoroutineScope,
     private val dispatchers: DispatcherProvider,
     private val logger: FoldioLogger,
 ) : SyncRepository {
 
-    private val payloadJson = Json {
-        ignoreUnknownKeys = true
-        isLenient = true
-    }
-
     private val retryTrigger = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     private val sessionRevoked = MutableStateFlow(false)
     private var attempt: Int = 0
+
+    /**
+     * Set in [shouldRetry] when an SSE 401/403 successfully drives a token
+     * refresh; cleared in [consumeSession] once the next reconnect produces a
+     * frame (proving the new token works) and in [retry]. If a second SSE
+     * 401/403 hits while this is still `true`, the failure is treated as
+     * terminal — it isn't a stale-token problem, it's a permission / revoked-
+     * session problem, and retrying would just loop forever.
+     */
+    private var justRefreshed: Boolean = false
 
     private val _status = MutableStateFlow(SyncStatus.CONNECTING)
     override val status = _status.asStateFlow()
@@ -153,6 +168,7 @@ internal class KtorSyncRepository(
 
     override fun retry() {
         attempt = 0
+        justRefreshed = false
         sessionRevoked.value = false
         _status.value = SyncStatus.CONNECTING
         retryTrigger.tryEmit(Unit)
@@ -178,8 +194,14 @@ internal class KtorSyncRepository(
                 }
             },
         ) {
+            // Reaching this block means the SSE handshake completed (200 OK + the
+            // server is willing to stream). The token the Ktor Auth plugin
+            // attached this attempt is therefore good — clear the "we just
+            // refreshed and are waiting to confirm" gate so a future 401/403 is
+            // treated as a fresh stale-token event, not a terminal one.
             _status.value = SyncStatus.SYNCED
             attempt = 0
+            justRefreshed = false
             consumeSession(this@callbackFlow.channel)
         }
 
@@ -245,8 +267,64 @@ internal class KtorSyncRepository(
         }
     }
 
-    private suspend fun shouldRetry(cause: Throwable): Boolean {
+    /**
+     * Visible to commonTest so the BUG-002 regression test can exercise the
+     * SSE 401/403 → refresh → retry path and the second-401/403 → terminal
+     * path without spinning up a real SSE socket. Production code paths only
+     * invoke this through `events`'s `retryWhen { cause, _ -> shouldRetry(cause) }`.
+     */
+    internal suspend fun shouldRetry(cause: Throwable): Boolean {
         if (cause is CancellationException) return false
+
+        // SSE auth failures: 401 (expired access token) or 403 (forbidden /
+        // revoked session). Ktor's Bearer Auth plugin only intercepts REST
+        // 401s — it cannot wrap SSE responses because SSE is a streaming
+        // protocol — so this is the ONLY place an expired token attached to
+        // a `/sync/events` request gets refreshed. Without this branch the
+        // SSE flow loops forever on the stale token (BUG-002).
+        val sseStatus = (cause as? SSEClientException)?.response?.status?.value
+        if (sseStatus == 401 || sseStatus == 403) {
+            if (justRefreshed) {
+                // We just refreshed and the server STILL says 401/403 — this
+                // isn't a stale-token problem, it's a permission / revoked-
+                // session problem. Stop retrying and let the gate close the
+                // flow via clearSession's effect on isLoggedIn.
+                logger.warn(
+                    TAG,
+                    "SSE auth failure after refresh — terminal",
+                    cause,
+                )
+                sessionManager.clearSession()
+                sessionEventBus.tryEmit(SessionEvent.TokenInvalid)
+                justRefreshed = false
+                return false
+            }
+            logger.warn(
+                TAG,
+                "SSE auth failure (status=$sseStatus) — refreshing token",
+                cause,
+            )
+            return when (tokenRefresher.tryRefresh()) {
+                is TokenRefresher.Outcome.Refreshed,
+                is TokenRefresher.Outcome.AlreadyRotated -> {
+                    justRefreshed = true
+                    attempt = 0
+                    _status.value = SyncStatus.CONNECTING
+                    // Tiny delay so the next reconnect is visible as a state change
+                    // and we don't hammer the server back-to-back.
+                    delay(BACKOFF_AFTER_REFRESH)
+                    true
+                }
+                TokenRefresher.Outcome.Failed -> {
+                    // tryRefresh already cleared the session + emitted the
+                    // appropriate SessionEvent; the upstream `combine` gate
+                    // sees isLoggedIn = false and closes the flow.
+                    false
+                }
+            }
+        }
+
+        // Existing back-off path for non-auth failures.
         attempt = (attempt + 1).coerceAtMost(MAX_BACKOFF_STEPS)
         val backoff = backoffDelay(attempt - 1)
         logger.warn(
@@ -289,6 +367,14 @@ internal class KtorSyncRepository(
         val MAX_BACKOFF_DELAY: Duration = 30.seconds
         const val MAX_BACKOFF_STEPS = 5 // 1, 2, 4, 8, 16, 30(capped)
         const val MAX_LOG_LEN = 200
+
+        /**
+         * Tiny delay between a successful SSE-driven token refresh and the
+         * follow-up reconnect attempt. Short enough that the new token is
+         * used promptly, long enough that the status pill flicker is
+         * perceptible and we don't hammer the server.
+         */
+        val BACKOFF_AFTER_REFRESH: Duration = 250.milliseconds
     }
 }
 

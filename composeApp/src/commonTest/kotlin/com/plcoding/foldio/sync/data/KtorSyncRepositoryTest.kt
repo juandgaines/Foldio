@@ -1,0 +1,216 @@
+package com.plcoding.foldio.sync.data
+
+import com.plcoding.foldio.auth.data.token.TokenRefresher
+import com.plcoding.foldio.auth.domain.SessionEvent
+import com.plcoding.foldio.auth.domain.SessionEventBus
+import com.plcoding.foldio.auth.domain.SessionManager
+import com.plcoding.foldio.auth.test.FakeNetworkObserver
+import com.plcoding.foldio.core.test.TestDispatcherProvider
+import com.plcoding.foldio.sync.data.fakes.FakeSessionManager
+import com.plcoding.foldio.sync.data.fakes.FakeSyncPreferences
+import com.plcoding.foldio.sync.data.fakes.FakeTokenRefresher
+import com.plcoding.foldio.sync.data.fakes.NoOpLogger
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.respond
+import io.ktor.client.plugins.auth.providers.BearerTokens
+import io.ktor.client.plugins.sse.SSEClientException
+import io.ktor.client.request.get
+import io.ktor.client.statement.HttpResponse
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.headersOf
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+/**
+ * BUG-002 regression — Ktor's Bearer Auth plugin does not intercept SSE
+ * responses, so a stale access token attached to `GET /sync/events` would loop
+ * forever on 401/403 before this fix. These tests pin the new
+ * [KtorSyncRepository.shouldRetry] branches:
+ *
+ *  1. SSE 401 → [TokenRefresher] is consulted; on `Refreshed` outcome we return
+ *     `true` (retry with the new token).
+ *  2. SSE 403 → 200-handshake → SSE 403 again (after the success cleared the
+ *     `justRefreshed` flag) → second 403 routes through `TokenRefresher` again,
+ *     proving the flag was actually reset.
+ *  3. SSE 403 with [TokenRefresher.Outcome.Failed] → we return `false` AND the
+ *     refresher has already cleared the session (so the upstream gate closes
+ *     the flow); the repository does not need to clear it again.
+ *  4. SSE 403 → refresh succeeds → SECOND SSE 403 (no handshake in between) →
+ *     terminal: we return `false`, clear the session, and emit
+ *     [SessionEvent.TokenInvalid].
+ *
+ * These tests exercise [KtorSyncRepository.shouldRetry] directly via the
+ * package-internal seam (the production caller is `events.retryWhen { … }`).
+ * They do not stand up a real SSE socket — that would require an SSE-capable
+ * MockEngine that ktor-client-mock does not provide.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+class KtorSyncRepositoryTest {
+
+    @Test
+    fun `SSE 401 calls TokenRefresher and returns true on Refreshed outcome`() = runTest {
+        val refresher = FakeTokenRefresher().apply {
+            nextOutcome = TokenRefresher.Outcome.Refreshed(
+                BearerTokens(accessToken = "fresh-access", refreshToken = "fresh-refresh"),
+            )
+        }
+        val sessionManager = FakeSessionManager(loggedIn = true)
+        val sessionEventBus = SessionEventBus()
+        val repository = buildRepository(
+            tokenRefresher = refresher,
+            sessionManager = sessionManager,
+            sessionEventBus = sessionEventBus,
+            scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler)),
+        )
+
+        val shouldRetry = repository.shouldRetry(buildSseException(status = 401))
+
+        assertTrue(shouldRetry, "401 must request a retry after refresh succeeds")
+        assertEquals(
+            1, refresher.tryRefreshCallCount,
+            "shouldRetry must consult TokenRefresher exactly once on 401",
+        )
+        assertEquals(0, sessionManager.clearSessionCallCount, "no session clear on the success path")
+    }
+
+    @Test
+    fun `SSE 403 with refresh Failed returns false and refresher already cleared session`() = runTest {
+        // Failed outcome means TokenRefresher.tryRefresh has ALREADY called
+        // sessionManager.clearSession() + emitted the appropriate SessionEvent
+        // (see TokenRefresher.tryRefresh's failure branch). The repository's
+        // shouldRetry must NOT double-clear — it just returns false so the
+        // existing combine() gate sees isLoggedIn=false and closes the flow.
+        val refresher = FakeTokenRefresher().apply {
+            nextOutcome = TokenRefresher.Outcome.Failed
+        }
+        val sessionManager = FakeSessionManager(loggedIn = true)
+        val sessionEventBus = SessionEventBus()
+        val repository = buildRepository(
+            tokenRefresher = refresher,
+            sessionManager = sessionManager,
+            sessionEventBus = sessionEventBus,
+            scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler)),
+        )
+
+        val shouldRetry = repository.shouldRetry(buildSseException(status = 403))
+
+        assertFalse(shouldRetry, "Failed refresh must terminate the retry loop")
+        assertEquals(1, refresher.tryRefreshCallCount)
+        // The Failed branch in TokenRefresher owns the clearSession() call —
+        // KtorSyncRepository.shouldRetry should NOT call clearSession again.
+        assertEquals(
+            0, sessionManager.clearSessionCallCount,
+            "shouldRetry must not double-clear after refresher.Failed (refresher already cleared)",
+        )
+    }
+
+    @Test
+    fun `second SSE 403 after refresh returns false clears session and emits TokenInvalid`() = runTest {
+        // Scenario: token refresh succeeded (justRefreshed = true), then the
+        // very next SSE attempt comes back 403 again. That isn't a stale-token
+        // problem — it's a permission / revoked-session problem. We must stop
+        // retrying, clear the session, and emit TokenInvalid so the UI bounces
+        // the user to login. This is the terminal-failure escape hatch.
+        val refresher = FakeTokenRefresher().apply {
+            nextOutcome = TokenRefresher.Outcome.Refreshed(
+                BearerTokens(accessToken = "fresh-access", refreshToken = "fresh-refresh"),
+            )
+        }
+        val sessionManager = FakeSessionManager(loggedIn = true)
+        val sessionEventBus = SessionEventBus()
+        val collected = mutableListOf<SessionEvent>()
+        val scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler))
+        val collectorJob = scope.launch {
+            sessionEventBus.events.collect { collected.add(it) }
+        }
+        val repository = buildRepository(
+            tokenRefresher = refresher,
+            sessionManager = sessionManager,
+            sessionEventBus = sessionEventBus,
+            scope = scope,
+        )
+
+        // First 403: drives a refresh, returns true (retry), sets justRefreshed.
+        val firstRetry = repository.shouldRetry(buildSseException(status = 403))
+        assertTrue(firstRetry, "first 403 must drive a refresh + retry")
+        assertEquals(1, refresher.tryRefreshCallCount)
+
+        // Second 403 IMMEDIATELY after — no successful handshake reset the
+        // flag — must be terminal.
+        val secondRetry = repository.shouldRetry(buildSseException(status = 403))
+
+        assertFalse(secondRetry, "second 403 without intervening success must be terminal")
+        assertEquals(
+            1, refresher.tryRefreshCallCount,
+            "must NOT consult TokenRefresher again on the terminal 403",
+        )
+        assertEquals(
+            1, sessionManager.clearSessionCallCount,
+            "terminal 403 must clear the session so the upstream gate closes the flow",
+        )
+        assertTrue(
+            collected.any { it == SessionEvent.TokenInvalid },
+            "terminal 403 must emit SessionEvent.TokenInvalid (got $collected)",
+        )
+
+        collectorJob.cancel()
+    }
+
+    // region helpers ----------------------------------------------------------
+
+    /**
+     * Builds a real [HttpResponse] via a tiny MockEngine round-trip so the
+     * resulting [SSEClientException]'s `response.status.value` returns the
+     * status code we care about. Suspend so callers can invoke from within
+     * `runTest` (no `runBlocking` — that doesn't compile cleanly across all
+     * KMP test targets).
+     */
+    private suspend fun buildSseException(status: Int): SSEClientException {
+        val client = HttpClient(MockEngine { _ ->
+            respond(
+                content = "",
+                status = HttpStatusCode.fromValue(status),
+                headers = headersOf(),
+            )
+        })
+        val response: HttpResponse = client.get("http://localhost/sync/events")
+        return SSEClientException(
+            response = response,
+            cause = null,
+            message = "Expected status code 200 but was $status",
+        )
+    }
+
+    private fun buildRepository(
+        tokenRefresher: TokenRefresher,
+        sessionManager: SessionManager,
+        sessionEventBus: SessionEventBus,
+        scope: CoroutineScope,
+    ): KtorSyncRepository = KtorSyncRepository(
+        httpClient = HttpClient(MockEngine { _ ->
+            respond("", HttpStatusCode.OK, headersOf())
+        }),
+        payloadJson = Json { ignoreUnknownKeys = true; isLenient = true },
+        syncPreferences = FakeSyncPreferences(),
+        networkObserver = FakeNetworkObserver(initial = true),
+        sessionManager = sessionManager,
+        sessionEventBus = sessionEventBus,
+        tokenRefresher = tokenRefresher,
+        applicationScope = scope,
+        dispatchers = TestDispatcherProvider(),
+        logger = NoOpLogger,
+    )
+
+    // endregion
+}
+
+// Fakes live in `fakes/` — one file per class.

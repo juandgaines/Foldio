@@ -35,9 +35,12 @@ val syncModule = module {
     single<SyncRepository> {
         KtorSyncRepository(
             httpClient = get(),
+            payloadJson = get(),
             syncPreferences = get(),
             networkObserver = get(),
             sessionManager = get(),
+            sessionEventBus = get(),
+            tokenRefresher = get(),
             applicationScope = get(qualifier = ApplicationScopeQualifier),
             dispatchers = get(),
             logger = get(),
