@@ -44,6 +44,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -352,14 +353,37 @@ private fun SortFilterSheet(
     onAction: (FileBrowserAction) -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    // Draft state: radios + chips mutate locally; nothing commits to the VM
+    // until the user taps Apply. The sheet's enter/exit (`if
+    // (state.showSortFilterSheet) { SortFilterSheet(...) }` in the caller)
+    // means this composable re-enters composition on every open, so the
+    // `remember { mutableStateOf(...) }` calls re-snapshot the live VM state
+    // each time the user opens the sheet. Dismiss (back / swipe-down)
+    // discards the draft by leaving composition.
+    var draftSortBy by remember { mutableStateOf(state.sortBy) }
+    var draftSortOrder by remember { mutableStateOf(state.sortOrder) }
+    var draftKindFilter by remember { mutableStateOf(state.kindFilter) }
 
     FoldioSortFilterSheet(
         title = stringResource(Res.string.ds_sort_filter_title),
         sheetState = sheetState,
-        onApply = { onAction(FileBrowserAction.SetSortFilterSheetOpen(false)) },
+        onApply = {
+            // Commit only the deltas. Two flows update independently in the
+            // VM, so back-to-back dispatches may produce two paging-flow
+            // emissions — acceptable for the Apply tempo (sub-second).
+            if (draftSortBy != state.sortBy || draftSortOrder != state.sortOrder) {
+                onAction(FileBrowserAction.SetSort(draftSortBy, draftSortOrder))
+            }
+            if (draftKindFilter != state.kindFilter) {
+                onAction(FileBrowserAction.SetKindFilter(draftKindFilter))
+            }
+            onAction(FileBrowserAction.SetSortFilterSheetOpen(false))
+        },
         onReset = {
-            onAction(FileBrowserAction.SetSort(SortBy.NAME, SortOrder.ASC))
-            onAction(FileBrowserAction.SetKindFilter(null))
+            // Reset the draft only — committed state stays put until Apply.
+            draftSortBy = SortBy.NAME
+            draftSortOrder = SortOrder.ASC
+            draftKindFilter = null
         },
         onDismiss = { onAction(FileBrowserAction.SetSortFilterSheetOpen(false)) },
     ) {
@@ -370,8 +394,8 @@ private fun SortFilterSheet(
         )
         SortBy.entries.forEach { option ->
             FoldioRadioRow(
-                selected = state.sortBy == option,
-                onSelect = { onAction(FileBrowserAction.SetSort(option, state.sortOrder)) },
+                selected = draftSortBy == option,
+                onSelect = { draftSortBy = option },
                 label = sortOptionLabel(option),
             )
         }
@@ -382,9 +406,9 @@ private fun SortFilterSheet(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         FoldioSortDirectionToggle(
-            direction = state.sortOrder.toDirection(),
+            direction = draftSortOrder.toDirection(),
             onDirectionChange = { newDirection ->
-                onAction(FileBrowserAction.SetSort(state.sortBy, newDirection.toSortOrder()))
+                draftSortOrder = newDirection.toSortOrder()
             },
         )
 
@@ -402,8 +426,8 @@ private fun SortFilterSheet(
         val kindLabels: Map<FileKind?, String> = kindOptions.associateWith { kindChipLabel(it) }
         FoldioSortChipsRow(
             options = kindOptions,
-            selected = state.kindFilter,
-            onSelect = { onAction(FileBrowserAction.SetKindFilter(it)) },
+            selected = draftKindFilter,
+            onSelect = { draftKindFilter = it },
             label = { kind -> kindLabels.getValue(kind) },
         )
     }
