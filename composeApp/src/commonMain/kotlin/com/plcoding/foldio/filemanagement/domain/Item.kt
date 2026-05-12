@@ -5,7 +5,7 @@ import kotlin.time.Instant
 data class Item(
     val id: String,
     val name: String,
-    val type: ItemType,
+    val type: FileType,
     val parentId: String?,
     val mimeType: String?,
     val sizeBytes: Long?,
@@ -14,4 +14,4 @@ data class Item(
     val updatedAt: Instant,
 )
 
-enum class ItemType { REGULAR, FOLDER }
+enum class FileType { REGULAR, FOLDER }

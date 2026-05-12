@@ -49,7 +49,7 @@ import com.plcoding.foldio.core.designsystem.components.HorizontalSpacer
 import com.plcoding.foldio.core.designsystem.components.VerticalSpacer
 import com.plcoding.foldio.core.designsystem.theme.FoldioTheme
 import com.plcoding.foldio.filemanagement.domain.Item
-import com.plcoding.foldio.filemanagement.domain.ItemType
+import com.plcoding.foldio.filemanagement.domain.FileType
 import com.plcoding.foldio.filemanagement.presentation.util.formatFileMetadata
 import kotlinx.coroutines.flow.Flow
 
@@ -262,7 +262,7 @@ private fun SearchResultRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         FileTypeIcon(
-            isFolder = item.type == ItemType.FOLDER,
+            isFolder = item.type == FileType.FOLDER,
             extension = item.name.substringAfterLast('.', ""),
         )
 

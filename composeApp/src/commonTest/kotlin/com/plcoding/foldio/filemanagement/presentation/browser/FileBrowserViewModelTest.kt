@@ -10,7 +10,7 @@ import com.plcoding.foldio.filemanagement.domain.BatchOperationStatus
 import com.plcoding.foldio.filemanagement.domain.FileKind
 import com.plcoding.foldio.filemanagement.domain.FileRepository
 import com.plcoding.foldio.filemanagement.domain.Item
-import com.plcoding.foldio.filemanagement.domain.ItemType
+import com.plcoding.foldio.filemanagement.domain.FileType
 import com.plcoding.foldio.filemanagement.domain.PaginatedItems
 import com.plcoding.foldio.filemanagement.domain.SortBy
 import com.plcoding.foldio.filemanagement.domain.SortOrder
@@ -382,7 +382,7 @@ class FileBrowserViewModelTest {
         Item(
             id = "item-$idx",
             name = "Item $idx",
-            type = ItemType.REGULAR,
+            type = FileType.REGULAR,
             parentId = null,
             mimeType = "application/octet-stream",
             sizeBytes = 1024L,

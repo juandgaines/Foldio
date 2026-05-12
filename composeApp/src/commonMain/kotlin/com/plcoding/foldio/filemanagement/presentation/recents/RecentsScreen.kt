@@ -21,7 +21,7 @@ import com.plcoding.foldio.core.designsystem.components.FoldioErrorState
 import com.plcoding.foldio.core.designsystem.components.FoldioLoadingIndicator
 import com.plcoding.foldio.core.designsystem.components.FoldioScaffold
 import com.plcoding.foldio.filemanagement.domain.Item
-import com.plcoding.foldio.filemanagement.domain.ItemType
+import com.plcoding.foldio.filemanagement.domain.FileType
 import com.plcoding.foldio.filemanagement.presentation.util.RecentSection
 import com.plcoding.foldio.filemanagement.presentation.util.categorizeByTime
 import com.plcoding.foldio.filemanagement.presentation.util.formatRelativeTime
@@ -87,7 +87,7 @@ fun RecentsScreen(
                             FileItemRow(
                                 icon = {
                                     FileTypeIcon(
-                                        isFolder = item.type == ItemType.FOLDER,
+                                        isFolder = item.type == FileType.FOLDER,
                                         extension = item.name.substringAfterLast('.', ""),
                                     )
                                 },

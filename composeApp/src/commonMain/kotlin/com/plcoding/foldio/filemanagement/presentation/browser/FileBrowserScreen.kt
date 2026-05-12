@@ -119,7 +119,7 @@ import com.plcoding.foldio.core.designsystem.theme.FoldioTheme
 import com.plcoding.foldio.core.designsystem.theme.extended
 import com.plcoding.foldio.filemanagement.domain.FileKind
 import com.plcoding.foldio.filemanagement.domain.Item
-import com.plcoding.foldio.filemanagement.domain.ItemType
+import com.plcoding.foldio.filemanagement.domain.FileType
 import com.plcoding.foldio.filemanagement.domain.SortBy
 import com.plcoding.foldio.filemanagement.domain.SortOrder
 import com.plcoding.foldio.filemanagement.presentation.util.formatFileMetadata
@@ -740,7 +740,7 @@ private fun FileListContent(
             FileItemRow(
                 icon = {
                     FileTypeIcon(
-                        isFolder = item.type == ItemType.FOLDER,
+                        isFolder = item.type == FileType.FOLDER,
                         extension = item.name.substringAfterLast('.', ""),
                     )
                 },
@@ -833,7 +833,7 @@ private fun FileGridCard(
             contentAlignment = Alignment.Center,
         ) {
             FileTypeIcon(
-                isFolder = item.type == ItemType.FOLDER,
+                isFolder = item.type == FileType.FOLDER,
                 extension = item.name.substringAfterLast('.', ""),
                 modifier = Modifier.size(48.dp),
             )
@@ -869,7 +869,7 @@ private fun FileContextMenu(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 FileTypeIcon(
-                    isFolder = item.type == ItemType.FOLDER,
+                    isFolder = item.type == FileType.FOLDER,
                     extension = item.name.substringAfterLast('.', ""),
                 )
                 Column(modifier = Modifier.padding(start = 12.dp)) {
@@ -998,7 +998,7 @@ private fun DeleteConfirmationDialog(
     // fall back to the with-contents body (conservative — safer to warn about
     // contents that might exist than to undersell what "delete" will remove).
     val body = when {
-        item.type == ItemType.REGULAR -> stringResource(Res.string.delete_file_body)
+        item.type == FileType.REGULAR -> stringResource(Res.string.delete_file_body)
         childCount == 0 -> stringResource(Res.string.delete_folder_empty_body)
         else -> stringResource(Res.string.delete_folder_body)
     }

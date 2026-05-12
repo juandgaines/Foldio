@@ -51,7 +51,7 @@ val MIGRATION_2_3 = object : Migration(2, 3) {
  * `ORDER BY CASE WHEN type='FOLDER' THEN 0 ELSE 1 END` clause in
  * `ItemDao.pagingSource` continues to put folders first (UPG-002-010).
  *
- * `parseItemType` still maps `"FILE"` -> `ItemType.REGULAR` as a
+ * `parseFileType` still maps `"FILE"` -> `FileType.REGULAR` as a
  * defensive dual-read for the short window where the app may run on
  * a device where the migration hasn't executed yet (e.g. crash on
  * first launch after upgrade).

@@ -6,7 +6,7 @@ import com.plcoding.foldio.core.domain.util.map
 import com.plcoding.foldio.core.domain.util.onFailure
 import com.plcoding.foldio.core.domain.util.onSuccess
 import com.plcoding.foldio.filemanagement.domain.FileRepository
-import com.plcoding.foldio.filemanagement.domain.ItemType
+import com.plcoding.foldio.filemanagement.domain.FileType
 import com.plcoding.foldio.filemanagement.presentation.util.toDispatchedUiText
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -71,7 +71,7 @@ class MovePickerViewModel(
             fileRepository.getItems(parentId = null, cursor = null, limit = 100)
                 .onSuccess { paginated ->
                     val folders = paginated.items
-                        .filter { it.type == ItemType.FOLDER && it.id != itemId }
+                        .filter { it.type == FileType.FOLDER && it.id != itemId }
                         .map { FolderNode(item = it, depth = 0) }
                     _state.update { it.copy(rootFolders = folders, isLoading = false) }
                 }
@@ -120,7 +120,7 @@ class MovePickerViewModel(
         return fileRepository.getItems(parentId = parentId, cursor = null, limit = 100)
             .map { paginated ->
                 paginated.items
-                    .filter { it.type == ItemType.FOLDER && it.id != itemId }
+                    .filter { it.type == FileType.FOLDER && it.id != itemId }
                     .map { FolderNode(item = it, depth = depth) }
             }
             .let { result ->

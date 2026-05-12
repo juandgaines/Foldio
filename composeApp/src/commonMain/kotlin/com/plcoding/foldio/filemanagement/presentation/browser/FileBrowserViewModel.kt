@@ -11,7 +11,7 @@ import com.plcoding.foldio.core.domain.util.onSuccess
 import com.plcoding.foldio.filemanagement.domain.FileKind
 import com.plcoding.foldio.filemanagement.domain.FileRepository
 import com.plcoding.foldio.filemanagement.domain.Item
-import com.plcoding.foldio.filemanagement.domain.ItemType
+import com.plcoding.foldio.filemanagement.domain.FileType
 import com.plcoding.foldio.filemanagement.domain.SortBy
 import com.plcoding.foldio.filemanagement.domain.SortOrder
 import com.plcoding.foldio.core.presentation.util.UiText
@@ -385,8 +385,8 @@ class FileBrowserViewModel(
             return
         }
         when (item.type) {
-            ItemType.FOLDER -> navigateToFolder(item)
-            ItemType.REGULAR -> {
+            FileType.FOLDER -> navigateToFolder(item)
+            FileType.REGULAR -> {
                 viewModelScope.launch {
                     eventChannel.send(FileBrowserEvent.NavigateToFileDetail(item.id))
                 }
@@ -485,7 +485,7 @@ class FileBrowserViewModel(
                 deleteTargetChildCount = null,
             )
         }
-        if (item.type == ItemType.FOLDER) {
+        if (item.type == FileType.FOLDER) {
             viewModelScope.launch {
                 val count = fileRepository.countChildren(item.id)
                 _state.update { current ->

@@ -14,8 +14,8 @@ import com.plcoding.foldio.filemanagement.domain.BatchFailureKind
 import com.plcoding.foldio.filemanagement.domain.BatchOperationHandle
 import com.plcoding.foldio.filemanagement.domain.BatchOperationStatus
 import com.plcoding.foldio.filemanagement.domain.BatchStatus
+import com.plcoding.foldio.filemanagement.domain.FileType
 import com.plcoding.foldio.filemanagement.domain.Item
-import com.plcoding.foldio.filemanagement.domain.ItemType
 import com.plcoding.foldio.filemanagement.domain.PaginatedItems
 import com.plcoding.foldio.filemanagement.domain.StorageUsage
 import kotlin.time.Instant
@@ -23,7 +23,7 @@ import kotlin.time.Instant
 internal fun ContentItemDto.toDomain(): Item = Item(
     id = id,
     name = name,
-    type = parseItemType(type),
+    type = parseFileType(type),
     parentId = parentId,
     mimeType = mimeType,
     sizeBytes = sizeBytes,
@@ -53,7 +53,7 @@ internal fun Item.toEntity(): ItemEntity = ItemEntity(
 internal fun ItemEntity.toDomain(): Item = Item(
     id = id,
     name = name,
-    type = parseItemType(type),
+    type = parseFileType(type),
     parentId = parentId,
     mimeType = mimeType,
     sizeBytes = sizeBytes,
@@ -63,7 +63,7 @@ internal fun ItemEntity.toDomain(): Item = Item(
 )
 
 /**
- * Single source of truth for `String → ItemType` resolution — both the DTO
+ * Single source of truth for `String → FileType` resolution — both the DTO
  * and the Room entity carry the type as a raw string, so keep the mapping
  * centralized.
  *
@@ -76,9 +76,9 @@ internal fun ItemEntity.toDomain(): Item = Item(
  * to REGULAR explicitly; flip the fallback to `error(...)` if we ever want
  * unknowns to be a fatal signal.
  */
-private fun parseItemType(raw: String): ItemType {
-    if (raw == "FILE") return ItemType.REGULAR
-    return runCatching { ItemType.valueOf(raw) }.getOrDefault(ItemType.REGULAR)
+private fun parseFileType(raw: String): FileType {
+    if (raw == "FILE") return FileType.REGULAR
+    return runCatching { FileType.valueOf(raw) }.getOrDefault(FileType.REGULAR)
 }
 
 internal fun StorageUsageDto.toDomain(): StorageUsage = StorageUsage(

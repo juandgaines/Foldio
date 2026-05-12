@@ -2,35 +2,35 @@ package com.plcoding.foldio.filemanagement.data
 
 import com.plcoding.foldio.filemanagement.data.database.ItemEntity
 import com.plcoding.foldio.filemanagement.data.dto.ContentItemDto
-import com.plcoding.foldio.filemanagement.domain.ItemType
+import com.plcoding.foldio.filemanagement.domain.FileType
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
 /**
  * Covers the type-discriminator parsing contract pinned by UPG-002-006 / -007.
  *
- * Exercises `parseItemType` indirectly through the public `toDomain()`
+ * Exercises `parseFileType` indirectly through the public `toDomain()`
  * mappers since the function is intentionally file-private — the DTO and
- * entity boundaries are the only places callers see resolved `ItemType`.
+ * entity boundaries are the only places callers see resolved `FileType`.
  */
 class ItemMapperTest {
 
     @Test
-    fun `DTO with type REGULAR parses to ItemType_REGULAR`() {
+    fun `DTO with type REGULAR parses to FileType_REGULAR`() {
         val dto = sampleDto(type = "REGULAR")
 
         val item = dto.toDomain()
 
-        assertEquals(ItemType.REGULAR, item.type)
+        assertEquals(FileType.REGULAR, item.type)
     }
 
     @Test
-    fun `DTO with type FOLDER parses to ItemType_FOLDER`() {
+    fun `DTO with type FOLDER parses to FileType_FOLDER`() {
         val dto = sampleDto(type = "FOLDER")
 
         val item = dto.toDomain()
 
-        assertEquals(ItemType.FOLDER, item.type)
+        assertEquals(FileType.FOLDER, item.type)
     }
 
     @Test
@@ -41,7 +41,7 @@ class ItemMapperTest {
 
         val item = dto.toDomain()
 
-        assertEquals(ItemType.REGULAR, item.type)
+        assertEquals(FileType.REGULAR, item.type)
     }
 
     @Test
@@ -53,7 +53,7 @@ class ItemMapperTest {
 
         val item = entity.toDomain()
 
-        assertEquals(ItemType.REGULAR, item.type)
+        assertEquals(FileType.REGULAR, item.type)
     }
 
     @Test
@@ -64,7 +64,7 @@ class ItemMapperTest {
 
         val item = dto.toDomain()
 
-        assertEquals(ItemType.REGULAR, item.type)
+        assertEquals(FileType.REGULAR, item.type)
     }
 
     private fun sampleDto(type: String) = ContentItemDto(
