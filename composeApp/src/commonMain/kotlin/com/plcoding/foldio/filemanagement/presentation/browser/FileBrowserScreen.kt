@@ -45,6 +45,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -357,12 +358,22 @@ private fun SortFilterSheet(
     // until the user taps Apply. The sheet's enter/exit (`if
     // (state.showSortFilterSheet) { SortFilterSheet(...) }` in the caller)
     // means this composable re-enters composition on every open, so the
-    // `remember { mutableStateOf(...) }` calls re-snapshot the live VM state
-    // each time the user opens the sheet. Dismiss (back / swipe-down)
-    // discards the draft by leaving composition.
-    var draftSortBy by remember { mutableStateOf(state.sortBy) }
-    var draftSortOrder by remember { mutableStateOf(state.sortOrder) }
-    var draftKindFilter by remember { mutableStateOf(state.kindFilter) }
+    // initial values re-snapshot the live VM state each time the user opens
+    // the sheet. Dismiss (back / swipe-down) discards the draft by leaving
+    // composition.
+    //
+    // `rememberSaveable` (not plain `remember`) so config-change rotations
+    // while the sheet is open preserve the in-progress draft selections
+    // instead of bouncing them back to the live VM state mid-edit.
+    var draftSortBy by rememberSaveable(stateSaver = SortBySaver) {
+        mutableStateOf(state.sortBy)
+    }
+    var draftSortOrder by rememberSaveable(stateSaver = SortOrderSaver) {
+        mutableStateOf(state.sortOrder)
+    }
+    var draftKindFilter by rememberSaveable(stateSaver = KindFilterSaver) {
+        mutableStateOf(state.kindFilter)
+    }
 
     FoldioSortFilterSheet(
         title = stringResource(Res.string.ds_sort_filter_title),
@@ -1051,3 +1062,26 @@ private fun buildBreadcrumbPath(
     path.add(BreadcrumbItem(id = currentFolder.id, name = currentFolder.name))
     return path
 }
+
+// --- Sort/filter draft-state savers (rememberSaveable) ---
+//
+// `rememberSaveable` round-trips through `SavedStateRegistry`, which only knows
+// how to store primitive types — enums need a custom Saver. We save the enum's
+// `.name` (a String) and restore via `valueOf`. The kind-filter saver handles
+// the nullable case via the empty-string sentinel `""` (FileKind.entries never
+// contains an empty-named value, so this is safe).
+
+private val SortBySaver: Saver<SortBy, String> = Saver(
+    save = { it.name },
+    restore = { SortBy.valueOf(it) },
+)
+
+private val SortOrderSaver: Saver<SortOrder, String> = Saver(
+    save = { it.name },
+    restore = { SortOrder.valueOf(it) },
+)
+
+private val KindFilterSaver: Saver<FileKind?, String> = Saver(
+    save = { it?.name.orEmpty() },
+    restore = { name -> if (name.isEmpty()) null else FileKind.valueOf(name) },
+)
