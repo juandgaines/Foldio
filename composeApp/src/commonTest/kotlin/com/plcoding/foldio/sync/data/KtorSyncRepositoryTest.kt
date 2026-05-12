@@ -1,17 +1,16 @@
 package com.plcoding.foldio.sync.data
 
 import com.plcoding.foldio.auth.data.token.TokenRefresher
-import com.plcoding.foldio.auth.domain.AuthInfo
 import com.plcoding.foldio.auth.domain.SessionEvent
 import com.plcoding.foldio.auth.domain.SessionEventBus
 import com.plcoding.foldio.auth.domain.SessionManager
-import com.plcoding.foldio.auth.test.FakeMasterKeyStore
 import com.plcoding.foldio.auth.test.FakeNetworkObserver
-import com.plcoding.foldio.core.logging.FoldioLogger
 import com.plcoding.foldio.core.test.TestDispatcherProvider
-import com.plcoding.foldio.sync.domain.SyncPreferences
+import com.plcoding.foldio.sync.data.fakes.FakeSessionManager
+import com.plcoding.foldio.sync.data.fakes.FakeSyncPreferences
+import com.plcoding.foldio.sync.data.fakes.FakeTokenRefresher
+import com.plcoding.foldio.sync.data.fakes.NoOpLogger
 import io.ktor.client.HttpClient
-import kotlinx.serialization.json.Json
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
 import io.ktor.client.plugins.auth.providers.BearerTokens
@@ -22,13 +21,10 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -217,86 +213,4 @@ class KtorSyncRepositoryTest {
     // endregion
 }
 
-// region Fakes -----------------------------------------------------------------
-
-/**
- * Concrete [TokenRefresher] subclass that records calls and returns canned
- * outcomes. We extend the real class (rather than introducing an interface) so
- * the production constructor in [KtorSyncRepository] keeps its concrete-type
- * dependency. Construction arg `authApiServiceProvider` is supplied as a
- * never-called lambda because [tryRefresh] is overridden.
- */
-private class FakeTokenRefresher : TokenRefresher(
-    sessionManager = NeverCalledSessionManager,
-    sessionEventBus = SessionEventBus(),
-    masterKeyStore = FakeMasterKeyStore(),
-    authApiServiceProvider = { error("AuthApiService must not be resolved by the fake refresher") },
-) {
-    var nextOutcome: Outcome = Outcome.Failed
-    var tryRefreshCallCount: Int = 0
-        private set
-
-    override suspend fun tryRefresh(failedAccessToken: String?): Outcome {
-        tryRefreshCallCount++
-        return nextOutcome
-    }
-}
-
-/** Sentinel SessionManager for the FakeTokenRefresher's super-call — never used. */
-private object NeverCalledSessionManager : SessionManager {
-    override val currentToken: StateFlow<String?> = MutableStateFlow<String?>(null).asStateFlow()
-    override val isLoggedIn: StateFlow<Boolean> = MutableStateFlow(false).asStateFlow()
-    override val isHydrated: StateFlow<Boolean> = MutableStateFlow(true).asStateFlow()
-    override suspend fun setSession(authInfo: AuthInfo, email: String?) = error("never called")
-    override suspend fun clearSession() = error("never called")
-    override suspend fun getAccessToken(): String? = error("never called")
-    override suspend fun getRefreshToken(): String? = error("never called")
-    override suspend fun getUserId(): String? = error("never called")
-    override suspend fun getEmail(): String? = error("never called")
-}
-
-/** Minimal SessionManager fake that counts `clearSession` invocations. */
-private class FakeSessionManager(loggedIn: Boolean) : SessionManager {
-    private val _isLoggedIn = MutableStateFlow(loggedIn)
-    private val _currentToken = MutableStateFlow<String?>(if (loggedIn) "test-access" else null)
-    override val currentToken: StateFlow<String?> = _currentToken.asStateFlow()
-    override val isLoggedIn: StateFlow<Boolean> = _isLoggedIn.asStateFlow()
-    override val isHydrated: StateFlow<Boolean> = MutableStateFlow(true).asStateFlow()
-
-    var clearSessionCallCount: Int = 0
-        private set
-
-    override suspend fun setSession(authInfo: AuthInfo, email: String?) {
-        _currentToken.value = authInfo.accessToken
-        _isLoggedIn.value = true
-    }
-
-    override suspend fun clearSession() {
-        clearSessionCallCount++
-        _currentToken.value = null
-        _isLoggedIn.value = false
-    }
-
-    override suspend fun getAccessToken(): String? = _currentToken.value
-    override suspend fun getRefreshToken(): String? = if (_isLoggedIn.value) "test-refresh" else null
-    override suspend fun getUserId(): String? = if (_isLoggedIn.value) "user-1" else null
-    override suspend fun getEmail(): String? = if (_isLoggedIn.value) "user@example.com" else null
-}
-
-/** Minimal SyncPreferences fake — KtorSyncRepository only reads `lastEventId` + `syncWifiOnly`. */
-private class FakeSyncPreferences : SyncPreferences {
-    override val lastEventId = flowOf<String?>(null)
-    override val syncWifiOnly = flowOf(false)
-    override suspend fun setLastEventId(eventId: String) = Unit
-    override suspend fun clearLastEventId() = Unit
-    override suspend fun setSyncWifiOnly(enabled: Boolean) = Unit
-}
-
-private object NoOpLogger : FoldioLogger {
-    override fun debug(tag: String, message: String, throwable: Throwable?) = Unit
-    override fun info(tag: String, message: String, throwable: Throwable?) = Unit
-    override fun warn(tag: String, message: String, throwable: Throwable?) = Unit
-    override fun error(tag: String, message: String, throwable: Throwable?) = Unit
-}
-
-// endregion
+// Fakes live in `fakes/` — one file per class.
