@@ -9,19 +9,75 @@ import androidx.room.Upsert
 interface ItemDao {
 
     /**
-     * Paging 3 Room auto-generates a PagingSource implementation from this query.
-     * The `Int` key = row offset, managed internally by Paging.
-     * Folders ordered before files, then alphabetic (matches AC-002-002).
+     * Paging 3 Room auto-generates a PagingSource per `(SortBy, SortOrder)`
+     * combination below. `FileRepositoryImpl.pagedItems(...)` picks the right
+     * method based on the current sort state — Room's `@Query` is compile-time
+     * SQL, so dynamic ORDER BY isn't expressible without `@RawQuery`.
      *
-     * IS :parentId handles NULL comparison for root-level items — Room translates
-     * `parentId IS :parentId` to `parentId IS NULL` when parentId is null and to
-     * `parentId = :parentId` otherwise.
+     * Every variant keeps the folders-before-files invariant
+     * (`CASE WHEN type='FOLDER' THEN 0 ELSE 1 END ASC`) as the primary sort,
+     * matching the server contract in `docs/backend-api/03-items.md`. The
+     * selected user sort is the secondary key.
+     *
+     * `parentId IS :parentId` handles NULL for root — Room translates this to
+     * `parentId IS NULL` when null, `parentId = :parentId` otherwise.
+     *
+     * SIZE / TYPE quirks:
+     *   - Folders have `sizeBytes = NULL` and no `mimeType`. Because folders
+     *     are pinned first by the primary sort, the secondary sort only orders
+     *     files — `NULLS LAST` is implicit.
+     *   - TYPE sorting on the server groups by `FileKind` (IMAGE → VIDEO → …).
+     *     Locally we sort by `mimeType` lexicographically, which is close enough
+     *     because the cache only holds items from the latest server response
+     *     (cleared on REFRESH per FilesRemoteMediator).
      */
     @Query(
         "SELECT * FROM items WHERE parentId IS :parentId " +
             "ORDER BY CASE WHEN type='FOLDER' THEN 0 ELSE 1 END ASC, name ASC"
     )
-    fun pagingSource(parentId: String?): PagingSource<Int, ItemEntity>
+    fun pagingSourceByNameAsc(parentId: String?): PagingSource<Int, ItemEntity>
+
+    @Query(
+        "SELECT * FROM items WHERE parentId IS :parentId " +
+            "ORDER BY CASE WHEN type='FOLDER' THEN 0 ELSE 1 END ASC, name DESC"
+    )
+    fun pagingSourceByNameDesc(parentId: String?): PagingSource<Int, ItemEntity>
+
+    @Query(
+        "SELECT * FROM items WHERE parentId IS :parentId " +
+            "ORDER BY CASE WHEN type='FOLDER' THEN 0 ELSE 1 END ASC, updatedAt ASC"
+    )
+    fun pagingSourceByDateAsc(parentId: String?): PagingSource<Int, ItemEntity>
+
+    @Query(
+        "SELECT * FROM items WHERE parentId IS :parentId " +
+            "ORDER BY CASE WHEN type='FOLDER' THEN 0 ELSE 1 END ASC, updatedAt DESC"
+    )
+    fun pagingSourceByDateDesc(parentId: String?): PagingSource<Int, ItemEntity>
+
+    @Query(
+        "SELECT * FROM items WHERE parentId IS :parentId " +
+            "ORDER BY CASE WHEN type='FOLDER' THEN 0 ELSE 1 END ASC, sizeBytes ASC"
+    )
+    fun pagingSourceBySizeAsc(parentId: String?): PagingSource<Int, ItemEntity>
+
+    @Query(
+        "SELECT * FROM items WHERE parentId IS :parentId " +
+            "ORDER BY CASE WHEN type='FOLDER' THEN 0 ELSE 1 END ASC, sizeBytes DESC"
+    )
+    fun pagingSourceBySizeDesc(parentId: String?): PagingSource<Int, ItemEntity>
+
+    @Query(
+        "SELECT * FROM items WHERE parentId IS :parentId " +
+            "ORDER BY CASE WHEN type='FOLDER' THEN 0 ELSE 1 END ASC, mimeType ASC, name ASC"
+    )
+    fun pagingSourceByTypeAsc(parentId: String?): PagingSource<Int, ItemEntity>
+
+    @Query(
+        "SELECT * FROM items WHERE parentId IS :parentId " +
+            "ORDER BY CASE WHEN type='FOLDER' THEN 0 ELSE 1 END ASC, mimeType DESC, name ASC"
+    )
+    fun pagingSourceByTypeDesc(parentId: String?): PagingSource<Int, ItemEntity>
 
     @Query("SELECT * FROM items WHERE parentId IS :parentId ORDER BY CASE WHEN type='FOLDER' THEN 0 ELSE 1 END ASC, name ASC")
     suspend fun getByParentId(parentId: String?): List<ItemEntity>
