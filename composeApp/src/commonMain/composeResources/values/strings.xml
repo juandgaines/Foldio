@@ -306,6 +306,12 @@
     <string name="files_batch_delete">Delete</string>
     <string name="files_batch_move">Move</string>
     <string name="files_batch_too_many">Maximum 100 items per operation.</string>
+    <string name="files_batch_progress_delete">Deleting %1$d items…</string>
+    <string name="files_batch_progress_move">Moving %1$d items…</string>
+    <string name="files_batch_completed_delete">Deleted %1$d items.</string>
+    <string name="files_batch_completed_move">Moved %1$d items.</string>
+    <string name="files_batch_failed">Operation failed.</string>
+    <string name="files_batch_dismiss">Dismiss</string>
 
     <!-- DS components: top bar back button content description -->
     <string name="ds_browse_top_bar_back_a11y">Back</string>

@@ -85,6 +85,27 @@ data class FileBrowserState(
      * [isSelectionMode] is false.
      */
     val selectedIds: Set<String> = emptySet(),
+    /**
+     * Live progress of an in-flight async batch operation (UPG-002-029).
+     * `null` between operations; populated when the user triggers an async
+     * batch that returns an operationId, then mutated by SSE
+     * `OPERATION_PROGRESS` / `OPERATION_COMPLETED` / `OPERATION_FAILED` events.
+     */
+    val activeBatchOperation: BatchProgress? = null,
 )
+
+/**
+ * Snapshot of an in-flight async batch operation (UPG-002-029). Pure VM
+ * state — no UI work in here.
+ */
+data class BatchProgress(
+    val operationId: String,
+    val kind: BatchKind,
+    val totalItems: Int,
+    val progress: Int = 0,
+    val isComplete: Boolean = false,
+)
+
+enum class BatchKind { DELETE, MOVE }
 
 enum class ViewMode { LIST, GRID }

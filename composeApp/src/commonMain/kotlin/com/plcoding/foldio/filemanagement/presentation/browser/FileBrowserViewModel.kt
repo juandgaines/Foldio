@@ -16,10 +16,12 @@ import com.plcoding.foldio.filemanagement.domain.SortBy
 import com.plcoding.foldio.filemanagement.domain.SortOrder
 import com.plcoding.foldio.core.presentation.util.UiText
 import com.plcoding.foldio.filemanagement.presentation.util.toDispatchedUiText
+import com.plcoding.foldio.sync.domain.SyncEvent
 import com.plcoding.foldio.sync.domain.SyncRepository
 import com.plcoding.foldio.sync.domain.SyncStatus
 import foldio.composeapp.generated.resources.Res
 import foldio.composeapp.generated.resources.files_batch_too_many
+import foldio.composeapp.generated.resources.files_batch_failed
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
@@ -61,6 +63,7 @@ class FileBrowserViewModel(
         .onStart {
             observeNetworkStatus()
             observeSyncStatus()
+            observeBatchSyncEvents()
             loadStorageUsage()
         }
         .stateIn(
@@ -112,6 +115,53 @@ class FileBrowserViewModel(
         val sortOrder: SortOrder,
         val kindFilter: FileKind?,
     )
+
+    /**
+     * UPG-002-029: subscribe to SSE batch-operation events. Only emissions
+     * matching [_state]'s active operationId are applied; everything else
+     * is ignored so two batches (own + remote) can't trample each other.
+     */
+    private fun observeBatchSyncEvents() {
+        syncRepository.events
+            .onEach { event ->
+                val active = _state.value.activeBatchOperation ?: return@onEach
+                when (event) {
+                    is SyncEvent.OperationProgress -> {
+                        if (event.operationId != active.operationId) return@onEach
+                        _state.update {
+                            val current = it.activeBatchOperation ?: return@update it
+                            it.copy(
+                                activeBatchOperation = current.copy(progress = event.progress),
+                            )
+                        }
+                    }
+                    is SyncEvent.OperationCompleted -> {
+                        if (event.operationId != active.operationId) return@onEach
+                        _state.update {
+                            val current = it.activeBatchOperation ?: return@update it
+                            it.copy(
+                                activeBatchOperation = current.copy(
+                                    progress = 100,
+                                    isComplete = true,
+                                ),
+                            )
+                        }
+                        _refreshSignal.emit(Unit)
+                    }
+                    is SyncEvent.OperationFailed -> {
+                        if (event.operationId != active.operationId) return@onEach
+                        _state.update { it.copy(activeBatchOperation = null) }
+                        eventChannel.send(
+                            FileBrowserEvent.ShowError(
+                                UiText.Resource(Res.string.files_batch_failed),
+                            ),
+                        )
+                    }
+                    else -> Unit
+                }
+            }
+            .launchIn(viewModelScope)
+    }
 
     private fun observeNetworkStatus() {
         networkObserver.isConnected
@@ -230,6 +280,9 @@ class FileBrowserViewModel(
             }
             FileBrowserAction.ConfirmBatchDelete -> batchDelete()
             is FileBrowserAction.ConfirmBatchMove -> batchMove(action.targetParentId)
+            FileBrowserAction.DismissBatchProgress -> {
+                _state.update { it.copy(activeBatchOperation = null) }
+            }
         }
     }
 
@@ -490,16 +543,18 @@ class FileBrowserViewModel(
     }
 
     /**
-     * UPG-002-027 + UPG-002-031: selections of 1..[FileRepository.BATCH_SYNC_THRESHOLD]
-     * hit the sync endpoint and block-and-refresh; anything larger is rejected
-     * client-side per the server cap. The async batch endpoints are not wired
-     * from the UI — Figma defines no batch-progress affordance and the
-     * threshold equals the server cap, leaving no valid async range.
+     * UPG-002-027 + UPG-002-031: route by selection size. At-or-below
+     * [FileRepository.BATCH_SYNC_THRESHOLD] we block-and-refresh; above the
+     * threshold we kick the async endpoint and let the SSE listener +
+     * progress card drive the UI. > 100 items rejects client-side per the
+     * server cap.
      */
     private fun batchDelete() {
         val ids = _state.value.selectedIds.toList()
         if (ids.isEmpty()) return
         if (ids.size > FileRepository.BATCH_SYNC_THRESHOLD) {
+            // The threshold equals the server hard-cap (100), so anything
+            // larger must be rejected before any wire call.
             viewModelScope.launch {
                 eventChannel.send(
                     FileBrowserEvent.ShowError(
@@ -510,16 +565,36 @@ class FileBrowserViewModel(
             return
         }
         viewModelScope.launch {
-            fileRepository.batchDelete(ids)
-                .onSuccess {
-                    _state.update {
-                        it.copy(isSelectionMode = false, selectedIds = emptySet())
+            if (ids.size <= FileRepository.BATCH_SYNC_THRESHOLD) {
+                fileRepository.batchDelete(ids)
+                    .onSuccess {
+                        _state.update {
+                            it.copy(isSelectionMode = false, selectedIds = emptySet())
+                        }
+                        _refreshSignal.emit(Unit)
                     }
-                    _refreshSignal.emit(Unit)
-                }
-                .onFailure { error ->
-                    eventChannel.send(FileBrowserEvent.ShowError(error.toDispatchedUiText()))
-                }
+                    .onFailure { error ->
+                        eventChannel.send(FileBrowserEvent.ShowError(error.toDispatchedUiText()))
+                    }
+            } else {
+                fileRepository.batchDeleteAsync(ids)
+                    .onSuccess { handle ->
+                        _state.update {
+                            it.copy(
+                                isSelectionMode = false,
+                                selectedIds = emptySet(),
+                                activeBatchOperation = BatchProgress(
+                                    operationId = handle.operationId,
+                                    kind = BatchKind.DELETE,
+                                    totalItems = handle.totalItems,
+                                ),
+                            )
+                        }
+                    }
+                    .onFailure { error ->
+                        eventChannel.send(FileBrowserEvent.ShowError(error.toDispatchedUiText()))
+                    }
+            }
         }
     }
 
@@ -537,16 +612,36 @@ class FileBrowserViewModel(
             return
         }
         viewModelScope.launch {
-            fileRepository.batchMove(ids, targetParentId)
-                .onSuccess {
-                    _state.update {
-                        it.copy(isSelectionMode = false, selectedIds = emptySet())
+            if (ids.size <= FileRepository.BATCH_SYNC_THRESHOLD) {
+                fileRepository.batchMove(ids, targetParentId)
+                    .onSuccess {
+                        _state.update {
+                            it.copy(isSelectionMode = false, selectedIds = emptySet())
+                        }
+                        _refreshSignal.emit(Unit)
                     }
-                    _refreshSignal.emit(Unit)
-                }
-                .onFailure { error ->
-                    eventChannel.send(FileBrowserEvent.ShowError(error.toDispatchedUiText()))
-                }
+                    .onFailure { error ->
+                        eventChannel.send(FileBrowserEvent.ShowError(error.toDispatchedUiText()))
+                    }
+            } else {
+                fileRepository.batchMoveAsync(ids, targetParentId)
+                    .onSuccess { handle ->
+                        _state.update {
+                            it.copy(
+                                isSelectionMode = false,
+                                selectedIds = emptySet(),
+                                activeBatchOperation = BatchProgress(
+                                    operationId = handle.operationId,
+                                    kind = BatchKind.MOVE,
+                                    totalItems = handle.totalItems,
+                                ),
+                            )
+                        }
+                    }
+                    .onFailure { error ->
+                        eventChannel.send(FileBrowserEvent.ShowError(error.toDispatchedUiText()))
+                    }
+            }
         }
     }
 

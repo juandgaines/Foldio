@@ -93,4 +93,10 @@ sealed interface FileBrowserAction {
      * [targetParentId]. Null target = move to root.
      */
     data class ConfirmBatchMove(val targetParentId: String?) : FileBrowserAction
+
+    /**
+     * Dismiss the live async batch progress card (after completion or after
+     * the user acknowledges a failure).
+     */
+    data object DismissBatchProgress : FileBrowserAction
 }
