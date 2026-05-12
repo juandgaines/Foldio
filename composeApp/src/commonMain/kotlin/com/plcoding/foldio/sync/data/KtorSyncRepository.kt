@@ -73,9 +73,12 @@ import kotlin.time.Duration.Companion.seconds
  *
  * ### Reconnect & backoff (AC-006-015..017)
  * Exponential: 1s → 2s → 4s → 8s → 16s → 30s cap, implemented inside `retryWhen`.
- * Successfully receiving any event resets the counter. Token refresh is driven by the
- * shared Ktor Auth plugin (`HttpClientFactory.installTokenInterceptor`) which loads
- * the latest token before each attempt — no separate refresh call here (AC-006-017).
+ * Successfully receiving any event resets the counter. Token refresh on SSE 401/403 is
+ * delegated to [TokenRefresher.tryRefresh] from inside [shouldRetry] — Ktor's Bearer
+ * Auth plugin does NOT intercept SSE responses (the plugin only triggers `refreshTokens`
+ * on REST 401s), so we explicitly route auth failures through the shared refresh
+ * pipeline. A second 401/403 after a successful refresh is treated as terminal (BUG-002,
+ * AC-006-017).
  *
  * ### Heartbeat detection (AC-006-020..021)
  * Each incoming frame's wait is wrapped in [withTimeoutOrNull]. A timeout throws
