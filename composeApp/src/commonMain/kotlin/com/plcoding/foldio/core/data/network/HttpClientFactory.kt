@@ -55,14 +55,11 @@ private const val KTOR_LOG_TAG = "KtorHttp"
  *                platform entry point: `BuildConfig.DEBUG` on Android, `Platform.isDebugBinary`
  *                on iOS.
  */
-@Suppress("UNUSED_PARAMETER")
 fun createHttpClient(
     isDebug: Boolean,
     foldioLogger: FoldioLogger,
     extraConfig: HttpClientConfig<*>.() -> Unit = {},
 ): HttpClient {
-    // isDebug retained for future build-variant behavior; logging is now unconditional
-    // per AC-001-042.
     return HttpClient(createPlatformEngine()) {
         install(ContentNegotiation) {
             json(
@@ -77,19 +74,33 @@ fun createHttpClient(
         // streams from `text/event-stream` endpoints and auto-sends `Last-Event-ID`
         // on reconnect. Consumers open SSE sessions via `HttpClient.sse { ... }`.
         install(SSE)
+        // HttpTimeout is installed bare (no global config) only so the per-request
+        // `timeout { … }` DSL is callable downstream. KtorSyncRepository.openSseFlow
+        // uses it to opt the SSE stream into INFINITE socket / request timeouts —
+        // the app-level HEARTBEAT_TIMEOUT watchdog is the only thing that should
+        // bound liveness on SSE. Regular REST calls fall through to engine defaults.
+        install(HttpTimeout)
         install(Logging) {
             // FoldioLogger-backed logger — writes to Logcat on Android (tag `KtorHttp`)
             // and to stdout on iOS (captured by Xcode's debug console) via Kermit.
             logger = ktorLogger(foldioLogger)
 
-            // SECURITY (spec 015 / AC-001-042): LogLevel.HEADERS always — never log
-            // request/response bodies. Auth endpoints include plaintext email/password
-            // in request bodies; Ktor does not redact request bodies, only the
-            // Authorization header. AC-001-042: "No credentials appear in logs" applies
-            // to ALL builds, not release-only. Keeping this unconditional guarantees a
-            // debug build (or a future release configured with isDebug=true by mistake)
-            // cannot leak credentials.
-            level = LogLevel.BODY
+            // BUILD-CONDITIONAL log level:
+            //   debug   → LogLevel.BODY    (helpful for diagnosing API integrations)
+            //   release → LogLevel.HEADERS (mandatory per AC-001-042 — request bodies
+            //             expose email + verification tokens + master-key wrap material
+            //             even under ZK auth where passwords aren't on the wire)
+            //
+            // KNOWN SIDE-EFFECT of LogLevel.BODY (KTOR-7160): the Logging plugin
+            // drains response bodies for logging, which kills `text/event-stream`
+            // streaming. So **SSE will not work in debug builds** as long as the
+            // shared HttpClient runs at BODY level. Release builds (HEADERS) are
+            // unaffected. The medium-term fix is splitting SSE onto its own
+            // HttpClient with a HEADERS-only Logging config — tracked as a
+            // follow-up. For now, debug developers either tolerate broken SSE
+            // for the body-log debug value or temporarily switch to HEADERS
+            // locally.
+            level = if (isDebug) LogLevel.BODY else LogLevel.HEADERS
         }
         defaultRequest {
             url("$BASE_URL_HTTP/")

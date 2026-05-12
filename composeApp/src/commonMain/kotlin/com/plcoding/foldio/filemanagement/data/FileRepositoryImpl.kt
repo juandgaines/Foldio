@@ -65,7 +65,35 @@ internal class FileRepositoryImpl(
                 order = sortOrder.wire,
                 kind = kindFilter?.wire,
             ),
-            pagingSourceFactory = { itemDao.pagingSource(parentId) },
+            pagingSourceFactory = {
+                // Room's @Query SQL is compile-time, so we pick the right
+                // DAO method per (SortBy, SortOrder) instead of building
+                // dynamic ORDER BY. The mediator above clears the cache on
+                // REFRESH (FilesRemoteMediator lines 91-94), so the query
+                // returns only items matching the current sort/filter.
+                when (sortBy) {
+                    SortBy.NAME -> if (sortOrder == SortOrder.ASC) {
+                        itemDao.pagingSourceByNameAsc(parentId)
+                    } else {
+                        itemDao.pagingSourceByNameDesc(parentId)
+                    }
+                    SortBy.DATE -> if (sortOrder == SortOrder.ASC) {
+                        itemDao.pagingSourceByDateAsc(parentId)
+                    } else {
+                        itemDao.pagingSourceByDateDesc(parentId)
+                    }
+                    SortBy.SIZE -> if (sortOrder == SortOrder.ASC) {
+                        itemDao.pagingSourceBySizeAsc(parentId)
+                    } else {
+                        itemDao.pagingSourceBySizeDesc(parentId)
+                    }
+                    SortBy.TYPE -> if (sortOrder == SortOrder.ASC) {
+                        itemDao.pagingSourceByTypeAsc(parentId)
+                    } else {
+                        itemDao.pagingSourceByTypeDesc(parentId)
+                    }
+                }
+            },
         ).flow.map { pagingData ->
             pagingData.map { entity -> entity.toDomain() }
         }
