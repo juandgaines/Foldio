@@ -250,3 +250,95 @@ Still unconfirmed. The new first-tab nav slot is a screen-level change in `App.k
 5. **PR4+ — W4.5 feature module (shared-dev + presentation-dev).** Consumes the DS atoms. Quick actions row implemented as a screen-level composition inside `feature/home/presentation/components/`, not in `core/designsystem/`.
 
 **Net change vs original recon:** Old PR1 (= QuickActionsRow as DS) becomes feature-module work. New PR1 = DSM patch to `FoldioStorageCard`. PR2 = new `FoldioStorageBreakdownCard` (was Option A in original recon — now confirmed Option B). The two DS PRs **must stack** (PR2 depends on the new tokens introduced in PR1).
+
+---
+
+## PR0 probe addendum — variant matrix correction (2026-05-12)
+
+User directive: **both DS cards must expose the full variant matrix.** Re-fetched both masters with the canonical URLs the user provided:
+
+- **`storage-card` = `828:294`** (canonical DS master per CLAUDE.md DS-components table — supersedes my earlier `933:224` reading. `933:224` is a sibling instance frame, not the master).
+- **`storage-breakdown-card` = `2235:13979`** (canonical DS master — supersedes my earlier `2219:13482`. `2219:13482` is a sibling instance frame, not the master).
+
+### Corrected matrix — `FoldioStorageCard` (mirror of `828:294`)
+
+`828:294` declares **`Layout = Row | Column` × `Sync = Synced | Syncing | Offline` = 6 variants** as the public API. Column variants are tagged `[z-deprecated 2026-04-23]` in the variant frame names — this is a **designer note**, not a property-level removal. They remain callable through the master's `layout="Column"` prop and the master's screenshot still renders all 6. **Do NOT drop Column from the Kotlin API.** Keep both layouts as documented public variants.
+
+| # | layout | sync | Figma variant frame | Width × Height (dp) | Donut | Container | Strings |
+|---|---|---|---|---|---|---|---|
+| 1 | Row | Synced | `828:193` (Row body `932:263`) | 362 × 84 (105 incl. spacers) | 56dp Ø, multi-segment by FileKind | `#151518` bg, `#2a2a30` 1dp border, 14dp radius | "Storage" / "6.0 GB of 10 GB" / "Sync status" / "**All synced**" |
+| 2 | Row | Syncing | `828:214` (Row body `932:281`) | 362 × 84 | 56dp Ø, multi-segment | same | "Sync status" / "**Syncing…**" |
+| 3 | Row | Offline | `828:234` (Row body `932:300`) | 362 × 84 | 56dp Ø, multi-segment, segments grayscaled | same | "Sync status" / "**Offline**" |
+| 4 | Column | Synced | `828:254` (deprecated frame `2232:13967/8`) | 260 × 241 (262 incl. spacers) | 96dp Ø, single-tint (NOT multi-segment in Column variant) | `#1b1b1f` bg, `#2a2a32` 1dp border, **16dp radius**, 20dp padding | "Storage" / "6.0 GB of 10 GB" / "Sync status" / "**All synced**" |
+| 5 | Column | Syncing | `828:274` (deprecated frame `2232:13990/1`) | 260 × 241 | 96dp Ø, single-tint | same | "Sync status" / "**Syncing 3 items**" (different copy than Row!) |
+| 6 | Column | Offline | `828:294` master / variant frame `2232:14013/4` | 260 × 241 | 96dp Ø, single-tint, all grayed | same | "Sync status" / "**Offline**" |
+
+**Important visual deltas inside the matrix that the Kotlin code must reflect:**
+- Row variants use the new multi-segment donut + `#151518` container + 14dp radius. Column variants keep the old design (`#1b1b1f` container + 16dp radius + single-tint donut + 96dp Ø ring with center percent).
+- Column Syncing string is **"Syncing 3 items"** (count-bearing), while Row Syncing is **"Syncing…"** (ellipsis only). Different string resources required.
+- Column variants use the `SyncStatusBadge` icon-only chip (20dp, see `794:966/975/1002`), Row variants use a custom 28dp rounded-14dp plate. Two distinct badge atoms.
+
+**Kotlin API to ship:** keep `StorageCardLayout = ROW | COLUMN` enum (do NOT mark COLUMN deprecated in code — the master keeps it public). Mark only with a `// Note: Figma frame tagged "[z-deprecated 2026-04-23]"; kept for parity until designer removes.` KDoc comment so the next migration is discoverable.
+
+### Corrected matrix — `FoldioStorageBreakdownCard` (mirror of `2235:13979`)
+
+`2235:13979` declares **`Layout = Phone | Tablet | PhoneLandscape` = 3 variants**. Notably **no `Sync` dimension** on the breakdown card — the breakdown is purely a layout-driven component because the visual donut (which carries sync state) lives on the sibling `FoldioStorageCard`. The two compose side-by-side at the screen level.
+
+| # | layout | Figma variant frame | Width × Height (dp) | Header layout | Body layout | Notes |
+|---|---|---|---|---|---|---|
+| 1 | Phone | `2206:13392` | 362 × 207 | left-col stack (title 13sp + subtitle 11sp), 36dp tall, full row | 2-col legend grid (158dp + flex), 3 rows × 2 cols (6 cells incl. one Empty) | Phone portrait default |
+| 2 | Tablet | `2225:13647` | 488 × 203 | same left-col stack, full row | 2-col legend grid (each col `flex 1`, equal width) | wider, denser; same 3-row layout |
+| 3 | PhoneLandscape | `2235:13938` | 260 × 277 | **inline column** — title above subtitle, no flex left-col wrapper | **single-column list** — 5 vertical rows (Images, Videos, Documents, Audio, Archives) + 1 Empty + version-history footer | Narrower width forces vertical stack; taller card |
+
+All three layouts share:
+- Container `#151518` (no border on master — only the storage-card has the 1dp border)
+- 14dp padding all sides, 14dp radius
+- Header row: "Storage breakdown" (Inter Semi Bold 13sp `#f2f2f4`) + "By file type" (Inter Regular 11sp `#7c7c84`)
+- 0.5dp divider `#2a2a30` between body and version-history footer row
+- `LegendRow` sub-component with `kind = Default | Empty | VersionHistory` (3 sub-variants) — see Section 4 above for `LegendRow` details
+
+**Kotlin API to ship — mirroring the matrix:**
+
+```kotlin
+enum class StorageBreakdownLayout {
+    PHONE,             // default — 362dp wide, 2-col grid
+    TABLET,            // 488dp wide, 2-col flex grid
+    PHONE_LANDSCAPE,   // 260dp wide, single-column list
+}
+
+@Composable
+fun FoldioStorageBreakdownCard(
+    breakdown: List<FoldioStorageBreakdownItem>,
+    versionHistory: FoldioStorageBreakdownItem? = null,
+    modifier: Modifier = Modifier,
+    layout: StorageBreakdownLayout = StorageBreakdownLayout.PHONE,
+)
+
+data class FoldioStorageBreakdownItem(
+    val kind: FileKind,           // Images, Videos, Documents, Audio, Archives, Other, VersionHistory
+    val bytes: Long,
+    val isEmpty: Boolean = false, // 55% opacity + "Other" label override (when caller passes the kind=Other empty slot)
+)
+```
+
+Add a top-level `enum class FileKind { IMAGES, VIDEOS, DOCUMENTS, AUDIO, ARCHIVES, OTHER, VERSION_HISTORY }` in `core/designsystem/` so both the storage-card multi-segment donut and the breakdown-card rows consume the same kind enum + token palette.
+
+### Token / palette consequence
+
+Mirroring the full storage-card matrix means PR1 must:
+- Add `extended.surfaceElevatedDark = #151518` (Row variants + breakdown card).
+- Keep `surfaceVariant` (`#1b1b1f`) wired to Column variants — already close enough; no change needed.
+- Add `extended.outlineSubtle = #2a2a30` (Row border + breakdown divider). Alternatively reuse `colorScheme.outlineVariant` if hex matches within tolerance.
+- Add 5 `extended.fileKind*` tokens (Images / Videos / Documents / Audio / Archives) + `extended.fileKindVersionHistory` + `extended.fileKindOther`. All 7 file-kind tokens are consumed by both the Row donut segments AND the breakdown row dots — keep them in one place.
+- New string resources for the count-bearing Column variant: `ds_storage_card_sync_syncing_count` ("Syncing %d items") used only by Column/Syncing.
+
+### Revised PR1 / PR2 scope estimates
+
+- **PR1 — `FoldioStorageCard` full matrix update.** All 6 variants must render correctly. Estimate revised upward: **~320–380 LOC** (was 200–250) because Column variants stay public and need to keep the old single-tint donut + 96dp ring + center-text rendering, while Row variants switch to multi-segment + plated badges. Two distinct render paths sharing the same enum-driven public API. Goldens: 6 PNGs (one per variant).
+- **PR2 — `FoldioStorageBreakdownCard` full matrix.** **3 layout variants** instead of just Phone. Estimate revised upward: **~260–300 LOC** (was 180). Three render paths (2-col grid / 2-col flex grid / 1-col list). Goldens: 3 PNGs (one per layout) × maybe 2 data states (with vs without version-history footer) = 3–6 PNGs total.
+
+### Open items (unchanged)
+
+- Quick actions row exact composition (Phase 0c probe).
+- Live activity tile placement (Phase 0c probe).
+- Bottom-nav Home icon (Phase 0c probe).
