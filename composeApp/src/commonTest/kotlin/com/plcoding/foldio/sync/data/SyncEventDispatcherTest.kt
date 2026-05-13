@@ -1,0 +1,404 @@
+package com.plcoding.foldio.sync.data
+
+import androidx.paging.PagingData
+import com.plcoding.foldio.conflicts.domain.ConflictKind
+import com.plcoding.foldio.conflicts.domain.ConflictRecord
+import com.plcoding.foldio.conflicts.domain.ConflictRepository
+import com.plcoding.foldio.core.domain.util.DataError
+import com.plcoding.foldio.core.domain.util.EmptyResult
+import com.plcoding.foldio.core.domain.util.Result
+import com.plcoding.foldio.core.test.TestDispatcherProvider
+import com.plcoding.foldio.filemanagement.domain.BatchOperationHandle
+import com.plcoding.foldio.filemanagement.domain.BatchOperationStatus
+import com.plcoding.foldio.filemanagement.domain.FileKind
+import com.plcoding.foldio.filemanagement.domain.FileRepository
+import com.plcoding.foldio.filemanagement.domain.Item
+import com.plcoding.foldio.filemanagement.domain.PaginatedItems
+import com.plcoding.foldio.filemanagement.domain.SortBy
+import com.plcoding.foldio.filemanagement.domain.SortOrder
+import com.plcoding.foldio.filemanagement.domain.StorageUsage
+import com.plcoding.foldio.sync.data.fakes.FakeSessionManager
+import com.plcoding.foldio.sync.data.fakes.FakeSyncPreferences
+import com.plcoding.foldio.sync.data.fakes.NoOpLogger
+import com.plcoding.foldio.sync.domain.SyncEvent
+import com.plcoding.foldio.sync.domain.SyncRepository
+import com.plcoding.foldio.sync.domain.SyncStatus
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.respond
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.headersOf
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.runTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+/**
+ * Pins UPG-R4 dispatcher contract:
+ *
+ *  - `FileVersionConflictDetected` → `ConflictRepository.upsertConflict` with
+ *    the correct field mapping and `status = "DETECTED"` (UPG-R4-010).
+ *  - Two sequential detects for the same fileId result in two upsert calls
+ *    (UPG-R4-011 — Room PK semantics make those idempotent at the row level).
+ *  - `FileVersionConflictResolved` → `ConflictRepository.deleteConflict(fileId)`
+ *    (UPG-R4-014). The delete fires even when no prior detect was processed
+ *    (UPG-R4-015 — fake repo silently no-ops on empty state).
+ *  - `ItemOperationFailed` does NOT touch the repository (UPG-R4-006).
+ *  - A burst of identical `ItemOperationFailed` events does not crash
+ *    (UPG-R4-007).
+ *  - The existing `OperationFailed` path is NOT triggered by
+ *    `ItemOperationFailed` (regression-risk AC-006-070..073 — distinct sealed
+ *    subtypes must stay distinct).
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+class SyncEventDispatcherTest {
+
+    @Test
+    fun `FileVersionConflictDetected upserts a DETECTED conflict row`() = runTest {
+        val conflictRepo = FakeConflictRepository()
+        val events = MutableSharedFlow<SyncEvent>(extraBufferCapacity = 8)
+        buildDispatcher(
+            events = events,
+            conflictRepository = conflictRepo,
+            scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler)),
+        )
+
+        events.emit(
+            SyncEvent.FileVersionConflictDetected(
+                fileId = "file-1",
+                mineVersionId = null,
+                mineDeviceName = "iPhone 15",
+                mineModifiedAt = "2026-05-12T10:00:00Z",
+                mineSizeBytes = 100L,
+                theirsVersionId = "v-7",
+                theirsDeviceName = "MacBook",
+                theirsModifiedAt = "2026-05-12T10:01:00Z",
+                theirsSizeBytes = 200L,
+                eventId = "1",
+            ),
+        )
+
+        assertEquals(1, conflictRepo.upsertCalls.size, "expected exactly one upsert")
+        val row = conflictRepo.upsertCalls.single()
+        assertEquals("file-1", row.fileId)
+        assertEquals(null, row.mineVersionId)
+        assertEquals("v-7", row.theirsVersionId)
+        assertEquals(ConflictRecord.STATUS_DETECTED, row.status)
+        assertEquals("iPhone 15", row.mineDeviceName)
+        assertEquals("MacBook", row.theirsDeviceName)
+        assertEquals(100L, row.mineSizeBytes)
+        assertEquals(200L, row.theirsSizeBytes)
+        assertEquals(0, conflictRepo.deleteCalls.size, "no delete should fire on detect")
+    }
+
+    @Test
+    fun `two FileVersionConflictDetected for same fileId both reach upsert - PK enforces idempotency`() = runTest {
+        // UPG-R4-011: the second event must reach `upsertConflict` — Room's PK
+        // constraint replaces the row at the SQL layer. The dispatcher itself
+        // does not dedupe (it would race with the actual cache state otherwise).
+        val conflictRepo = FakeConflictRepository()
+        val events = MutableSharedFlow<SyncEvent>(extraBufferCapacity = 8)
+        buildDispatcher(
+            events = events,
+            conflictRepository = conflictRepo,
+            scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler)),
+        )
+
+        repeat(2) { i ->
+            events.emit(
+                SyncEvent.FileVersionConflictDetected(
+                    fileId = "file-1",
+                    mineVersionId = "v-mine-$i",
+                    mineDeviceName = null,
+                    mineModifiedAt = null,
+                    mineSizeBytes = null,
+                    theirsVersionId = "v-theirs-$i",
+                    theirsDeviceName = null,
+                    theirsModifiedAt = null,
+                    theirsSizeBytes = null,
+                    eventId = "${i + 1}",
+                ),
+            )
+        }
+
+        assertEquals(2, conflictRepo.upsertCalls.size, "both detect events must reach upsert")
+        assertTrue(conflictRepo.upsertCalls.all { it.fileId == "file-1" })
+    }
+
+    @Test
+    fun `FileVersionConflictResolved deletes the matching conflict row`() = runTest {
+        val conflictRepo = FakeConflictRepository()
+        val events = MutableSharedFlow<SyncEvent>(extraBufferCapacity = 8)
+        buildDispatcher(
+            events = events,
+            conflictRepository = conflictRepo,
+            scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler)),
+        )
+
+        events.emit(
+            SyncEvent.FileVersionConflictResolved(
+                fileId = "file-1",
+                kind = ConflictKind.KeepMine,
+                eventId = "1",
+            ),
+        )
+
+        assertEquals(listOf("file-1"), conflictRepo.deleteCalls)
+        assertEquals(0, conflictRepo.upsertCalls.size, "no upsert on resolve")
+    }
+
+    @Test
+    fun `FileVersionConflictResolved on empty store is silently absorbed`() = runTest {
+        // UPG-R4-015: receiving a resolved event without a prior detect must
+        // not crash. The fake repository's delete is a no-op on missing rows.
+        val conflictRepo = FakeConflictRepository()
+        val events = MutableSharedFlow<SyncEvent>(extraBufferCapacity = 8)
+        buildDispatcher(
+            events = events,
+            conflictRepository = conflictRepo,
+            scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler)),
+        )
+
+        events.emit(
+            SyncEvent.FileVersionConflictResolved(
+                fileId = "ghost-file",
+                kind = ConflictKind.KeepTheirs,
+                eventId = "1",
+            ),
+        )
+
+        // Delete still issued — the no-op happens at the DAO layer, not here.
+        assertEquals(listOf("ghost-file"), conflictRepo.deleteCalls)
+    }
+
+    @Test
+    fun `KEEP_BOTH FINALIZED also clears the conflict row`() = runTest {
+        // UPG-R4-016: the dispatcher deletes the row on FINALIZED; the newFileId
+        // arrives via a separate ITEM_CREATED event, which is its own path.
+        val conflictRepo = FakeConflictRepository()
+        val events = MutableSharedFlow<SyncEvent>(extraBufferCapacity = 8)
+        buildDispatcher(
+            events = events,
+            conflictRepository = conflictRepo,
+            scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler)),
+        )
+
+        events.emit(
+            SyncEvent.FileVersionConflictResolved(
+                fileId = "file-1",
+                kind = ConflictKind.KeepBoth.Finalized(newFileId = "new-file-2"),
+                eventId = "1",
+            ),
+        )
+
+        assertEquals(listOf("file-1"), conflictRepo.deleteCalls)
+    }
+
+    @Test
+    fun `ItemOperationFailed never touches the conflict store`() = runTest {
+        // UPG-R4-006: per-item failures are logged only — they must NOT write
+        // to the conflicts table (those are reserved for actual version
+        // conflicts, a different domain concept).
+        val conflictRepo = FakeConflictRepository()
+        val fileRepo = RecordingFileRepository()
+        val events = MutableSharedFlow<SyncEvent>(extraBufferCapacity = 8)
+        buildDispatcher(
+            events = events,
+            conflictRepository = conflictRepo,
+            fileRepository = fileRepo,
+            scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler)),
+        )
+
+        events.emit(
+            SyncEvent.ItemOperationFailed(
+                itemId = "file-1",
+                operationId = "op-1",
+                errorCode = "FILE_VERSION_CONFLICT",
+                eventId = "1",
+            ),
+        )
+
+        assertEquals(0, conflictRepo.upsertCalls.size, "no upsert on ItemOperationFailed")
+        assertEquals(0, conflictRepo.deleteCalls.size, "no delete on ItemOperationFailed")
+        assertEquals(0, fileRepo.invalidateItemCalls.size, "no file-cache invalidation either")
+    }
+
+    @Test
+    fun `burst of ItemOperationFailed for same operationId is idempotently log-only`() = runTest {
+        // UPG-R4-007: a burst of identical events must not crash and must not
+        // accumulate state. The dispatcher's contract is debug-log-only.
+        val conflictRepo = FakeConflictRepository()
+        val events = MutableSharedFlow<SyncEvent>(extraBufferCapacity = 32)
+        buildDispatcher(
+            events = events,
+            conflictRepository = conflictRepo,
+            scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler)),
+        )
+
+        repeat(10) { i ->
+            events.emit(
+                SyncEvent.ItemOperationFailed(
+                    itemId = "file-$i",
+                    operationId = "op-1",
+                    errorCode = "GENERIC",
+                    eventId = "${i + 1}",
+                ),
+            )
+        }
+
+        assertEquals(0, conflictRepo.upsertCalls.size)
+        assertEquals(0, conflictRepo.deleteCalls.size)
+    }
+
+    // region helpers --------------------------------------------------------------
+
+    private fun buildDispatcher(
+        events: Flow<SyncEvent>,
+        conflictRepository: ConflictRepository,
+        fileRepository: FileRepository = RecordingFileRepository(),
+        scope: CoroutineScope,
+    ): SyncEventDispatcher = SyncEventDispatcher(
+        syncRepository = FakeSyncRepository(events),
+        syncApiService = SyncApiService(
+            httpClient = HttpClient(
+                MockEngine { _ ->
+                    respond("", HttpStatusCode.OK, headersOf())
+                },
+            ),
+        ),
+        syncPreferences = FakeSyncPreferences(),
+        fileRepository = fileRepository,
+        sessionManager = FakeSessionManager(loggedIn = true),
+        conflictRepository = conflictRepository,
+        applicationScope = scope,
+        dispatchers = TestDispatcherProvider(),
+        logger = NoOpLogger,
+    )
+
+    // endregion
+}
+
+// region Fakes ---------------------------------------------------------------------
+
+private class FakeConflictRepository : ConflictRepository {
+    val upsertCalls = mutableListOf<ConflictRecord>()
+    val deleteCalls = mutableListOf<String>()
+
+    override suspend fun upsertConflict(conflict: ConflictRecord) {
+        upsertCalls += conflict
+    }
+
+    override suspend fun deleteConflict(fileId: String) {
+        deleteCalls += fileId
+    }
+
+    override fun observeConflicts(): Flow<List<ConflictRecord>> = flowOf(emptyList())
+}
+
+private class FakeSyncRepository(
+    private val source: Flow<SyncEvent>,
+) : SyncRepository {
+    override val events: Flow<SyncEvent> = source
+    override val status: kotlinx.coroutines.flow.StateFlow<SyncStatus> =
+        MutableStateFlow(SyncStatus.SYNCED).asStateFlow()
+    override val lastEventId: Flow<String?> = flowOf(null)
+    override fun retry() = Unit
+}
+
+/**
+ * Minimal FileRepository that records `invalidateItem` / `invalidateAll` calls.
+ * Lets the ItemOperationFailed test assert the dispatcher does NOT route per-item
+ * failures into file-cache invalidation (which would be wrong — it's a separate
+ * concern from the cross-device file events).
+ */
+private class RecordingFileRepository : FileRepository {
+    val invalidateItemCalls = mutableListOf<String>()
+    var invalidateAllCallCount: Int = 0
+        private set
+
+    override fun pagedItems(
+        parentId: String?,
+        sortBy: SortBy,
+        sortOrder: SortOrder,
+        kindFilter: FileKind?,
+    ): Flow<PagingData<Item>> = flowOf(PagingData.empty())
+
+    override fun searchPaged(query: String): Flow<PagingData<Item>> = flowOf(PagingData.empty())
+
+    override suspend fun getItems(
+        parentId: String?,
+        cursor: String?,
+        limit: Int,
+    ): Result<PaginatedItems, DataError> =
+        Result.Success(PaginatedItems(emptyList(), null, hasMore = false))
+
+    override suspend fun getItem(id: String): Result<Item, DataError> =
+        Result.Failure(DataError.Remote.NOT_FOUND)
+
+    override suspend fun getRecents(limit: Int): Result<List<Item>, DataError> =
+        Result.Success(emptyList())
+
+    override suspend fun getStorageUsage(): Result<StorageUsage, DataError> =
+        Result.Success(StorageUsage(totalBytes = 0L, usedBytes = 0L, versionHistoryBytes = 0L))
+
+    override suspend fun createFolder(name: String, parentId: String?): Result<Item, DataError> =
+        Result.Failure(DataError.Remote.UNKNOWN)
+
+    override suspend fun renameItem(
+        id: String,
+        name: String,
+        baseVersionId: String?,
+    ): Result<Item, DataError> = Result.Failure(DataError.Remote.UNKNOWN)
+
+    override suspend fun moveItem(
+        id: String,
+        targetParentId: String,
+        baseVersionId: String?,
+    ): Result<Item, DataError> = Result.Failure(DataError.Remote.UNKNOWN)
+
+    override suspend fun deleteItem(id: String): EmptyResult<DataError> = Result.Success(Unit)
+
+    override suspend fun batchDelete(itemIds: List<String>): EmptyResult<DataError> = Result.Success(Unit)
+
+    override suspend fun batchMove(
+        itemIds: List<String>,
+        targetParentId: String?,
+    ): EmptyResult<DataError> = Result.Success(Unit)
+
+    override suspend fun batchDeleteAsync(
+        itemIds: List<String>,
+    ): Result<BatchOperationHandle, DataError> = Result.Success(BatchOperationHandle("op-0", 0))
+
+    override suspend fun batchMoveAsync(
+        itemIds: List<String>,
+        targetParentId: String?,
+    ): Result<BatchOperationHandle, DataError> = Result.Success(BatchOperationHandle("op-0", 0))
+
+    override suspend fun pollBatchDeleteStatus(
+        operationId: String,
+    ): Result<BatchOperationStatus, DataError> = Result.Failure(DataError.Remote.UNKNOWN)
+
+    override suspend fun pollBatchMoveStatus(
+        operationId: String,
+    ): Result<BatchOperationStatus, DataError> = Result.Failure(DataError.Remote.UNKNOWN)
+
+    override suspend fun countChildren(parentId: String): Int = 0
+
+    override suspend fun invalidateItem(itemId: String) {
+        invalidateItemCalls += itemId
+    }
+
+    override suspend fun invalidateAll() {
+        invalidateAllCallCount++
+    }
+}
+
+// endregion

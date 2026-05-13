@@ -57,16 +57,17 @@ val syncModule = module {
     //
     // Bound as SyncDispatcher (domain interface) so presentation can inject the
     // interface without crossing layer boundaries (ARCH-002).
-    single<SyncEventDispatcher>(createdAtStart = true) {
+    single<SyncDispatcher>(createdAtStart = true) {
         SyncEventDispatcher(
             syncRepository = get(),
             syncApiService = get(),
             syncPreferences = get(),
             fileRepository = get(),
             sessionManager = get(),
+            conflictRepository = get(),
             applicationScope = get(qualifier = ApplicationScopeQualifier),
             dispatchers = get(),
             logger = get(),
         )
-    } bind SyncDispatcher::class
+    }
 }

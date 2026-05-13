@@ -1,5 +1,7 @@
 package com.plcoding.foldio.sync.domain
 
+import com.plcoding.foldio.conflicts.domain.ConflictKind
+
 /**
  * Domain representation of a single Server-Sent Event received on `/sync/events`.
  *
@@ -62,6 +64,50 @@ sealed interface SyncEvent {
     data class OperationFailed(
         val operationId: String,
         val reason: String,
+        override val eventId: String,
+    ) : SyncEvent
+
+    /**
+     * A specific item within an async batch operation failed (spec 010).
+     * Distinct from [OperationFailed] which fires for the whole operation —
+     * UPG-R4 keeps these as separate sealed subtypes so per-item conflict
+     * rendering doesn't collapse with operation-level errors. `errorCode` is
+     * a raw string (not an enum) so future server-side codes don't crash the
+     * client (UPG-R4-004).
+     */
+    data class ItemOperationFailed(
+        val itemId: String,
+        val operationId: String,
+        val errorCode: String,
+        override val eventId: String,
+    ) : SyncEvent
+
+    /**
+     * A version conflict was detected for [fileId] (spec 016). The dispatcher
+     * writes a row to the `conflicts` table; W5' resolution UI consumes it.
+     */
+    data class FileVersionConflictDetected(
+        val fileId: String,
+        val mineVersionId: String?,
+        val mineDeviceName: String?,
+        val mineModifiedAt: String?,
+        val mineSizeBytes: Long?,
+        val theirsVersionId: String,
+        val theirsDeviceName: String?,
+        val theirsModifiedAt: String?,
+        val theirsSizeBytes: Long?,
+        override val eventId: String,
+    ) : SyncEvent
+
+    /**
+     * Cross-device fan-out that a conflict on [fileId] has been resolved
+     * (spec 016). The dispatcher clears the matching `conflicts` row. The
+     * KEEP_BOTH `PENDING` → `FINALIZED` progression is delivered as two
+     * separate events; `newFileId` is only populated on the FINALIZED step.
+     */
+    data class FileVersionConflictResolved(
+        val fileId: String,
+        val kind: ConflictKind,
         override val eventId: String,
     ) : SyncEvent
 

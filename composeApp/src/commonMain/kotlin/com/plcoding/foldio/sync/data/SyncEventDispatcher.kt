@@ -1,6 +1,9 @@
 package com.plcoding.foldio.sync.data
 
 import com.plcoding.foldio.auth.domain.SessionManager
+import com.plcoding.foldio.conflicts.domain.ConflictKind
+import com.plcoding.foldio.conflicts.domain.ConflictRecord
+import com.plcoding.foldio.conflicts.domain.ConflictRepository
 import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
 import com.plcoding.foldio.core.domain.util.onFailure
 import com.plcoding.foldio.core.domain.util.onSuccess
@@ -55,6 +58,7 @@ internal class SyncEventDispatcher(
     private val syncPreferences: SyncPreferences,
     private val fileRepository: FileRepository,
     private val sessionManager: SessionManager,
+    private val conflictRepository: ConflictRepository,
     private val applicationScope: CoroutineScope,
     private val dispatchers: DispatcherProvider,
     private val logger: FoldioLogger,
@@ -103,6 +107,22 @@ internal class SyncEventDispatcher(
                 logger.debug(TAG, "Deferred event ignored: ${event::class.simpleName}")
             }
 
+            is SyncEvent.ItemOperationFailed -> {
+                // UPG-R4-006: log-only. Distinct from `OperationFailed` (which is a
+                // batch-level failure) — per-item failures are surfaced through the
+                // future per-item operation status UI, not by writing to Room here.
+                // Bursts for the same `operationId` are naturally idempotent because
+                // we never touch state (UPG-R4-007).
+                logger.debug(
+                    TAG,
+                    "ITEM_OPERATION_FAILED itemId=${event.itemId} " +
+                        "operationId=${event.operationId} errorCode=${event.errorCode}",
+                )
+            }
+
+            is SyncEvent.FileVersionConflictDetected -> handleConflictDetected(event)
+            is SyncEvent.FileVersionConflictResolved -> handleConflictResolved(event)
+
             is SyncEvent.Unknown -> {
                 // ERR-001: silently discard unknown event types.
                 logger.debug(TAG, "Unknown SSE event type=${event.raw} id=${event.eventId}")
@@ -136,6 +156,48 @@ internal class SyncEventDispatcher(
                     logger.debug(TAG, "Full-sync status fetch failed: $error")
                     _dispatcherEvents.trySend(SyncDispatcherEvent.FullSync(success = false))
                 }
+        }
+    }
+
+    private suspend fun handleConflictDetected(event: SyncEvent.FileVersionConflictDetected) {
+        // UPG-R4-010 / -011: PK on `fileId` makes the upsert idempotent for a burst
+        // of detect events for the same file. `detectedAt` falls back to the eventId
+        // when the server omits a timestamp on this DTO path.
+        withContext(dispatchers.io) {
+            conflictRepository.upsertConflict(
+                ConflictRecord(
+                    fileId = event.fileId,
+                    mineVersionId = event.mineVersionId,
+                    theirsVersionId = event.theirsVersionId,
+                    kind = null,
+                    status = ConflictRecord.STATUS_DETECTED,
+                    detectedAt = event.mineModifiedAt
+                        ?: event.theirsModifiedAt
+                        ?: event.eventId,
+                    mineDeviceName = event.mineDeviceName,
+                    theirsDeviceName = event.theirsDeviceName,
+                    mineSizeBytes = event.mineSizeBytes,
+                    theirsSizeBytes = event.theirsSizeBytes,
+                ),
+            )
+        }
+    }
+
+    private suspend fun handleConflictResolved(event: SyncEvent.FileVersionConflictResolved) {
+        // UPG-R4-014 / -015: delete is a no-op on an empty row, so a resolved event
+        // without a prior detect (e.g. fan-out received first on another device) is
+        // silently ignored. UPG-R4-016: log the `newFileId` for the FINALIZED step
+        // — the surfaced item itself arrives via a separate `ITEM_CREATED` event.
+        val kind = event.kind
+        if (kind is ConflictKind.KeepBoth.Finalized) {
+            logger.debug(
+                TAG,
+                "Conflict ${event.fileId} resolved as KEEP_BOTH FINALIZED " +
+                    "→ newFileId=${kind.newFileId}",
+            )
+        }
+        withContext(dispatchers.io) {
+            conflictRepository.deleteConflict(event.fileId)
         }
     }
 

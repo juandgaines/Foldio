@@ -1,6 +1,7 @@
 package com.plcoding.foldio.core.di
 
 import com.plcoding.foldio.auth.di.authModule
+import com.plcoding.foldio.conflicts.di.conflictsModule
 import com.plcoding.foldio.deviceinfo.di.deviceInfoModule
 import com.plcoding.foldio.filemanagement.di.fileManagementModule
 import com.plcoding.foldio.sync.di.syncModule
@@ -49,6 +50,7 @@ fun initKoin(
             deviceInfoModule,
             authModule,
             fileManagementModule,
+            conflictsModule,
             syncModule,
         )
     }
