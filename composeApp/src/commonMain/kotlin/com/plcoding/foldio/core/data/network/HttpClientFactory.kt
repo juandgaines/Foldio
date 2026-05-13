@@ -37,6 +37,17 @@ private fun ktorLogger(foldioLogger: FoldioLogger): Logger = object : Logger {
 
 private const val KTOR_LOG_TAG = "KtorHttp"
 
+// REST timeouts: bounded defaults applied globally to the shared HttpClient.
+// Tuned for typical backend SLAs on this product — generous enough that a
+// healthy-but-slow request still completes, tight enough that a hung server
+// surfaces a useful error inside a UI-acceptable window.
+//
+// SSE deliberately overrides these via the per-request `timeout { … }` DSL
+// (KtorSyncRepository.openSseFlow → INFINITE_TIMEOUT_MS) — see install(HttpTimeout).
+private const val REQUEST_TIMEOUT_MS: Long = 30_000L
+private const val CONNECT_TIMEOUT_MS: Long = 15_000L
+private const val SOCKET_TIMEOUT_MS: Long = 30_000L
+
 /**
  * Creates the shared Ktor [HttpClient] configured with:
  * - JSON content negotiation via kotlinx.serialization
@@ -74,12 +85,19 @@ fun createHttpClient(
         // streams from `text/event-stream` endpoints and auto-sends `Last-Event-ID`
         // on reconnect. Consumers open SSE sessions via `HttpClient.sse { ... }`.
         install(SSE)
-        // HttpTimeout is installed bare (no global config) only so the per-request
-        // `timeout { … }` DSL is callable downstream. KtorSyncRepository.openSseFlow
-        // uses it to opt the SSE stream into INFINITE socket / request timeouts —
-        // the app-level HEARTBEAT_TIMEOUT watchdog is the only thing that should
-        // bound liveness on SSE. Regular REST calls fall through to engine defaults.
-        install(HttpTimeout)
+        // HttpTimeout: bounded global defaults for REST calls + per-request DSL
+        // for SSE. The defaults below stop a slow / hung backend from blocking
+        // the UI indefinitely (the old "socket_timeout=unknown" error symptom).
+        // SSE consumers (KtorSyncRepository.openSseFlow) opt INTO infinite
+        // socket / request timeouts via the per-request `timeout { … }` DSL,
+        // so this global config does NOT affect SSE — the per-request override
+        // wins. The app-level HEARTBEAT_TIMEOUT watchdog still bounds SSE
+        // liveness.
+        install(HttpTimeout) {
+            requestTimeoutMillis = REQUEST_TIMEOUT_MS
+            connectTimeoutMillis = CONNECT_TIMEOUT_MS
+            socketTimeoutMillis = SOCKET_TIMEOUT_MS
+        }
         install(Logging) {
             // FoldioLogger-backed logger — writes to Logcat on Android (tag `KtorHttp`)
             // and to stdout on iOS (captured by Xcode's debug console) via Kermit.
