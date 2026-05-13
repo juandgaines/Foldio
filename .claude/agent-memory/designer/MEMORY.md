@@ -12,3 +12,4 @@
 - [UPG-001 Design Audit](project_upg001_design_audit.md) — 2026-05-07 audit of auth section: 9 frames captured, 16 UPG-001 screens/states NOT drawn (EmailVerify, PasswordChange, PasswordChangeConfirm, Biometric); R2 partially blocked
 - [Home Recon 2026-05-12](project_home_recon_2026_05_12.md) — W4.5 Home reconnaissance; 2 net-new DS atoms (QuickActionsRow + StorageBreakdown variant); everything else reuses existing DS
 - [Home Phase 0c Cache](project_home_phase_0c_cache.md) — Full Home cache + responsive variants written 2026-05-12 on feature/home-design-cache; per-state PNGs pending; 4 open items resolved (QA row, live activity, nav icon, tablet landscape)
+- [W4.5 Home Quick-Actions Verdict](project_w45_home_quick_actions_verdict.md) — 2026-05-13 per-frame audit: verdict C REMOVE QuickActionsRow; top-bar needs status-bar inset; offline banner color mismatch (extended.offline = code-invented, no Figma backing)

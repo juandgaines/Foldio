@@ -4,8 +4,11 @@ import com.plcoding.foldio.auth.data.AuthApiService
 import com.plcoding.foldio.auth.domain.SessionEventBus
 import com.plcoding.foldio.auth.domain.SessionManager
 import com.plcoding.foldio.core.domain.crypto.MasterKeyStore
+import io.ktor.client.HttpClient
 import io.ktor.client.HttpClientConfig
 import io.ktor.client.plugins.auth.Auth
+import io.ktor.client.plugins.auth.authProviders
+import io.ktor.client.plugins.auth.providers.BearerAuthProvider
 import io.ktor.client.plugins.auth.providers.BearerTokens
 import io.ktor.client.plugins.auth.providers.bearer
 import io.ktor.client.statement.request
@@ -59,6 +62,24 @@ internal fun HttpClientConfig<*>.installTokenInterceptor(
             authApiServiceProvider = authApiServiceProvider,
         ),
     )
+}
+
+/**
+ * Drops Ktor's cached [BearerTokens] for every installed [BearerAuthProvider]
+ * on this client. Necessary after a fresh login (or any token rotation that
+ * happens OUTSIDE the `Auth` plugin's own `refreshTokens` flow): the plugin
+ * caches [BearerTokens] returned by `loadTokens` for the HttpClient lifetime
+ * and only re-reads them on a 401 → `refreshTokens` cycle. After a login the
+ * cache still holds whatever was loaded at app-startup (often `null` on a
+ * cold session) — so the very next request would fire with a stale / missing
+ * `Authorization` header and the server would 403. Call this from any code
+ * path that writes new tokens into [SessionManager] outside the refresh flow
+ * (currently: AuthRepositoryImpl.login).
+ */
+internal fun HttpClient.invalidateBearerCache() {
+    authProviders
+        .filterIsInstance<BearerAuthProvider>()
+        .forEach { it.clearToken() }
 }
 
 internal fun HttpClientConfig<*>.installTokenInterceptor(

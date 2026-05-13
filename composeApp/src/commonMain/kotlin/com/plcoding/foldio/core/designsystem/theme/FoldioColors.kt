@@ -129,6 +129,12 @@ data class FoldioExtendedColors(
     val onOffline: Color,
     val surfaceElevated: Color,
     val outlineSubtle: Color,
+    // PR #63 fix-loop-2 — brand accent (purple #9B6FEB) used by FoldioBrandTopBar
+    // for folder glyph + wordmark and by FoldioAvatar for the circular background.
+    // Distinct from `colorScheme.primary` (Figma brand blue) so the top bar can
+    // carry the secondary accent tint per `app-bar / brand` (Figma 925:203).
+    val accent: Color,
+    val onAccent: Color,
     val fileKindImages: Color,
     val fileKindVideos: Color,
     val fileKindDocuments: Color,
@@ -158,6 +164,8 @@ val LightExtendedColors = FoldioExtendedColors(
     onOffline = Color.White,
     surfaceElevated = FoldioSurfaceElevated,
     outlineSubtle = FoldioOutlineSubtle,
+    accent = FoldioAccent,
+    onAccent = Color.White,
     fileKindImages = FoldioFileKindImages,
     fileKindVideos = FoldioFileKindVideos,
     fileKindDocuments = FoldioFileKindDocuments,
@@ -176,6 +184,8 @@ val DarkExtendedColors = FoldioExtendedColors(
     onOffline = Color.White,
     surfaceElevated = FoldioSurfaceElevated,
     outlineSubtle = FoldioOutlineSubtle,
+    accent = FoldioAccent,
+    onAccent = Color.White,
     fileKindImages = FoldioFileKindImages,
     fileKindVideos = FoldioFileKindVideos,
     fileKindDocuments = FoldioFileKindDocuments,

@@ -4,6 +4,28 @@ description: Recurring issues and confirmed good patterns found during design sy
 type: feedback
 ---
 
+## W4.5 Home Review (2026-05-13) — recurrent patterns to enforce
+
+**ViewModels MUST NOT expose a public `onStart()` method**
+
+Anti-pattern: a public `fun onStart()` on the ViewModel that the Screen calls from `LaunchedEffect(Unit) { vm.onStart() }`. The Wave-4.5 HomeViewModel shipped this and was flagged as recurrent by the user (`Add this to the reviewers memory @claude`).
+
+**Why:** The Compose-idiomatic pattern is `_state.onStart { ... }.stateIn(scope, SharingStarted.WhileSubscribed(5_000L), initialValue)`. This auto-triggers initialization the first time the State is collected, eliminates the imperative call site, handles re-subscription naturally, and is cancellation-safe when no collectors are active.
+
+**How to apply:** Flag any ViewModel that exposes `onStart()` as public + is called from `LaunchedEffect(Unit)`. Demand the StateFlow operator pattern instead. Reference implementations: `FileBrowserViewModel.kt:61-72`, `DeviceInfoViewModel.kt:23-29`. Only public method on a ViewModel should be `onAction(action)` for user actions.
+
+---
+
+**Responsive layouts MUST use `DeviceConfiguration` — not manual breakpoint comparisons**
+
+Anti-pattern: composing `BoxWithConstraints { val widthClass = when { maxWidth < 600.dp -> Compact; ... } }` with hardcoded dp values. W4.5 HomeScreen shipped this and was flagged as recurrent by the user.
+
+**Why:** `core/designsystem/util/DeviceConfiguration.kt` already exposes a canonical 5-config enum (`MOBILE_PORTRAIT`, `MOBILE_LANDSCAPE`, `TABLET_PORTRAIT`, `TABLET_LANDSCAPE`, `DESKTOP`) + `currentDeviceConfiguration()` composable + `fromDp(widthDp, heightDp)` factory. Material 3 breakpoints (<600=compact, 600-839=medium, ≥840=expanded) are encoded once. Manual comparisons drift; the enum stays canonical.
+
+**How to apply:** Flag any `BoxWithConstraints` block that derives its own width class. Demand `currentDeviceConfiguration()` (inside `BoxWithConstraints`) or `rememberDeviceConfigurationFor(widthDp, heightDp)`. Reference: `FoldioAuthAdaptiveLayout.kt:30-31`.
+
+---
+
 ## Wave 1 Auth Review (2026-04-10) — confirmed patterns and issues
 
 **LogLevel.BODY is a credential-logging risk**
@@ -247,3 +269,37 @@ Every new code review should flag these when found.
 
 - **`SyncModule.kt` uses manual `single { KtorSyncRepository(...) }` instead of `singleOf`**
   This is acceptable when `ApplicationScopeQualifier` resolution requires explicit `get(qualifier = ...)`. Not a bug; document why `singleOf` can't be used here.
+
+---
+
+## UPG-R4 SSE Typed Payloads Review (2026-05-12) — confirmed patterns
+
+### Koin binding: concrete class alongside interface when using `createdAtStart`
+
+`single<ConcreteImpl>(createdAtStart = true) { ... } bind Interface::class` registers the
+singleton under BOTH types in Koin 4.x. This is not broken when the concrete class is
+`internal` and no caller does `get<ConcreteImpl>()`, but it leaves an open door. The correct
+form is `single<Interface>(createdAtStart = true) { ConcreteImpl(...) }`.
+
+**Why:** The project's DI convention is "bind to interface, never to impl." The `createdAtStart`
+flag does not change this — it only controls when Koin constructs the singleton.
+**How to apply:** Flag as WARN-001 whenever `single<ConcreteImpl>(...) bind Interface::class`
+appears. Suggest `single<Interface>(...) { ConcreteImpl(...) }` as the fix.
+
+### `CapturingConnection` pattern for commonTest migration SQL verification
+
+When Room's `MigrationTestHelper` is unavailable in commonTest (it requires Android instrumented
+tests), a fake `SQLiteConnection` that records `execSQL` calls is a clean alternative. The
+approach verifies the exact SQL string the migration issues — giving the same "does the migration
+statement match the entity schema?" guarantee without platform-specific test infrastructure.
+
+**How to apply:** Treat this as an approved commonTest pattern for migration verification. Do not
+flag for lacking a full Room instrumented test if the CapturingConnection approach is present.
+
+### `runCatching { decodeFromString/decodeFromJsonElement }.getOrNull()` in SSE mapper
+
+Using `runCatching` on individual payload decode operations (not on the entire event) is the
+correct granularity — a bad payload for one event should silently discard that event (`Unknown`)
+without killing the stream. The absence of a direct `try/catch` in the mapper is not a gap.
+
+**How to apply:** Do not flag missing try/catch in mappers that already use `runCatching { }.getOrNull()`.

@@ -4,6 +4,7 @@ import com.plcoding.foldio.auth.di.authModule
 import com.plcoding.foldio.conflicts.di.conflictsModule
 import com.plcoding.foldio.deviceinfo.di.deviceInfoModule
 import com.plcoding.foldio.filemanagement.di.fileManagementModule
+import com.plcoding.foldio.home.di.homeModule
 import com.plcoding.foldio.sync.di.syncModule
 import org.koin.core.context.startKoin
 import org.koin.dsl.KoinAppDeclaration
@@ -50,6 +51,7 @@ fun initKoin(
             deviceInfoModule,
             authModule,
             fileManagementModule,
+            homeModule,
             conflictsModule,
             syncModule,
         )

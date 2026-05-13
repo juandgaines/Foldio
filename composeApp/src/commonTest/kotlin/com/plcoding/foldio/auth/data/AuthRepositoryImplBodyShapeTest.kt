@@ -407,6 +407,11 @@ class AuthRepositoryImplBodyShapeTest {
         // WARN-002: bind the test scheduler explicitly. backgroundScope is
         // auto-cancelled by runTest at end of test.
         applicationScope = backgroundScope,
+        // No Auth plugin installed on the test client — invalidateBearerCache()
+        // is a no-op when authProviders is empty.
+        httpClient = HttpClient(MockEngine { _ ->
+            respond(content = "", status = HttpStatusCode.OK, headers = headersOf())
+        }),
     )
 
     private fun canonicalAuthParamsDto(saltSeed: Int = 0): AuthParamsResponseDto =

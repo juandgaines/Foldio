@@ -1,0 +1,299 @@
+package com.plcoding.foldio.home.presentation
+
+import com.plcoding.foldio.auth.domain.AuthInfo
+import com.plcoding.foldio.auth.domain.SessionManager
+import com.plcoding.foldio.core.data.network.NetworkObserver
+import com.plcoding.foldio.core.domain.util.DataError
+import com.plcoding.foldio.core.domain.util.Result
+import com.plcoding.foldio.filemanagement.domain.FileKind
+import com.plcoding.foldio.filemanagement.domain.FileType
+import com.plcoding.foldio.filemanagement.domain.Item
+import com.plcoding.foldio.filemanagement.domain.StorageUsage
+import com.plcoding.foldio.home.domain.HomeRepository
+import com.plcoding.foldio.sync.domain.SyncEvent
+import com.plcoding.foldio.sync.domain.SyncRepository
+import com.plcoding.foldio.sync.domain.SyncStatus
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import kotlin.test.AfterTest
+import kotlin.test.BeforeTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlin.time.Instant
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class HomeViewModelTest {
+
+    private val testDispatcher = StandardTestDispatcher()
+
+    @BeforeTest
+    fun setUp() {
+        Dispatchers.setMain(testDispatcher)
+    }
+
+    @AfterTest
+    fun tearDown() {
+        Dispatchers.resetMain()
+    }
+
+    /**
+     * Subscribe to the VM's StateFlow inside [scope] so the
+     * `_state.onStart {}.stateIn(...)` chain fires. Tests then
+     * `advanceUntilIdle()` and read `vm.state.value`. PR #63 fix-loop-2
+     * superseded the imperative `vm.onStart()` trigger.
+     */
+    private fun subscribe(vm: HomeViewModel, scope: CoroutineScope): Job =
+        scope.launch { vm.state.collect {} }
+
+    @Test
+    fun `subscribe transitions loading to loaded with storage + recents`() = runTest {
+        val storage = sampleStorage()
+        val recents = listOf(sampleItem())
+        val vm = HomeViewModel(
+            homeRepository = FakeHomeRepository(
+                storageResult = Result.Success(storage),
+                recentsResult = Result.Success(recents),
+            ),
+            networkObserver = FakeNetworkObserver(connected = true),
+            syncRepository = FakeSyncRepository(SyncStatus.SYNCED),
+            sessionManager = FakeSessionManager(email = "jane@example.com"),
+        )
+
+        val job = subscribe(vm, this)
+        advanceUntilIdle()
+
+        val state = vm.state.value
+        assertFalse(state.isLoading)
+        assertEquals(storage, state.storageSummary)
+        assertEquals(recents, state.recentFiles)
+        assertNull(state.inlineError)
+        assertFalse(state.isFullErrorNoCache)
+        assertEquals("J", state.userInitial)
+        job.cancel()
+    }
+
+    @Test
+    fun `single load failure with the other succeeding populates inlineError + keeps body`() = runTest {
+        val vm = HomeViewModel(
+            homeRepository = FakeHomeRepository(
+                storageResult = Result.Failure(DataError.Remote.SERVER_ERROR),
+                recentsResult = Result.Success(emptyList()),
+            ),
+            networkObserver = FakeNetworkObserver(connected = true),
+            syncRepository = FakeSyncRepository(SyncStatus.SYNCED),
+            sessionManager = FakeSessionManager(email = "jane@example.com"),
+        )
+
+        val job = subscribe(vm, this)
+        advanceUntilIdle()
+
+        val state = vm.state.value
+        assertFalse(state.isLoading)
+        assertNotNull(state.inlineError)
+        assertFalse(state.isFullErrorNoCache)
+        job.cancel()
+    }
+
+    @Test
+    fun `both loads failing with no cache flips to full-error state`() = runTest {
+        val vm = HomeViewModel(
+            homeRepository = FakeHomeRepository(
+                storageResult = Result.Failure(DataError.Remote.SERVER_ERROR),
+                recentsResult = Result.Failure(DataError.Remote.NO_INTERNET),
+            ),
+            networkObserver = FakeNetworkObserver(connected = true),
+            syncRepository = FakeSyncRepository(SyncStatus.SYNCED),
+            sessionManager = FakeSessionManager(email = "jane@example.com"),
+        )
+
+        val job = subscribe(vm, this)
+        advanceUntilIdle()
+
+        val state = vm.state.value
+        assertFalse(state.isLoading)
+        assertTrue(state.isFullErrorNoCache)
+        // Full-error state owns the messaging; inline error is suppressed.
+        assertNull(state.inlineError)
+        job.cancel()
+    }
+
+    @Test
+    fun `offline network state propagates to state isOffline`() = runTest {
+        val networkObserver = FakeNetworkObserver(connected = false)
+        val vm = HomeViewModel(
+            homeRepository = FakeHomeRepository(
+                storageResult = Result.Success(sampleStorage()),
+                recentsResult = Result.Success(emptyList()),
+            ),
+            networkObserver = networkObserver,
+            syncRepository = FakeSyncRepository(SyncStatus.OFFLINE),
+            sessionManager = FakeSessionManager(email = "jane@example.com"),
+        )
+
+        val job = subscribe(vm, this)
+        advanceUntilIdle()
+
+        assertTrue(vm.state.value.isOffline)
+        job.cancel()
+    }
+
+    @Test
+    fun `OnSeeAllRecentsClick emits NavigateToRecents event`() = runTest {
+        val vm = HomeViewModel(
+            homeRepository = FakeHomeRepository(
+                storageResult = Result.Success(sampleStorage()),
+                recentsResult = Result.Success(emptyList()),
+            ),
+            networkObserver = FakeNetworkObserver(connected = true),
+            syncRepository = FakeSyncRepository(SyncStatus.SYNCED),
+            sessionManager = FakeSessionManager(email = "jane@example.com"),
+        )
+
+        val job = subscribe(vm, this)
+        advanceUntilIdle()
+        vm.onAction(HomeAction.OnSeeAllRecentsClick)
+        advanceUntilIdle()
+
+        val event = vm.events.first()
+        assertEquals(HomeEvent.NavigateToRecents, event)
+        job.cancel()
+    }
+
+    @Test
+    fun `OnAccountClick emits NavigateToAccount event`() = runTest {
+        val vm = HomeViewModel(
+            homeRepository = FakeHomeRepository(
+                storageResult = Result.Success(sampleStorage()),
+                recentsResult = Result.Success(emptyList()),
+            ),
+            networkObserver = FakeNetworkObserver(connected = true),
+            syncRepository = FakeSyncRepository(SyncStatus.SYNCED),
+            sessionManager = FakeSessionManager(email = "jane@example.com"),
+        )
+
+        val job = subscribe(vm, this)
+        advanceUntilIdle()
+        vm.onAction(HomeAction.OnAccountClick)
+        advanceUntilIdle()
+
+        assertEquals(HomeEvent.NavigateToAccount, vm.events.first())
+        job.cancel()
+    }
+
+    @Test
+    fun `isStorageCritical flips when used over 95 percent`() = runTest {
+        val vm = HomeViewModel(
+            homeRepository = FakeHomeRepository(
+                storageResult = Result.Success(
+                    StorageUsage(
+                        totalBytes = 10_000L,
+                        usedBytes = 9_700L,
+                        versionHistoryBytes = 0L,
+                    )
+                ),
+                recentsResult = Result.Success(emptyList()),
+            ),
+            networkObserver = FakeNetworkObserver(connected = true),
+            syncRepository = FakeSyncRepository(SyncStatus.SYNCED),
+            sessionManager = FakeSessionManager(email = "jane@example.com"),
+        )
+
+        val job = subscribe(vm, this)
+        advanceUntilIdle()
+
+        assertTrue(vm.state.value.isStorageCritical)
+        job.cancel()
+    }
+
+    @Test
+    fun `userInitial defaults to null when session has no email`() = runTest {
+        val vm = HomeViewModel(
+            homeRepository = FakeHomeRepository(
+                storageResult = Result.Success(sampleStorage()),
+                recentsResult = Result.Success(emptyList()),
+            ),
+            networkObserver = FakeNetworkObserver(connected = true),
+            syncRepository = FakeSyncRepository(SyncStatus.SYNCED),
+            sessionManager = FakeSessionManager(email = null),
+        )
+
+        val job = subscribe(vm, this)
+        advanceUntilIdle()
+
+        assertNull(vm.state.value.userInitial)
+        job.cancel()
+    }
+}
+
+private fun sampleStorage(): StorageUsage = StorageUsage(
+    totalBytes = 10_000_000_000L,
+    usedBytes = 4_000_000_000L,
+    versionHistoryBytes = 100_000_000L,
+    breakdown = mapOf(
+        FileKind.IMAGE to 2_000_000_000L,
+        FileKind.VIDEO to 1_500_000_000L,
+        FileKind.DOCUMENT to 500_000_000L,
+    ),
+)
+
+private fun sampleItem(): Item = Item(
+    id = "i1",
+    name = "Report.pdf",
+    type = FileType.REGULAR,
+    parentId = "p1",
+    mimeType = "application/pdf",
+    sizeBytes = 1_024L,
+    currentVersionId = "v1",
+    createdAt = Instant.fromEpochSeconds(1_700_000_000L),
+    updatedAt = Instant.fromEpochSeconds(1_700_000_000L),
+)
+
+private class FakeHomeRepository(
+    private val storageResult: Result<StorageUsage, DataError>,
+    private val recentsResult: Result<List<Item>, DataError>,
+) : HomeRepository {
+    override suspend fun getStorageSummary(): Result<StorageUsage, DataError> = storageResult
+    override suspend fun getRecentFiles(limit: Int): Result<List<Item>, DataError> = recentsResult
+}
+
+private class FakeNetworkObserver(connected: Boolean) : NetworkObserver {
+    override val isConnected: StateFlow<Boolean> = MutableStateFlow(connected)
+}
+
+private class FakeSyncRepository(status: SyncStatus) : SyncRepository {
+    override val events: Flow<SyncEvent> = emptyFlow()
+    override val status: StateFlow<SyncStatus> = MutableStateFlow(status)
+    override val lastEventId: Flow<String?> = emptyFlow()
+    override fun retry() {}
+}
+
+private class FakeSessionManager(
+    private val email: String?,
+) : SessionManager {
+    override val currentToken: StateFlow<String?> = MutableStateFlow(null)
+    override val isLoggedIn: StateFlow<Boolean> = MutableStateFlow(email != null)
+    override val isHydrated: StateFlow<Boolean> = MutableStateFlow(true)
+    override suspend fun setSession(authInfo: AuthInfo, email: String?) = Unit
+    override suspend fun clearSession() = Unit
+    override suspend fun getAccessToken(): String? = null
+    override suspend fun getRefreshToken(): String? = null
+    override suspend fun getUserId(): String? = null
+    override suspend fun getEmail(): String? = email
+}

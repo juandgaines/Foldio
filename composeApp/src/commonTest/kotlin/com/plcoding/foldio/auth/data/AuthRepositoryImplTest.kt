@@ -375,6 +375,11 @@ class AuthRepositoryImplTest {
             // instead of Dispatchers.Default. backgroundScope is auto-cancelled
             // by runTest when the test ends.
             applicationScope = backgroundScope,
+            // No Auth plugin installed on this client — invalidateBearerCache()
+            // is a no-op when authProviders is empty.
+            httpClient = HttpClient(MockEngine { _ ->
+                respond(content = "", status = HttpStatusCode.OK, headers = headersOf())
+            }),
         )
     }
 

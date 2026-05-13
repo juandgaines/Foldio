@@ -5,6 +5,7 @@ import com.plcoding.foldio.auth.data.dto.PasswordChangeRequestDto
 import com.plcoding.foldio.auth.data.dto.RegisterRequestDto
 import com.plcoding.foldio.auth.data.mappers.toAuthInfo
 import com.plcoding.foldio.auth.data.mappers.toKdfParams
+import com.plcoding.foldio.auth.data.token.invalidateBearerCache
 import com.plcoding.foldio.auth.domain.AuthError
 import com.plcoding.foldio.auth.domain.AuthInfo
 import com.plcoding.foldio.auth.domain.AuthRepository
@@ -23,6 +24,7 @@ import com.plcoding.foldio.core.domain.util.Result
 import com.plcoding.foldio.core.domain.util.getOrElse
 import com.plcoding.foldio.core.domain.util.map
 import com.plcoding.foldio.core.domain.util.onSuccess
+import io.ktor.client.HttpClient
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.async
 import kotlin.coroutines.cancellation.CancellationException
@@ -74,6 +76,14 @@ internal class AuthRepositoryImpl(
     // `async { }.await()` resolves under the test scheduler instead of
     // Dispatchers.Default. WARN-002 in the UPG-001 review.
     private val applicationScope: CoroutineScope,
+    // Shared Ktor client — needed to drop the BearerAuth plugin's token cache
+    // after login (Ktor caches BearerTokens for the client lifetime; the cache
+    // is only re-populated via loadTokens on first 401, NOT on every request).
+    // Without this, the first POST-login REST/SSE call fires with the
+    // app-startup-cached tokens (often null on a fresh session) and 403's, then
+    // refreshTokens tries the stale refresh token and also 403's → user is
+    // logged out in a loop. See `invalidateBearerCache` doc in TokenInterceptor.
+    private val httpClient: HttpClient,
 ) : AuthRepository {
 
     override suspend fun login(
@@ -184,6 +194,13 @@ internal class AuthRepositoryImpl(
         // returns 202 PENDING_VERIFICATION; the user is not yet logged in. Email
         // persists at the next successful login.
         sessionManager.setSession(authInfo, email = email)
+        // Drop Ktor BearerAuth's cached BearerTokens so the very next REST/SSE
+        // call re-reads via loadTokens and picks up the new accessToken /
+        // refreshToken we just persisted. Without this the cache still holds
+        // whatever was loaded at app startup (often null for a fresh session)
+        // and the post-login GETs all 403 → refresh fires with stale state →
+        // logout loop.
+        httpClient.invalidateBearerCache()
         // EXT-004 — warm the KDF params cache so the next login on this device
         // skips the /auth/params round-trip. Always-write keeps the entry fresh
         // when the server rotates canonical Argon2id parameters.

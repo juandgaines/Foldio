@@ -1,0 +1,542 @@
+package com.plcoding.foldio.home.presentation
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import com.plcoding.foldio.core.designsystem.components.ErrorIconPlate
+import com.plcoding.foldio.core.designsystem.components.FileItemRow
+import com.plcoding.foldio.core.designsystem.components.FileTypeIcon
+import com.plcoding.foldio.core.designsystem.components.FoldioBrandTopBar
+import com.plcoding.foldio.core.designsystem.components.FoldioEmptyState
+import com.plcoding.foldio.core.designsystem.components.FoldioErrorState
+import com.plcoding.foldio.core.designsystem.components.FoldioFileKind
+import com.plcoding.foldio.core.designsystem.components.FoldioInlineCard
+import com.plcoding.foldio.core.designsystem.components.FoldioListSectionHeader
+import com.plcoding.foldio.core.designsystem.components.FoldioLoadingIndicator
+import com.plcoding.foldio.core.designsystem.components.FoldioOperationsPill
+import com.plcoding.foldio.core.designsystem.components.FoldioScaffold
+import com.plcoding.foldio.core.designsystem.components.FoldioStorageBreakdownCard
+import com.plcoding.foldio.core.designsystem.components.FoldioStorageBreakdownItem
+import com.plcoding.foldio.core.designsystem.components.FoldioStorageCard
+import com.plcoding.foldio.core.designsystem.components.InlineCardKind
+import com.plcoding.foldio.core.designsystem.components.OperationsPillState
+import com.plcoding.foldio.core.designsystem.components.StorageBreakdownLayout
+import com.plcoding.foldio.core.designsystem.components.StorageCardLayout
+import com.plcoding.foldio.core.designsystem.components.StorageSegment
+import com.plcoding.foldio.core.designsystem.components.SyncCardState
+import com.plcoding.foldio.core.designsystem.components.formatStorageBytes
+import com.plcoding.foldio.core.designsystem.util.DeviceConfiguration
+import com.plcoding.foldio.core.designsystem.util.currentDeviceConfiguration
+import com.plcoding.foldio.filemanagement.domain.FileKind
+import com.plcoding.foldio.filemanagement.domain.FileType
+import com.plcoding.foldio.filemanagement.domain.StorageUsage
+import com.plcoding.foldio.filemanagement.presentation.util.formatRelativeTime
+import com.plcoding.foldio.sync.domain.SyncStatus
+import foldio.composeapp.generated.resources.Res
+import foldio.composeapp.generated.resources.home_brand_avatar_a11y
+import foldio.composeapp.generated.resources.home_empty_subtitle
+import foldio.composeapp.generated.resources.home_empty_title
+import foldio.composeapp.generated.resources.home_full_error_offline_files
+import foldio.composeapp.generated.resources.home_full_error_retry
+import foldio.composeapp.generated.resources.home_full_error_subtitle
+import foldio.composeapp.generated.resources.home_full_error_title
+import foldio.composeapp.generated.resources.home_offline_banner
+import foldio.composeapp.generated.resources.home_recent_section_title
+import foldio.composeapp.generated.resources.home_recent_see_all
+import foldio.composeapp.generated.resources.home_storage_critical_banner
+import foldio.composeapp.generated.resources.home_sync_error_banner
+import org.jetbrains.compose.resources.stringResource
+
+/** Left-pane width when the body renders side-by-side on mobile landscape. */
+private val LandscapeLeftPaneWidth: Dp = 360.dp
+
+/**
+ * PR #63 fix-loop-2b — illustration-plate fill for the Home full-error
+ * state, per Figma `907:802` drilldown. Captured as a literal so the design
+ * intent is traceable; if other surfaces start needing the same plate we can
+ * promote it to an `extended.errorPlate` token.
+ */
+private val HomeFullErrorPlateFill: Color = Color(0xFF3A1820)
+
+@Composable
+fun HomeScreen(
+    state: HomeState,
+    onAction: (HomeAction) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    FoldioScaffold(
+        modifier = modifier,
+        topBar = {
+            FoldioBrandTopBar(
+                avatarInitial = state.userInitial ?: "?",
+                onAvatarClick = { onAction(HomeAction.OnAccountClick) },
+                avatarContentDescription = stringResource(Res.string.home_brand_avatar_a11y),
+            )
+        },
+    ) { padding ->
+        val deviceConfig = currentDeviceConfiguration()
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding),
+        ) {
+            when {
+                // PR #63 fix-loop-4 — first-ever load with no cached data yet.
+                // Renders a centered progress indicator under the brand top
+                // bar so the populated Home body never paints empty during
+                // the initial fetch (which previously caused the full-error
+                // state to "flicker over" the rendered body). Subsequent
+                // loads (navigation back to Home with cache) skip this branch
+                // because `storageSummary` / `recentFiles` are non-empty.
+                state.isInitialLoading -> {
+                    HomeInitialLoadingState()
+                }
+                state.isFullErrorNoCache -> {
+                    HomeFullErrorState(onAction = onAction)
+                }
+                else -> {
+                    HomeBody(
+                        state = state,
+                        deviceConfig = deviceConfig,
+                        onAction = onAction,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Single composable that branches on [DeviceConfiguration] to keep all
+ * responsive variants in one place. Supersedes the three legacy
+ * `HomePhonePortraitBody` / `HomeTabletBody` / `HomeMobileLandscapeBody`
+ * pieces that drifted in shape and made cross-variant changes hard to
+ * audit.
+ */
+@Composable
+private fun HomeBody(
+    state: HomeState,
+    deviceConfig: DeviceConfiguration,
+    onAction: (HomeAction) -> Unit,
+) {
+    Column(modifier = Modifier.fillMaxSize()) {
+        HomeBanners(state = state, onAction = onAction)
+
+        when (deviceConfig) {
+            DeviceConfiguration.MOBILE_LANDSCAPE -> HomeMobileLandscape(
+                state = state,
+                onAction = onAction,
+            )
+            DeviceConfiguration.TABLET_LANDSCAPE,
+            DeviceConfiguration.DESKTOP,
+            DeviceConfiguration.TABLET_PORTRAIT -> HomeSinglePane(
+                state = state,
+                onAction = onAction,
+                breakdownLayout = StorageBreakdownLayout.TABLET,
+            )
+            DeviceConfiguration.MOBILE_PORTRAIT -> HomeSinglePane(
+                state = state,
+                onAction = onAction,
+                breakdownLayout = StorageBreakdownLayout.PHONE,
+            )
+        }
+    }
+}
+
+@Composable
+private fun HomeBanners(
+    state: HomeState,
+    onAction: (HomeAction) -> Unit,
+) {
+    val storageSummary = state.storageSummary
+    val isCritical = state.isStorageCritical
+
+    if (state.isOffline) {
+        FoldioInlineCard(
+            text = stringResource(Res.string.home_offline_banner),
+            kind = InlineCardKind.WARNING,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+        )
+    }
+    // Inline error from a failed load that did NOT trigger the full-error
+    // state (the full-error path renders its own composition). Surfaces
+    // the latest failure regardless of whether it came from storage or
+    // recents — see HomeViewModel.applyResults.
+    val inlineError = state.inlineError
+    if (inlineError != null) {
+        FoldioInlineCard(
+            text = inlineError.asString(),
+            kind = InlineCardKind.ERROR,
+            onDismiss = { onAction(HomeAction.DismissError) },
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+        )
+    }
+    if (!state.isOffline && inlineError == null && state.syncStatus == SyncStatus.ERROR) {
+        FoldioInlineCard(
+            text = stringResource(Res.string.home_sync_error_banner),
+            kind = InlineCardKind.ERROR,
+            onDismiss = { onAction(HomeAction.DismissError) },
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+        )
+    }
+    if (isCritical && storageSummary != null && state.inlineWarning == null) {
+        FoldioInlineCard(
+            text = stringResource(
+                Res.string.home_storage_critical_banner,
+                formatStorageBytes(storageSummary.usedBytes),
+                formatStorageBytes(storageSummary.totalBytes),
+            ),
+            kind = InlineCardKind.WARNING,
+            onDismiss = { onAction(HomeAction.DismissStorageWarning) },
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+        )
+    }
+}
+
+@Composable
+private fun HomeSinglePane(
+    state: HomeState,
+    onAction: (HomeAction) -> Unit,
+    breakdownLayout: StorageBreakdownLayout,
+) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(bottom = 16.dp),
+    ) {
+        item {
+            Column(modifier = Modifier.padding(horizontal = 16.dp)) {
+                StorageSection(
+                    state = state,
+                    breakdownLayout = breakdownLayout,
+                )
+                Spacer(modifier = Modifier.height(14.dp))
+                if (state.activeOperationsCount > 0) {
+                    FoldioOperationsPill(
+                        state = OperationsPillState.ACTIVE,
+                        activeCount = state.activeOperationsCount,
+                        onClick = { onAction(HomeAction.OnOperationsPillClick) },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                }
+            }
+            RecentSectionHeader(onAction = onAction)
+        }
+        recentsItems(
+            state = state,
+            onAction = onAction,
+        )
+    }
+}
+
+/**
+ * Mobile-landscape variant. Per the fix-loop-3 designer drilldown the
+ * storage card stays vertical (COLUMN layout) on the left while the
+ * breakdown card sits above the Recents list in the right pane (AC-W45-home-034).
+ * This keeps the storage-at-a-glance card narrow and reserves the wider
+ * right pane for the breakdown + scrolling recents.
+ */
+@Composable
+private fun HomeMobileLandscape(
+    state: HomeState,
+    onAction: (HomeAction) -> Unit,
+) {
+    val summary = state.storageSummary ?: emptyStorage()
+    Row(modifier = Modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier
+                .width(LandscapeLeftPaneWidth)
+                .fillMaxHeight()
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            FoldioStorageCard(
+                usedBytes = summary.usedBytes,
+                totalBytes = summary.totalBytes,
+                syncState = syncCardState(state),
+                layout = StorageCardLayout.COLUMN,
+                breakdown = summary.toSegments(),
+            )
+            if (state.activeOperationsCount > 0) {
+                FoldioOperationsPill(
+                    state = OperationsPillState.ACTIVE,
+                    activeCount = state.activeOperationsCount,
+                    onClick = { onAction(HomeAction.OnOperationsPillClick) },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        }
+        // PR #63 fix-loop-4 — right pane was Column(static breakdown card +
+        // static section header + LazyColumn of recents), which meant on a
+        // ~360dp-tall mobile landscape the breakdown + header consumed most
+        // of the pane and the LazyColumn shrank to ~0dp — effectively nothing
+        // scrolled (user-reported). Fix: put breakdown + header INSIDE the
+        // LazyColumn as item {} blocks so the whole right pane scrolls as one
+        // surface (mirrors `HomeSinglePane`).
+        LazyColumn(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxHeight(),
+            contentPadding = PaddingValues(bottom = 16.dp),
+        ) {
+            item(key = "landscape-breakdown") {
+                FoldioStorageBreakdownCard(
+                    breakdown = summary.toBreakdownRows(),
+                    versionHistory = summary.toVersionHistoryRow(),
+                    layout = StorageBreakdownLayout.PHONE_LANDSCAPE,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                )
+            }
+            item(key = "landscape-recents-header") {
+                RecentSectionHeader(onAction = onAction)
+            }
+            recentsItems(
+                state = state,
+                onAction = onAction,
+            )
+        }
+    }
+}
+
+@Composable
+private fun StorageSection(
+    state: HomeState,
+    breakdownLayout: StorageBreakdownLayout,
+) {
+    val summary = state.storageSummary ?: emptyStorage()
+    FoldioStorageCard(
+        usedBytes = summary.usedBytes,
+        totalBytes = summary.totalBytes,
+        syncState = syncCardState(state),
+        layout = StorageCardLayout.ROW,
+        breakdown = summary.toSegments(),
+    )
+    Spacer(modifier = Modifier.height(14.dp))
+    FoldioStorageBreakdownCard(
+        breakdown = summary.toBreakdownRows(),
+        versionHistory = summary.toVersionHistoryRow(),
+        layout = breakdownLayout,
+    )
+}
+
+private fun emptyStorage(): StorageUsage = StorageUsage(
+    totalBytes = 0L,
+    usedBytes = 0L,
+    versionHistoryBytes = 0L,
+)
+
+private fun syncCardState(state: HomeState): SyncCardState = when {
+    state.isOffline -> SyncCardState.OFFLINE
+    state.syncStatus == SyncStatus.SYNCED -> SyncCardState.SYNCED
+    state.syncStatus == SyncStatus.OFFLINE -> SyncCardState.OFFLINE
+    else -> SyncCardState.SYNCING
+}
+
+@Composable
+private fun RecentSectionHeader(onAction: (HomeAction) -> Unit) {
+    FoldioListSectionHeader(
+        label = stringResource(Res.string.home_recent_section_title),
+        trailing = {
+            TextButton(onClick = { onAction(HomeAction.OnSeeAllRecentsClick) }) {
+                Text(
+                    text = stringResource(Res.string.home_recent_see_all),
+                    style = MaterialTheme.typography.labelLarge,
+                )
+            }
+        },
+    )
+}
+
+private fun androidx.compose.foundation.lazy.LazyListScope.recentsItems(
+    state: HomeState,
+    onAction: (HomeAction) -> Unit,
+) {
+    if (state.recentFiles.isEmpty() && !state.isLoading) {
+        item(key = "recents-empty") {
+            RecentsEmptyState(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 24.dp),
+            )
+        }
+    } else {
+        items(
+            items = state.recentFiles,
+            key = { it.id },
+        ) { item ->
+            FileItemRow(
+                icon = {
+                    FileTypeIcon(
+                        isFolder = item.type == FileType.FOLDER,
+                        extension = item.name.substringAfterLast('.', ""),
+                    )
+                },
+                name = item.name,
+                metadata = formatRelativeTime(item.updatedAt),
+                onClick = { onAction(HomeAction.OnFileClick(item)) },
+                onOverflowClick = {},
+                onLongPress = {},
+            )
+        }
+    }
+}
+
+@Composable
+private fun RecentsEmptyState(modifier: Modifier = Modifier) {
+    FoldioEmptyState(
+        message = stringResource(Res.string.home_empty_title),
+        subtitle = stringResource(Res.string.home_empty_subtitle),
+        density = com.plcoding.foldio.core.designsystem.components.EmptyStateDensity.CARD,
+        modifier = modifier,
+    )
+}
+
+/**
+ * PR #63 fix-loop-4 — first-ever load skeleton. Renders a centered progress
+ * indicator under the brand top bar while `loadAll()` is in flight and no
+ * cached data has populated yet. This gate prevents the brief window where
+ * `HomeBody` painted an empty Home (no storage, no recents) and the
+ * subsequent full-error state then "flickered over" it after both loads
+ * failed. Once any data lands (success on either field), this branch falls
+ * through to [HomeBody]; if both fail with no cache, [HomeFullErrorState]
+ * renders directly without going through this skeleton state.
+ *
+ * Kept minimal — a single `FoldioLoadingIndicator` — because the design
+ * cache does not specify a skeleton composition for Home and a centered
+ * spinner mirrors the existing `FoldioLoadingIndicator` usage elsewhere.
+ */
+@Composable
+private fun HomeInitialLoadingState() {
+    FoldioLoadingIndicator(modifier = Modifier.fillMaxSize())
+}
+
+/**
+ * Full-screen error variant rendered when both loads failed AND no cached
+ * data exists. Composes `FoldioErrorState` (illustration plate + "Try again"
+ * primary CTA) with a secondary `TextButton` for "Go to Offline files" since
+ * the DS component doesn't expose a second action slot.
+ */
+@Composable
+private fun HomeFullErrorState(onAction: (HomeAction) -> Unit) {
+    Column(modifier = Modifier.fillMaxSize()) {
+        FoldioErrorState(
+            message = stringResource(Res.string.home_full_error_title),
+            subtitle = stringResource(Res.string.home_full_error_subtitle),
+            onRetry = { onAction(HomeAction.OnRetryAll) },
+            // PR #63 fix-loop-2b — render the 96dp `#3A1820` plate behind the
+            // error icon and use "Try again" copy instead of the generic
+            // "Retry", both per Figma `907:802` drilldown (`home.md` § A).
+            icon = Icons.Default.ErrorOutline,
+            iconPlate = ErrorIconPlate(
+                backgroundColor = HomeFullErrorPlateFill,
+                iconTint = MaterialTheme.colorScheme.error,
+            ),
+            primaryActionText = stringResource(Res.string.home_full_error_retry),
+            modifier = Modifier.weight(1f),
+        )
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = 16.dp),
+            horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally,
+        ) {
+            TextButton(onClick = { onAction(HomeAction.OnGoToOfflineFiles) }) {
+                Text(
+                    text = stringResource(Res.string.home_full_error_offline_files),
+                    style = MaterialTheme.typography.labelLarge,
+                )
+            }
+        }
+    }
+}
+
+// ---- Mappers from StorageUsage to DS component inputs ----
+
+internal fun StorageUsage.toSegments(): List<StorageSegment> {
+    if (totalBytes <= 0L) return emptyList()
+    return breakdown
+        .filter { it.value > 0L }
+        .map { (kind, bytes) ->
+            StorageSegment(
+                kind = kind.toFoldioFileKind(),
+                fraction = bytes.toFloat() / totalBytes.toFloat(),
+            )
+        }
+}
+
+internal fun StorageUsage.toBreakdownRows(): List<FoldioStorageBreakdownItem> {
+    // Always render all 6 design-system kinds so the grid keeps a stable
+    // shape. `isEmpty` is reserved EXCLUSIVELY for the OTHER row when no
+    // unclassified files exist (per `home-recon.md` § 4 LegendRow) — that
+    // is the placeholder slot that renders the dimmed "more_horiz" plate.
+    // All other kinds with zero bytes still show their proper label, dot
+    // colour and per-kind Material icon (e.g. "Audio | 0 B") so the user
+    // can tell "I have no audio files" from "I have a lot of audio files".
+    val visualOrder = listOf(
+        FoldioFileKind.IMAGES,
+        FoldioFileKind.VIDEOS,
+        FoldioFileKind.DOCUMENTS,
+        FoldioFileKind.AUDIO,
+        FoldioFileKind.ARCHIVES,
+        FoldioFileKind.OTHER,
+    )
+    val byKind: Map<FoldioFileKind, Long> = breakdown
+        .mapKeys { it.key.toFoldioFileKind() }
+    return visualOrder.map { kind ->
+        val bytes = byKind[kind] ?: 0L
+        FoldioStorageBreakdownItem(
+            kind = kind,
+            bytes = bytes,
+            isEmpty = (kind == FoldioFileKind.OTHER && bytes <= 0L),
+        )
+    }
+}
+
+internal fun StorageUsage.toVersionHistoryRow(): FoldioStorageBreakdownItem? {
+    if (versionHistoryBytes <= 0L) return null
+    return FoldioStorageBreakdownItem(
+        kind = FoldioFileKind.VERSION_HISTORY,
+        bytes = versionHistoryBytes,
+    )
+}
+
+internal fun FileKind.toFoldioFileKind(): FoldioFileKind = when (this) {
+    FileKind.IMAGE -> FoldioFileKind.IMAGES
+    FileKind.VIDEO -> FoldioFileKind.VIDEOS
+    FileKind.AUDIO -> FoldioFileKind.AUDIO
+    FileKind.DOCUMENT -> FoldioFileKind.DOCUMENTS
+    FileKind.ARCHIVE -> FoldioFileKind.ARCHIVES
+    FileKind.OTHER -> FoldioFileKind.OTHER
+}

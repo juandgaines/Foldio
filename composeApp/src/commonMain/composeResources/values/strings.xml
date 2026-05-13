@@ -372,4 +372,29 @@
     <string name="ds_encryption_status_needs_reencryption_action">Re-encrypt now</string>
     <string name="ds_encryption_status_reencrypting_title">Re-encrypting…</string>
     <string name="ds_encryption_status_reencrypting_body">Keep the app open until this finishes.</string>
+    <!-- W4.5 Home dashboard -->
+    <string name="home_tab_label">Home</string>
+    <string name="home_recent_section_title">Recent</string>
+    <string name="home_recent_see_all">See all</string>
+    <string name="home_sync_error_banner">Couldn\'t sync. Tap to retry.</string>
+    <string name="home_storage_critical_banner">Storage almost full — %1$s of %2$s</string>
+    <string name="home_offline_banner">You\'re offline — viewing cached files.</string>
+    <string name="home_empty_title">No files yet</string>
+    <string name="home_empty_subtitle">Your recent files will appear here.</string>
+    <string name="home_brand_avatar_a11y">Account</string>
+    <!-- W4.5 fix-loop-2 — full-error state replacing entire body when both
+         storage + recents loads fail with no prior cache -->
+    <string name="home_full_error_title">Couldn\'t load Home</string>
+    <string name="home_full_error_subtitle">Check your connection and try again. Your local files are still safe.</string>
+    <string name="home_full_error_retry">Try again</string>
+    <string name="home_full_error_offline_files">Go to Offline files</string>
+    <!-- W4.5 fix-loop-2 — Sync tab placeholder -->
+    <string name="sync_placeholder_title">Sync activity coming soon</string>
+    <string name="sync_placeholder_subtitle">Sync conflicts, retries, and peer-device status will land here.</string>
+    <!-- W4.5 fix-loop-2 — 5-tab nav labels (Sync added) -->
+    <string name="nav_tab_home">Home</string>
+    <string name="nav_tab_files">Files</string>
+    <string name="nav_tab_recents">Recents</string>
+    <string name="nav_tab_sync">Sync</string>
+    <string name="nav_tab_settings">Settings</string>
 </resources>

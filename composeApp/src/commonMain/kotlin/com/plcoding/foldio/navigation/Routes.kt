@@ -57,6 +57,13 @@ data object BiometricUnlockRoute
 // Home screen routes
 
 /**
+ * Home dashboard route (W4.5). Bottom-nav start destination after login.
+ * Surfaces aggregate storage, quick actions, sync state, and a Recents strip.
+ */
+@Serializable
+data object HomeRoute
+
+/**
  * File browser route.
  *
  * [openParentId] — optional deep-link into a specific folder, set when the user
@@ -70,6 +77,15 @@ data class FileBrowserRoute(val openParentId: String? = null)
 
 @Serializable
 data object RecentsRoute
+
+/**
+ * PR #63 fix-loop-2 — Sync activity tab. Placeholder landing surface for the
+ * 5-tab bottom-bar / nav-rail (Home / Files / Recents / Sync / Settings).
+ * The full Sync feature (conflict queue, retry controls, peer-device list)
+ * ships as a follow-up.
+ */
+@Serializable
+data object SyncRoute
 
 @Serializable
 data object SettingsRoute

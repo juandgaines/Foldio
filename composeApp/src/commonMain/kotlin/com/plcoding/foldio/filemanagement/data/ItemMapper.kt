@@ -14,6 +14,7 @@ import com.plcoding.foldio.filemanagement.domain.BatchFailureKind
 import com.plcoding.foldio.filemanagement.domain.BatchOperationHandle
 import com.plcoding.foldio.filemanagement.domain.BatchOperationStatus
 import com.plcoding.foldio.filemanagement.domain.BatchStatus
+import com.plcoding.foldio.filemanagement.domain.FileKind
 import com.plcoding.foldio.filemanagement.domain.FileType
 import com.plcoding.foldio.filemanagement.domain.Item
 import com.plcoding.foldio.filemanagement.domain.PaginatedItems
@@ -85,6 +86,9 @@ internal fun StorageUsageDto.toDomain(): StorageUsage = StorageUsage(
     totalBytes = totalBytes,
     usedBytes = usedBytes,
     versionHistoryBytes = versionHistoryBytes,
+    breakdown = breakdown.mapNotNull { (rawKind, bytes) ->
+        runCatching { FileKind.valueOf(rawKind) }.getOrNull()?.let { it to bytes }
+    }.toMap(),
 )
 
 internal fun BatchDeleteAcceptedDto.toDomain(): BatchOperationHandle =

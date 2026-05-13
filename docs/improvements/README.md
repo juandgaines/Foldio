@@ -13,6 +13,7 @@ The numbering is monotonically increasing per kind. Check this index before star
 
 | ID | Kind | Title | Track | Status | Phase 1 doc |
 |---|---|---|---|---|---|
+| BUG-W45-home | BUG | Home dashboard fix-loop-1 — QuickActionsRow unverified, top-bar inset, offline banner color (3 bugs) | Bugfix (standard) | Phase 1 complete | `docs/improvements/BUG-W45-home-visual-fixes.md` |
 | BUG-002 | BUG | SSE reconnect loops forever with stale 403 — token never refreshed | Bugfix (standard) | Phase 1 complete | `docs/improvements/BUG-002-sse-401-403-no-token-refresh.md` |
 | DSM-002 | DSM | Auth light-mode migration (rewire AuthTheme + 5 auth screens + onboarding illustrations off auth-palette constants) | DS Migration | Phase 0 | _(pending Phase 1)_ |
 

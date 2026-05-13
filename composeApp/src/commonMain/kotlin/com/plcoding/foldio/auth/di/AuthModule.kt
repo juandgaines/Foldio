@@ -94,6 +94,7 @@ val authModule = module {
             masterKeyStore = get(),
             kdfParamsCache = get(),
             applicationScope = get(qualifier = ApplicationScopeQualifier),
+            httpClient = get(),
         )
     }
 

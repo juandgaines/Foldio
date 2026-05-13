@@ -2,8 +2,15 @@ package com.plcoding.foldio
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -26,13 +33,18 @@ import com.plcoding.foldio.auth.platform.AuthDeepLinkRouter
 import com.plcoding.foldio.auth.presentation.biometric.BiometricEnrolmentDialog
 import com.plcoding.foldio.core.designsystem.components.FoldioLoadingIndicator
 import com.plcoding.foldio.core.designsystem.theme.FoldioTheme
+import com.plcoding.foldio.core.designsystem.util.DeviceConfiguration
+import com.plcoding.foldio.core.designsystem.util.currentDeviceConfiguration
+import com.plcoding.foldio.core.designsystem.util.navigationRailWidth
 import com.plcoding.foldio.notifications.NotificationsRationalePreferences
 import com.plcoding.foldio.navigation.AuthGraph
 import com.plcoding.foldio.navigation.BiometricUnlockRoute
 import com.plcoding.foldio.navigation.EmailVerifyRoute
 import com.plcoding.foldio.navigation.FileBrowserRoute
 import com.plcoding.foldio.navigation.FoldioBottomBar
+import com.plcoding.foldio.navigation.FoldioNavigationRail
 import com.plcoding.foldio.navigation.HomeGraph
+import com.plcoding.foldio.navigation.HomeRoute
 import com.plcoding.foldio.navigation.LoginRoute
 import com.plcoding.foldio.navigation.NotificationsRationaleRoute
 import com.plcoding.foldio.navigation.OnboardingRoute
@@ -40,6 +52,7 @@ import com.plcoding.foldio.navigation.PasswordChangeConfirmRoute
 import com.plcoding.foldio.navigation.RecentsRoute
 import com.plcoding.foldio.navigation.SettingsRoute
 import com.plcoding.foldio.navigation.SyncDot
+import com.plcoding.foldio.navigation.SyncRoute
 import com.plcoding.foldio.navigation.authNavGraph
 import com.plcoding.foldio.navigation.homeNavGraph
 import com.plcoding.foldio.sync.domain.SyncRepository
@@ -123,9 +136,15 @@ fun App() {
                 val navBackStackEntry by navController.currentBackStackEntryAsState()
                 val currentDestination = navBackStackEntry?.destination
 
-                val showBottomBar = currentDestination?.hierarchy?.any {
-                    it.hasRoute(FileBrowserRoute::class) ||
+                // PR #63 fix-loop-2 — chrome (bottom-bar OR nav-rail) shows
+                // on the 5 top-level shell destinations:
+                // Home / Files / Recents / Sync / Settings. Auth flows,
+                // MovePicker, Search etc. remain chromeless.
+                val showChrome = currentDestination?.hierarchy?.any {
+                    it.hasRoute(HomeRoute::class) ||
+                        it.hasRoute(FileBrowserRoute::class) ||
                         it.hasRoute(RecentsRoute::class) ||
+                        it.hasRoute(SyncRoute::class) ||
                         it.hasRoute(SettingsRoute::class)
                 } == true
 
@@ -278,25 +297,81 @@ fun App() {
                 }
 
                 Box(modifier = Modifier.fillMaxSize()) {
-                    Column(modifier = Modifier.fillMaxSize()) {
-                        NavHost(
-                            navController = navController,
-                            startDestination = rootStartDestination,
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxWidth(),
-                        ) {
-                            authNavGraph(
-                                navController = navController,
-                                startDestination = authStartDestination,
-                            )
-                            homeNavGraph(navController = navController)
-                        }
-                        if (showBottomBar) {
-                            FoldioBottomBar(
-                                navController = navController,
-                                filesSyncDot = filesSyncDot,
-                            )
+                    // PR #63 fix-loop-2 — adaptive chrome. Compact widths
+                    // (phone portrait) keep the bottom bar; medium+ widths
+                    // (tablet / wide foldable / desktop / phone landscape)
+                    // swap to a side nav-rail per `isWideScreen`.
+                    //
+                    // fix-loop-6 — `currentDeviceConfiguration()` now reads
+                    // `LocalWindowInfo.containerSize` (the WHOLE window) via
+                    // M3 adaptive's `currentWindowAdaptiveInfo`. No need for
+                    // a `BoxWithConstraints` wrapper here; reading from the
+                    // child of the rail-wrapping Row would mis-classify wide
+                    // phone-landscape windows as DESKTOP because the rail
+                    // would have already consumed horizontal space.
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        val deviceConfig = currentDeviceConfiguration()
+                        val useRail = showChrome && deviceConfig.isWideScreen
+                        val useBottomBar = showChrome && !deviceConfig.isWideScreen
+
+                        if (useRail) {
+                            // PR #63 fix-loop-5 — consume the horizontal
+                            // display-cutout inset at the Row level so the
+                            // rail's content width is for ACTUAL content, not
+                            // shared with a hole-punch / notch on the leading
+                            // edge. Pixel-class phones in landscape have a
+                            // camera cutout that, without this padding, eats
+                            // into the 112dp rail width and clips icons.
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .windowInsetsPadding(
+                                        WindowInsets.displayCutout.only(
+                                            WindowInsetsSides.Horizontal,
+                                        ),
+                                    ),
+                            ) {
+                                FoldioNavigationRail(
+                                    navController = navController,
+                                    filesSyncDot = filesSyncDot,
+                                    widthDp = deviceConfig.navigationRailWidth(),
+                                )
+                                NavHost(
+                                    navController = navController,
+                                    startDestination = rootStartDestination,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxHeight(),
+                                ) {
+                                    authNavGraph(
+                                        navController = navController,
+                                        startDestination = authStartDestination,
+                                    )
+                                    homeNavGraph(navController = navController)
+                                }
+                            }
+                        } else {
+                            Column(modifier = Modifier.fillMaxSize()) {
+                                NavHost(
+                                    navController = navController,
+                                    startDestination = rootStartDestination,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxWidth(),
+                                ) {
+                                    authNavGraph(
+                                        navController = navController,
+                                        startDestination = authStartDestination,
+                                    )
+                                    homeNavGraph(navController = navController)
+                                }
+                                if (useBottomBar) {
+                                    FoldioBottomBar(
+                                        navController = navController,
+                                        filesSyncDot = filesSyncDot,
+                                    )
+                                }
+                            }
                         }
                     }
 

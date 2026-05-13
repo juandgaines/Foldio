@@ -1,5 +1,6 @@
 package com.plcoding.foldio.core.designsystem.components
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -8,6 +9,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -15,6 +17,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -36,6 +40,28 @@ enum class EmptyStateDensity {
     CARD,
 }
 
+/**
+ * Optional rounded "illustration plate" rendered behind the error icon in
+ * [FoldioErrorState]. Used by full-screen error compositions that want the
+ * Figma `Can't-load-X` plate styling (96dp circle in a muted error tone with
+ * the error glyph centered).
+ *
+ * Per the W4.5 home design (`907:802` drilldown, `home.md` § A) the plate
+ * for the Home full-error state is 96dp, fill `#3a1820`, icon tinted with
+ * `colorScheme.error`. Other screens are free to define their own plate fill
+ * via this slot rather than fork the DS component.
+ *
+ * @param backgroundColor plate fill — pass `#3a1820` for the home error
+ *   plate, or any other tonal color for sibling error surfaces.
+ * @param iconTint color applied to the inner icon.
+ * @param size diameter in dp (default 96dp per Figma `907:802`).
+ */
+data class ErrorIconPlate(
+    val backgroundColor: Color,
+    val iconTint: Color,
+    val size: androidx.compose.ui.unit.Dp = 96.dp,
+)
+
 @Composable
 fun FoldioLoadingIndicator(modifier: Modifier = Modifier) {
     Box(
@@ -48,14 +74,24 @@ fun FoldioLoadingIndicator(modifier: Modifier = Modifier) {
     }
 }
 
+/**
+ * @param iconPlate optional rounded plate rendered behind [icon]. Pass non-null
+ *   to render the Figma `907:802`-style illustration plate (96dp circle in a
+ *   muted error tone). Ignored when [icon] is null or when [density] is CARD.
+ * @param primaryActionText override for the primary action label. When null
+ *   the SCREEN density uses the default "Retry" string. Ignored under CARD
+ *   density (which omits the CTA entirely).
+ */
 @Composable
 fun FoldioErrorState(
     message: String,
     onRetry: () -> Unit,
     modifier: Modifier = Modifier,
     icon: ImageVector? = null,
+    iconPlate: ErrorIconPlate? = null,
     subtitle: String? = null,
     density: EmptyStateDensity = EmptyStateDensity.SCREEN,
+    primaryActionText: String? = null,
 ) {
     val containerModifier = when (density) {
         EmptyStateDensity.SCREEN -> modifier.fillMaxSize()
@@ -69,12 +105,33 @@ fun FoldioErrorState(
         val iconSize = if (density == EmptyStateDensity.CARD) 36.dp else 64.dp
         val horizontalPadding = if (density == EmptyStateDensity.CARD) 12.dp else 32.dp
         if (icon != null) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(iconSize),
-            )
+            if (iconPlate != null && density == EmptyStateDensity.SCREEN) {
+                // PR #63 fix-loop-2b — illustration plate per Figma `907:802`.
+                // Renders the icon centered inside a rounded plate (default
+                // 96dp) so the home full-error composition matches the
+                // captured drilldown.
+                Box(
+                    modifier = Modifier
+                        .size(iconPlate.size)
+                        .clip(CircleShape)
+                        .background(iconPlate.backgroundColor),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = iconPlate.iconTint,
+                        modifier = Modifier.size(36.dp),
+                    )
+                }
+            } else {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(iconSize),
+                )
+            }
             VerticalSpacer(height = if (density == EmptyStateDensity.CARD) 8.dp else 16.dp)
         }
         Text(
@@ -103,7 +160,7 @@ fun FoldioErrorState(
         if (density == EmptyStateDensity.SCREEN) {
             VerticalSpacer(height = 24.dp)
             FoldioPrimaryButton(
-                text = stringResource(Res.string.action_retry),
+                text = primaryActionText ?: stringResource(Res.string.action_retry),
                 onClick = onRetry,
                 modifier = Modifier.padding(horizontal = 48.dp)
             )

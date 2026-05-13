@@ -29,11 +29,61 @@ import com.plcoding.foldio.filemanagement.presentation.recents.RecentsViewModel
 import com.plcoding.foldio.filemanagement.presentation.search.SearchEvent
 import com.plcoding.foldio.filemanagement.presentation.search.SearchScreen
 import com.plcoding.foldio.filemanagement.presentation.search.SearchViewModel
+import com.plcoding.foldio.home.presentation.HomeEvent
+import com.plcoding.foldio.home.presentation.HomeScreen
+import com.plcoding.foldio.home.presentation.HomeViewModel
+import com.plcoding.foldio.sync.presentation.SyncPlaceholderScreen
 import org.koin.compose.viewmodel.koinViewModel
 import org.koin.core.parameter.parametersOf
 
 fun NavGraphBuilder.homeNavGraph(navController: NavController) {
-    navigation<HomeGraph>(startDestination = FileBrowserRoute()) {
+    navigation<HomeGraph>(startDestination = HomeRoute) {
+        composable<HomeRoute> {
+            val viewModel = koinViewModel<HomeViewModel>()
+            // PR #63 fix-loop-2 — no manual onStart() trigger; the VM's
+            // `_state.onStart {}.stateIn(...)` chain bootstraps load +
+            // observers the first time the screen subscribes here.
+            val state by viewModel.state.collectAsStateWithLifecycle()
+
+            ObserveAsEvents(viewModel.events) { event ->
+                when (event) {
+                    HomeEvent.NavigateToRecents -> {
+                        navController.navigate(RecentsRoute)
+                    }
+                    HomeEvent.NavigateToOperationsQueue -> {
+                        // Operations queue surface is wired in R5.
+                    }
+                    HomeEvent.NavigateToStorageSettings -> {
+                        navController.navigate(SettingsRoute)
+                    }
+                    is HomeEvent.NavigateToFile -> {
+                        navController.navigate(
+                            FileBrowserRoute(openParentId = event.parentId)
+                        ) {
+                            popUpTo<FileBrowserRoute> { inclusive = true }
+                        }
+                    }
+                    // PR #63 fix-loop-2 — account surface aliases to
+                    // Settings until a dedicated Account screen ships.
+                    HomeEvent.NavigateToAccount -> {
+                        navController.navigate(SettingsRoute)
+                    }
+                    // PR #63 fix-loop-2 — offline files surface aliases
+                    // to the file browser (which serves cached items
+                    // when offline per AC-W45-home-047). A dedicated
+                    // Offline tab is a follow-up.
+                    HomeEvent.NavigateToOfflineFiles -> {
+                        navController.navigate(FileBrowserRoute())
+                    }
+                }
+            }
+
+            HomeScreen(
+                state = state,
+                onAction = viewModel::onAction,
+            )
+        }
+
         composable<FileBrowserRoute> { backStackEntry ->
             val route = backStackEntry.toRoute<FileBrowserRoute>()
             val viewModel = koinViewModel<FileBrowserViewModel>()
@@ -130,6 +180,13 @@ fun NavGraphBuilder.homeNavGraph(navController: NavController) {
             ) {
                 Text("Settings")
             }
+        }
+
+        // PR #63 fix-loop-2 — Sync placeholder. Real Sync feature
+        // (conflict queue, retry controls, peer-device list) is a
+        // follow-up wave.
+        composable<SyncRoute> {
+            SyncPlaceholderScreen()
         }
 
         // FIX-LOOP-5 — "Stay in the loop" rationale screen (Figma 1:1387).

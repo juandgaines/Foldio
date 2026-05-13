@@ -1,0 +1,63 @@
+package com.plcoding.foldio.home.presentation
+
+import androidx.compose.runtime.Immutable
+import com.plcoding.foldio.core.presentation.util.UiText
+import com.plcoding.foldio.filemanagement.domain.Item
+import com.plcoding.foldio.filemanagement.domain.StorageUsage
+import com.plcoding.foldio.sync.domain.SyncStatus
+
+@Immutable
+data class HomeState(
+    val isLoading: Boolean = true,
+    val syncStatus: SyncStatus = SyncStatus.CONNECTING,
+    val activeOperationsCount: Int = 0,
+    val storageSummary: StorageUsage? = null,
+    val recentFiles: List<Item> = emptyList(),
+    val isOffline: Boolean = false,
+    val inlineError: UiText? = null,
+    val inlineWarning: UiText? = null,
+    /**
+     * PR #63 fix-loop-2 — single uppercase letter rendered inside the
+     * top-bar avatar. Sourced from the authenticated user's email (or
+     * displayName once we surface one) via `SessionManager`. `null` until
+     * the session source resolves; UI falls back to "?" during the gap.
+     */
+    val userInitial: String? = null,
+    /**
+     * PR #63 fix-loop-2 — when both the storage and recents loads fail AND
+     * there is no prior cached data to fall back on, the entire body is
+     * replaced with a `FoldioErrorState` ("Couldn't load Home" + Try again
+     * + Go to Offline files). When `false` and `inlineError != null`, the
+     * banner renders inline instead and the rest of the body continues to
+     * paint with whichever data did succeed.
+     */
+    val isFullErrorNoCache: Boolean = false,
+)
+
+/**
+ * True when used > 95% of total — drives both the warning banner and the
+ * storage-card warning tint per AC-W45-home-021.
+ */
+val HomeState.isStorageCritical: Boolean
+    get() {
+        val summary = storageSummary ?: return false
+        if (summary.totalBytes <= 0L) return false
+        return summary.usedBytes.toDouble() / summary.totalBytes.toDouble() > 0.95
+    }
+
+/**
+ * PR #63 fix-loop-4 — first-ever load is in flight and we have no cached data
+ * to paint, AND no full-error state has fired yet. Drives the
+ * `HomeInitialLoadingState` skeleton so the UI never renders an empty Home
+ * body that the late-arriving full-error state would then replace (which
+ * caused a visible flicker — user-reported).
+ *
+ * Subsequent loads (pull-to-refresh, navigation back to Home with existing
+ * cache) do NOT hit this state because at least one of `storageSummary` /
+ * `recentFiles` will already be populated from the prior successful fetch.
+ */
+val HomeState.isInitialLoading: Boolean
+    get() = isLoading &&
+        storageSummary == null &&
+        recentFiles.isEmpty() &&
+        !isFullErrorNoCache
