@@ -1,5 +1,7 @@
 package com.plcoding.foldio.sync.domain
 
+import com.plcoding.foldio.conflicts.domain.ConflictKind
+
 /**
  * Domain representation of a single Server-Sent Event received on `/sync/events`.
  *
@@ -105,9 +107,7 @@ sealed interface SyncEvent {
      */
     data class FileVersionConflictResolved(
         val fileId: String,
-        val kind: String,
-        val keepBothState: String?,
-        val newFileId: String?,
+        val kind: ConflictKind,
         override val eventId: String,
     ) : SyncEvent
 

@@ -345,6 +345,11 @@ backend contract question documented in `DEV-R3-001`.
 > - **GAP-R4-002 → DEFER (non-blocking, user default):** `FULL_SYNC_REQUIRED` does NOT clear the `conflicts` table. Rationale: conflicts are independent of file-data resync; clearing them would silently lose user state. Revisit when W5' lands the resolution UI.
 > - **GAP-R4-004 → DEFER (non-blocking):** `ITEM_OPERATION_FAILED` parses from legacy `payload` only for R4. Revisit if backend later adds `typedPayload` for this event.
 
+> **Phase 6c amendment (2026-05-12, post-PR-#59 review):** two reviewer comments were accepted as in-scope contract refinements before merge. Per hard rule 11, the corresponding test edits are documented here so the change is traceable:
+>
+> - **PR-#59 review comment 1 → ACCEPTED:** `SyncEvent.FileVersionConflictResolved.kind` (currently `String?` + side fields `keepBothState: String?`, `newFileId: String?`) is refactored into a domain sealed type `ConflictKind { KeepMine; KeepTheirs; KeepBoth { Pending; Finalized(newFileId) } }` in `commonMain/conflicts/domain/ConflictKind.kt`. The wire DTO `ConflictResolvedPayload` keeps `kind: String` for forward-compat; the mapper translates. `keepBothState` and `newFileId` are folded into `KeepBoth.Finalized(newFileId)` — `KEEP_BOTH FINALIZED` without a `newFileId` is now structurally rejected to `SyncEvent.Unknown` instead of being silently logged as a half-formed event. Tests `SyncEventMapperTest` and `SyncEventDispatcherTest` updated in the same commit (rule-11 exception: contract intentionally changed; the new R4 surface has no other consumers).
+> - **PR-#59 review comment 2 → ACCEPTED:** `SyncEventMapper.toDomain()` switches from `when (eventType: String)` to `when (SyncEventType.fromWire(eventType))` (new `internal enum class SyncEventType` mirroring all 11 wire values). The wire DTO `eventType` stays `String` to preserve forward-compat — unknown values resolve to `null` and the `null` arm of the `when` is the safety valve for `SyncEvent.Unknown`. Compiler enforces exhaustiveness across the known event types; AC-006-140 / UPG-R4-026 (unknown safety valve) is unaffected.
+
 ### GAP-R4-001 [BLOCKING] — ConflictRepository module boundary
 
 **Question:** Should `ConflictRepository` and its supporting types (`ConflictRecord`,

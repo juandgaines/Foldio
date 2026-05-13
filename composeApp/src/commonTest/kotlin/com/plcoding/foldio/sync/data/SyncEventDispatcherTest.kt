@@ -1,6 +1,7 @@
 package com.plcoding.foldio.sync.data
 
 import androidx.paging.PagingData
+import com.plcoding.foldio.conflicts.domain.ConflictKind
 import com.plcoding.foldio.conflicts.domain.ConflictRecord
 import com.plcoding.foldio.conflicts.domain.ConflictRepository
 import com.plcoding.foldio.core.domain.util.DataError
@@ -145,9 +146,7 @@ class SyncEventDispatcherTest {
         events.emit(
             SyncEvent.FileVersionConflictResolved(
                 fileId = "file-1",
-                kind = "KEEP_MINE",
-                keepBothState = null,
-                newFileId = null,
+                kind = ConflictKind.KeepMine,
                 eventId = "1",
             ),
         )
@@ -171,9 +170,7 @@ class SyncEventDispatcherTest {
         events.emit(
             SyncEvent.FileVersionConflictResolved(
                 fileId = "ghost-file",
-                kind = "KEEP_THEIRS",
-                keepBothState = null,
-                newFileId = null,
+                kind = ConflictKind.KeepTheirs,
                 eventId = "1",
             ),
         )
@@ -197,9 +194,7 @@ class SyncEventDispatcherTest {
         events.emit(
             SyncEvent.FileVersionConflictResolved(
                 fileId = "file-1",
-                kind = "KEEP_BOTH",
-                keepBothState = "FINALIZED",
-                newFileId = "new-file-2",
+                kind = ConflictKind.KeepBoth.Finalized(newFileId = "new-file-2"),
                 eventId = "1",
             ),
         )

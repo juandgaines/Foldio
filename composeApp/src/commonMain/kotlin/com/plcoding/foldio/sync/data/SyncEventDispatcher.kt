@@ -1,6 +1,7 @@
 package com.plcoding.foldio.sync.data
 
 import com.plcoding.foldio.auth.domain.SessionManager
+import com.plcoding.foldio.conflicts.domain.ConflictKind
 import com.plcoding.foldio.conflicts.domain.ConflictRecord
 import com.plcoding.foldio.conflicts.domain.ConflictRepository
 import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
@@ -187,11 +188,12 @@ internal class SyncEventDispatcher(
         // without a prior detect (e.g. fan-out received first on another device) is
         // silently ignored. UPG-R4-016: log the `newFileId` for the FINALIZED step
         // — the surfaced item itself arrives via a separate `ITEM_CREATED` event.
-        if (event.keepBothState == "FINALIZED" && event.newFileId != null) {
+        val kind = event.kind
+        if (kind is ConflictKind.KeepBoth.Finalized) {
             logger.debug(
                 TAG,
                 "Conflict ${event.fileId} resolved as KEEP_BOTH FINALIZED " +
-                    "→ newFileId=${event.newFileId}",
+                    "→ newFileId=${kind.newFileId}",
             )
         }
         withContext(dispatchers.io) {

@@ -1,5 +1,6 @@
 package com.plcoding.foldio.sync.data
 
+import com.plcoding.foldio.conflicts.domain.ConflictKind
 import com.plcoding.foldio.sync.domain.SyncEvent
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
@@ -30,55 +31,58 @@ private val payloadJson = Json {
  */
 internal fun SyncEventDto.toDomain(): SyncEvent {
     val id = eventId.toString()
-    return when (eventType) {
-        "ITEM_CREATED" -> {
+    // Discriminate on the typed enum so the compiler enforces exhaustiveness.
+    // Unknown wire values resolve to `null` and fall through to `SyncEvent.Unknown`,
+    // preserving the safety valve required by AC-006-140 / UPG-R4-026.
+    return when (SyncEventType.fromWire(eventType)) {
+        SyncEventType.ITEM_CREATED -> {
             val item = itemId
             if (item == null) SyncEvent.Unknown(eventType, id)
             else SyncEvent.ItemCreated(itemId = item, parentId = parentId, eventId = id)
         }
 
-        "ITEM_UPDATED" -> {
+        SyncEventType.ITEM_UPDATED -> {
             val item = itemId
             if (item == null) SyncEvent.Unknown(eventType, id)
             else SyncEvent.ItemUpdated(itemId = item, parentId = parentId, eventId = id)
         }
 
-        "ITEM_DELETED" -> {
+        SyncEventType.ITEM_DELETED -> {
             val item = itemId
             if (item == null) SyncEvent.Unknown(eventType, id)
             else SyncEvent.ItemDeleted(itemId = item, eventId = id)
         }
 
         // Wave 4 — consumers deferred but must parse cleanly (AC-006-062).
-        "UPLOAD_PROGRESS" -> parseUploadProgress(id)
+        SyncEventType.UPLOAD_PROGRESS -> parseUploadProgress(id)
 
         // Wave 4 — consumers deferred but must parse cleanly (AC-006-073).
-        "OPERATION_PROGRESS" -> parseOperationProgress(id)
+        SyncEventType.OPERATION_PROGRESS -> parseOperationProgress(id)
 
-        "OPERATION_COMPLETED" -> {
+        SyncEventType.OPERATION_COMPLETED -> {
             val op = operationId
             if (op == null) SyncEvent.Unknown(eventType, id)
             else SyncEvent.OperationCompleted(operationId = op, eventId = id)
         }
 
-        "OPERATION_FAILED" -> parseOperationFailed(id)
+        SyncEventType.OPERATION_FAILED -> parseOperationFailed(id)
 
         // UPG-R4: spec-010 per-item failure inside an async batch. The doc shows
         // only `payload` is populated for this event, so we don't consult
         // `typedPayload` here (per GAP-R4-004 resolution).
-        "ITEM_OPERATION_FAILED" -> parseItemOperationFailed(id)
+        SyncEventType.ITEM_OPERATION_FAILED -> parseItemOperationFailed(id)
 
         // UPG-R4: spec-015+ conflict events. Prefer `typedPayload` per the
         // client-implementation-guide item 8; fall back to `payload` if only the
         // legacy field is present (the alias window populates both).
-        "FILE_VERSION_CONFLICT_DETECTED" -> parseConflictDetected(id)
-        "FILE_VERSION_CONFLICT_RESOLVED" -> parseConflictResolved(id)
+        SyncEventType.FILE_VERSION_CONFLICT_DETECTED -> parseConflictDetected(id)
+        SyncEventType.FILE_VERSION_CONFLICT_RESOLVED -> parseConflictResolved(id)
 
-        "FULL_SYNC_REQUIRED" -> SyncEvent.FullSyncRequired(eventId = id)
+        SyncEventType.FULL_SYNC_REQUIRED -> SyncEvent.FullSyncRequired(eventId = id)
 
-        "SESSION_REVOKED" -> SyncEvent.SessionRevoked(eventId = id)
+        SyncEventType.SESSION_REVOKED -> SyncEvent.SessionRevoked(eventId = id)
 
-        else -> SyncEvent.Unknown(raw = eventType, eventId = id)
+        null -> SyncEvent.Unknown(raw = eventType, eventId = id)
     }
 }
 
@@ -149,13 +153,30 @@ private fun SyncEventDto.parseConflictDetected(id: String): SyncEvent {
 private fun SyncEventDto.parseConflictResolved(id: String): SyncEvent {
     val parsed = decodePayload(ConflictResolvedPayload.serializer())
         ?: return SyncEvent.Unknown("FILE_VERSION_CONFLICT_RESOLVED", id)
+    val kind = parseConflictKind(parsed)
+        ?: return SyncEvent.Unknown("FILE_VERSION_CONFLICT_RESOLVED", id)
     return SyncEvent.FileVersionConflictResolved(
         fileId = parsed.fileId,
-        kind = parsed.kind,
-        keepBothState = parsed.keepBothState,
-        newFileId = parsed.newFileId,
+        kind = kind,
         eventId = id,
     )
+}
+
+/**
+ * Translate the wire `kind` / `keepBothState` / `newFileId` triple into the
+ * domain [ConflictKind] sealed hierarchy. Returns `null` for any malformed
+ * combination (unknown kind, missing keepBothState on KEEP_BOTH, FINALIZED
+ * without newFileId) — the caller surfaces these as `SyncEvent.Unknown`.
+ */
+private fun parseConflictKind(payload: ConflictResolvedPayload): ConflictKind? = when (payload.kind) {
+    "KEEP_MINE" -> ConflictKind.KeepMine
+    "KEEP_THEIRS" -> ConflictKind.KeepTheirs
+    "KEEP_BOTH" -> when (payload.keepBothState) {
+        "PENDING" -> ConflictKind.KeepBoth.Pending
+        "FINALIZED" -> payload.newFileId?.let { ConflictKind.KeepBoth.Finalized(newFileId = it) }
+        else -> null
+    }
+    else -> null
 }
 
 /**

@@ -1,5 +1,6 @@
 package com.plcoding.foldio.sync.data
 
+import com.plcoding.foldio.conflicts.domain.ConflictKind
 import com.plcoding.foldio.sync.domain.SyncEvent
 import kotlinx.serialization.json.Json
 import kotlin.test.Test
@@ -338,9 +339,7 @@ class SyncEventMapperTest {
         )
         assertTrue(event is SyncEvent.FileVersionConflictResolved)
         assertEquals("uuid-file", event.fileId)
-        assertEquals("KEEP_MINE", event.kind)
-        assertNull(event.keepBothState)
-        assertNull(event.newFileId)
+        assertEquals(ConflictKind.KeepMine, event.kind)
     }
 
     @Test
@@ -362,7 +361,7 @@ class SyncEventMapperTest {
             """.trimIndent()
         )
         assertTrue(event is SyncEvent.FileVersionConflictResolved)
-        assertEquals("KEEP_THEIRS", event.kind)
+        assertEquals(ConflictKind.KeepTheirs, event.kind)
     }
 
     @Test
@@ -384,9 +383,7 @@ class SyncEventMapperTest {
             """.trimIndent()
         )
         assertTrue(pending is SyncEvent.FileVersionConflictResolved)
-        assertEquals("KEEP_BOTH", pending.kind)
-        assertEquals("PENDING", pending.keepBothState)
-        assertNull(pending.newFileId, "PENDING step has no newFileId yet")
+        assertEquals(ConflictKind.KeepBoth.Pending, pending.kind)
 
         val finalized = parse(
             """
@@ -405,9 +402,10 @@ class SyncEventMapperTest {
             """.trimIndent()
         )
         assertTrue(finalized is SyncEvent.FileVersionConflictResolved)
-        assertEquals("KEEP_BOTH", finalized.kind)
-        assertEquals("FINALIZED", finalized.keepBothState)
-        assertEquals("uuid-new-file", finalized.newFileId)
+        assertEquals(
+            ConflictKind.KeepBoth.Finalized(newFileId = "uuid-new-file"),
+            finalized.kind,
+        )
     }
 
     @Test
@@ -425,7 +423,7 @@ class SyncEventMapperTest {
         )
         assertTrue(event is SyncEvent.FileVersionConflictResolved)
         assertEquals("uuid-file", event.fileId)
-        assertEquals("KEEP_MINE", event.kind)
+        assertEquals(ConflictKind.KeepMine, event.kind)
     }
 
     @Test
