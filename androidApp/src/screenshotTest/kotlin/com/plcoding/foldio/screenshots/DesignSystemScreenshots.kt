@@ -68,7 +68,10 @@ import com.plcoding.foldio.core.designsystem.components.FoldioSortChipsRow
 import com.plcoding.foldio.core.designsystem.components.FoldioSortDirectionToggle
 import com.plcoding.foldio.core.designsystem.components.FoldioSortFilterSummary
 import com.plcoding.foldio.core.designsystem.components.FoldioFileKind
+import com.plcoding.foldio.core.designsystem.components.FoldioStorageBreakdownCard
+import com.plcoding.foldio.core.designsystem.components.FoldioStorageBreakdownItem
 import com.plcoding.foldio.core.designsystem.components.FoldioStorageCard
+import com.plcoding.foldio.core.designsystem.components.StorageBreakdownLayout
 import com.plcoding.foldio.core.designsystem.components.StorageSegment
 import com.plcoding.foldio.core.designsystem.components.FoldioSwitch
 import com.plcoding.foldio.core.designsystem.components.FoldioSyncErrorBanner
@@ -1227,6 +1230,105 @@ fun FoldioStorageCardColumnPreview() {
                     layout = StorageCardLayout.COLUMN,
                 )
             }
+        }
+    }
+}
+
+// Sample legend data for the breakdown card previews. Realistic byte sizes per
+// kind so each row's right-aligned bytes text is distinct in the goldens. Last
+// entry is `isEmpty = true` so the Empty LegendRow variant gets coverage.
+private val SampleBreakdown = listOf(
+    FoldioStorageBreakdownItem(FoldioFileKind.IMAGES, bytes = 2_576_980_377L), // 2.4 GB
+    FoldioStorageBreakdownItem(FoldioFileKind.VIDEOS, bytes = 1_932_735_283L), // 1.8 GB
+    FoldioStorageBreakdownItem(FoldioFileKind.DOCUMENTS, bytes = 1_027_604_480L), // 980 MB
+    FoldioStorageBreakdownItem(FoldioFileKind.AUDIO, bytes = 440_401_920L), // 420 MB
+    FoldioStorageBreakdownItem(FoldioFileKind.ARCHIVES, bytes = 188_743_680L), // 180 MB
+    FoldioStorageBreakdownItem(FoldioFileKind.OTHER, bytes = 0L, isEmpty = true),
+)
+
+private val SampleVersionHistory = FoldioStorageBreakdownItem(
+    kind = FoldioFileKind.VERSION_HISTORY,
+    bytes = 1_073_741_824L, // 1.0 GB
+)
+
+private const val PREVIEW_WIDTH_TABLET = 600
+private const val PREVIEW_WIDTH_PHONE_LANDSCAPE = 300
+
+@PreviewTest
+@Preview(
+    name = "Storage breakdown card - Phone (with VH footer)",
+    showBackground = true,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+    widthDp = PREVIEW_WIDTH_PHONE,
+)
+@Composable
+fun FoldioStorageBreakdownCardPhonePreview() {
+    FoldioTheme(darkTheme = true) {
+        DarkSurface {
+            FoldioStorageBreakdownCard(
+                breakdown = SampleBreakdown,
+                versionHistory = SampleVersionHistory,
+                layout = StorageBreakdownLayout.PHONE,
+            )
+        }
+    }
+}
+
+@PreviewTest
+@Preview(
+    name = "Storage breakdown card - Phone (no footer)",
+    showBackground = true,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+    widthDp = PREVIEW_WIDTH_PHONE,
+)
+@Composable
+fun FoldioStorageBreakdownCardPhoneNoFooterPreview() {
+    FoldioTheme(darkTheme = true) {
+        DarkSurface {
+            FoldioStorageBreakdownCard(
+                breakdown = SampleBreakdown,
+                layout = StorageBreakdownLayout.PHONE,
+            )
+        }
+    }
+}
+
+@PreviewTest
+@Preview(
+    name = "Storage breakdown card - Tablet (with VH footer)",
+    showBackground = true,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+    widthDp = PREVIEW_WIDTH_TABLET,
+)
+@Composable
+fun FoldioStorageBreakdownCardTabletPreview() {
+    FoldioTheme(darkTheme = true) {
+        DarkSurface {
+            FoldioStorageBreakdownCard(
+                breakdown = SampleBreakdown,
+                versionHistory = SampleVersionHistory,
+                layout = StorageBreakdownLayout.TABLET,
+            )
+        }
+    }
+}
+
+@PreviewTest
+@Preview(
+    name = "Storage breakdown card - PhoneLandscape (with VH footer)",
+    showBackground = true,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+    widthDp = PREVIEW_WIDTH_PHONE_LANDSCAPE,
+)
+@Composable
+fun FoldioStorageBreakdownCardPhoneLandscapePreview() {
+    FoldioTheme(darkTheme = true) {
+        DarkSurface {
+            FoldioStorageBreakdownCard(
+                breakdown = SampleBreakdown,
+                versionHistory = SampleVersionHistory,
+                layout = StorageBreakdownLayout.PHONE_LANDSCAPE,
+            )
         }
     }
 }

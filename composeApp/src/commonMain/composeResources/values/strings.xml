@@ -269,6 +269,17 @@
     <!-- DS components: storage indicator suffix when offline -->
     <string name="ds_storage_indicator_offline_suffix">%1$s · Offline</string>
 
+    <!-- DS components: storage breakdown card (Figma 2235:13979) -->
+    <string name="ds_storage_breakdown_title">Storage breakdown</string>
+    <string name="ds_storage_breakdown_subtitle">By file type</string>
+    <string name="ds_file_kind_images">Images</string>
+    <string name="ds_file_kind_videos">Videos</string>
+    <string name="ds_file_kind_documents">Documents</string>
+    <string name="ds_file_kind_audio">Audio</string>
+    <string name="ds_file_kind_archives">Archives</string>
+    <string name="ds_file_kind_other">Other</string>
+    <string name="ds_file_kind_version_history">Version history</string>
+
     <!-- DS components: recent searches list -->
     <string name="ds_recent_searches_header">Recent searches</string>
     <string name="ds_recent_searches_clear_all">Clear all</string>
