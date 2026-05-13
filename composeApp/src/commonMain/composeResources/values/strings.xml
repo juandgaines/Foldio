@@ -225,7 +225,7 @@
 
     <!-- Storage indicator (AC-002-070/071) -->
     <string name="storage_label">Storage</string>
-    <string name="storage_used_of">%1$s of %2$s used</string>
+    <string name="storage_used_of">%1$s of %2$s</string>
 
     <!-- File management: move picker -->
     <string name="move_to_title">Move to</string>
@@ -261,8 +261,9 @@
     <string name="ds_pagination_end_with_count">End of list · %1$d items</string>
 
     <!-- DS components: storage card sync state labels -->
-    <string name="ds_storage_card_sync_synced">Synced</string>
-    <string name="ds_storage_card_sync_syncing">Syncing</string>
+    <string name="ds_storage_card_sync_synced">All synced</string>
+    <string name="ds_storage_card_sync_syncing">Syncing…</string>
+    <string name="ds_storage_card_sync_syncing_count">Syncing %1$d items</string>
     <string name="ds_storage_card_sync_offline">Offline</string>
 
     <!-- DS components: storage indicator suffix when offline -->

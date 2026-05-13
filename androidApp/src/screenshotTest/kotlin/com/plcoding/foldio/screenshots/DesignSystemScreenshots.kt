@@ -67,7 +67,9 @@ import com.plcoding.foldio.core.designsystem.components.FoldioSnackbarKind
 import com.plcoding.foldio.core.designsystem.components.FoldioSortChipsRow
 import com.plcoding.foldio.core.designsystem.components.FoldioSortDirectionToggle
 import com.plcoding.foldio.core.designsystem.components.FoldioSortFilterSummary
+import com.plcoding.foldio.core.designsystem.components.FoldioFileKind
 import com.plcoding.foldio.core.designsystem.components.FoldioStorageCard
+import com.plcoding.foldio.core.designsystem.components.StorageSegment
 import com.plcoding.foldio.core.designsystem.components.FoldioSwitch
 import com.plcoding.foldio.core.designsystem.components.FoldioSyncErrorBanner
 import com.plcoding.foldio.core.designsystem.components.FoldioSyncStatusPill
@@ -1147,6 +1149,17 @@ fun FoldioProgressBarIndeterminateFrozenPreview() {
     }
 }
 
+// Sample multi-segment breakdown for Row previews — fractions are intentionally
+// staggered so each donut segment is visually distinguishable in the golden.
+private val SampleStorageBreakdown = listOf(
+    StorageSegment(FoldioFileKind.IMAGES, 0.18f),
+    StorageSegment(FoldioFileKind.VIDEOS, 0.14f),
+    StorageSegment(FoldioFileKind.DOCUMENTS, 0.06f),
+    StorageSegment(FoldioFileKind.AUDIO, 0.04f),
+    StorageSegment(FoldioFileKind.ARCHIVES, 0.02f),
+    StorageSegment(FoldioFileKind.OTHER, 0.04f),
+)
+
 @PreviewTest
 @Preview(
     name = "Storage card - row (Synced Syncing Offline)",
@@ -1163,16 +1176,19 @@ fun FoldioStorageCardRowPreview() {
                     usedBytes = 12L * 1024 * 1024 * 1024,
                     totalBytes = 50L * 1024 * 1024 * 1024,
                     syncState = SyncCardState.SYNCED,
+                    breakdown = SampleStorageBreakdown,
                 )
                 FoldioStorageCard(
                     usedBytes = 22L * 1024 * 1024 * 1024,
                     totalBytes = 50L * 1024 * 1024 * 1024,
                     syncState = SyncCardState.SYNCING,
+                    breakdown = SampleStorageBreakdown,
                 )
                 FoldioStorageCard(
                     usedBytes = 22L * 1024 * 1024 * 1024,
                     totalBytes = 50L * 1024 * 1024 * 1024,
                     syncState = SyncCardState.OFFLINE,
+                    breakdown = SampleStorageBreakdown,
                 )
             }
         }
@@ -1181,7 +1197,7 @@ fun FoldioStorageCardRowPreview() {
 
 @PreviewTest
 @Preview(
-    name = "Storage card - column",
+    name = "Storage card - column (Synced Syncing Offline)",
     showBackground = true,
     uiMode = Configuration.UI_MODE_NIGHT_YES,
     widthDp = PREVIEW_WIDTH_PHONE,
@@ -1190,12 +1206,27 @@ fun FoldioStorageCardRowPreview() {
 fun FoldioStorageCardColumnPreview() {
     FoldioTheme(darkTheme = true) {
         DarkSurface {
-            FoldioStorageCard(
-                usedBytes = 12L * 1024 * 1024 * 1024,
-                totalBytes = 50L * 1024 * 1024 * 1024,
-                syncState = SyncCardState.SYNCED,
-                layout = StorageCardLayout.COLUMN,
-            )
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                FoldioStorageCard(
+                    usedBytes = 12L * 1024 * 1024 * 1024,
+                    totalBytes = 50L * 1024 * 1024 * 1024,
+                    syncState = SyncCardState.SYNCED,
+                    layout = StorageCardLayout.COLUMN,
+                )
+                FoldioStorageCard(
+                    usedBytes = 22L * 1024 * 1024 * 1024,
+                    totalBytes = 50L * 1024 * 1024 * 1024,
+                    syncState = SyncCardState.SYNCING,
+                    layout = StorageCardLayout.COLUMN,
+                    syncingItemCount = 3,
+                )
+                FoldioStorageCard(
+                    usedBytes = 22L * 1024 * 1024 * 1024,
+                    totalBytes = 50L * 1024 * 1024 * 1024,
+                    syncState = SyncCardState.OFFLINE,
+                    layout = StorageCardLayout.COLUMN,
+                )
+            }
         }
     }
 }

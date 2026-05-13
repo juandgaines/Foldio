@@ -115,6 +115,10 @@ val FoldioDarkColorScheme = darkColorScheme(
 
 // Extended colors not covered by M3 ColorScheme.
 // Dark variants are placeholder-identical until designer provides Figma dark adaptations.
+// `surfaceElevated`, `outlineSubtle`, and the `fileKind*` tokens were added in DSM-004
+// to back the redesigned Row variant of `FoldioStorageCard` (Figma 828:294) and the
+// upcoming `FoldioStorageBreakdownCard` (Figma 2235:13979). They are dark-mode only this
+// iteration; light values fall back to the dark hex per `feedback_dark_only_this_iteration`.
 @Immutable
 data class FoldioExtendedColors(
     val success: Color,
@@ -122,8 +126,28 @@ data class FoldioExtendedColors(
     val warning: Color,
     val onWarning: Color,
     val offline: Color,
-    val onOffline: Color
+    val onOffline: Color,
+    val surfaceElevated: Color,
+    val outlineSubtle: Color,
+    val fileKindImages: Color,
+    val fileKindVideos: Color,
+    val fileKindDocuments: Color,
+    val fileKindAudio: Color,
+    val fileKindArchives: Color,
+    val fileKindOther: Color,
+    val fileKindVersionHistory: Color,
 )
+
+// DSM-004 — Figma 828:294 (storage-card Row) + 2235:13979 (storage-breakdown-card)
+private val FoldioSurfaceElevated = Color(0xFF151518)
+private val FoldioOutlineSubtle = Color(0xFF2A2A30)
+private val FoldioFileKindImages = Color(0xFFFACC15)
+private val FoldioFileKindVideos = Color(0xFFEC4899)
+private val FoldioFileKindDocuments = Color(0xFF4F8EF7)
+private val FoldioFileKindAudio = Color(0xFFF87171)
+private val FoldioFileKindArchives = Color(0xFFF97316)
+private val FoldioFileKindOther = Color(0xFF9CA3AF)
+private val FoldioFileKindVersionHistory = Color(0xFF64748B)
 
 val LightExtendedColors = FoldioExtendedColors(
     success = FoldioSuccess,
@@ -131,7 +155,16 @@ val LightExtendedColors = FoldioExtendedColors(
     warning = FoldioWarning,
     onWarning = Color.White,
     offline = FoldioOffline,
-    onOffline = Color.White
+    onOffline = Color.White,
+    surfaceElevated = FoldioSurfaceElevated,
+    outlineSubtle = FoldioOutlineSubtle,
+    fileKindImages = FoldioFileKindImages,
+    fileKindVideos = FoldioFileKindVideos,
+    fileKindDocuments = FoldioFileKindDocuments,
+    fileKindAudio = FoldioFileKindAudio,
+    fileKindArchives = FoldioFileKindArchives,
+    fileKindOther = FoldioFileKindOther,
+    fileKindVersionHistory = FoldioFileKindVersionHistory,
 )
 
 val DarkExtendedColors = FoldioExtendedColors(
@@ -140,7 +173,16 @@ val DarkExtendedColors = FoldioExtendedColors(
     warning = FoldioWarning,
     onWarning = Color.White,
     offline = FoldioOffline,
-    onOffline = Color.White
+    onOffline = Color.White,
+    surfaceElevated = FoldioSurfaceElevated,
+    outlineSubtle = FoldioOutlineSubtle,
+    fileKindImages = FoldioFileKindImages,
+    fileKindVideos = FoldioFileKindVideos,
+    fileKindDocuments = FoldioFileKindDocuments,
+    fileKindAudio = FoldioFileKindAudio,
+    fileKindArchives = FoldioFileKindArchives,
+    fileKindOther = FoldioFileKindOther,
+    fileKindVersionHistory = FoldioFileKindVersionHistory,
 )
 
 val LocalFoldioExtendedColors = staticCompositionLocalOf { LightExtendedColors }
