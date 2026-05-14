@@ -465,12 +465,15 @@ fun FoldioBottomSheetContentPreview() {
                     )
                     Column {
                         androidx.compose.material3.Text(
+                            // Figma state 3 (1139:1847) — verbatim content
+                            // per Phase D F1 (content-match guarantee).
                             text = "Q1_Report_2026.pdf",
                             style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.onSurface,
                         )
                         androidx.compose.material3.Text(
-                            text = "1.2 MB · PDF",
+                            // Figma state 3 subtitle.
+                            text = "1.8 MB · PDF Document",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -504,9 +507,9 @@ fun FoldioBottomSheetContentPreview() {
                     }
                 }
 
-                // Footer.
+                // Footer — Figma state 3 footer line.
                 androidx.compose.material3.Text(
-                    text = "Modified Yesterday · Syncing…",
+                    text = "Modified Mar 13, 2026 · Syncing…",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(top = 8.dp),

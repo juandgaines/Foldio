@@ -4,6 +4,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.DriveFileMove
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.FileCopy
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SheetState
@@ -12,102 +19,234 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.traversalIndex
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import foldio.composeapp.generated.resources.Res
+import foldio.composeapp.generated.resources.action_copy
+import foldio.composeapp.generated.resources.action_delete
+import foldio.composeapp.generated.resources.action_download
+import foldio.composeapp.generated.resources.action_move
+import foldio.composeapp.generated.resources.action_rename
+import foldio.composeapp.generated.resources.action_share
+import org.jetbrains.compose.resources.stringResource
+
+// ---------------------------------------------------------------------------
+// FoldioItemActionsSheet — per-item context-menu bottom sheet.
+//
+// Figma master `1150:2627`. Two variants:
+//   - Kind=File   (390×461) — actions: Rename · Move · Copy · Download ·
+//                              Share · Delete (destructive)
+//   - Kind=Folder (390×357) — actions: Rename · Move · Copy · Delete
+//                              (no Download / Share — folders aren't a
+//                              downloadable artifact, and sharing a folder
+//                              has not yet been drawn in Figma)
+//
+// API shape:
+//   - [ItemActionsKind] is a sealed interface carrying the header copy
+//     (filename + subtitle for files; folder name + count/date for folders).
+//     The action list is derived internally from the kind so callers never
+//     juggle a `List<BottomSheetAction>` for what is a fixed enumeration.
+//   - Each action takes its own callback. Folder kinds ignore `onDownload` /
+//     `onShare`; the dispatch logic short-circuits accordingly.
+//
+// Stateless per DS rule (`feedback_no_remember_in_ds_components`): every
+// input is hoisted; sheet animation state is exposed via [sheetState] with a
+// sensible default for callers that don't need programmatic dismissal.
+//
+// Accessibility:
+//   - Header carries `traversalIndex = -1f` so TalkBack reads filename +
+//     subtitle before any action row.
+//   - Action rows inherit Role.Button semantics from [FoldioBottomSheet]'s
+//     clickable Row + the icon's contentDescription = action label.
+//   - Destructive (Delete) row tints text + icon with `colorScheme.error`
+//     while keeping a 48dp touch target.
+// ---------------------------------------------------------------------------
 
 /**
- * Kind of item the actions sheet is targeting per Figma `item-actions-sheet`
- * (1170:5891). Used to pick the right header glyph + default action palette;
- * the actual action list is still passed by the caller so per-item
- * affordances (e.g. Pin / Unpin) can vary.
+ * Kind of item the actions sheet targets. Sealed so the action list and
+ * header copy are derived internally — callers never juggle string lookups.
+ *
+ * @property name Primary display name (filename for files, folder name for
+ *   folders). Ellipsizes single-line at the end.
+ * @property subtitle Secondary muted line. Files: `"1.8 MB · PDF Document"`
+ *   per Figma state 3. Folders: `"12 files · Yesterday"` per Figma state 12.
  */
-enum class ItemActionsKind {
-    File,
-    Folder,
+sealed interface ItemActionsKind {
+    val name: String
+    val subtitle: String
+
+    /**
+     * File context-menu variant. Renders the file-type icon plate using
+     * [extension] (e.g. `"pdf"` → red PDF glyph).
+     */
+    data class File(
+        override val name: String,
+        override val subtitle: String,
+        val extension: String?,
+    ) : ItemActionsKind
+
+    /** Folder context-menu variant. Renders the generic folder icon. */
+    data class Folder(
+        override val name: String,
+        override val subtitle: String,
+    ) : ItemActionsKind
 }
 
 /**
- * Bottom-sheet variant for per-item actions (Rename / Move / Copy / Download
- * / Share / Delete) per Figma `item-actions-sheet` (1170:5891).
+ * Per-item context-menu bottom sheet per Figma `item-actions-sheet`
+ * (1150:2627). See file-level KDoc for the full action matrix.
  *
- * Wraps [FoldioBottomSheet] with an opinionated header and footer:
- *  - header: file/folder icon plate + name + subtitle (size · doc type)
- *  - actions: caller-supplied [BottomSheetAction] list (Delete is rendered
- *    in the destructive tint when its [BottomSheetAction.isDestructive] flag
- *    is set)
- *  - footer: optional muted-text caption ("Modified … · Syncing…")
+ * [onDownload] and [onShare] are ignored when [item] is a
+ * [ItemActionsKind.Folder] — Figma's folder variant does not surface those
+ * actions. We still accept the parameter (instead of making it nullable) so
+ * callers can pass the same dispatch lambda for both file and folder rows
+ * without `if (kind is File)` branching.
  *
- * Wave 4 file-management consumer; ships now so the wave doesn't churn the
- * DS layer.
+ * @param item Sealed kind driving header copy + action list.
+ * @param onRename Always shown.
+ * @param onMove Always shown.
+ * @param onCopy Always shown.
+ * @param onDownload File-only — ignored for folders.
+ * @param onShare File-only — ignored for folders.
+ * @param onDelete Always shown (destructive tint).
+ * @param onDismiss Sheet drag-to-dismiss / scrim tap.
+ * @param footerText Optional muted footer line ("Modified Mar 13, 2026 ·
+ *   Syncing…"). Reserved for a follow-up — [FoldioBottomSheet] currently
+ *   exposes only a header slot. Accept the parameter for API symmetry with
+ *   Figma states 3/12 so wave consumers don't churn the signature.
+ * @param sheetState Hoisted modal sheet state. Default suffices for the
+ *   common case; pass a custom instance to dismiss programmatically.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun FoldioItemActionsSheet(
-    name: String,
-    subtitle: String,
-    kind: ItemActionsKind,
-    extension: String?,
-    actions: List<BottomSheetAction>,
+    item: ItemActionsKind,
+    onRename: () -> Unit,
+    onMove: () -> Unit,
+    onCopy: () -> Unit,
+    onDownload: () -> Unit,
+    onShare: () -> Unit,
+    onDelete: () -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
-    sheetState: SheetState = rememberModalBottomSheetState(),
     footerText: String? = null,
+    sheetState: SheetState = rememberModalBottomSheetState(),
 ) {
+    val actions = actionsForKind(
+        kind = item,
+        onRename = onRename,
+        onMove = onMove,
+        onCopy = onCopy,
+        onDownload = onDownload,
+        onShare = onShare,
+        onDelete = onDelete,
+    )
+
     FoldioBottomSheet(
         onDismiss = onDismiss,
         actions = actions,
         modifier = modifier,
         sheetState = sheetState,
         header = {
-            ItemActionsHeader(
-                name = name,
-                subtitle = subtitle,
-                kind = kind,
-                extension = extension,
-            )
+            ItemActionsHeader(item = item)
         },
     )
-    // Footer rendered via the header slot? No — `FoldioBottomSheet` only has
-    // one slot (header). The caller surfaces footer text after the sheet
-    // dismisses or via a snackbar. Kept here as a reserved parameter so the
-    // Wave 4 wire-up doesn't need a follow-up DS change.
+    // [footerText] is part of the public API for symmetry with Figma states
+    // 3/12 ("Modified Mar 13, 2026 · Syncing…") but [FoldioBottomSheet]
+    // currently exposes only a header slot. Follow-up: extend the bottom
+    // sheet primitive with a footer slot OR have the caller surface a
+    // snackbar with the footer text after dismissal.
     @Suppress("UNUSED_PARAMETER")
     val unusedFooter = footerText
 }
 
 @Composable
-private fun ItemActionsHeader(
-    name: String,
-    subtitle: String,
-    kind: ItemActionsKind,
-    extension: String?,
-) {
+private fun ItemActionsHeader(item: ItemActionsKind) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .padding(horizontal = 16.dp, vertical = 12.dp)
+            .semantics { traversalIndex = -1f },
         verticalAlignment = Alignment.CenterVertically,
     ) {
         FileTypeIcon(
-            isFolder = kind == ItemActionsKind.Folder,
-            extension = extension,
+            isFolder = item is ItemActionsKind.Folder,
+            extension = (item as? ItemActionsKind.File)?.extension,
         )
         HorizontalSpacer(width = 12.dp)
         Column(modifier = Modifier.fillMaxWidth()) {
             Text(
-                text = name,
+                text = item.name,
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
-                text = subtitle,
+                text = item.subtitle,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
         }
+    }
+}
+
+/**
+ * Build the action list for the given kind. Uses `material-icons-extended`
+ * (already a project dependency via `composeApp/build.gradle.kts:92`) so each
+ * row carries its bespoke Figma glyph instead of a placeholder. Wave consumers
+ * can still override icons per-action via [BottomSheetAction] when wiring
+ * this sheet for non-Files contexts.
+ */
+@Composable
+private fun actionsForKind(
+    kind: ItemActionsKind,
+    onRename: () -> Unit,
+    onMove: () -> Unit,
+    onCopy: () -> Unit,
+    onDownload: () -> Unit,
+    onShare: () -> Unit,
+    onDelete: () -> Unit,
+): List<BottomSheetAction> {
+    val renameLabel = stringResource(Res.string.action_rename)
+    val moveLabel = stringResource(Res.string.action_move)
+    val copyLabel = stringResource(Res.string.action_copy)
+    val downloadLabel = stringResource(Res.string.action_download)
+    val shareLabel = stringResource(Res.string.action_share)
+    val deleteLabel = stringResource(Res.string.action_delete)
+
+    return buildList {
+        add(BottomSheetAction(icon = Icons.Filled.Edit, label = renameLabel, onClick = onRename))
+        add(
+            BottomSheetAction(
+                icon = Icons.AutoMirrored.Filled.DriveFileMove,
+                label = moveLabel,
+                onClick = onMove,
+            ),
+        )
+        add(BottomSheetAction(icon = Icons.Filled.FileCopy, label = copyLabel, onClick = onCopy))
+        if (kind is ItemActionsKind.File) {
+            add(
+                BottomSheetAction(
+                    icon = Icons.Filled.Download,
+                    label = downloadLabel,
+                    onClick = onDownload,
+                ),
+            )
+            add(BottomSheetAction(icon = Icons.Filled.Share, label = shareLabel, onClick = onShare))
+        }
+        add(
+            BottomSheetAction(
+                icon = Icons.Filled.Delete,
+                label = deleteLabel,
+                isDestructive = true,
+                onClick = onDelete,
+            ),
+        )
     }
 }

@@ -486,11 +486,14 @@ fun FoldioSegmentedTogglePreview() {
 )
 @Composable
 fun FoldioSortChipsRowPreview() {
+    // Figma `sort-chips` (825:251) and FILTER BY TYPE row in
+    // `sort-filter-sheet` (1157:2867) both render canonical labels —
+    // "Name / Date modified / Size / Type" per Phase D F1 content-match.
     FoldioTheme(darkTheme = true) {
         DarkSurface {
             FoldioSortChipsRow(
-                options = listOf("Name", "Modified", "Size", "Type"),
-                selected = "Modified",
+                options = listOf("Name", "Date modified", "Size", "Type"),
+                selected = "Name",
                 onSelect = {},
                 label = { it },
             )
@@ -640,6 +643,9 @@ fun FoldioSortFilterSheetContentPreview() {
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                // FILTER BY TYPE chips per Figma state 15 (1157:2867) —
+                // verbatim content per Phase D F1: 4 chips only (no Videos,
+                // no PDFs), All selected by default.
                 FoldioSortChipsRow(
                     options = listOf("All", "Folders", "Images", "Docs"),
                     selected = "All",
