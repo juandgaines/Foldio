@@ -20,6 +20,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.android.tools.screenshot.PreviewTest
 import com.plcoding.foldio.core.designsystem.components.BottomSheetAction
+import com.plcoding.foldio.core.designsystem.components.BreadcrumbItem
 import com.plcoding.foldio.core.designsystem.components.FileItemRow
 import com.plcoding.foldio.core.designsystem.components.FileTypeIcon
 import com.plcoding.foldio.core.designsystem.components.FoldioDialog
@@ -34,7 +35,9 @@ import com.plcoding.foldio.core.designsystem.components.FoldioSearchListItem
 import com.plcoding.foldio.core.designsystem.components.FoldioVersionCell
 import com.plcoding.foldio.core.designsystem.components.FoldioVersionRow
 import com.plcoding.foldio.core.designsystem.components.FoldioVersionState
-import com.plcoding.foldio.core.designsystem.components.FolderTreeNode
+import com.plcoding.foldio.core.designsystem.components.FolderEntry
+import com.plcoding.foldio.core.designsystem.components.FolderTreeHeader
+import com.plcoding.foldio.core.designsystem.components.FolderTreeState
 import com.plcoding.foldio.core.designsystem.components.ItemSyncStatus
 import com.plcoding.foldio.core.designsystem.theme.FoldioTheme
 
@@ -291,62 +294,126 @@ fun FoldioRecentSearchesListPreview() {
 }
 
 // ---------------------------------------------------------------------------
-// Folder tree drawer (FoldioFolderTreeDrawer) — depth ~3.
+// Folder tree drawer (FoldioFolderTreeDrawer) — by-level drill-down model.
+// Four states per design cache `ds-folder-tree.md`:
+//   Root    — initial level, "Folders" header
+//   Nested  — level >= 1, breadcrumb header
+//   Loading — 4 skeleton rows + create-folder icon at 0.4 alpha
+//   Invalid — first row lock-disabled, others enabled
 // ---------------------------------------------------------------------------
+
+private val RootEntries = listOf(
+    FolderEntry(id = "f1", name = "Documents"),
+    FolderEntry(id = "f2", name = "Photos"),
+    FolderEntry(id = "f3", name = "Design assets"),
+    FolderEntry(id = "f4", name = "Archive 2025"),
+)
+
+private val NestedEntries = listOf(
+    FolderEntry(id = "n1", name = "Q1"),
+    FolderEntry(id = "n2", name = "Q2"),
+    FolderEntry(id = "n3", name = "Q3"),
+    FolderEntry(id = "n4", name = "Q4"),
+)
+
+private val NestedCrumbs = listOf(
+    BreadcrumbItem(id = null, name = "Documents"),
+    BreadcrumbItem(id = "f1-2026", name = "2026"),
+)
+
+private val InvalidEntries = listOf(
+    FolderEntry(id = "i1", name = "Self folder", isDisabled = true),
+    FolderEntry(id = "i2", name = "Sibling A"),
+    FolderEntry(id = "i3", name = "Sibling B"),
+)
 
 @PreviewTest
 @Preview(
-    name = "Folder tree drawer",
+    name = "Folder tree drawer - Root - Dark",
     showBackground = true,
     uiMode = Configuration.UI_MODE_NIGHT_YES,
     widthDp = PREVIEW_WIDTH_PHONE_PART2,
-    heightDp = 420,
+    heightDp = 320,
 )
 @Composable
-fun FoldioFolderTreeDrawerPreview() {
+fun FoldioFolderTreeDrawerRootDarkPreview() {
     FoldioTheme(darkTheme = true) {
         DarkSurfacePart2 {
             FoldioFolderTreeDrawer(
-                nodes = listOf(
-                    FolderTreeNode(
-                        id = "1",
-                        name = "Documents",
-                        depth = 0,
-                        isExpanded = true,
-                        hasChildren = true,
-                    ),
-                    FolderTreeNode(
-                        id = "2",
-                        name = "2026",
-                        depth = 1,
-                        isExpanded = true,
-                        hasChildren = true,
-                    ),
-                    FolderTreeNode(
-                        id = "3",
-                        name = "Q1",
-                        depth = 2,
-                        isExpanded = false,
-                        hasChildren = false,
-                    ),
-                    FolderTreeNode(
-                        id = "4",
-                        name = "Q2",
-                        depth = 2,
-                        isExpanded = false,
-                        hasChildren = false,
-                    ),
-                    FolderTreeNode(
-                        id = "5",
-                        name = "Photos",
-                        depth = 0,
-                        isExpanded = false,
-                        hasChildren = true,
-                    ),
-                ),
+                header = FolderTreeHeader.Root,
+                state = FolderTreeState.Loaded(entries = RootEntries),
                 onFolderClick = {},
-                onToggleExpand = {},
-                selectedId = "3",
+                onCreateFolder = {},
+                onBreadcrumbCrumbClick = {},
+            )
+        }
+    }
+}
+
+@PreviewTest
+@Preview(
+    name = "Folder tree drawer - Nested - Dark",
+    showBackground = true,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+    widthDp = PREVIEW_WIDTH_PHONE_PART2,
+    heightDp = 320,
+)
+@Composable
+fun FoldioFolderTreeDrawerNestedDarkPreview() {
+    FoldioTheme(darkTheme = true) {
+        DarkSurfacePart2 {
+            FoldioFolderTreeDrawer(
+                header = FolderTreeHeader.Nested(crumbs = NestedCrumbs),
+                state = FolderTreeState.Loaded(entries = NestedEntries),
+                onFolderClick = {},
+                onCreateFolder = {},
+                onBreadcrumbCrumbClick = {},
+            )
+        }
+    }
+}
+
+@PreviewTest
+@Preview(
+    name = "Folder tree drawer - Loading - Dark",
+    showBackground = true,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+    widthDp = PREVIEW_WIDTH_PHONE_PART2,
+    heightDp = 320,
+)
+@Composable
+fun FoldioFolderTreeDrawerLoadingDarkPreview() {
+    FoldioTheme(darkTheme = true) {
+        DarkSurfacePart2 {
+            FoldioFolderTreeDrawer(
+                header = FolderTreeHeader.Nested(crumbs = NestedCrumbs),
+                state = FolderTreeState.Loading,
+                onFolderClick = {},
+                onCreateFolder = {},
+                onBreadcrumbCrumbClick = {},
+            )
+        }
+    }
+}
+
+@PreviewTest
+@Preview(
+    name = "Folder tree drawer - Invalid - Dark",
+    showBackground = true,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+    widthDp = PREVIEW_WIDTH_PHONE_PART2,
+    heightDp = 320,
+)
+@Composable
+fun FoldioFolderTreeDrawerInvalidDarkPreview() {
+    FoldioTheme(darkTheme = true) {
+        DarkSurfacePart2 {
+            FoldioFolderTreeDrawer(
+                header = FolderTreeHeader.Nested(crumbs = NestedCrumbs),
+                state = FolderTreeState.Loaded(entries = InvalidEntries),
+                onFolderClick = {},
+                onCreateFolder = {},
+                onBreadcrumbCrumbClick = {},
             )
         }
     }

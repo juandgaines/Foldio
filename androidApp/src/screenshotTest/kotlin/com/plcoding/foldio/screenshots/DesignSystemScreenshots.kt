@@ -42,7 +42,6 @@ import com.plcoding.foldio.core.designsystem.components.FoldioErrorState
 import com.plcoding.foldio.core.designsystem.components.FoldioEmptyState
 import com.plcoding.foldio.core.designsystem.components.FoldioExpandableFab
 import com.plcoding.foldio.core.designsystem.components.FoldioFab
-import com.plcoding.foldio.core.designsystem.components.FoldioFolderTreeDrawer
 import com.plcoding.foldio.core.designsystem.components.FoldioGhostButton
 import com.plcoding.foldio.core.designsystem.components.FoldioGridCard
 import com.plcoding.foldio.core.designsystem.components.FoldioInlineCard
@@ -79,7 +78,6 @@ import com.plcoding.foldio.core.designsystem.components.FoldioSyncStatusPill
 import com.plcoding.foldio.core.designsystem.components.FoldioVersionCell
 import com.plcoding.foldio.core.designsystem.components.FoldioVersionRow
 import com.plcoding.foldio.core.designsystem.components.FoldioVersionState
-import com.plcoding.foldio.core.designsystem.components.FolderTreeNode
 import com.plcoding.foldio.core.designsystem.components.InlineCardKind
 import com.plcoding.foldio.core.designsystem.components.ItemSyncStatus
 import com.plcoding.foldio.core.designsystem.components.OperationsPillState
