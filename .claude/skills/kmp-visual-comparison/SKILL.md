@@ -184,12 +184,20 @@ Every `drift-report.json` produced by `diff_trees.py` and `diff_pngs.py` carries
 
 ## Phase 4 — VISUAL pass (automated pixel diff + multimodal fallback)
 
+> **Content-matching is non-negotiable** (Phase D shakedown F1, 2026-05-14). Every Compose `@PreviewTest` body that has a Figma counterpart MUST use the **exact same literal text strings the Figma frame uses** — breadcrumb crumbs, row labels, button copy, all of it. If the Figma shows `Projects > Assets / Hero / Web / Print / Social` and the preview renders `Documents > 2026 / Q1 / Q2 / Q3 / Q4`, the pixel diff will be dominated by text-content divergence and measure the wrong thing. The shakedown caught a 3.84% divergence on a structurally-identical component because of this mismatch alone.
+
+> **Pixel diff is NOT a substitute for structural diff** (Phase D F2). Positional drift between two captures where the differing-position region has the same background color is **invisible to pixel diff** — the per-pixel luma delta on empty space is zero. Structural diff (`diff_trees.py`) on the normalized tree IS mandatory for any audit that ships pixels. The pixel diff is for color / gradient / canvas / typography drift; the structural diff is for layout / spacing / bounds drift. You need both.
+
 The structural diff is blind to:
 - Gradients, shadows, blur, opacity
 - Canvas-drawn icons (`Canvas { drawPath(...) }`)
 - Lottie / animated content
 - Color drift on screens that don't expose tokens through `android layout`
 - Pixel-level rendering differences
+
+The pixel diff is blind to:
+- Positional drift where the displaced region has the same background color in both captures (row spacing, padding within an empty container, etc.)
+- Sub-threshold rendering differences (antialiasing noise; raise the threshold floor if needed)
 
 ### Automated path — `scripts/diff_pngs.py`
 
@@ -250,6 +258,23 @@ docs/reviews/<feature>-visual-audit.md
 ```
 
 Group findings by severity, cite each by `figmaNodeId` so reviewers can navigate to the design, and recommend a fix per MAJOR/CRITICAL item. The drift JSON is the artifact of record; the markdown is the narrative. Ship both in the PR.
+
+### Component-level shakedowns (no live consumer yet)
+
+Sometimes a DS atom ships before any feature wires it. In that case the live-ADB leg of the three-way is impossible — there's no screen to render. The audit still runs **Figma↔Golden** only and flags the missing live leg explicitly in the goldens block:
+
+```yaml
+goldens:
+  - state: "Nested"
+    figmaNode: "2305:14248"
+    figmaScreenshot: "ds-folder-tree-screenshots/02-master-nested.png"
+    composeGolden: "androidApp/src/screenshotTestDebug/reference/.../FoldioFolderTreeDrawerNestedDarkPreview_..._15e4249c_0.png"
+    liveAdb: "deferred — no feature consumer yet (Phase B2-a)"
+```
+
+The full three-way fires automatically once the atom lands in a screen; until then the audit is REDUCED CONFIDENCE and any positional-drift findings (per Phase 4 warning above) must be caught by visual inspection of the side-by-side montage, not by the diff scripts.
+
+See `docs/reviews/phase-d-folder-tree-shakedown.md` for the canonical example.
 
 Sample structure in [`examples/auth-sign-in-walkthrough.md`](examples/auth-sign-in-walkthrough.md) → "Phase 5 — NARRATE".
 
