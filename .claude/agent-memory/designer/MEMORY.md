@@ -13,3 +13,5 @@
 - [Home Recon 2026-05-12](project_home_recon_2026_05_12.md) — W4.5 Home reconnaissance; 2 net-new DS atoms (QuickActionsRow + StorageBreakdown variant); everything else reuses existing DS
 - [Home Phase 0c Cache](project_home_phase_0c_cache.md) — Full Home cache + responsive variants written 2026-05-12 on feature/home-design-cache; per-state PNGs pending; 4 open items resolved (QA row, live activity, nav icon, tablet landscape)
 - [W4.5 Home Quick-Actions Verdict](project_w45_home_quick_actions_verdict.md) — 2026-05-13 per-frame audit: verdict C REMOVE QuickActionsRow; top-bar needs status-bar inset; offline banner color mismatch (extended.offline = code-invented, no Figma backing)
+- [Folder-Tree By-Level Model](project_folder_tree_by_level_model.md) — 2026-05-13 redesign retired indented-tree (1114:1579) for by-level drill-down (2305:14279 showcase). Current 139-LOC impl is wrong model; rewrite in Phase B2.
+- [Folder-Tree Figma Gaps](project_folder_tree_figma_gaps.md) — 4 undrawn states: Selected row, Create-folder inline edit, breadcrumb dropdown overflow, panel-level error. Phase B2 invents; Phase B5 flags.
