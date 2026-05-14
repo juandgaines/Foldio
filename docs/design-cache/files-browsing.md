@@ -1,11 +1,57 @@
 # Files Browsing — Design Cache
 
-**Date:** 2026-05-07
+**Date:** 2026-05-07 (visual-audit `goldens:` block added 2026-05-13)
 **Figma file key:** `p3GmbWG5ZFgHFM4BzXHzCw`
 **Feature node:** `1139:1595` — `Browse — v2 · Screens rebuilt with new DS components`
 **Deep link:** https://www.figma.com/design/p3GmbWG5ZFgHFM4BzXHzCw/Foldio?node-id=1139-1595
 **Spec:** `docs/spec-sections/002-file-folder-management-spec.md`
 **Screenshot directory:** `docs/design-cache/files-browsing-screenshots/` (see "Screenshot capture caveat" below)
+
+> **Stale notice (2026-05-13).** This cache predates the revised Figma scope captured in
+> [`plans/happy-doodling-dolphin.md`](../../../.claude/plans/happy-doodling-dolphin.md)
+> Phase C. The frame `1139:1595` now covers ~50 states (drag-to-move, copy/paste,
+> move-to picker, name-collision, multi-file delete + bulk partial outcome,
+> sort/filter sheet, pagination, skeleton, sync badges, download states,
+> partial-error rows) — not just the 7 phone-portrait screens captured below.
+> Phase C re-fetches `1139:1595` and rewrites this file with the full state matrix.
+> Until then, the `goldens:` block below is partial.
+
+## goldens
+
+Naming bridge per `kmp-visual-comparison` SKILL.md Phase 1. One entry per captured state mapping the Figma screenshot to its Compose `@PreviewTest` golden. `composeGolden: null` means the golden hasn't been recorded yet — that state runs only the Figma↔ADB leg in Phase 4 until a golden lands.
+
+```yaml
+goldens:
+  - state: "List view (default)"
+    figmaScreenshot: "docs/design-cache/files-browsing-screenshots/01-list-view.png"
+    composeGolden: null  # Phase C — golden coverage missing
+  - state: "Grid view"
+    figmaScreenshot: "docs/design-cache/files-browsing-screenshots/02-grid-view.png"
+    composeGolden: null  # Phase C — golden coverage missing
+  - state: "Context menu (file)"
+    figmaScreenshot: "docs/design-cache/files-browsing-screenshots/03-context-menu.png"
+    composeGolden: null  # Phase C — golden coverage missing
+  - state: "Multi-select"
+    figmaScreenshot: "docs/design-cache/files-browsing-screenshots/04-multi-select.png"
+    composeGolden: null  # Phase C — golden coverage missing
+  - state: "Empty state"
+    figmaScreenshot: "docs/design-cache/files-browsing-screenshots/05-empty-state.png"
+    composeGolden: "androidApp/src/screenshotTestDebug/reference/com/plcoding/foldio/screenshots/FileManagementScreenshotsKt/FileBrowserEmptyDarkPreview_FileBrowser - Empty - Dark_52f27971_0.png"
+  - state: "Rename dialog"
+    figmaScreenshot: "docs/design-cache/files-browsing-screenshots/07-rename-dialog.png"
+    composeGolden: null  # Phase C — golden coverage missing
+  - state: "Breadcrumb dropdown"
+    figmaScreenshot: "docs/design-cache/files-browsing-screenshots/08-breadcrumb-dropdown.png"
+    composeGolden: null  # Phase C — golden coverage missing
+  - state: "Move picker (expanded)"
+    figmaScreenshot: null  # captured at Phase C re-fetch
+    composeGolden: "androidApp/src/screenshotTestDebug/reference/com/plcoding/foldio/screenshots/FileManagementScreenshotsKt/MovePickerExpandedDarkPreview_MovePicker - Expanded - Dark_cbe60166_0.png"
+  - state: "Offline state"
+    figmaScreenshot: null  # captured at Phase C re-fetch
+    composeGolden: "androidApp/src/screenshotTestDebug/reference/com/plcoding/foldio/screenshots/FileManagementScreenshotsKt/FileBrowserOfflineDarkPreview_FileBrowser - Offline - Dark_a8b89fe5_0.png"
+```
+
+Coverage today: 8 states tracked, **3 have goldens**, **5 missing**. Phase C inventory will expand this to the full ~50-state matrix and surface the gap to Phase E.
 
 ---
 

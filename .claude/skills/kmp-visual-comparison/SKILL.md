@@ -43,10 +43,14 @@ android screen capture -o ./app.png
 python3 $SKILL/scripts/normalize_figma.py figma-raw.xml --variables figma-vars.json -o figma-tree.json
 python3 $SKILL/scripts/normalize_android.py app-raw.json -o app-tree.json   # auto-detects density
 
-# Phase 3 — diff
+# Phase 3 — diff (structural)
 python3 $SKILL/scripts/diff_trees.py figma-tree.json app-tree.json -o drift-report.json
 
-# Phase 4 — visual pass: Read figma.png + app.png, append visual-only findings to drift-report.json
+# Phase 4 — pixel diff (three pairs: Figma↔App, Golden↔App, Figma↔Golden)
+python3 $SKILL/scripts/diff_pngs.py figma.png app.png --label-a Figma --label-b App -o drift-report.json
+python3 $SKILL/scripts/diff_pngs.py golden.png app.png --label-a Golden --label-b App -o drift-report.json
+python3 $SKILL/scripts/diff_pngs.py figma.png golden.png --label-a Figma --label-b Golden -o drift-report.json
+
 # Phase 5 — write docs/reviews/<feature>-visual-audit.md from drift-report.json
 ```
 
@@ -77,6 +81,30 @@ If `android layout` fails (animation playing, WebView on screen), capture an ann
 ```bash
 android screen resolve --screen ./app-annotated.png --string "#3"
 ```
+
+### Naming bridge — design cache → golden paths
+
+`docs/design-cache/<feature>.md` is the lookup table that ties a Figma state to (a) its captured Figma screenshot and (b) the Compose `@PreviewTest` golden PNG you compare against. Every feature design cache MUST carry a `goldens:` block listing one entry per state:
+
+```yaml
+goldens:
+  - state: "List view (default)"
+    figmaNode: "1139:1597"
+    figmaScreenshot: "files-browsing-screenshots/01-list-view.png"
+    composeGolden: "androidApp/src/screenshotTestDebug/reference/com/plcoding/foldio/screenshots/FileManagementScreenshotsKt/FileBrowserDefaultDarkPreview_...png"
+  - state: "Empty"
+    figmaNode: "1139:1605"
+    figmaScreenshot: "files-browsing-screenshots/05-empty-state.png"
+    composeGolden: "androidApp/src/screenshotTestDebug/reference/com/plcoding/foldio/screenshots/FileManagementScreenshotsKt/FileBrowserEmptyDarkPreview_FileBrowser - Empty - Dark_52f27971_0.png"
+  - state: "Rename dialog"
+    figmaNode: "1139:1611"
+    figmaScreenshot: "files-browsing-screenshots/07-rename-dialog.png"
+    composeGolden: null  # not yet recorded — Phase 4 visual-only pass
+```
+
+Where `composeGolden` is null, the diff pipeline runs only Figma↔ADB and skips the golden↔ADB leg, tagging the audit "golden coverage missing" so it gets fixed in the next pass.
+
+Golden filename convention (Preview Screenshot Testing plugin alpha14): `<KtFileName>/<FunctionName><Theme>Preview_<@Preview.name>_<hash>_0.png`. The hash is deterministic per preview, so once a golden exists its path is stable.
 
 ---
 
@@ -141,16 +169,20 @@ python3 $SKILL/scripts/diff_trees.py figma-tree.json app-tree.json \
 
 | Severity | Definition | Blocks merge? |
 |---|---|---|
-| **CRITICAL** | Structural bug visible to user — double bars, content under status bar, missing required component | Yes |
-| **MAJOR** | Spec-violating visual — wrong text, wrong color token, bounds drift > 2× tolerance, missing designed state | Yes |
-| **MINOR** | Cosmetic drift — bounds drift within (tolerance, 2× tolerance], font weight one step off | No — document |
+| **CRITICAL** | Structural bug visible to user — double bars, content under status bar, missing required component, pixel divergence > 30% (likely wrong screen) | Yes |
+| **MAJOR** | Spec-violating visual — wrong text, wrong color token, bounds drift > 2× tolerance, pixel divergence > `--max-acceptable-pct` (default 5%), missing designed state | Yes |
+| **MINOR** | Cosmetic drift — bounds drift within (tolerance, 2× tolerance], pixel divergence > 1%, font weight one step off | No — document |
 | **DEVIATION** | Intentional or data-limited difference | No — document in `docs/deviations/` |
 
 **Exit codes:** with `--exit-on-major`, the script returns 1 if any CRITICAL/MAJOR findings exist (useful for CI gating later). Off by default so the agent always gets to read the report.
 
+### Drift-report schema
+
+Every `drift-report.json` produced by `diff_trees.py` and `diff_pngs.py` carries a top-level `"schemaVersion": 2` field. The acceptance-verifier MUST refuse to proceed if the field is missing or less than 2 — that signals the report was produced by a stale toolkit before pixel diff + naming-bridge support landed. Re-run the pipeline before continuing.
+
 ---
 
-## Phase 4 — VISUAL pass
+## Phase 4 — VISUAL pass (automated pixel diff + multimodal fallback)
 
 The structural diff is blind to:
 - Gradients, shadows, blur, opacity
@@ -159,7 +191,40 @@ The structural diff is blind to:
 - Color drift on screens that don't expose tokens through `android layout`
 - Pixel-level rendering differences
 
-Use multimodal vision: open `figma.png` and `app.png` side by side via the `Read` tool. For any visual-only finding, **append** an entry to `drift-report.json` (the diff script left it as one consolidated artifact):
+### Automated path — `scripts/diff_pngs.py`
+
+Run pixel-level comparison for the **three pairs** that matter:
+
+```bash
+SKILL=.claude/skills/kmp-visual-comparison
+
+# Figma ↔ ADB live app
+python3 $SKILL/scripts/diff_pngs.py figma.png app.png \
+  --label-a Figma --label-b App \
+  --output drift-report.json
+
+# Compose golden ↔ ADB live app  (catches render drift between preview and real app)
+python3 $SKILL/scripts/diff_pngs.py golden.png app.png \
+  --label-a Golden --label-b App \
+  --output drift-report.json
+
+# Figma ↔ Compose golden  (catches preview-level drift from design)
+python3 $SKILL/scripts/diff_pngs.py figma.png golden.png \
+  --label-a Figma --label-b Golden \
+  --output drift-report.json
+```
+
+Each invocation:
+- LANCZOS-downscales the larger image to the smaller's dimensions (ADB at device density → golden at 160dpi)
+- Computes per-pixel ITU-R 601-2 luma diff, thresholds at `--threshold 30` (0-255)
+- Appends a `dimension: "pixel"` finding to `drift-report.json` carrying `meanLumaDiff`, `diffPctAboveThreshold`, `bbox`, `pathA/B`, `diffImagePath`, `labelA/B`
+- Writes a side-by-side montage (A | B | mask) next to the inputs
+
+Severity bands: > 30% pixels diverge = CRITICAL (likely wrong screen); > `--max-acceptable-pct` (default 5%) = MAJOR; > 1% = MINOR; below 1% = no finding.
+
+### Multimodal fallback
+
+If `diff_pngs.py` can't load a file (unsupported format, transparency edge case, or the agent wants to characterize a finding the script can't explain), open `figma.png` and `app.png` side by side via the `Read` tool and **append** a `dimension: "visual"` entry to `drift-report.json`:
 
 ```json
 {
@@ -173,8 +238,6 @@ Use multimodal vision: open `figma.png` and `app.png` side by side via the `Read
 ```
 
 Use `Edit` to insert into the existing JSON; bump the `summary` counts to match.
-
-If a Compose golden PNG exists for this screen (`androidApp/src/screenshotTestDebug/reference/...`), Read it too and add a `dimension: "golden"` finding if the live app and the golden disagree — that's a regression worth flagging separately from Figma drift.
 
 ---
 

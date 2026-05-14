@@ -134,9 +134,21 @@ Visual verification that implementation matches your Figma designs. This is a **
      - Figma side: `mcp__figma__get_metadata` → `figma-raw.xml`, `get_variable_defs` → `figma-vars.json`, `get_screenshot` → `figma.png` (FRESH every audit; do NOT reuse Phase 2 cached PNGs).
      - App side: `android layout --pretty --output=./app-raw.json` and `android screen capture -o ./app.png`. If no device is connected, mark audit REDUCED CONFIDENCE and skip Phases 2–3.
      - File key: `p3GmbWG5ZFgHFM4BzXHzCw`.
+     - Locate the Compose golden path for the state under audit by reading the `goldens:` block in `docs/design-cache/<feature>.md` (naming-bridge convention per SKILL.md Phase 1). Copy it to the work dir as `golden.png`. If the cache lists `composeGolden: null` for the state, note "golden coverage missing" — Phase 4 will skip the golden-leg pair and the audit md flags it as a follow-up.
    - **Phase 2 — NORMALIZE.** Run `scripts/normalize_figma.py` and `scripts/normalize_android.py` to produce `figma-tree.json` and `app-tree.json` (both in dp).
-   - **Phase 3 — DIFF.** Run `scripts/diff_trees.py figma-tree.json app-tree.json --output drift-report.json`. Read the JSON. CRITICAL/MAJOR/MINOR counts in `summary` are your verdict.
-   - **Phase 4 — VISUAL pass.** Read `figma.png` + `app.png` (and Compose golden if present at `androidApp/src/screenshotTestDebug/reference/`). For each visual-only finding (gradient, canvas-drawn icon, animation), use `Edit` to **append** an entry to `drift-report.json` with `dimension: "visual"` and bump the summary counts.
+   - **Phase 3 — DIFF (structural).** Run `scripts/diff_trees.py figma-tree.json app-tree.json --output drift-report.json`. Read the JSON. CRITICAL/MAJOR/MINOR counts in `summary` are your verdict. Confirm `schemaVersion: 2` is present — if the field is missing or `< 2`, your toolkit is stale; bail and re-install.
+   - **Phase 4 — PIXEL diff (three-way).** Run `scripts/diff_pngs.py` against three pairs and append findings to the same `drift-report.json`:
+     ```bash
+     SKILL=.claude/skills/kmp-visual-comparison
+     python3 $SKILL/scripts/diff_pngs.py figma.png app.png \
+       --label-a Figma --label-b App --output drift-report.json
+     python3 $SKILL/scripts/diff_pngs.py golden.png app.png \
+       --label-a Golden --label-b App --output drift-report.json
+     python3 $SKILL/scripts/diff_pngs.py figma.png golden.png \
+       --label-a Figma --label-b Golden --output drift-report.json
+     ```
+     Each call writes a `<a-stem>-vs-<b-stem>-diff.png` montage next to inputs. Skip the Golden legs if `composeGolden: null` for this state.
+   - **Phase 4b — Multimodal fallback only.** If `diff_pngs.py` fails to load a file or you need to characterize a visual finding the script cannot explain (motion, gradient direction), Read the two PNGs and append a `dimension: "visual"` entry to `drift-report.json` via `Edit`. Bump the summary counts.
    - **Cross-check:** run `./gradlew :androidApp:validateDebugScreenshotTest` for automated golden regression.
 4. **CRITICAL findings block merge.** The diff script flags double scaffolds (`bottom_navigation` count > 1), missing required components, and structural deltas automatically. Add any human-spotted CRITICALs (content under status bar, stacked bars) to the JSON.
 5. **Invoke spec-analyzer to filter non-CRITICAL findings:**
@@ -153,11 +165,23 @@ Visual verification that implementation matches your Figma designs. This is a **
    - Note: device/emulator model + API level used for the capture.
    - Ship `drift-report.json` and the audit markdown together in the PR.
 
-### Non-negotiable: structural diff is a blocking gate
+### Non-negotiable: structural diff + pixel diff are blocking gates
 - The design cache document alone is NOT sufficient — it describes intent, not implementation.
 - If you cannot fetch `mcp__figma__get_metadata`, report the blocker and STOP. The audit fails.
 - If `android layout` is unavailable AND no Compose golden exists for a screen, report AUDIT BLOCKED for that screen.
-- Any CRITICAL or MAJOR finding in `drift-report.json` blocks merge — the dev team re-runs Phase 3 before Phase 7 acceptance.
+- Any CRITICAL or MAJOR finding in `drift-report.json` blocks merge — the dev team re-runs Phase 3 + Phase 4 before Phase 7 acceptance.
+
+### Required artifacts before Phase 6 returns
+You may NOT return a "PASS" Phase 6 verdict without all of these on disk:
+1. `/tmp/visual-comparison/<feature>/drift-report.json` with `schemaVersion: 2` present.
+2. For every state with `composeGolden != null`: three `*-diff.png` montages produced by `diff_pngs.py` (figma-vs-app, golden-vs-app, figma-vs-golden).
+3. For every state with `composeGolden: null`: at least the figma-vs-app montage, plus an explicit "golden coverage missing" line in the audit md.
+4. `docs/reviews/<feature>-visual-audit.md` narrating the report grouped by severity.
+
+If any artifact is missing, you MUST return Phase 6 = INCOMPLETE and list what is missing, even if your eyeball check looked fine. The acceptance-verifier and the pipeline both gate on these artifacts existing.
+
+### testTag hygiene (blocking)
+The Android tree from `android layout --pretty` lists Compose nodes by `resourceId` only when `Modifier.testTag` is set. Grid items, context-menu rows, folder-tree rows, drawer rows, and any LazyList item that the diff needs to identify MUST carry a stable `testTag`. If your audit produces bounds-MAJOR findings on rows the diff cannot match by name + IoU, the fix is to **add testTags in the implementation**, not loosen the tolerance. Return Phase 6 = INCOMPLETE with a list of components needing testTags.
 
 ### Non-negotiable: responsive variants are a blocking gate (FIX-LOOP-3 #1)
 - For every screen in scope, scan Figma metadata for sibling frames containing `Landscape`, `Tablet`, `Tablet Portrait`, `Foldable`, or any window-size-class hint.
@@ -168,11 +192,15 @@ Visual verification that implementation matches your Figma designs. This is a **
 - An undocumented or unimplemented responsive variant is a CRITICAL audit finding and blocks merge — same severity as a missing screen. Wave 1 + UPG-001 shipped phone-portrait-only because this step was missing from the agent definition. See `docs/design-cache/auth-figma-responsive.md` for the canonical example.
 
 ### Re-running after a fix
-Phases 1+2+3 on the app side only (Figma side does not change unless the design did):
+Phases 1+2+3+4 on the app side only (Figma side does not change unless the design did):
 ```bash
+SKILL=.claude/skills/kmp-visual-comparison
 android layout --pretty --output=./app-raw.json
+android screen capture -o ./app.png
 python3 $SKILL/scripts/normalize_android.py app-raw.json --output app-tree.json
 python3 $SKILL/scripts/diff_trees.py figma-tree.json app-tree.json --output drift-report.json
+python3 $SKILL/scripts/diff_pngs.py figma.png app.png --label-a Figma --label-b App -o drift-report.json
+python3 $SKILL/scripts/diff_pngs.py golden.png app.png --label-a Golden --label-b App -o drift-report.json
 ```
 Mark resolved findings in the audit markdown when CRITICAL/MAJOR counts hit zero.
 

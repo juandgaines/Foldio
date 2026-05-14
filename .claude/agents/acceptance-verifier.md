@@ -125,18 +125,34 @@ Load the `kmp-visual-comparison` skill for any feature with UI changes. Your rol
 
 1. Run `./gradlew :androidApp:validateDebugScreenshotTest` — cite result as "N/N screenshot tests passed/failed"
 2. Read the designer's Phase 6 audit report at `docs/reviews/<feature>-visual-audit.md` AND the machine-readable `drift-report.json` next to it (in `/tmp/visual-comparison/<feature>/` per the walkthrough). The JSON is the authoritative artifact; the markdown is the narrative.
-3. Spot-check 2–3 screens independently by re-running Phase 1 → 3 of the visual-comparison pipeline:
+
+### Artifact gate — refuse stale reports
+Before reading any verdict, validate the report itself:
+
+- **schemaVersion check.** If `drift-report.json` is missing the top-level `schemaVersion` field OR `schemaVersion < 2`, **return Phase 7 = INCOMPLETE** with the message "designer produced a stale drift-report; pre-pixel-diff toolkit. Re-run Phase 6 with current `kmp-visual-comparison`." Do not act on stale-format findings.
+- **Pixel coverage check.** Confirm the report contains at least one `dimension: "pixel"` finding OR the audit md explicitly states "no pixel divergence above 1% across all states." If neither, return Phase 7 = INCOMPLETE with "designer skipped Phase 4 pixel diff." Pixel diff is mandatory; eyeball passes alone are insufficient.
+- **Montage existence check.** For each state with `composeGolden != null` in the design cache `goldens:` block, confirm `*-diff.png` exists in `/tmp/visual-comparison/<feature>/`. Missing montages → INCOMPLETE.
+
+### Independent spot-check
+3. Spot-check 2–3 screens independently. Re-run the structural diff AND pixel diff on one randomly chosen state:
    ```bash
+   SKILL=.claude/skills/kmp-visual-comparison
    cd /tmp/visual-comparison/<feature>
    android layout --pretty --output=./app-raw.json   # current state on emulator
+   android screen capture -o ./app-recheck.png
    python3 $SKILL/scripts/normalize_android.py app-raw.json --output app-tree-recheck.json
    python3 $SKILL/scripts/diff_trees.py figma-tree.json app-tree-recheck.json --output drift-report-recheck.json
+   python3 $SKILL/scripts/diff_pngs.py figma.png app-recheck.png \
+     --label-a Figma --label-b App-recheck --output drift-report-recheck.json
    ```
-   Cite findings by `figmaNodeId` so the trace is unambiguous. If your re-run produces NEW CRITICAL/MAJOR findings the designer missed, mark the relevant acceptance check FAIL.
+   Cite findings by `figmaNodeId` (structural) or `delta.bbox` (pixel) so the trace is unambiguous. If your re-run produces NEW CRITICAL/MAJOR findings the designer missed, mark the relevant acceptance check FAIL.
 4. If the designer's `drift-report.json` shows any CRITICAL or MAJOR findings, verify they were either fixed (counts dropped to zero in a re-run) or formally accepted in `docs/deviations/`. Open MAJOR/CRITICAL = acceptance FAIL.
 5. If `validateDebugScreenshotTest` fails, mark the corresponding acceptance check as FAIL with the HTML report location: `androidApp/build/reports/screenshotTest/preview/debug/index.html`
 
 **Common false-positive trap (per `feedback_acceptance_verifier_must_read_current_state` memory):** quote findings from the CURRENT `drift-report.json` on HEAD, not from a prior report. Spot-check every quoted finding against the actual file before marking acceptance FAIL.
+
+### testTag hygiene gate
+If your re-run produces bounds-MAJOR findings on rows with no `resourceId` in `app-tree-recheck.json` (LazyList items, grid cards, context-menu rows, folder-tree rows), the upstream fix is **add `Modifier.testTag` in the implementation**, not loosen tolerance. Mark the relevant acceptance check FAIL with the message "testTag missing on \<component\> — diff cannot disambiguate row matches."
 
 ## Rules
 

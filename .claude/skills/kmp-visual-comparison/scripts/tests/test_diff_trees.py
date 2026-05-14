@@ -12,7 +12,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from diff_trees import CRITICAL, MAJOR, MINOR, diff  # noqa: E402
+from diff_trees import CRITICAL, MAJOR, MINOR, SCHEMA_VERSION, diff  # noqa: E402
 
 
 def _node(node_id, name, bounds, *, text=None, type_="FRAME",
@@ -61,6 +61,12 @@ def test_identical_trees_have_no_findings():
     assert report["summary"]["critical"] == 0, report["findings"]
     assert report["summary"]["major"] == 0, report["findings"]
     assert report["summary"]["minor"] == 0, report["findings"]
+
+
+def test_report_carries_schema_version_2():
+    report = diff(_figma_sign_in(), _app_sign_in())
+    assert report["schemaVersion"] == 2, report
+    assert SCHEMA_VERSION == 2
 
 
 def test_color_drift_emits_major_when_app_carries_tokens():
@@ -139,6 +145,7 @@ def test_double_scaffold_is_critical():
 
 _TESTS = [
     test_identical_trees_have_no_findings,
+    test_report_carries_schema_version_2,
     test_color_drift_emits_major_when_app_carries_tokens,
     test_missing_required_component_is_critical,
     test_bounds_drift_above_tolerance_is_major,

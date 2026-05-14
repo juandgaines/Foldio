@@ -1,7 +1,8 @@
 {
+  "schemaVersion": 2,
   "summary": {
     "critical": 1,
-    "major": 1,
+    "major": 2,
     "minor": 2,
     "deviation": 0
   },
@@ -28,6 +29,25 @@
       "delta": {
         "expected": "Sign In",
         "actual": "Log In"
+      }
+    },
+    {
+      "severity": "MAJOR",
+      "dimension": "pixel",
+      "message": "Figma vs App: 7.42% of pixels diverge (threshold=30, mean luma diff=12.34)",
+      "figmaNodeId": null,
+      "figmaName": null,
+      "appResourceId": null,
+      "delta": {
+        "meanLumaDiff": 12.34,
+        "diffPctAboveThreshold": 7.42,
+        "threshold": 30,
+        "bbox": [24, 272, 336, 320],
+        "labelA": "Figma",
+        "labelB": "App",
+        "pathA": "/tmp/visual-comparison/auth-sign-in/figma.png",
+        "pathB": "/tmp/visual-comparison/auth-sign-in/app.png",
+        "diffImagePath": "/tmp/visual-comparison/auth-sign-in/figma-vs-app-diff.png"
       }
     },
     {

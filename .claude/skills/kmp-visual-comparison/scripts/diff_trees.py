@@ -27,6 +27,7 @@ CRITICAL = "CRITICAL"
 MAJOR = "MAJOR"
 MINOR = "MINOR"
 DEVIATION = "DEVIATION"
+SCHEMA_VERSION = 2
 
 _NON_ALNUM = re.compile(r"[^a-z0-9]+")
 
@@ -278,6 +279,7 @@ def diff(
     }
 
     return {
+        "schemaVersion": SCHEMA_VERSION,
         "summary": summary,
         "matchedPairs": len(pairs),
         "unmatchedFigma": len(unmatched_figma),

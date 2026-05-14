@@ -225,12 +225,31 @@ You do NOT need to wait for:
    - Apply the `kmp-compose-screenshot` skill to capture a golden screenshot, OR
    - Explicitly report to the orchestrator "visual verification pending designer audit" so Phase 6 catches it.
 3. If you added a new screen to the home graph, verify it does NOT add its own `bottomBar` and does NOT wrap itself in a raw `Scaffold` (ADR-003).
-4. **Optional self-check (recommended):** install the debug APK on an emulator, navigate to the screen, and run the `kmp-visual-comparison` 3-phase quick pass against the design cache node:
+4. **Self-audit before handoff (strongly recommended, advisory — no FAIL gate).** Catching drift while the code is still warm is dramatically cheaper than the Phase 6 audit fix-loop. For every screen you touched, install the debug APK on an emulator, navigate to the screen, and run the full `kmp-visual-comparison` pipeline against the design cache node — structural diff + three-way pixel diff:
    ```bash
    SKILL=.claude/skills/kmp-visual-comparison
-   android layout --pretty --output=/tmp/app-raw.json
-   python3 $SKILL/scripts/normalize_android.py /tmp/app-raw.json --output /tmp/app-tree.json
-   # Assuming designer already produced /tmp/visual-comparison/<feature>/figma-tree.json
-   python3 $SKILL/scripts/diff_trees.py /tmp/visual-comparison/<feature>/figma-tree.json /tmp/app-tree.json
+   WORK=/tmp/visual-comparison/<feature>-self ; mkdir -p $WORK ; cd $WORK
+
+   # App side
+   android layout --pretty --output=./app-raw.json
+   android screen capture -o ./app.png
+
+   # Figma side — reuse the designer's cached artifacts if present, else re-fetch
+   cp /tmp/visual-comparison/<feature>/figma-tree.json . 2>/dev/null || true
+   cp /tmp/visual-comparison/<feature>/figma.png . 2>/dev/null || true
+
+   # Compose golden — locate via the design-cache goldens: block
+   # cp <repo>/androidApp/src/screenshotTestDebug/reference/.../<MyScreen>...png ./golden.png
+
+   # Structural
+   python3 $SKILL/scripts/normalize_android.py app-raw.json --output app-tree.json
+   python3 $SKILL/scripts/diff_trees.py figma-tree.json app-tree.json --output drift-report.json
+
+   # Pixel (three pairs; skip golden legs if no golden yet)
+   python3 $SKILL/scripts/diff_pngs.py figma.png app.png --label-a Figma --label-b App -o drift-report.json
+   python3 $SKILL/scripts/diff_pngs.py golden.png app.png --label-a Golden --label-b App -o drift-report.json
+   python3 $SKILL/scripts/diff_pngs.py figma.png golden.png --label-a Figma --label-b Golden -o drift-report.json
    ```
-   If the diff surfaces CRITICAL or MAJOR findings, fix them before handing off — beats discovering them in Phase 6 audit.
+   Treat any CRITICAL or MAJOR finding as a fix-before-handoff signal. This run does NOT block — it's a private dev-loop sanity check. The official gate is the designer's Phase 6 audit. But fixing here costs minutes; fixing after the Phase 6 audit reports back costs an entire fix-loop round-trip.
+
+   **testTag hygiene.** If the structural diff cannot match LazyList items / grid cards / context-menu rows / folder-tree rows by name+IoU, the fix is `Modifier.testTag("stable-id")` on the offending Composable. Add testTags as you build — don't wait for the audit to demand them.
