@@ -13,6 +13,9 @@ import com.android.tools.screenshot.PreviewTest
 import com.plcoding.foldio.core.designsystem.components.FileTypeIcon
 import com.plcoding.foldio.core.designsystem.components.FoldioDragOverlay
 import com.plcoding.foldio.core.designsystem.components.FoldioDragOverlayContent
+import com.plcoding.foldio.core.designsystem.components.FoldioSnackbar
+import com.plcoding.foldio.core.designsystem.components.FoldioSnackbarKind
+import com.plcoding.foldio.core.designsystem.components.SnackbarAction
 import com.plcoding.foldio.core.designsystem.theme.FoldioTheme
 
 // =============================================================================
@@ -131,6 +134,148 @@ fun FoldioDragOverlayBulkDarkPreview() {
                 content = FoldioDragOverlayContent.Bulk(
                     itemCount = BULK_DRAG_COUNT,
                 ),
+            )
+        }
+    }
+}
+
+// =============================================================================
+// Phase E PR-7 — FoldioSnackbar per-Figma-state goldens.
+//
+// FoldioSnackbar already ships all 6 kinds (SUCCESS / RECONNECT / ERROR / INFO /
+// MOVE / BULK_PARTIAL) and the existing composite preview in Part1
+// (FoldioSnackbarKindsPreview) proves they render. These previews lock in the
+// individual Figma-state CONTENT TEMPLATES — the message-string variety that
+// the composite doesn't cover — so future audits can diff one variant at a
+// time. Content-match per Phase D F1.
+//
+// Mapping to Figma states (1139:1595):
+//   31  1166:4289  Flow · Undo snackbar           -> MOVE         + Undo
+//   34  1167:4451  Flow · Kept both · snackbar    -> INFO         + Dismiss
+//   40  1173:4930  Bulk partial · outcome         -> BULK_PARTIAL + Retry
+//   43  1173:5218  Copy · Pasted · snackbar       -> SUCCESS
+//   46  1177:5517  Move · Outcome snackbar        -> MOVE         + Undo
+//   49  1180:5761  Download · Complete · snackbar -> SUCCESS
+//
+// T4 (Tablet Move outcome) and L4 (Landscape Download complete) use the same
+// content template as 46 / 49 respectively — the snackbar atom itself is
+// positionless, so tablet / landscape variants are a host-layout concern, not
+// a separate atom variant. Skipped here; flow-integration PRs own positioning.
+// =============================================================================
+
+@PreviewTest
+@Preview(
+    name = "Snackbar - Move Undo - Dark",
+    showBackground = true,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+    widthDp = PREVIEW_WIDTH_PHONE_PART5,
+)
+@Composable
+fun FoldioSnackbarMoveUndoDarkPreview() {
+    FoldioTheme(darkTheme = true) {
+        DarkSurfacePart5 {
+            FoldioSnackbar(
+                message = "Moved to Archive",
+                kind = FoldioSnackbarKind.MOVE,
+                action = SnackbarAction(label = "Undo", onClick = {}),
+            )
+        }
+    }
+}
+
+@PreviewTest
+@Preview(
+    name = "Snackbar - Kept both - Dark",
+    showBackground = true,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+    widthDp = PREVIEW_WIDTH_PHONE_PART5,
+)
+@Composable
+fun FoldioSnackbarKeptBothDarkPreview() {
+    FoldioTheme(darkTheme = true) {
+        DarkSurfacePart5 {
+            FoldioSnackbar(
+                message = "Kept both — saving as interview-copy.mp3",
+                kind = FoldioSnackbarKind.INFO,
+                action = SnackbarAction(label = "Dismiss", onClick = {}),
+            )
+        }
+    }
+}
+
+@PreviewTest
+@Preview(
+    name = "Snackbar - Bulk partial - Dark",
+    showBackground = true,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+    widthDp = PREVIEW_WIDTH_PHONE_PART5,
+)
+@Composable
+fun FoldioSnackbarBulkPartialDarkPreview() {
+    FoldioTheme(darkTheme = true) {
+        DarkSurfacePart5 {
+            FoldioSnackbar(
+                message = "2 of 3 deleted · 1 failed",
+                kind = FoldioSnackbarKind.BULK_PARTIAL,
+                action = SnackbarAction(label = "Retry", onClick = {}),
+            )
+        }
+    }
+}
+
+@PreviewTest
+@Preview(
+    name = "Snackbar - Copy success - Dark",
+    showBackground = true,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+    widthDp = PREVIEW_WIDTH_PHONE_PART5,
+)
+@Composable
+fun FoldioSnackbarCopySuccessDarkPreview() {
+    FoldioTheme(darkTheme = true) {
+        DarkSurfacePart5 {
+            FoldioSnackbar(
+                message = "Copied to Assets",
+                kind = FoldioSnackbarKind.SUCCESS,
+            )
+        }
+    }
+}
+
+@PreviewTest
+@Preview(
+    name = "Snackbar - Move bulk Undo - Dark",
+    showBackground = true,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+    widthDp = PREVIEW_WIDTH_PHONE_PART5,
+)
+@Composable
+fun FoldioSnackbarMoveBulkUndoDarkPreview() {
+    FoldioTheme(darkTheme = true) {
+        DarkSurfacePart5 {
+            FoldioSnackbar(
+                message = "Moved 3 items to Archive",
+                kind = FoldioSnackbarKind.MOVE,
+                action = SnackbarAction(label = "Undo", onClick = {}),
+            )
+        }
+    }
+}
+
+@PreviewTest
+@Preview(
+    name = "Snackbar - Download complete - Dark",
+    showBackground = true,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+    widthDp = PREVIEW_WIDTH_PHONE_PART5,
+)
+@Composable
+fun FoldioSnackbarDownloadCompleteDarkPreview() {
+    FoldioTheme(darkTheme = true) {
+        DarkSurfacePart5 {
+            FoldioSnackbar(
+                message = "3 files downloaded · Available offline",
+                kind = FoldioSnackbarKind.SUCCESS,
             )
         }
     }
