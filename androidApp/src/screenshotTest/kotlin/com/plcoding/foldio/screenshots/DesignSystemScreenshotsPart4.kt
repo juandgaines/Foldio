@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.tooling.preview.Preview
@@ -19,10 +20,14 @@ import com.plcoding.foldio.core.designsystem.components.FileItemRowSelection
 import com.plcoding.foldio.core.designsystem.components.FileTypeIcon
 import com.plcoding.foldio.core.designsystem.components.FoldioGridCard
 import com.plcoding.foldio.core.designsystem.components.FoldioPaginationFooter
+import com.plcoding.foldio.core.designsystem.components.FoldioProgressBar
 import com.plcoding.foldio.core.designsystem.components.FoldioPullToRefreshRefreshingPreviewSurface
 import com.plcoding.foldio.core.designsystem.components.FoldioSkeletonGridCardStatic
 import com.plcoding.foldio.core.designsystem.components.FoldioSkeletonRowStatic
+import com.plcoding.foldio.core.designsystem.components.ItemSyncStatus
 import com.plcoding.foldio.core.designsystem.components.PaginationFooterState
+import com.plcoding.foldio.core.designsystem.components.ProgressBarKind
+import com.plcoding.foldio.core.designsystem.components.SyncStatusIndicator
 import com.plcoding.foldio.core.designsystem.theme.FoldioTheme
 
 // =============================================================================
@@ -599,6 +604,262 @@ fun FoldioGridCardFolderSelectedDarkPreview() {
                 isSelected = true,
                 onOverflowClick = {},
             )
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// FoldioSyncBadge — Figma `sync-badge` (1001:472). 12 states at 20dp; tints
+// from MaterialTheme.colorScheme + extended.* per [[feedback_extended_colors_pattern]].
+// One golden per state so the designer audit can pixel-compare each variant
+// against the Figma atom (ds-sync-badge.png) in isolation. Content-match
+// (Phase D F1) is N/A for these atoms — they carry no text, only an
+// accessibility contentDescription that is invisible to the pixel diff.
+// ---------------------------------------------------------------------------
+
+@PreviewTest
+@Preview(
+    name = "FoldioSyncBadge - Synced - Dark",
+    showBackground = true,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+    widthDp = PREVIEW_WIDTH_PHONE_PART4,
+)
+@Composable
+fun FoldioSyncBadgeSyncedDarkPreview() {
+    FoldioTheme(darkTheme = true) {
+        DarkSurfacePart4 {
+            SyncStatusIndicator(syncStatus = ItemSyncStatus.SYNCED)
+        }
+    }
+}
+
+@PreviewTest
+@Preview(
+    name = "FoldioSyncBadge - Available - Dark",
+    showBackground = true,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+    widthDp = PREVIEW_WIDTH_PHONE_PART4,
+)
+@Composable
+fun FoldioSyncBadgeAvailableDarkPreview() {
+    FoldioTheme(darkTheme = true) {
+        DarkSurfacePart4 {
+            SyncStatusIndicator(syncStatus = ItemSyncStatus.AVAILABLE)
+        }
+    }
+}
+
+@PreviewTest
+@Preview(
+    name = "FoldioSyncBadge - Unavailable - Dark",
+    showBackground = true,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+    widthDp = PREVIEW_WIDTH_PHONE_PART4,
+)
+@Composable
+fun FoldioSyncBadgeUnavailableDarkPreview() {
+    FoldioTheme(darkTheme = true) {
+        DarkSurfacePart4 {
+            SyncStatusIndicator(syncStatus = ItemSyncStatus.UNAVAILABLE)
+        }
+    }
+}
+
+@PreviewTest
+@Preview(
+    name = "FoldioSyncBadge - Syncing - Dark",
+    showBackground = true,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+    widthDp = PREVIEW_WIDTH_PHONE_PART4,
+)
+@Composable
+fun FoldioSyncBadgeSyncingDarkPreview() {
+    FoldioTheme(darkTheme = true) {
+        DarkSurfacePart4 {
+            SyncStatusIndicator(syncStatus = ItemSyncStatus.SYNCING)
+        }
+    }
+}
+
+@PreviewTest
+@Preview(
+    name = "FoldioSyncBadge - Uploading - Dark",
+    showBackground = true,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+    widthDp = PREVIEW_WIDTH_PHONE_PART4,
+)
+@Composable
+fun FoldioSyncBadgeUploadingDarkPreview() {
+    FoldioTheme(darkTheme = true) {
+        DarkSurfacePart4 {
+            SyncStatusIndicator(syncStatus = ItemSyncStatus.UPLOADING)
+        }
+    }
+}
+
+@PreviewTest
+@Preview(
+    name = "FoldioSyncBadge - UploadQueued - Dark",
+    showBackground = true,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+    widthDp = PREVIEW_WIDTH_PHONE_PART4,
+)
+@Composable
+fun FoldioSyncBadgeUploadQueuedDarkPreview() {
+    FoldioTheme(darkTheme = true) {
+        DarkSurfacePart4 {
+            SyncStatusIndicator(syncStatus = ItemSyncStatus.UPLOAD_QUEUED)
+        }
+    }
+}
+
+@PreviewTest
+@Preview(
+    name = "FoldioSyncBadge - Error - Dark",
+    showBackground = true,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+    widthDp = PREVIEW_WIDTH_PHONE_PART4,
+)
+@Composable
+fun FoldioSyncBadgeErrorDarkPreview() {
+    FoldioTheme(darkTheme = true) {
+        DarkSurfacePart4 {
+            SyncStatusIndicator(syncStatus = ItemSyncStatus.ERROR)
+        }
+    }
+}
+
+@PreviewTest
+@Preview(
+    name = "FoldioSyncBadge - Conflict - Dark",
+    showBackground = true,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+    widthDp = PREVIEW_WIDTH_PHONE_PART4,
+)
+@Composable
+fun FoldioSyncBadgeConflictDarkPreview() {
+    FoldioTheme(darkTheme = true) {
+        DarkSurfacePart4 {
+            SyncStatusIndicator(syncStatus = ItemSyncStatus.CONFLICT)
+        }
+    }
+}
+
+@PreviewTest
+@Preview(
+    name = "FoldioSyncBadge - Downloading - Dark",
+    showBackground = true,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+    widthDp = PREVIEW_WIDTH_PHONE_PART4,
+)
+@Composable
+fun FoldioSyncBadgeDownloadingDarkPreview() {
+    FoldioTheme(darkTheme = true) {
+        DarkSurfacePart4 {
+            SyncStatusIndicator(syncStatus = ItemSyncStatus.DOWNLOADING)
+        }
+    }
+}
+
+@PreviewTest
+@Preview(
+    name = "FoldioSyncBadge - DownloadFailed - Dark",
+    showBackground = true,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+    widthDp = PREVIEW_WIDTH_PHONE_PART4,
+)
+@Composable
+fun FoldioSyncBadgeDownloadFailedDarkPreview() {
+    FoldioTheme(darkTheme = true) {
+        DarkSurfacePart4 {
+            SyncStatusIndicator(syncStatus = ItemSyncStatus.DOWNLOAD_FAILED)
+        }
+    }
+}
+
+@PreviewTest
+@Preview(
+    name = "FoldioSyncBadge - DownloadQueued - Dark",
+    showBackground = true,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+    widthDp = PREVIEW_WIDTH_PHONE_PART4,
+)
+@Composable
+fun FoldioSyncBadgeDownloadQueuedDarkPreview() {
+    FoldioTheme(darkTheme = true) {
+        DarkSurfacePart4 {
+            SyncStatusIndicator(syncStatus = ItemSyncStatus.DOWNLOAD_QUEUED)
+        }
+    }
+}
+
+@PreviewTest
+@Preview(
+    name = "FoldioSyncBadge - PartiallyOffline - Dark",
+    showBackground = true,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+    widthDp = PREVIEW_WIDTH_PHONE_PART4,
+)
+@Composable
+fun FoldioSyncBadgePartiallyOfflineDarkPreview() {
+    FoldioTheme(darkTheme = true) {
+        DarkSurfacePart4 {
+            SyncStatusIndicator(syncStatus = ItemSyncStatus.PARTIALLY_OFFLINE)
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// FoldioProgressBar — Figma `progress-bar` (1546:8774). 2 kinds: Default
+// (primary indicator) and Critical (error indicator). Content-match
+// (Phase D F1): captions surrounding the bar mirror Files-browsing state 48
+// "Download · In flight" — the in-flight row metadata
+//   title    = "banner_final.png"
+//   subtitle = "Design · 2.1 MB · 42%"
+// The Critical preview reuses the same metadata string verbatim — the only
+// pixel-level difference is the bar's tint (primary vs error).
+// ---------------------------------------------------------------------------
+
+private const val PROGRESS_TITLE = "banner_final.png"
+private const val PROGRESS_SUBTITLE = "Design · 2.1 MB · 42%"
+private const val PROGRESS_VALUE = 0.42f
+
+@PreviewTest
+@Preview(
+    name = "FoldioProgressBar - Default - Dark",
+    showBackground = true,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+    widthDp = PREVIEW_WIDTH_PHONE_PART4,
+)
+@Composable
+fun FoldioProgressBarDefaultDarkPreview() {
+    FoldioTheme(darkTheme = true) {
+        DarkSurfacePart4 {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(text = PROGRESS_TITLE, style = MaterialTheme.typography.bodyMedium)
+                Text(text = PROGRESS_SUBTITLE, style = MaterialTheme.typography.bodySmall)
+                FoldioProgressBar(progress = PROGRESS_VALUE)
+            }
+        }
+    }
+}
+
+@PreviewTest
+@Preview(
+    name = "FoldioProgressBar - Critical - Dark",
+    showBackground = true,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+    widthDp = PREVIEW_WIDTH_PHONE_PART4,
+)
+@Composable
+fun FoldioProgressBarCriticalDarkPreview() {
+    FoldioTheme(darkTheme = true) {
+        DarkSurfacePart4 {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(text = PROGRESS_TITLE, style = MaterialTheme.typography.bodyMedium)
+                Text(text = PROGRESS_SUBTITLE, style = MaterialTheme.typography.bodySmall)
+                FoldioProgressBar(progress = PROGRESS_VALUE, kind = ProgressBarKind.CRITICAL)
+            }
         }
     }
 }
