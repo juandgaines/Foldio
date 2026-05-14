@@ -13,11 +13,17 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import foldio.composeapp.generated.resources.Res
+import foldio.composeapp.generated.resources.ds_pagination_end_a11y
 import foldio.composeapp.generated.resources.ds_pagination_end_with_count
 import foldio.composeapp.generated.resources.ds_pagination_load_more
 import foldio.composeapp.generated.resources.ds_pagination_loading_more
+import foldio.composeapp.generated.resources.ds_pagination_loading_more_a11y
 import foldio.composeapp.generated.resources.ds_pagination_no_more_items
 import org.jetbrains.compose.resources.stringResource
 
@@ -63,7 +69,12 @@ fun FoldioPaginationFooter(
                 )
             }
             PaginationFooterState.LOADING -> {
+                val a11y = stringResource(Res.string.ds_pagination_loading_more_a11y)
                 Row(
+                    modifier = Modifier.semantics {
+                        contentDescription = a11y
+                        liveRegion = LiveRegionMode.Polite
+                    },
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
@@ -80,7 +91,17 @@ fun FoldioPaginationFooter(
                 }
             }
             PaginationFooterState.END -> {
-                Box(contentAlignment = Alignment.Center) {
+                val a11y = if (totalItemCount > 0) {
+                    stringResource(Res.string.ds_pagination_end_a11y, totalItemCount)
+                } else {
+                    stringResource(Res.string.ds_pagination_no_more_items)
+                }
+                Box(
+                    modifier = Modifier.semantics {
+                        contentDescription = a11y
+                    },
+                    contentAlignment = Alignment.Center,
+                ) {
                     val text = if (totalItemCount > 0) {
                         stringResource(Res.string.ds_pagination_end_with_count, totalItemCount)
                     } else {

@@ -259,6 +259,16 @@
     <string name="ds_pagination_load_more">Load more</string>
     <string name="ds_pagination_loading_more">Loading more…</string>
     <string name="ds_pagination_end_with_count">End of list · %1$d items</string>
+    <!-- A11y captions read aloud by TalkBack as the footer transitions. -->
+    <string name="ds_pagination_loading_more_a11y">Loading more items</string>
+    <string name="ds_pagination_end_a11y">End of list, %1$d items</string>
+
+    <!-- DS components: skeleton placeholders -->
+    <string name="ds_skeleton_loading_a11y">Loading</string>
+
+    <!-- DS components: pull-to-refresh captions (must match Figma `pull-to-refresh` 1155:2596). -->
+    <string name="ds_pull_to_refresh_pulling">Pull to refresh</string>
+    <string name="ds_pull_to_refresh_refreshing">Refreshing…</string>
 
     <!-- DS components: storage card sync state labels -->
     <string name="ds_storage_card_sync_synced">All synced</string>

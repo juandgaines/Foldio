@@ -44,6 +44,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.plcoding.foldio.core.designsystem.modifier.foldioShimmer
 
 // ---------------------------------------------------------------------------
 // FoldioFolderTreeDrawer — DS atom for the by-level folder drill-down model.
@@ -421,7 +422,8 @@ private fun FolderTreeSkeletonRow(widthFraction: Float) {
                 modifier = Modifier
                     .size(18.dp)
                     .clip(RoundedCornerShape(4.dp))
-                    .background(MaterialTheme.colorScheme.surfaceVariant),
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                    .foldioShimmer(),
             )
             Spacer(modifier = Modifier.width(8.dp))
             Box(
@@ -429,7 +431,8 @@ private fun FolderTreeSkeletonRow(widthFraction: Float) {
                     .fillMaxWidth(widthFraction)
                     .height(14.dp)
                     .clip(RoundedCornerShape(4.dp))
-                    .background(MaterialTheme.colorScheme.surfaceVariant),
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                    .foldioShimmer(),
             )
         }
     }
