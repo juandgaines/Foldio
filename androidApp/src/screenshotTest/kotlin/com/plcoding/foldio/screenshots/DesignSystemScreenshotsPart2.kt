@@ -730,6 +730,35 @@ fun FoldioRenameDialogErrorPreview() {
     }
 }
 
+// Rename dialog · Saving — Figma state 14 (1157:2773). Helper line shows
+// "Saving…" subdued; text field disabled.
+@PreviewTest
+@Preview(
+    name = "Rename dialog - saving",
+    showBackground = true,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+    widthDp = PREVIEW_WIDTH_PHONE_PART2,
+)
+@Composable
+fun FoldioRenameDialogSavingPreview() {
+    FoldioTheme(darkTheme = true) {
+        DarkSurfacePart2 {
+            FoldioRenameDialog(
+                name = "Q1_Report_2026",
+                originalName = "Q1_Report_2026 (old)",
+                onNameChange = {},
+                onConfirm = {},
+                onCancel = {},
+                title = "Rename",
+                confirmText = "Save",
+                cancelText = "Cancel",
+                label = "Name",
+                isSaving = true,
+            )
+        }
+    }
+}
+
 @PreviewTest
 @Preview(
     name = "Name collision dialog",
