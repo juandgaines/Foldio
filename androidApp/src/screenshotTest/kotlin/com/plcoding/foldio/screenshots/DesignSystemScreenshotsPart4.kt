@@ -13,6 +13,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.android.tools.screenshot.PreviewTest
+import com.plcoding.foldio.core.designsystem.components.FileItemRow
+import com.plcoding.foldio.core.designsystem.components.FileItemRowDragState
+import com.plcoding.foldio.core.designsystem.components.FileItemRowSelection
+import com.plcoding.foldio.core.designsystem.components.FileTypeIcon
+import com.plcoding.foldio.core.designsystem.components.FoldioGridCard
 import com.plcoding.foldio.core.designsystem.components.FoldioPaginationFooter
 import com.plcoding.foldio.core.designsystem.components.FoldioPullToRefreshRefreshingPreviewSurface
 import com.plcoding.foldio.core.designsystem.components.FoldioSkeletonGridCardStatic
@@ -221,6 +226,379 @@ fun FoldioPullToRefreshRefreshingDarkPreview() {
     FoldioTheme(darkTheme = true) {
         DarkSurfacePart4 {
             FoldioPullToRefreshRefreshingPreviewSurface()
+        }
+    }
+}
+
+// =============================================================================
+// Phase E PR-3 — FileItemRow + FoldioGridCard variant expansion.
+//
+// Covers the Kind × Selection × ContextMenu × Drag subset of Figma
+// `file-list-item · v2` (1375:8169) and `grid-card` (1120:1608) declared
+// variants. Sync axis is PR-4's domain and intentionally absent.
+//
+// Content per Phase D F1 — verbatim from Files browsing state screenshots:
+//   - File row name      : "banner_final.png"          (states 1, 4, 35, 36)
+//   - File row metadata  : "Design · 2.1 MB · Today"   (states 1, 4)
+//   - Folder row name    : "Design Assets"             (states 1, 4, 36)
+//   - Folder row metadata: "12 files · Yesterday"      (states 1, 4)
+//   - Drop-valid override: "Drop to move here"         (state 36)
+//   - Drop-invalid over. : "Can't move here"           (state 37)
+//   - Grid file name     : "hero_banner.png"           (state 21)
+//   - Grid file metadata : "Design · 2.1 MB · Today"   (mirrors list)
+//   - Grid folder name   : "Documents"                 (state 21)
+//   - Grid folder meta.  : "12 files · Yesterday"      (mirrors list)
+// =============================================================================
+
+private const val FILE_ROW_NAME = "banner_final.png"
+private const val FILE_ROW_METADATA = "Design · 2.1 MB · Today"
+private const val FOLDER_ROW_NAME = "Design Assets"
+private const val FOLDER_ROW_METADATA = "12 files · Yesterday"
+private const val GRID_FILE_NAME = "hero_banner.png"
+private const val GRID_FOLDER_NAME = "Documents"
+
+@Composable
+private fun FileRowIcon(isFolder: Boolean) {
+    FileTypeIcon(
+        isFolder = isFolder,
+        extension = if (isFolder) null else "png",
+    )
+}
+
+// ---------------------------------------------------------------------------
+// FileItemRow · Selection=Unchecked (File) — selection mode active, this row
+// not chosen. Matches state 4 `1139:1954` (Multi-select) row variant.
+// ---------------------------------------------------------------------------
+
+@PreviewTest
+@Preview(
+    name = "FileItemRow - File - Selection Unchecked - Dark",
+    showBackground = true,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+    widthDp = PREVIEW_WIDTH_PHONE_PART4,
+)
+@Composable
+fun FileItemRowFileSelectionUncheckedDarkPreview() {
+    FoldioTheme(darkTheme = true) {
+        DarkSurfacePart4 {
+            FileItemRow(
+                icon = { FileRowIcon(isFolder = false) },
+                name = FILE_ROW_NAME,
+                metadata = FILE_ROW_METADATA,
+                onClick = {},
+                onOverflowClick = {},
+                onLongPress = {},
+                selection = FileItemRowSelection.Unchecked,
+                onSelectionToggle = {},
+            )
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// FileItemRow · Selection=Unchecked (Folder) — selection mode active, folder
+// not chosen. Matches state 4 folder-row variant.
+// ---------------------------------------------------------------------------
+
+@PreviewTest
+@Preview(
+    name = "FileItemRow - Folder - Selection Unchecked - Dark",
+    showBackground = true,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+    widthDp = PREVIEW_WIDTH_PHONE_PART4,
+)
+@Composable
+fun FileItemRowFolderSelectionUncheckedDarkPreview() {
+    FoldioTheme(darkTheme = true) {
+        DarkSurfacePart4 {
+            FileItemRow(
+                icon = { FileRowIcon(isFolder = true) },
+                name = FOLDER_ROW_NAME,
+                metadata = FOLDER_ROW_METADATA,
+                onClick = {},
+                onOverflowClick = {},
+                onLongPress = {},
+                selection = FileItemRowSelection.Unchecked,
+                onSelectionToggle = {},
+            )
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// FileItemRow · ContextMenu=Active (File) — row tinted with surfaceVariant
+// while the kebab popup is open. Matches state 3 `1139:1810` background row
+// styling.
+// ---------------------------------------------------------------------------
+
+@PreviewTest
+@Preview(
+    name = "FileItemRow - ContextMenu Active - Dark",
+    showBackground = true,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+    widthDp = PREVIEW_WIDTH_PHONE_PART4,
+)
+@Composable
+fun FileItemRowContextMenuActiveDarkPreview() {
+    FoldioTheme(darkTheme = true) {
+        DarkSurfacePart4 {
+            FileItemRow(
+                icon = { FileRowIcon(isFolder = false) },
+                name = FILE_ROW_NAME,
+                metadata = FILE_ROW_METADATA,
+                onClick = {},
+                onOverflowClick = {},
+                onLongPress = {},
+                isContextMenuOpen = true,
+            )
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// FileItemRow · Drag=Pickup — this row is being dragged. Matches state 35
+// `1167:4549` (Drag · Pickup). Reduced alpha + neutral outline.
+// ---------------------------------------------------------------------------
+
+@PreviewTest
+@Preview(
+    name = "FileItemRow - Drag Pickup - Dark",
+    showBackground = true,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+    widthDp = PREVIEW_WIDTH_PHONE_PART4,
+)
+@Composable
+fun FileItemRowDragPickupDarkPreview() {
+    FoldioTheme(darkTheme = true) {
+        DarkSurfacePart4 {
+            FileItemRow(
+                icon = { FileRowIcon(isFolder = false) },
+                name = FILE_ROW_NAME,
+                metadata = FILE_ROW_METADATA,
+                onClick = {},
+                onOverflowClick = {},
+                onLongPress = {},
+                dragState = FileItemRowDragState.Pickup,
+            )
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// FileItemRow · Drag=DropValid — this row is a valid drop target. Matches
+// state 36 `1167:4648` (Drag · Valid target hover). Primary-tinted border
+// + "Drop to move here" metadata override per Figma copy.
+// ---------------------------------------------------------------------------
+
+@PreviewTest
+@Preview(
+    name = "FileItemRow - Drag DropValid - Dark",
+    showBackground = true,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+    widthDp = PREVIEW_WIDTH_PHONE_PART4,
+)
+@Composable
+fun FileItemRowDragDropValidDarkPreview() {
+    FoldioTheme(darkTheme = true) {
+        DarkSurfacePart4 {
+            FileItemRow(
+                icon = { FileRowIcon(isFolder = true) },
+                name = FOLDER_ROW_NAME,
+                metadata = FOLDER_ROW_METADATA,
+                onClick = {},
+                onOverflowClick = {},
+                onLongPress = {},
+                dragState = FileItemRowDragState.DropValid,
+                dragOverrideMetadata = "Drop to move here",
+            )
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// FileItemRow · Drag=DropInvalid — this row is NOT a valid drop target.
+// Matches state 37 `1167:4740` (Drag · Invalid target). Error-tinted border
+// + "Can't move here" metadata override per Figma copy.
+// ---------------------------------------------------------------------------
+
+@PreviewTest
+@Preview(
+    name = "FileItemRow - Drag DropInvalid - Dark",
+    showBackground = true,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+    widthDp = PREVIEW_WIDTH_PHONE_PART4,
+)
+@Composable
+fun FileItemRowDragDropInvalidDarkPreview() {
+    FoldioTheme(darkTheme = true) {
+        DarkSurfacePart4 {
+            FileItemRow(
+                icon = { FileRowIcon(isFolder = true) },
+                name = FOLDER_ROW_NAME,
+                metadata = FOLDER_ROW_METADATA,
+                onClick = {},
+                onOverflowClick = {},
+                onLongPress = {},
+                dragState = FileItemRowDragState.DropInvalid,
+                dragOverrideMetadata = "Can't move here",
+            )
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// FileItemRow · Multi-select composite — one Checked + one Unchecked row
+// side-by-side mirroring state 4 `1139:1954`. Locks the visual contrast
+// between the two Selection states in a single golden.
+// ---------------------------------------------------------------------------
+
+@PreviewTest
+@Preview(
+    name = "FileItemRow - Multi-select composite - Dark",
+    showBackground = true,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+    widthDp = PREVIEW_WIDTH_PHONE_PART4,
+)
+@Composable
+fun FileItemRowMultiSelectCompositeDarkPreview() {
+    FoldioTheme(darkTheme = true) {
+        DarkSurfacePart4 {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                FileItemRow(
+                    icon = { FileRowIcon(isFolder = true) },
+                    name = FOLDER_ROW_NAME,
+                    metadata = FOLDER_ROW_METADATA,
+                    onClick = {},
+                    onOverflowClick = {},
+                    onLongPress = {},
+                    selection = FileItemRowSelection.Checked,
+                    onSelectionToggle = {},
+                )
+                FileItemRow(
+                    icon = { FileRowIcon(isFolder = false) },
+                    name = FILE_ROW_NAME,
+                    metadata = FILE_ROW_METADATA,
+                    onClick = {},
+                    onOverflowClick = {},
+                    onLongPress = {},
+                    selection = FileItemRowSelection.Unchecked,
+                    onSelectionToggle = {},
+                )
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// FoldioGridCard · Kind=File, State=Default — baseline grid tile. Matches
+// state 2 `1139:1727` (Grid View) + state 21 `1160:3452` unselected tiles.
+// ---------------------------------------------------------------------------
+
+@PreviewTest
+@Preview(
+    name = "FoldioGridCard - File Default - Dark",
+    showBackground = true,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+    widthDp = PREVIEW_WIDTH_PHONE_PART4,
+)
+@Composable
+fun FoldioGridCardFileDefaultDarkPreview() {
+    FoldioTheme(darkTheme = true) {
+        DarkSurfacePart4 {
+            FoldioGridCard(
+                icon = { FileRowIcon(isFolder = false) },
+                name = GRID_FILE_NAME,
+                metadata = FILE_ROW_METADATA,
+                onClick = {},
+                onLongPress = {},
+                onOverflowClick = {},
+            )
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// FoldioGridCard · Kind=File, State=Selected — primary-tinted border + check
+// pill anchored top-left. Matches state 21 `1160:3452` selected tiles.
+// ---------------------------------------------------------------------------
+
+@PreviewTest
+@Preview(
+    name = "FoldioGridCard - File Selected - Dark",
+    showBackground = true,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+    widthDp = PREVIEW_WIDTH_PHONE_PART4,
+)
+@Composable
+fun FoldioGridCardFileSelectedDarkPreview() {
+    FoldioTheme(darkTheme = true) {
+        DarkSurfacePart4 {
+            FoldioGridCard(
+                icon = { FileRowIcon(isFolder = false) },
+                name = GRID_FILE_NAME,
+                metadata = FILE_ROW_METADATA,
+                onClick = {},
+                onLongPress = {},
+                isSelected = true,
+                onOverflowClick = {},
+            )
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// FoldioGridCard · Kind=Folder, State=Default — baseline folder tile. Matches
+// state 21 unselected folder tile (Documents).
+// ---------------------------------------------------------------------------
+
+@PreviewTest
+@Preview(
+    name = "FoldioGridCard - Folder Default - Dark",
+    showBackground = true,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+    widthDp = PREVIEW_WIDTH_PHONE_PART4,
+)
+@Composable
+fun FoldioGridCardFolderDefaultDarkPreview() {
+    FoldioTheme(darkTheme = true) {
+        DarkSurfacePart4 {
+            FoldioGridCard(
+                icon = { FileRowIcon(isFolder = true) },
+                name = GRID_FOLDER_NAME,
+                metadata = FOLDER_ROW_METADATA,
+                onClick = {},
+                onLongPress = {},
+                onOverflowClick = {},
+            )
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// FoldioGridCard · Kind=Folder, State=Selected — selected folder tile.
+// Matches state 21 selected folder tile.
+// ---------------------------------------------------------------------------
+
+@PreviewTest
+@Preview(
+    name = "FoldioGridCard - Folder Selected - Dark",
+    showBackground = true,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+    widthDp = PREVIEW_WIDTH_PHONE_PART4,
+)
+@Composable
+fun FoldioGridCardFolderSelectedDarkPreview() {
+    FoldioTheme(darkTheme = true) {
+        DarkSurfacePart4 {
+            FoldioGridCard(
+                icon = { FileRowIcon(isFolder = true) },
+                name = GRID_FOLDER_NAME,
+                metadata = FOLDER_ROW_METADATA,
+                onClick = {},
+                onLongPress = {},
+                isSelected = true,
+                onOverflowClick = {},
+            )
         }
     }
 }

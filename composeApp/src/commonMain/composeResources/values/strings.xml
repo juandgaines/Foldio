@@ -196,6 +196,13 @@
     <string name="action_more_options">More options</string>
     <string name="action_add">Add</string>
 
+    <!-- File row drag state (screen reader) — per Figma file-list-item · v2 1375:8169 Drag axis -->
+    <string name="drag_state_being_moved">Being moved</string>
+    <string name="drag_state_drop_valid">Valid drop target</string>
+    <string name="drag_state_drop_invalid">Invalid drop target — cannot drop here</string>
+    <string name="drag_state_drop_valid_metadata">Drop to move here</string>
+    <string name="drag_state_drop_invalid_metadata">Can\'t move here</string>
+
     <!-- Sync status badge (screen reader) — per-item ItemSyncStatus values, Figma sync-badge 1001:472 -->
     <string name="sync_status_synced">Synced</string>
     <string name="sync_status_syncing">Syncing</string>

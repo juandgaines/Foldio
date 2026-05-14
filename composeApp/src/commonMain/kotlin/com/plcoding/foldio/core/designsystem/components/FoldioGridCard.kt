@@ -21,6 +21,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.plcoding.foldio.core.designsystem.theme.FoldioTheme
@@ -79,9 +81,13 @@ fun FoldioGridCard(
                 onClick = onClick,
                 onLongClick = onLongPress,
             )
+            .testTag("FoldioGridCard:$name")
             .padding(12.dp),
     ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
             Box(modifier = Modifier.size(48.dp)) { icon() }
             VerticalSpacer(height = 8.dp)
             Text(
@@ -90,6 +96,7 @@ fun FoldioGridCard(
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
             )
             VerticalSpacer(height = 4.dp)
             Text(
@@ -98,6 +105,7 @@ fun FoldioGridCard(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
             )
         }
 
