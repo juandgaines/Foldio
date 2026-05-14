@@ -15,3 +15,4 @@
 - [W4.5 Home Quick-Actions Verdict](project_w45_home_quick_actions_verdict.md) — 2026-05-13 per-frame audit: verdict C REMOVE QuickActionsRow; top-bar needs status-bar inset; offline banner color mismatch (extended.offline = code-invented, no Figma backing)
 - [Folder-Tree By-Level Model](project_folder_tree_by_level_model.md) — 2026-05-13 redesign retired indented-tree (1114:1579) for by-level drill-down (2305:14279 showcase). Current 139-LOC impl is wrong model; rewrite in Phase B2.
 - [Folder-Tree Figma Gaps](project_folder_tree_figma_gaps.md) — 4 undrawn states: Selected row, Create-folder inline edit, breadcrumb dropdown overflow, panel-level error. Phase B2 invents; Phase B5 flags.
+- [Phase C Files Gap Analysis](project_phase_c_files_gap_analysis.md) — 2026-05-13: 50-state matrix in files-browsing.md (8 confirmed, 42 TBD); 7-PR stack (B + 1–7) plans 18 net-new DS atoms before Phase E flow integration; metadata enumeration still Bash-blocked.

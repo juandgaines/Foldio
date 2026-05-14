@@ -490,6 +490,7 @@ Components are listed in the order they appear vertically on the Figma page
   - Total: 4 declared variants
 - **Structural notes:** 170×170 tile
 - **Screenshot:** `grid-card.png`
+- **Evidence (Files browsing states):** state 2 `1139:1727` (Grid View default), state 11 `1141:2512` (Tablet Two-Pane · Grid View), state 21 `1160:3452` (Grid · Selection mode).
 - **Code mapping:** **likely NEW — needs implementation.** The repo's
   `FileItemRow.kt` is list-row only. Wave 2 shipped list view; grid view is a
   later wave (likely Wave 6 polish or out of scope).
@@ -513,6 +514,7 @@ Components are listed in the order they appear vertically on the Figma page
 - **Category:** Surfaces (bottom sheet)
 - **Variants/states:** `Kind=File` (390×461), `Kind=Folder` (390×357) (2)
 - **Screenshot:** `item-actions-sheet.png`
+- **Evidence (Files browsing states):** state 3 `1139:1847` (Context Menu, Kind=File), state 12 `1157:2590` (Folder Context Menu, Kind=Folder), state 41 `1173:5028` (Copy · Context menu), state 47 `1180:5554` (Download · Available · Context menu).
 - **Code mapping:** `composeApp/.../components/FoldioBottomSheet.kt` (generic)
   — confirm a specific `ItemActionsSheet` builder exists or should. **Flag.**
 
@@ -523,6 +525,7 @@ Components are listed in the order they appear vertically on the Figma page
 - **Variants/states:** `State=Default`, `State=Error`, `State=Saving` (3)
 - **Structural notes:** 320×220 each
 - **Screenshot:** `rename-dialog.png`
+- **Evidence (Files browsing states):** state 7 `1140:2125` (Default), state 13 `1157:2680` (Error), state 14 `1157:2773` (Saving).
 - **Code mapping:** likely lives in `feature/file-management/...`.
   If not in DS, **NEW — needs DS promotion** since it's reused across
   files/folders. **Flag.**
@@ -533,6 +536,7 @@ Components are listed in the order they appear vertically on the Figma page
 - **Category:** Surfaces (bottom sheet)
 - **Variants/states:** single symbol (390×530)
 - **Screenshot:** `sort-filter-sheet.png`
+- **Evidence (Files browsing states):** state 15 `1157:2867` (Sort & Filter), L1 `1196:6461` (Landscape · Sort/filter). Sort-applied summary at state 24 `1164:4027` and L2 `1196:6581`.
 - **Code mapping:** likely composed from sort-chips + filter-checkboxes +
   radio-options + storage-card slots. **NEW — needs DS implementation** unless
   already present in `feature/file-management`. **Flag.**
@@ -544,6 +548,7 @@ Components are listed in the order they appear vertically on the Figma page
 - **Variants/states:** `State=Idle`, `State=Loading`, `State=End` (3)
 - **Structural notes:** 390×64 each
 - **Screenshot:** `pagination-footer.png`
+- **Evidence (Files browsing states):** state 16 `1157:2977` (Loading), state 18 `1160:3112` (Idle), state 19 `1160:3233` (End).
 - **Code mapping:** **likely NEW — needs implementation** as a dedicated DS
   wrapper. Today's Paging 3 footer logic is inlined in screens.
 - **Drift:** **YES.** Not in `core/designsystem`. **Flag.**
@@ -555,6 +560,7 @@ Components are listed in the order they appear vertically on the Figma page
 - **Variants/states:** `State=Pulling`, `State=Refreshing` (2)
 - **Structural notes:** 390×48 each
 - **Screenshot:** `pull-to-refresh.png`
+- **Evidence (Files browsing states):** state 17 `1164:4859` (Refreshing), state 20 `1160:3353` (Pulling).
 - **Code mapping:** Material 3 `PullToRefresh`; if a custom DS wrapper is
   intended (to brand the spinner), **NEW.** Otherwise reuse. **Flag.**
 
@@ -564,6 +570,7 @@ Components are listed in the order they appear vertically on the Figma page
 - **Category:** Surfaces (modals)
 - **Variants/states:** single symbol (340×356)
 - **Screenshot:** `name-collision-dialog.png`
+- **Evidence (Files browsing states):** state 22 `1160:3546` (standalone Name Collision Dialog), state 33 `1167:4361` (Flow · Collision dialog within upload flow).
 - **Code mapping:** likely lives in `feature/file-management` for upload/copy
   collision flows. **Flag** for DS promotion if reused across features.
 
@@ -573,6 +580,7 @@ Components are listed in the order they appear vertically on the Figma page
 - **Category:** Feedback / status
 - **Variants/states:** `Kind=ListRow` (390×72), `Kind=GridTile` (170×170) (2)
 - **Screenshot:** `skeleton.png`
+- **Evidence (Files browsing states):** state 25 `1166:3747` (Skeleton · List), state 26 `1166:3841` (Skeleton · Grid).
 - **Code mapping:** **likely NEW — needs implementation.** Repo memory
   mentions screenshot tests rely on first-frame `LoadState.Loading` (no
   populated goldens for paged screens) — strong signal a skeleton DS exists or
@@ -660,6 +668,7 @@ Components are listed in the order they appear vertically on the Figma page
   redesigned row replacing the original `file-list-item` — there is no v1 on
   this page so v1 is fully retired.
 - **Screenshot:** `file-list-item-v2.png`
+- **Evidence (Files browsing states):** Drag axis at states 35 `1167:4549`, 36 `1167:4648`, 37 `1167:4740`. Selection axis at states 4 `1139:1954`, 29 `1166:4096`. Sync axis (file) at state 23 `1164:4012` (Error), state 27 `1166:3917` (Available/Downloading), state 32 `1167:4273` (Uploading), state 48 `1180:5663` (Downloading/Queued), state 50 `1180:5864` (DownloadFailed), state L3 `1188:8559` (landscape Downloading). Sync axis (folder) at state 28 `1166:4028`.
 - **Code mapping:** `composeApp/.../components/FileItemRow.kt`
 - **Drift:** **YES (MAJOR).** Confirm whether `FileItemRow`:
   - Accepts a 12-value sync enum for files, 7-value for folders (memory
@@ -744,6 +753,40 @@ Components are listed in the order they appear vertically on the Figma page
 - **Screenshot:** `sort-filter-summary.png`
 - **Code mapping:** likely "Sort by Name · Asc" pill that opens
   `sort-filter-sheet`. **NEW — needs implementation.** **Flag.**
+
+---
+
+## Phase E stacked-PR sequencing (Files browsing — 2026-05-13)
+
+Sourced from `docs/design-cache/files-browsing.md` Phase C state-matrix analysis. Each PR builds DS atoms in `core/designsystem/` with @PreviewTest goldens; no feature-side wiring lands until atoms exist. Sequence is by dependency-depth + LOC budget (≤~400 LOC each per `feedback_stacked_prs`).
+
+| PR # | DS atoms shipped | Figma nodes | Consumed by Files states | LOC | Goldens |
+|---|---|---|---|---|---|
+| **B** (in flight) | `FoldioFolderTreeDrawer` (rewrite — by-level model) + `FoldioFolderPickerDialog` (NEW) | `2305:14223/14248/14260/14262`, `2019:13250/13264/13277/13294/13337` | 6, 10, 11, 42, 44, 45, T1, T3, T4 | ~400 | 10 (see `ds-folder-tree.md` "goldens" table) |
+| **1** | `FoldioSortFilterSheet`, `FoldioSortChips`, `FoldioSortDirectionToggle`, `FoldioFilterCheckboxRow`, `FoldioRadioOptionRow`, `FoldioItemActionsSheet` (Kind=File + Folder) | `1152:2587`, `825:251`, `825:257`, `825:271`, `825:281`, `1150:2627` | 3, 12, 15, 41, 47, L2, L3 | ~400 | 8 |
+| **2** | `FoldioSkeletonRow`, `FoldioSkeletonGridCard`, `FoldioPaginationFooter` (3 states), `FoldioPullToRefresh` (DS wrapper) | `1165:3766`, `1154:2592`, `1155:2596` | 16–20, 25, 26 | ~300 | 6 |
+| **3** | `FoldioGridCard` (4 variants), `FoldioFileRow v2` expansion (Sync axis 12+7 states, Drag axis 4 states, Stale, ContextMenu axis, Selection=Unchecked) | `1120:1608`, `1375:8169` | 1, 2, 4, 8, 21–24, 27–28, 32, 34–37, 48–50, L4, T2 | ~400 | ~15 (subset of 75 file-list-item·v2 variants — net-new only) |
+| **4** | `FoldioSyncBadge` expansion (full 12-state enum), `FoldioProgressBar` (Kind=Default + Critical DS wrapper) | `1001:472`, `1546:8774` | 27, 28, 32, 48 | ~150 | 14 |
+| **5** | `FoldioRenameDialog` (3 states, DS promotion), `FoldioNameCollisionDialog` (DS promotion) | `1151:2608`, `1159:3134` | 7, 22, 33 | ~250 | 4 |
+| **6** | `FoldioDragOverlay` (NEW — Figma gap; chip invented per Material drag conventions) | undrawn — flag to design lead | 38 (+ informs 35–37) | ~150 | 3 |
+| **7** | `FoldioSnackbar` verification + BulkPartial + Move action-slot if missing | `820:192` | 31, 39, 40, 43, 46 | ~100 | 6 |
+
+**Not in any PR (kept for traceability):**
+
+- `FoldioContextMenuSheet` candidate — folded into `FoldioItemActionsSheet` (PR 1). Same Figma frame (`1150:2627`).
+- `FoldioDownloadRowVariant` candidate — folded into `FoldioFileRow v2` Sync axis (PR 3). Not a separate atom.
+- `FoldioPartialErrorRow` candidate — folded into `FoldioFileRow v2` Sync=Error + Stale states (PR 3). Not a separate atom.
+- `FoldioBulkOutcomeSnackbar` candidate — folded into `FoldioSnackbar` Kind=BulkPartial (PR 7). Same Figma frame (`820:192`).
+
+**Phase E flow integration (separate PR stack, after PRs B+1–7 land):**
+
+- E-flow-1: drag + multi-select + delete (states 4, 14, 29, 30, 31, 35–40) — consumes PR 1, 3, 6, 7
+- E-flow-2: upload collision + copy (22, 33, 41–43) — consumes PR 1, 5, 7
+- E-flow-3: tablet / landscape adaptive (9–11, T1–T4, L1–L4) — consumes PR 1, 3, B
+- E-flow-4: sort/filter + pagination + skeleton + pull-to-refresh (15–20, 25–26) — consumes PR 1, 2
+- E-flow-5: sync badges + download flow + partial-error (21, 23, 24, 27, 28, 47–50) — consumes PR 3, 4
+
+Flow-PRs are out of scope here — they live in `~/.claude/plans/happy-doodling-dolphin.md` Phase E.
 
 ---
 
