@@ -203,6 +203,14 @@
     <string name="drag_state_drop_valid_metadata">Drop to move here</string>
     <string name="drag_state_drop_invalid_metadata">Can\'t move here</string>
 
+    <!-- Drag overlay chip (screen reader) — floating chip that follows the
+         finger during a drag-to-move gesture. Phase E PR-6. Figma gap: chip is
+         undrawn at DS-atom level (only the row pickup state and post-drop
+         snackbar are mocked). -->
+    <string name="drag_overlay_a11y_single">Dragging %1$s</string>
+    <string name="drag_overlay_a11y_bulk">Dragging %1$d items</string>
+    <string name="drag_overlay_bulk_label">%1$d items</string>
+
     <!-- Sync status badge (screen reader) — per-item ItemSyncStatus values, Figma sync-badge 1001:472 -->
     <string name="sync_status_synced">Synced</string>
     <string name="sync_status_syncing">Syncing</string>
