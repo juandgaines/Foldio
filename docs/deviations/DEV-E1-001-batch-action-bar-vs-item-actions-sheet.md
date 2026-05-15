@@ -4,7 +4,8 @@
 **Spec:** UPG-010 E-flow-1 (multi-select + batch ops) — `docs/improvements/UPG-010-files-upgrade-e-flow-1.md`
 **Affected ACs:** UPG-010-008, UPG-010-009 (partial)
 **Severity:** Minor
-**Timeline:** Resolves in E-flow-2 (upload collision + copy flow)
+**Status:** RESOLVED (Move column) — UPG-013 PR (issue #91)
+**Timeline:** Move action resolved in UPG-013. Copy/Download/Share remain deferred (see resolution notes below).
 
 ## Spec Says
 
@@ -68,26 +69,20 @@ blocking on DS-atom or Copy/Download/Share design work.
 
 | AC | Spec | Implementation | Verdict | Wave of resolution |
 |---|---|---|---|---|
-| UPG-010-008 | FoldioItemActionsSheet MultiSelect variant visible while in selection mode | BatchActionBar bottom-anchored row visible while `isSelectionMode == true` | PARTIAL — affordance present, sheet shape differs | E-flow-2 |
-| UPG-010-009 | Sheet hosts Move + Copy + Download + Share + Delete; top bar shows selected count + close | Delete shipped; Move present (gated); Copy/Download/Share deferred; top bar count + exit present | PARTIAL — Delete-only surface, Move gated | E-flow-2 (Copy), W5b (Download), later wave (Share) |
+| UPG-010-008 | FoldioItemActionsSheet MultiSelect variant visible while in selection mode | BatchActionBar bottom-anchored row visible while `isSelectionMode == true` | PARTIAL — affordance present, sheet shape differs | E-flow-2 (Copy/Download/Share remain) |
+| UPG-010-009 | Sheet hosts Move + Copy + Download + Share + Delete; top bar shows selected count + close | Delete shipped (UPG-010); Move shipped via top-bar IconButton + BatchMovePicker (UPG-013); Copy/Download/Share deferred; top bar count + exit present | PARTIAL → Move RESOLVED; Copy/Download/Share still deferred | Copy: E-flow-2; Download: W5b; Share: later wave |
 
-## Resolution Plan
+## Resolution Plan (updated 2026-05-15)
 
-E-flow-2 (upload collision + copy flow) is the natural integration
-point because it ships both the Copy action and the necessary picker
-work. At that point:
+### Move — RESOLVED in UPG-013 (issue #91)
 
-1. The Phase E DS-atom track lands `FoldioItemActionsSheet` multi-select
-   variant against Figma `1150:2627` with goldens.
-2. E-flow-2 replaces `BatchActionBar` usage in `FileBrowserScreen` with
-   the sheet, wiring Move + Copy through the (now unified) picker
-   destination.
-3. Download lands in W5b, adding a Download action wired to the
-   background download manager.
-4. Share lands as a small follow-up once the Share intent layer exists
-   on Android + iOS.
-5. This deviation closes when steps 1–2 ship.
+UPG-013 ships a Move `IconButton` in `FileBrowserTopBar`'s actions slot (selection mode) and a new `BatchMovePickerRoute` / `BatchMovePickerViewModel` that calls `fileRepository.batchMove`. This resolves the Move column of UPG-010-008 / UPG-010-009 without touching the existing `MovePickerRoute` or `MovePickerViewModel`.
 
-Until then, the substitution is conscious and bounded — the missing
-actions are not silently absent; they are tracked here and in
-UPG-010-008/UPG-010-009 verdicts.
+### Remaining deferred items
+
+1. **Copy** — E-flow-2 (upload collision + copy flow). Requires the unified copy/duplicate picker and backend copy endpoint.
+2. **FoldioItemActionsSheet MultiSelect variant** — The Phase E DS-atom track must still land `FoldioItemActionsSheet` multi-select variant against Figma `1150:2627` with goldens if E-flow-2 replaces `BatchActionBar` with the sheet shape.
+3. **Download** — W5b. Requires the background download manager.
+4. **Share** — later wave. Requires Share intent / iOS `UIActivityViewController` glue.
+
+Until Copy + the DS multi-select sheet ship, the substitution remains conscious and bounded — the missing actions are tracked here and in UPG-010-008/UPG-010-009 verdicts.

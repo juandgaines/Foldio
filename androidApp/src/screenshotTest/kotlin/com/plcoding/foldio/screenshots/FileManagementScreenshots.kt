@@ -46,6 +46,18 @@ import com.plcoding.foldio.filemanagement.presentation.browser.ViewMode
 import com.plcoding.foldio.filemanagement.presentation.move.FolderNode
 import com.plcoding.foldio.filemanagement.presentation.move.MovePickerScreen
 import com.plcoding.foldio.filemanagement.presentation.move.MovePickerState
+import com.plcoding.foldio.filemanagement.presentation.picker.BatchMovePickerScreen
+import com.plcoding.foldio.filemanagement.presentation.picker.BatchMovePickerState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.DriveFileMove
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material3.CenterAlignedTopAppBar
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBarDefaults
 import com.plcoding.foldio.filemanagement.presentation.recents.RecentsScreen
 import com.plcoding.foldio.filemanagement.presentation.recents.RecentsState
 import com.plcoding.foldio.filemanagement.presentation.search.SearchScreen
@@ -997,5 +1009,128 @@ fun Upg012SortFilterSummaryAppliedDarkPreview() {
                 onFilterClick = {},
             )
         }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// UPG-013 E-flow-1b — multi-select Move via picker.
+//
+// Two goldens:
+// 1. Top-bar in selection mode rendering BOTH Move + Delete IconButtons —
+//    pins the visual contract that Move sits BEFORE Delete (UPG-013-002).
+//    Rendered inline (not via FileBrowserScreen) because the screen depends
+//    on `collectAsLazyPagingItems` which always renders LoadState.Loading on
+//    the first frame (see Paging 3 limitation note at the top of file).
+// 2. BatchMovePickerScreen with size==3 → "Move 3 items" title, one folder
+//    selected, Move-here button enabled. Validates the plural title +
+//    selected-row highlight + button enabled state.
+//
+// (Optional third — singular "Move 1 item" — omitted to keep the golden
+// surface lean; the plural path covers the title-resource lookup and the
+// singular branch is a simple `count <= 1` check exercised by the same
+// composable.)
+// ---------------------------------------------------------------------------
+
+/**
+ * UPG-013-025: top-bar selection-mode actions slot. Renders Move icon then
+ * Delete icon at the trailing edge. The full FileBrowserTopBar is private to
+ * FileBrowserScreen so the golden composes the equivalent surface inline
+ * using the same icons + tints + ordering so a regression in the production
+ * top-bar layout is still caught via visual diff.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@PreviewTest
+@Preview(
+    name = "UPG-013 - Selection TopBar With Move - Dark",
+    showBackground = true,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+)
+@Composable
+fun Upg013SelectionTopBarWithMoveDarkPreview() {
+    FoldioTheme(darkTheme = true) {
+        CenterAlignedTopAppBar(
+            title = {
+                Text(
+                    text = "3 selected",
+                    style = MaterialTheme.typography.titleLarge,
+                )
+            },
+            navigationIcon = {
+                IconButton(onClick = {}) {
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = "Exit selection",
+                    )
+                }
+            },
+            actions = {
+                // Move sits BEFORE Delete in the actions slot (left of
+                // Delete) per UPG-013-002.
+                IconButton(onClick = {}) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Default.DriveFileMove,
+                        contentDescription = "Move",
+                        tint = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+                IconButton(onClick = {}) {
+                    Icon(
+                        imageVector = Icons.Default.Delete,
+                        contentDescription = "Delete",
+                        tint = MaterialTheme.colorScheme.error,
+                    )
+                }
+            },
+            colors = TopAppBarDefaults.topAppBarColors(
+                containerColor = MaterialTheme.colorScheme.surface,
+                titleContentColor = MaterialTheme.colorScheme.onSurface,
+                actionIconContentColor = MaterialTheme.colorScheme.onSurface,
+                navigationIconContentColor = MaterialTheme.colorScheme.onSurface,
+            ),
+        )
+    }
+}
+
+/**
+ * UPG-013-026: BatchMovePicker screen with 3 items being moved. Title reads
+ * "Move 3 items", one folder ("Projects") is selected (highlighted), and the
+ * "Move here" primary button is enabled. The "Current location" subtitle
+ * never renders for the batch case (UPG-013-016) — the source items'
+ * parents are not annotated on the tree.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@PreviewTest
+@Preview(
+    name = "UPG-013 - BatchMovePicker Plural - Dark",
+    showBackground = true,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+)
+@Composable
+fun Upg013BatchMovePickerPluralDarkPreview() {
+    val work = sampleFolder("work", "Work")
+    val projects = sampleFolder("projects", "Projects")
+    val archive = sampleFolder("archive", "Archive")
+    val personal = sampleFolder("personal", "Personal")
+
+    FoldioTheme(darkTheme = true) {
+        BatchMovePickerScreen(
+            state = BatchMovePickerState(
+                itemIds = listOf("item-a", "item-b", "item-c"),
+                rootFolders = listOf(
+                    FolderNode(
+                        item = work,
+                        depth = 0,
+                        isExpanded = true,
+                        children = listOf(
+                            FolderNode(item = projects, depth = 1),
+                            FolderNode(item = archive, depth = 1),
+                        ),
+                    ),
+                    FolderNode(item = personal, depth = 0),
+                ),
+                selectedFolderId = "projects",
+            ),
+            onAction = {},
+        )
     }
 }

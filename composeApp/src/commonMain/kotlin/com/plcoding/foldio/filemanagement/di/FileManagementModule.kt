@@ -7,6 +7,7 @@ import com.plcoding.foldio.filemanagement.data.StorageApiService
 import com.plcoding.foldio.filemanagement.domain.FileRepository
 import com.plcoding.foldio.filemanagement.presentation.browser.FileBrowserViewModel
 import com.plcoding.foldio.filemanagement.presentation.move.MovePickerViewModel
+import com.plcoding.foldio.filemanagement.presentation.picker.BatchMovePickerViewModel
 import com.plcoding.foldio.filemanagement.presentation.recents.RecentsViewModel
 import com.plcoding.foldio.filemanagement.presentation.search.SearchViewModel
 import org.koin.core.module.dsl.singleOf
@@ -26,6 +27,11 @@ val fileManagementModule = module {
 
     viewModelOf(::FileBrowserViewModel)
     viewModel { params -> MovePickerViewModel(itemId = params.get(), fileRepository = get()) }
+    // UPG-013-015: batch picker takes a typed `List<String>` from the
+    // nav route. Koin's `parametersOf(route.itemIds)` injects it here.
+    viewModel { params ->
+        BatchMovePickerViewModel(itemIds = params.get(), fileRepository = get())
+    }
     viewModelOf(::SearchViewModel)
     viewModelOf(::RecentsViewModel)
 }

@@ -254,6 +254,8 @@ fun FileBrowserScreen(
                 selectedCount = state.selectedIds.size,
                 onExitSelectionMode = { onAction(FileBrowserAction.ExitSelectionMode) },
                 onBatchDelete = { onAction(FileBrowserAction.ShowBatchDeleteDialog) },
+                // UPG-013-004: dispatch the new ShowBatchMovePicker action.
+                onBatchMove = { onAction(FileBrowserAction.ShowBatchMovePicker) },
                 isOffline = state.isOffline,
             )
         },
@@ -1042,6 +1044,10 @@ private fun FileBrowserTopBar(
     selectedCount: Int,
     onExitSelectionMode: () -> Unit,
     onBatchDelete: () -> Unit,
+    // UPG-013-001: Move callback for the top-bar actions slot in
+    // selection mode. Defaulted to a no-op so screenshot-preview
+    // call-sites that don't pass it still compile (R-013-005).
+    onBatchMove: () -> Unit = {},
     isOffline: Boolean,
 ) {
     // UPG-010-005/009: in selection mode the top bar swaps to a Variant=
@@ -1081,9 +1087,29 @@ private fun FileBrowserTopBar(
         },
         actions = {
             if (isSelectionMode) {
+                // UPG-013-002: Move IconButton sits BEFORE Delete in the
+                // actions slot (i.e. to the left). Same offline gate as
+                // Delete (UPG-013-003). Tinted with `onSurface` so it
+                // visually anchors as a neutral chrome action — Delete
+                // keeps its `colorScheme.error` tint to signal a
+                // destructive operation. DEV-E1-001 RESOLVED on merge.
+                IconButton(
+                    onClick = onBatchMove,
+                    enabled = !isOffline && selectedCount > 0,
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Default.DriveFileMove,
+                        contentDescription = stringResource(Res.string.files_batch_move),
+                        tint = if (isOffline) {
+                            MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        },
+                    )
+                }
                 // UPG-010 UX FIX: Delete lives in the top-app-bar's actions
                 // slot in selection mode (replaces the bottom BatchActionBar
-                // which is now removed). Move / Download / Share are
+                // which is now removed). Download / Share are still
                 // deferred — see PR description for scoping.
                 IconButton(
                     onClick = onBatchDelete,

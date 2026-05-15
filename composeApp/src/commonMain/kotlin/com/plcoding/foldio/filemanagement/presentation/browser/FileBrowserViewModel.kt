@@ -305,6 +305,23 @@ class FileBrowserViewModel(
                 batchDelete()
             }
             is FileBrowserAction.ConfirmBatchMove -> batchMove(action.targetParentId)
+            FileBrowserAction.ShowBatchMovePicker -> {
+                // UPG-013-006: snapshot selectedIds and emit a navigation
+                // event. Selection state (isSelectionMode + selectedIds) is
+                // intentionally PRESERVED here — the NavGraph handles
+                // picker-cancel by popping back with no dispatch, leaving
+                // the user in the same selection mode (R-013-003). On
+                // confirm, the FileBrowser's existing savedStateHandle
+                // consumer re-dispatches ConfirmBatchMove → batchMove(),
+                // which clears selection on its success path.
+                val ids = _state.value.selectedIds.toList()
+                if (ids.isEmpty() || _state.value.isOffline) return
+                viewModelScope.launch {
+                    eventChannel.send(
+                        FileBrowserEvent.NavigateToBatchMovePicker(itemIds = ids),
+                    )
+                }
+            }
             FileBrowserAction.DismissBatchProgress -> {
                 _state.update { it.copy(activeBatchOperation = null) }
             }

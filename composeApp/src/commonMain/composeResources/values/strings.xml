@@ -247,6 +247,11 @@
     <string name="move_here_button">Move here</string>
     <!-- AC-002-034: indicates the item's current parent folder in the tree. -->
     <string name="move_picker_current_location">Current location</string>
+    <!-- UPG-013: batch (multi-item) move picker title. Singular fires when
+         itemIds.size == 1 (e.g. when only one item is selected and the user
+         taps Move from the top-bar action). Plural fires otherwise. -->
+    <string name="picker_batch_move_title_singular">Move 1 item</string>
+    <string name="picker_batch_move_title_plural">Move %1$d items</string>
 
     <!-- File management: search -->
     <string name="search_placeholder">Search files…</string>

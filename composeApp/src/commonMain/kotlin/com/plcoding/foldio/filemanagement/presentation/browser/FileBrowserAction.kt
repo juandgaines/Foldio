@@ -108,6 +108,16 @@ sealed interface FileBrowserAction {
     data class ConfirmBatchMove(val targetParentId: String?) : FileBrowserAction
 
     /**
+     * UPG-013-005: open the multi-item Move picker. Dispatched from the
+     * Move IconButton in the top-bar `actions` slot in selection mode.
+     * The VM snapshots `selectedIds` and emits
+     * [FileBrowserEvent.NavigateToBatchMovePicker] without clearing
+     * selection state so a picker-cancel returns the user to the same
+     * selection (UPG-013-006 + R-013-003).
+     */
+    data object ShowBatchMovePicker : FileBrowserAction
+
+    /**
      * Dismiss the live async batch progress card (after completion or after
      * the user acknowledges a failure).
      */

@@ -103,6 +103,11 @@ dependencies {
     screenshotTestImplementation(libs.compose.material3)
     screenshotTestImplementation(libs.compose.foundation)
     screenshotTestImplementation(libs.compose.ui)
+    // UPG-013: needed by Upg013SelectionTopBarWithMoveDarkPreview to reference
+    // Icons.AutoMirrored.Default.DriveFileMove / Icons.Default.{Close,Delete}
+    // directly from the screenshotTest source set (composeApp's icon dep is
+    // `implementation` scope and not transitively visible here).
+    screenshotTestImplementation(compose.materialIconsExtended)
     screenshotTestImplementation(libs.paging.common)
     screenshotTestImplementation(libs.paging.compose)
 

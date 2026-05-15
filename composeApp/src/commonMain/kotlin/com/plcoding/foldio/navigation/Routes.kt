@@ -95,3 +95,23 @@ data object SearchRoute
 
 @Serializable
 data class MovePickerRoute(val itemId: String)
+
+/**
+ * UPG-013: batch (multi-item) move picker route. Pushed by FileBrowser when
+ * the user is in selection mode and taps the Move icon in the top-bar
+ * actions slot. `itemIds` is the snapshot of `selectedIds` at the moment
+ * the user tapped Move — preserved by FileBrowserVM (no clear on this
+ * action) so a back-tap returns the user to the same selection (R-013-003).
+ *
+ * On confirm, `BatchMovePickerEvent.MoveConfirmed` writes
+ * `batchMoveTargetParentId` to the FileBrowser's `savedStateHandle` and
+ * the existing `LaunchedEffect` consumer re-dispatches
+ * `FileBrowserAction.ConfirmBatchMove(targetParentId)` — single source of
+ * truth for the move RPC. Cancel pops back with no dispatch.
+ *
+ * Compose Navigation 2.9.2 supports `List<String>` as a typed route arg
+ * via kotlinx-serialization out of the box (libs.versions.toml). No
+ * comma-join fallback needed (GAP-013-001 RESOLVED).
+ */
+@Serializable
+data class BatchMovePickerRoute(val itemIds: List<String>)
