@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -41,7 +42,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -132,9 +132,13 @@ import com.plcoding.foldio.core.designsystem.components.FoldioEmptyState
 import com.plcoding.foldio.core.designsystem.components.FoldioErrorState
 import com.plcoding.foldio.core.designsystem.components.FoldioFab
 import com.plcoding.foldio.core.designsystem.components.FoldioGridCard
-import com.plcoding.foldio.core.designsystem.components.FoldioLoadingIndicator
+import com.plcoding.foldio.core.designsystem.components.FoldioPaginationFooter
+import com.plcoding.foldio.core.designsystem.components.FoldioPullToRefresh
 import com.plcoding.foldio.core.designsystem.components.FoldioScaffold
+import com.plcoding.foldio.core.designsystem.components.FoldioSkeletonGridCard
+import com.plcoding.foldio.core.designsystem.components.FoldioSkeletonRow
 import com.plcoding.foldio.core.designsystem.components.FoldioRadioRow
+import com.plcoding.foldio.core.designsystem.components.PaginationFooterState
 import com.plcoding.foldio.core.designsystem.components.FoldioSortChipsRow
 import com.plcoding.foldio.core.designsystem.components.FoldioSortDirectionToggle
 import com.plcoding.foldio.core.designsystem.components.FoldioSortFilterSheet
@@ -143,7 +147,6 @@ import com.plcoding.foldio.core.designsystem.components.FoldioSyncErrorBanner
 import com.plcoding.foldio.core.designsystem.components.FoldioSyncStatusPill
 import com.plcoding.foldio.core.designsystem.components.FoldioTextField
 import com.plcoding.foldio.core.designsystem.components.SortDirection
-import com.plcoding.foldio.core.designsystem.components.StorageIndicator
 import com.plcoding.foldio.sync.domain.SyncStatus
 import com.plcoding.foldio.core.designsystem.theme.extended
 import com.plcoding.foldio.filemanagement.domain.FileKind
@@ -174,6 +177,10 @@ fun FileBrowserScreen(
     modifier: Modifier = Modifier,
     snackbarHostState: SnackbarHostState? = null,
     onChipOffsetChange: ((Offset) -> Unit)? = null,
+    // UPG-011 follow-up: in tablet two-pane mode the rail already renders a
+    // breadcrumb in its header; the content-pane breadcrumb is redundant.
+    // Default false preserves the existing single-pane look.
+    hideBreadcrumb: Boolean = false,
 ) {
     val items: LazyPagingItems<Item> = pagedItems.collectAsLazyPagingItems()
 
@@ -302,6 +309,7 @@ fun FileBrowserScreen(
                 }
             }
 
+            if (!hideBreadcrumb) {
             val breadcrumbPath = buildBreadcrumbPath(state.folderStack, state.currentFolder)
             FoldioBreadcrumb(
                 path = breadcrumbPath,
@@ -316,6 +324,7 @@ fun FileBrowserScreen(
                     }
                 },
             )
+            }
 
             // UPG-002-019/020: sort+filter summary pill row, below breadcrumb,
             // above list/grid. Per files-browsing-r3-delta cache §2.1.
@@ -328,15 +337,11 @@ fun FileBrowserScreen(
                 enabled = !state.isOffline,
             )
 
-            // AC-002-070/071: display "X GB of Y GB used" in the file browser.
-            // Values come from GET /api/v1/storage/usage — fetched by the VM's
-            // loadStorageUsage() on start and after pull-to-refresh (AC-002-072).
-            state.storageUsage?.let { usage ->
-                StorageIndicator(
-                    usedBytes = usage.usedBytes,
-                    totalBytes = usage.totalBytes,
-                )
-            }
+            // AC-002-070/071/072 storage indicator removed from the Files screen
+            // per user direction (2026-05-15): the indicator belongs on the
+            // Home / Settings surface, not the file browser. The VM still
+            // fetches `storageUsage` so other consumers can read it from
+            // the same VM if needed, but this screen does not render it.
 
             FileBrowserContent(
                 items = items,
@@ -870,6 +875,76 @@ private fun BatchProgressCard(
     }
 }
 
+/**
+ * UPG-012-017/018: skeleton row count for the initial-load placeholder. 6 is
+ * the default chosen to fill a typical phone viewport at the FoldioSkeletonRow
+ * 72dp row height — ~11 rows are visible on a standard 844dp portrait phone,
+ * and 6 produces a natural partial fill per the Figma state 25 reference.
+ */
+private const val SKELETON_ITEM_COUNT = 6
+
+/**
+ * UPG-012-019: varied title widths so the skeleton block reads as a natural-
+ * looking placeholder list instead of N identical bars. Cycles through
+ * SKELETON_ITEM_COUNT entries; if the constant grows, the list wraps.
+ */
+private val SKELETON_TITLE_WIDTH_FRACTIONS: List<Float> = listOf(
+    0.60f,
+    0.85f,
+    0.45f,
+    0.65f,
+    0.75f,
+    0.50f,
+)
+
+/**
+ * UPG-012-017/018/019/020/023/024: initial-load placeholder for the file
+ * browser. Branches on [viewMode]:
+ *
+ *  - LIST -> LazyColumn of SKELETON_ITEM_COUNT [FoldioSkeletonRow] items with
+ *    varied title widths per [SKELETON_TITLE_WIDTH_FRACTIONS] (Figma state 25).
+ *  - GRID -> LazyVerticalGrid (2 columns) of SKELETON_ITEM_COUNT
+ *    [FoldioSkeletonGridCard] items. Spacing matches [FileGridContent] exactly
+ *    so the skeleton-to-real-data swap has zero layout shift (Figma state 26).
+ */
+@Composable
+private fun FileBrowserInitialLoadingSkeleton(
+    viewMode: ViewMode,
+) {
+    when (viewMode) {
+        ViewMode.LIST -> LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 4.dp),
+        ) {
+            items(
+                count = SKELETON_ITEM_COUNT,
+                key = { index -> "skeleton_row_$index" },
+            ) { index ->
+                val widthFraction = SKELETON_TITLE_WIDTH_FRACTIONS[
+                    index % SKELETON_TITLE_WIDTH_FRACTIONS.size
+                ]
+                FoldioSkeletonRow(
+                    titleWidthFraction = widthFraction,
+                )
+            }
+        }
+        ViewMode.GRID -> LazyVerticalGrid(
+            columns = GridCells.Fixed(2),
+            modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            items(
+                count = SKELETON_ITEM_COUNT,
+                key = { index -> "skeleton_grid_card_$index" },
+            ) { _ ->
+                FoldioSkeletonGridCard()
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun FileBrowserContent(
@@ -885,7 +960,12 @@ private fun FileBrowserContent(
     val isEmptyAfterLoad = refresh is LoadState.NotLoading && items.itemCount == 0
 
     when {
-        isInitialLoading -> FoldioLoadingIndicator()
+        // UPG-012-017/018/019/020/023/024: initial-load placeholder. Replaces
+        // the full-screen `FoldioLoadingIndicator()` spinner with view-mode-
+        // branched skeleton placeholders (FoldioSkeletonRow x N for LIST,
+        // FoldioSkeletonGridCard x N for GRID) so the skeleton-to-real-data
+        // swap has zero layout shift. See Figma states 25 (list) + 26 (grid).
+        isInitialLoading -> FileBrowserInitialLoadingSkeleton(viewMode = state.viewMode)
 
         isInitialError -> FoldioErrorState(
             message = "Couldn't load files",
@@ -913,14 +993,20 @@ private fun FileBrowserContent(
         }
 
         else -> {
-            // Pull-to-refresh triggers a full REFRESH on the LazyPagingItems,
-            // which re-runs RemoteMediator.load(REFRESH) for the current parent.
-            PullToRefreshBox(
+            // UPG-012-001/002/003/004/005/006: pull-to-refresh routes through the
+            // canonical DS atom `FoldioPullToRefresh` (PR #80). The wrapper locks
+            // the indicator tint to `colorScheme.primary` and overlays the
+            // "Refreshing…" caption pill above the indicator while the refresh is
+            // in flight. Both LIST and GRID view modes are wrapped — the gesture
+            // is owned by the lazy list inside `content`, regardless of which
+            // branch runs.
+            //
+            // VM owns the refresh: Refresh action -> _refreshSignal -> the
+            // LaunchedEffect above calls items.refresh(), and VM also refreshes
+            // storage usage. Calling items.refresh() directly here would fire
+            // the mediator REFRESH twice (PR #13 review).
+            FoldioPullToRefresh(
                 isRefreshing = refresh is LoadState.Loading && items.itemCount > 0,
-                // VM owns the refresh: Refresh action -> _refreshSignal -> the
-                // LaunchedEffect above calls items.refresh(), and VM also refreshes
-                // storage usage. Calling items.refresh() directly here would fire
-                // the mediator REFRESH twice (PR #13 review).
                 onRefresh = { onAction(FileBrowserAction.Refresh) },
                 modifier = Modifier.fillMaxSize(),
             ) {
@@ -1111,7 +1197,12 @@ private fun FileListContent(
                 resolveItem = resolveItem,
             )
         }
-        appendLoadStateItem(items.loadState.append)
+        appendLoadStateItem(
+            appendState = items.loadState.append,
+            endOfPaginationReached = items.loadState.append.endOfPaginationReached,
+            itemCount = items.itemCount,
+            onLoadMore = { items.retry() },
+        )
     }
 }
 
@@ -1498,34 +1589,91 @@ private fun FileGridContent(
                 isSelected = item.id in state.selectedIds,
             )
         }
-        if (items.loadState.append is LoadState.Loading) {
-            item(key = "append_spinner") { AppendSpinner() }
-        }
-    }
-}
-
-private fun androidx.compose.foundation.lazy.LazyListScope.appendLoadStateItem(
-    appendState: LoadState,
-) {
-    if (appendState is LoadState.Loading) {
-        item(key = "append_spinner") { AppendSpinner() }
-    }
-}
-
-@Composable
-private fun AppendSpinner() {
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(16.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        CircularProgressIndicator(
-            modifier = Modifier.size(24.dp),
-            color = MaterialTheme.colorScheme.primary,
-            strokeWidth = 2.dp,
+        // UPG-012-014/015: pagination footer spanning the full grid width.
+        // Replaces the previous inline `if (Loading) { item { AppendSpinner } }`
+        // with the canonical FoldioPaginationFooter atom (LOADING / IDLE / END).
+        appendLoadStateItemGrid(
+            appendState = items.loadState.append,
+            endOfPaginationReached = items.loadState.append.endOfPaginationReached,
+            itemCount = items.itemCount,
+            onLoadMore = { items.retry() },
         )
     }
+}
+
+/**
+ * UPG-012-008/009/010/011/012/013: pagination footer for the list view.
+ * Replaces the previous bare `CircularProgressIndicator` (`AppendSpinner`) with
+ * the canonical [FoldioPaginationFooter] DS atom (PR #80) and surfaces all
+ * three semantic states:
+ *
+ *  - LoadState.Loading                       -> PaginationFooterState.LOADING
+ *  - NotLoading + endOfPaginationReached      -> PaginationFooterState.END
+ *  - NotLoading + !endOfPaginationReached     -> PaginationFooterState.IDLE
+ *  - LoadState.Error                          -> no footer (snackbar surface)
+ *
+ * IDLE is rendered only when [itemCount] > 0 so a fully-empty list never gets
+ * a "Load more" affordance pinned beneath an empty state. END passes
+ * `totalItemCount = items.itemCount` so the live count renders in the
+ * "End of list · N items" copy (UPG-012-013).
+ */
+private fun androidx.compose.foundation.lazy.LazyListScope.appendLoadStateItem(
+    appendState: LoadState,
+    endOfPaginationReached: Boolean,
+    itemCount: Int,
+    onLoadMore: () -> Unit,
+) {
+    val footerState = paginationFooterStateFor(appendState, endOfPaginationReached, itemCount)
+        ?: return
+    item(key = "pagination_footer") {
+        FoldioPaginationFooter(
+            state = footerState,
+            onLoadMore = onLoadMore,
+            totalItemCount = itemCount,
+        )
+    }
+}
+
+/**
+ * UPG-012-014/015: grid equivalent of [appendLoadStateItem]. The footer spans
+ * the full grid width via `GridItemSpan(maxLineSpan)` so it appears as a
+ * single full-width row beneath the last grid row.
+ */
+private fun androidx.compose.foundation.lazy.grid.LazyGridScope.appendLoadStateItemGrid(
+    appendState: LoadState,
+    endOfPaginationReached: Boolean,
+    itemCount: Int,
+    onLoadMore: () -> Unit,
+) {
+    val footerState = paginationFooterStateFor(appendState, endOfPaginationReached, itemCount)
+        ?: return
+    item(key = "pagination_footer", span = { GridItemSpan(maxLineSpan) }) {
+        FoldioPaginationFooter(
+            state = footerState,
+            onLoadMore = onLoadMore,
+            totalItemCount = itemCount,
+        )
+    }
+}
+
+/**
+ * Resolves the [PaginationFooterState] for the given Paging 3 append state.
+ * Returns null when the footer should not render at all (LoadState.Error, or
+ * IDLE with an empty list — the empty-folder branch handles that case).
+ */
+private fun paginationFooterStateFor(
+    appendState: LoadState,
+    endOfPaginationReached: Boolean,
+    itemCount: Int,
+): PaginationFooterState? = when {
+    appendState is LoadState.Loading -> PaginationFooterState.LOADING
+    appendState is LoadState.NotLoading && endOfPaginationReached -> PaginationFooterState.END
+    appendState is LoadState.NotLoading && !endOfPaginationReached && itemCount > 0 ->
+        PaginationFooterState.IDLE
+    // LoadState.Error: the screen surfaces append errors via the refresh
+    // snackbar pipeline already; Figma `pagination-footer` does not define an
+    // inline error treatment (per FoldioPaginationFooter.kt KDoc).
+    else -> null
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

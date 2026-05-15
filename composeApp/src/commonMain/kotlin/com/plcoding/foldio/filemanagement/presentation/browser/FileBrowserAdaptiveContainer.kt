@@ -220,6 +220,10 @@ private fun TwoPaneLayout(
                 onAction = onAction,
                 snackbarHostState = snackbarHostState,
                 onChipOffsetChange = onChipOffsetChange,
+                // UPG-011 follow-up: rail header already shows the breadcrumb
+                // in two-pane mode — hiding it in the content pane avoids
+                // double-breadcrumb chrome.
+                hideBreadcrumb = true,
             )
         }
     }

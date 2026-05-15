@@ -781,3 +781,221 @@ fun Upg011PhoneLandscapeSinglePaneDarkPreview() {
         )
     }
 }
+
+// ---------------------------------------------------------------------------
+// UPG-012 — Files E-flow-4: DS-atom wiring goldens
+//
+// All component-level (no full-screen Paging goldens — per
+// feedback_paging3_screenshot_limitation; the first frame of
+// collectAsLazyPagingItems always renders LoadState.Loading regardless of
+// the input PagingData).
+// ---------------------------------------------------------------------------
+
+/**
+ * UPG-012-007: FoldioPullToRefresh "Refreshing…" caption pill golden via the
+ * preview-only [FoldioPullToRefreshRefreshingPreviewSurface] helper. The full
+ * `PullToRefreshBox` wrapper does not paint in layoutlib (it relies on real
+ * window/density inputs), so the surface helper renders only the caption pill
+ * itself — which is the part the migration introduced.
+ *
+ * Also covered (independently) by the DS-track preview
+ * `FoldioPullToRefreshRefreshingDarkPreview` in DesignSystemScreenshotsPart4
+ * — this Upg012-prefixed duplicate keeps the FileManagement preview suite
+ * self-contained for the audit trail.
+ */
+@PreviewTest
+@Preview(
+    name = "UPG-012 - PullToRefresh Refreshing - Dark",
+    showBackground = true,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+)
+@Composable
+fun Upg012PullToRefreshRefreshingDarkPreview() {
+    FoldioTheme(darkTheme = true) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(MaterialTheme.colorScheme.background)
+                .padding(16.dp),
+        ) {
+            com.plcoding.foldio.core.designsystem.components
+                .FoldioPullToRefreshRefreshingPreviewSurface()
+        }
+    }
+}
+
+/**
+ * UPG-012-016 (LOADING state). Leading spinner + "Loading more…" copy.
+ */
+@PreviewTest
+@Preview(
+    name = "UPG-012 - PaginationFooter LOADING - Dark",
+    showBackground = true,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+)
+@Composable
+fun Upg012PaginationFooterLoadingDarkPreview() {
+    FoldioTheme(darkTheme = true) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(MaterialTheme.colorScheme.background),
+        ) {
+            com.plcoding.foldio.core.designsystem.components.FoldioPaginationFooter(
+                state = com.plcoding.foldio.core.designsystem.components
+                    .PaginationFooterState.LOADING,
+            )
+        }
+    }
+}
+
+/**
+ * UPG-012-016 (IDLE state). "Load more" ghost button.
+ */
+@PreviewTest
+@Preview(
+    name = "UPG-012 - PaginationFooter IDLE - Dark",
+    showBackground = true,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+)
+@Composable
+fun Upg012PaginationFooterIdleDarkPreview() {
+    FoldioTheme(darkTheme = true) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(MaterialTheme.colorScheme.background),
+        ) {
+            com.plcoding.foldio.core.designsystem.components.FoldioPaginationFooter(
+                state = com.plcoding.foldio.core.designsystem.components
+                    .PaginationFooterState.IDLE,
+                onLoadMore = {},
+            )
+        }
+    }
+}
+
+/**
+ * UPG-012-016 (END state). "End of list · N items" copy with live total.
+ */
+@PreviewTest
+@Preview(
+    name = "UPG-012 - PaginationFooter END - Dark",
+    showBackground = true,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+)
+@Composable
+fun Upg012PaginationFooterEndDarkPreview() {
+    FoldioTheme(darkTheme = true) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(MaterialTheme.colorScheme.background),
+        ) {
+            com.plcoding.foldio.core.designsystem.components.FoldioPaginationFooter(
+                state = com.plcoding.foldio.core.designsystem.components
+                    .PaginationFooterState.END,
+                totalItemCount = 128,
+            )
+        }
+    }
+}
+
+/**
+ * UPG-012-022: 6-row skeleton-list block. Width fractions mirror the cycle
+ * used by [FileBrowserInitialLoadingSkeleton] (0.60 / 0.85 / 0.45 / 0.65 /
+ * 0.75 / 0.50) so the golden visually matches the production block. Per
+ * `feedback_foldio_shimmer_pattern`, the shimmer modifier short-circuits
+ * under `LocalInspectionMode`, so the animated `FoldioSkeletonRow` renders
+ * deterministically in the golden.
+ */
+@PreviewTest
+@Preview(
+    name = "UPG-012 - Skeleton List Block - Dark",
+    showBackground = true,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+)
+@Composable
+fun Upg012SkeletonListDarkPreview() {
+    val widths = listOf(0.60f, 0.85f, 0.45f, 0.65f, 0.75f, 0.50f)
+    FoldioTheme(darkTheme = true) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(MaterialTheme.colorScheme.background)
+                .padding(vertical = 4.dp),
+        ) {
+            widths.forEach { fraction ->
+                com.plcoding.foldio.core.designsystem.components.FoldioSkeletonRow(
+                    titleWidthFraction = fraction,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * UPG-012-025: 6-card skeleton-grid block in a 2-column layout matching
+ * [FileGridContent]'s arrangement (horizontal=16dp padding, 12dp spacedBy).
+ */
+@PreviewTest
+@Preview(
+    name = "UPG-012 - Skeleton Grid Block - Dark",
+    showBackground = true,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+)
+@Composable
+fun Upg012SkeletonGridDarkPreview() {
+    FoldioTheme(darkTheme = true) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(MaterialTheme.colorScheme.background)
+                .padding(horizontal = 16.dp, vertical = 16.dp),
+            verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp),
+        ) {
+            repeat(3) {
+                Row(
+                    horizontalArrangement = androidx.compose.foundation.layout.Arrangement
+                        .spacedBy(12.dp),
+                ) {
+                    com.plcoding.foldio.core.designsystem.components.FoldioSkeletonGridCard()
+                    com.plcoding.foldio.core.designsystem.components.FoldioSkeletonGridCard()
+                }
+            }
+        }
+    }
+}
+
+/**
+ * UPG-012-029: FoldioSortFilterSummary in the Applied state — non-default
+ * sort ("Date ↓") + active kind filter ("Images"). Mirrors the production
+ * wiring's `formatSortChipLabel` + `formatKindChipLabel` output. Independent
+ * of (and pre-dated by) the DS-track preview
+ * `FoldioSortFilterSummaryActivePreview` — keeps the FileManagement preview
+ * suite self-contained.
+ */
+@PreviewTest
+@Preview(
+    name = "UPG-012 - SortFilterSummary Applied - Dark",
+    showBackground = true,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+)
+@Composable
+fun Upg012SortFilterSummaryAppliedDarkPreview() {
+    FoldioTheme(darkTheme = true) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(MaterialTheme.colorScheme.background)
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+        ) {
+            com.plcoding.foldio.core.designsystem.components.FoldioSortFilterSummary(
+                sortLabel = "Date ↓",
+                kindLabel = "Images",
+                onSortClick = {},
+                onFilterClick = {},
+            )
+        }
+    }
+}
