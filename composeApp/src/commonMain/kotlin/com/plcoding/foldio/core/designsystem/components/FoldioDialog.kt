@@ -58,6 +58,19 @@ enum class FoldioDialogLayout {
     STACKED,
 }
 
+/**
+ * Cancel-button rendering variant for [FoldioDialog]. `OUTLINED` (default)
+ * keeps the historical [FoldioSecondaryButton] outline — preserved as the
+ * default for source-compatibility with pre-UPG-010 callers. `GHOST` renders
+ * via [FoldioGhostButton] — text-only, no border, no fill — matching the
+ * Figma `dialog` (820:244) Destructive variant where the Cancel pill is a
+ * text-only ghost button alongside the red Confirm pill.
+ */
+enum class FoldioDialogCancelVariant {
+    OUTLINED,
+    GHOST,
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun FoldioDialog(
@@ -73,6 +86,11 @@ fun FoldioDialog(
     isConfirmLoading: Boolean = false,
     isConfirmEnabled: Boolean = true,
     content: @Composable (() -> Unit)? = null,
+    // UPG-010 M1: cancel-button rendering. Defaults to OUTLINED so existing
+    // callers (Info / Warning dialogs) keep their historical look. Destructive
+    // callers should pass GHOST to match Figma `dialog` (820:244) — a ghost
+    // text Cancel next to the red Confirm pill, no blue outline.
+    cancelButtonVariant: FoldioDialogCancelVariant = FoldioDialogCancelVariant.OUTLINED,
     // DEPRECATED — pass `kind = FoldioDialogKind.DESTRUCTIVE` instead. Retained
     // for source-compatibility with pre-DSM-003 callers; will be removed in a
     // follow-up once all consumers migrate to `kind`.
@@ -138,6 +156,7 @@ fun FoldioDialog(
                     onCancel = onCancel,
                     isConfirmLoading = isConfirmLoading,
                     isConfirmEnabled = isConfirmEnabled,
+                    cancelButtonVariant = cancelButtonVariant,
                 )
             }
         }
@@ -187,6 +206,7 @@ private fun DialogActions(
     onCancel: () -> Unit,
     isConfirmLoading: Boolean,
     isConfirmEnabled: Boolean,
+    cancelButtonVariant: FoldioDialogCancelVariant,
 ) {
     @Composable
     fun ConfirmButton(modifier: Modifier = Modifier) {
@@ -218,11 +238,18 @@ private fun DialogActions(
 
     @Composable
     fun CancelButton(modifier: Modifier = Modifier) {
-        FoldioSecondaryButton(
-            text = cancelText,
-            onClick = onCancel,
-            modifier = modifier,
-        )
+        when (cancelButtonVariant) {
+            FoldioDialogCancelVariant.OUTLINED -> FoldioSecondaryButton(
+                text = cancelText,
+                onClick = onCancel,
+                modifier = modifier,
+            )
+            FoldioDialogCancelVariant.GHOST -> FoldioGhostButton(
+                text = cancelText,
+                onClick = onCancel,
+                modifier = modifier,
+            )
+        }
     }
 
     when (layout) {

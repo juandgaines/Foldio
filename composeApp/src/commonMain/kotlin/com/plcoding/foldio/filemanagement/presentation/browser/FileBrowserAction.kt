@@ -21,6 +21,12 @@ sealed interface FileBrowserAction {
     data object Refresh : FileBrowserAction
     data class OnItemClick(val item: Item) : FileBrowserAction
     data class OnItemLongPress(val item: Item) : FileBrowserAction
+    /**
+     * UPG-010 UX FIX: explicit per-row overflow (kebab) tap. Opens the
+     * single-item FileContextMenu by setting [FileBrowserState.selectedItem].
+     * Does NOT enter selection mode — long-press is the only way to do that.
+     */
+    data class OnItemOverflowClick(val item: Item) : FileBrowserAction
     data object OnFabClick : FileBrowserAction
 
     // Dialog actions
@@ -82,6 +88,13 @@ sealed interface FileBrowserAction {
     data class ToggleItemSelected(val item: Item) : FileBrowserAction
 
     /**
+     * UPG-010-011: open the multi-item delete confirmation dialog. The Delete
+     * action in the batch action bar dispatches this; the dialog's confirm
+     * button dispatches [ConfirmBatchDelete].
+     */
+    data object ShowBatchDeleteDialog : FileBrowserAction
+
+    /**
      * Trigger a batch delete of [FileBrowserState.selectedIds]. The VM
      * routes to the sync or async endpoint based on the selection size
      * (UPG-002-027).
@@ -99,4 +112,78 @@ sealed interface FileBrowserAction {
      * the user acknowledges a failure).
      */
     data object DismissBatchProgress : FileBrowserAction
+
+    // UPG-010 E-flow-1: drag + multi-select + delete additions
+
+    /**
+     * UPG-010-018/019: a drag gesture started on [item]. Routes into either
+     * `SingleItemDrag` (if `isSelectionMode == false`) or `MultiSelectDrag`
+     * (if `isSelectionMode == true`). Offline-gated by the VM (UPG-010-028).
+     */
+    data class DragStarted(val item: Item) : FileBrowserAction
+
+    /**
+     * UPG-010-021/022/023: drag pointer is hovering [hoveredItemId] (null
+     * when off-list / over the source row). Updates `hoveredTargetId` on the
+     * active drag variant. Chip offset is NOT propagated through this action —
+     * it's held in a screen-local `mutableStateOf<Offset>` per UPG-010-020.
+     */
+    data class DragUpdated(val hoveredItemId: String?) : FileBrowserAction
+
+    /**
+     * UPG-010-025: drag released over an invalid target (file row, source row,
+     * empty space). Resets `dragState` to `Idle`. No API call. Preserves
+     * `isSelectionMode` and `selectedIds` in the `MultiSelectDrag` case.
+     */
+    data object DragCancelled : FileBrowserAction
+
+    /**
+     * UPG-010-024: drag released over a valid folder target. The VM extracts
+     * item IDs from the active drag variant and dispatches `batchMove`,
+     * resets `dragState` to `Idle`, and exits selection mode if it was a
+     * `MultiSelectDrag`. [targetFolderName] is captured for the success
+     * snackbar copy "Moved to [folder name]" (UPG-010-026).
+     */
+    data class DragDropped(
+        val targetFolderId: String,
+        val targetFolderName: String,
+    ) : FileBrowserAction
+
+    /**
+     * UPG-010 UX FIX: drag-drop now stages the move in `pendingMoveTarget`
+     * and asks the user to confirm before firing batchMove. This dispatches
+     * the confirmed batchMove on the staged target.
+     */
+    data object ConfirmPendingMove : FileBrowserAction
+
+    /**
+     * UPG-010 UX FIX: user cancelled the drag-drop confirmation dialog.
+     * Clears `pendingMoveTarget`. No API call. Selection mode preserved
+     * for MultiSelectDrag origin so the user can re-drag.
+     */
+    data object CancelPendingMove : FileBrowserAction
+
+    /**
+     * UPG-010-029/031/032: dismiss the most recent batch error snackbar.
+     * Clears [FileBrowserState.batchDeleteRetryIds] and
+     * [FileBrowserState.batchMoveRetryTarget] so a future error has clean
+     * slate state. Selection mode is preserved.
+     */
+    data object DismissErrorSnackbar : FileBrowserAction
+
+    /**
+     * UPG-010-030: Retry tapped in the delete-error snackbar. Re-submits the
+     * same [itemIds] via `batchDelete`, bypassing the confirmation dialog
+     * (the user has already confirmed once).
+     */
+    data class RetryBatchDelete(val itemIds: List<String>) : FileBrowserAction
+
+    /**
+     * UPG-010-031: Retry tapped in the move-error snackbar. Re-submits the
+     * same [itemIds] to [targetParentId] via `batchMove`. `null` target = root.
+     */
+    data class RetryBatchMove(
+        val itemIds: List<String>,
+        val targetParentId: String?,
+    ) : FileBrowserAction
 }

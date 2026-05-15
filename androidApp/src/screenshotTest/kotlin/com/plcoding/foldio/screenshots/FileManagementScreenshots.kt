@@ -1,14 +1,34 @@
 package com.plcoding.foldio.screenshots
 
 import android.content.res.Configuration
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.dp
 import androidx.paging.LoadState
 import androidx.paging.LoadStates
 import androidx.paging.PagingData
 import com.android.tools.screenshot.PreviewTest
+import com.plcoding.foldio.core.designsystem.components.FileItemRow
+import com.plcoding.foldio.core.designsystem.components.FileItemRowDragState
+import com.plcoding.foldio.core.designsystem.components.FileItemRowSelection
+import com.plcoding.foldio.core.designsystem.components.FileTypeIcon
+import com.plcoding.foldio.core.designsystem.components.FoldioDialog
+import com.plcoding.foldio.core.designsystem.components.FoldioDialogCancelVariant
+import com.plcoding.foldio.core.designsystem.components.FoldioDialogKind
+import com.plcoding.foldio.core.designsystem.components.FoldioDragOverlay
+import com.plcoding.foldio.core.designsystem.components.FoldioDragOverlayContent
+import com.plcoding.foldio.core.designsystem.components.FoldioGridCard
+import com.plcoding.foldio.core.designsystem.components.FoldioSnackbar
+import com.plcoding.foldio.core.designsystem.components.FoldioSnackbarKind
 import com.plcoding.foldio.core.designsystem.theme.FoldioTheme
 import com.plcoding.foldio.filemanagement.domain.Item
 import com.plcoding.foldio.filemanagement.domain.FileType
@@ -332,6 +352,183 @@ fun MovePickerExpandedLightPreview() {
             ),
             onAction = {},
         )
+    }
+}
+
+// ---------------------------------------------------------------------------
+// UPG-010 E-flow-1 — component-level goldens for selection / drag / dialog /
+// snackbar. Full-screen FileBrowserScreen goldens for list+selection mode
+// and grid+selection mode are not viable due to the Paging 3 limitation
+// (see top-of-file note). Component-level goldens are the correct level of
+// granularity per `feedback_paging3_screenshot_limitation` and they pin the
+// actual visual contract that AC UPG-010-038..042 cite.
+// ---------------------------------------------------------------------------
+
+/**
+ * UPG-010-038: list-view selection mode with 2 items checked. Renders two
+ * `FileItemRow` instances with `Selection=Checked`, one unchecked, one
+ * checked, framed in dark theme.
+ */
+@PreviewTest
+@Preview(
+    name = "UPG-010 - List Selection Mode - Dark",
+    showBackground = true,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+)
+@Composable
+fun Upg010ListSelectionModeDarkPreview() {
+    FoldioTheme(darkTheme = true) {
+        Box(
+            modifier = Modifier
+                .background(MaterialTheme.colorScheme.background)
+                .padding(16.dp),
+        ) {
+            Column {
+                FileItemRow(
+                    icon = { FileTypeIcon(isFolder = true, extension = "") },
+                    name = "Projects",
+                    metadata = "12 files",
+                    onClick = {},
+                    onOverflowClick = {},
+                    onLongPress = {},
+                    selection = FileItemRowSelection.Checked,
+                )
+                FileItemRow(
+                    icon = { FileTypeIcon(isFolder = false, extension = "pdf") },
+                    name = "Q1_Report_2026.pdf",
+                    metadata = "1.8 MB · PDF",
+                    onClick = {},
+                    onOverflowClick = {},
+                    onLongPress = {},
+                    selection = FileItemRowSelection.Checked,
+                )
+                FileItemRow(
+                    icon = { FileTypeIcon(isFolder = false, extension = "png") },
+                    name = "hero_banner.png",
+                    metadata = "4.2 MB · PNG",
+                    onClick = {},
+                    onOverflowClick = {},
+                    onLongPress = {},
+                    selection = FileItemRowSelection.Unchecked,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * UPG-010-039: grid-view selection mode with 1 card selected.
+ */
+@PreviewTest
+@Preview(
+    name = "UPG-010 - Grid Selection Mode - Dark",
+    showBackground = true,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+)
+@Composable
+fun Upg010GridSelectionModeDarkPreview() {
+    FoldioTheme(darkTheme = true) {
+        Box(
+            modifier = Modifier
+                .background(MaterialTheme.colorScheme.background)
+                .padding(16.dp),
+        ) {
+            FoldioGridCard(
+                icon = { FileTypeIcon(isFolder = false, extension = "pdf") },
+                name = "Q1_Report.pdf",
+                metadata = "1.8 MB",
+                onClick = {},
+                onLongPress = {},
+                isSelected = true,
+            )
+        }
+    }
+}
+
+/**
+ * UPG-010-040: multi-item delete confirmation `FoldioDialog` with count = 3.
+ * The dialog itself is the destructive kind — title says "Delete 3 items?",
+ * body shows the irreversible warning, no enumeration of names (per Figma
+ * state 39 screenshot space constraint).
+ */
+@PreviewTest
+@Preview(
+    name = "UPG-010 - Multi Delete Dialog - Dark",
+    showBackground = true,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+)
+@Composable
+fun Upg010MultiDeleteDialogDarkPreview() {
+    FoldioTheme(darkTheme = true) {
+        FoldioDialog(
+            title = "Delete 3 items?",
+            body = "This action cannot be undone.",
+            confirmText = "Delete",
+            cancelText = "Cancel",
+            onConfirm = {},
+            onCancel = {},
+            kind = FoldioDialogKind.DESTRUCTIVE,
+            // UPG-010 M1: Figma dialog (820:244) Destructive variant renders
+            // Cancel as a ghost text pill (no outline), not the OUTLINED
+            // FoldioSecondaryButton.
+            cancelButtonVariant = FoldioDialogCancelVariant.GHOST,
+        )
+    }
+}
+
+/**
+ * UPG-010-041: `FoldioDragOverlay` chip in the single-filename label variant
+ * (Figma state 35 — item name, not "N items"). GAP-010-001 Option A.
+ */
+@PreviewTest
+@Preview(
+    name = "UPG-010 - Drag Overlay Single - Dark",
+    showBackground = true,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+)
+@Composable
+fun Upg010DragOverlaySingleDarkPreview() {
+    FoldioTheme(darkTheme = true) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(MaterialTheme.colorScheme.background)
+                .padding(24.dp),
+        ) {
+            FoldioDragOverlay(
+                content = FoldioDragOverlayContent.Single(
+                    name = "Q1_Report_2026.pdf",
+                    icon = { FileTypeIcon(isFolder = false, extension = "pdf") },
+                ),
+            )
+        }
+    }
+}
+
+/**
+ * UPG-010-042: post-delete `FoldioSnackbar(Kind=Success)` with copy "3 items
+ * deleted". No action slot — Undo deferred per GAP-010-002 (backend has no
+ * soft-delete/restore endpoint).
+ */
+@PreviewTest
+@Preview(
+    name = "UPG-010 - Delete Success Snackbar - Dark",
+    showBackground = true,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+)
+@Composable
+fun Upg010DeleteSuccessSnackbarDarkPreview() {
+    FoldioTheme(darkTheme = true) {
+        Box(
+            modifier = Modifier
+                .background(MaterialTheme.colorScheme.background)
+                .padding(16.dp),
+        ) {
+            FoldioSnackbar(
+                message = "3 items deleted",
+                kind = FoldioSnackbarKind.SUCCESS,
+            )
+        }
     }
 }
 

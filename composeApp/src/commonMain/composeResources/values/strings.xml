@@ -350,6 +350,23 @@
     <string name="files_batch_failed">Operation failed.</string>
     <string name="files_batch_dismiss">Dismiss</string>
 
+    <!-- UPG-010 E-flow-1: multi-item delete dialog + outcome snackbars -->
+    <string name="files_batch_delete_dialog_title">Delete %1$d item?</string>
+    <string name="files_batch_delete_dialog_title_plural">Delete %1$d items?</string>
+    <string name="files_batch_delete_dialog_body">This action cannot be undone.</string>
+    <string name="files_batch_delete_success_singular">%1$d item deleted</string>
+    <string name="files_batch_delete_success_plural">%1$d items deleted</string>
+    <string name="files_batch_delete_error_singular">Could not delete %1$d item</string>
+    <string name="files_batch_delete_error_plural">Could not delete %1$d items</string>
+    <string name="files_batch_move_success">Moved to %1$s</string>
+    <string name="files_batch_move_error_singular">Could not move %1$d item</string>
+    <string name="files_batch_move_error_plural">Could not move %1$d items</string>
+    <string name="files_batch_retry">Retry</string>
+    <string name="files_batch_move_dialog_title_singular">Move 1 item?</string>
+    <string name="files_batch_move_dialog_title_plural">Move %1$d items?</string>
+    <string name="files_batch_move_dialog_body">Move to "%1$s"?</string>
+    <string name="files_batch_move_dialog_confirm">Move</string>
+
     <!-- DS components: top bar back button content description -->
     <string name="ds_browse_top_bar_back_a11y">Back</string>
 

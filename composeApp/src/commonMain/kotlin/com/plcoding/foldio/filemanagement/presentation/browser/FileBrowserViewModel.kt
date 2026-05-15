@@ -207,6 +207,15 @@ class FileBrowserViewModel(
             FileBrowserAction.Refresh -> refresh()
             is FileBrowserAction.OnItemClick -> onItemClick(action.item)
             is FileBrowserAction.OnItemLongPress -> onItemLongPress(action.item)
+            is FileBrowserAction.OnItemOverflowClick -> {
+                // UPG-010 UX FIX: overflow tap opens the single-item context
+                // menu without entering selection mode. Suppressed while
+                // selection mode is active (the bar's actions cover the
+                // multi-select equivalents).
+                if (!_state.value.isSelectionMode) {
+                    _state.update { it.copy(selectedItem = action.item) }
+                }
+            }
             FileBrowserAction.OnFabClick -> _state.update { it.copy(showCreateFolderDialog = true) }
             is FileBrowserAction.CreateFolder -> createFolder(action.name)
             is FileBrowserAction.RenameItem -> renameItem(action.newName)
@@ -277,11 +286,264 @@ class FileBrowserViewModel(
                     )
                 }
             }
-            FileBrowserAction.ConfirmBatchDelete -> batchDelete()
+            FileBrowserAction.ShowBatchDeleteDialog -> {
+                if (_state.value.selectedIds.isNotEmpty()) {
+                    _state.update { it.copy(showBatchDeleteDialog = true) }
+                }
+            }
+            FileBrowserAction.ConfirmBatchDelete -> {
+                _state.update { it.copy(showBatchDeleteDialog = false) }
+                batchDelete()
+            }
             is FileBrowserAction.ConfirmBatchMove -> batchMove(action.targetParentId)
             FileBrowserAction.DismissBatchProgress -> {
                 _state.update { it.copy(activeBatchOperation = null) }
             }
+            // UPG-010 E-flow-1: drag + retry handlers
+            is FileBrowserAction.DragStarted -> onDragStarted(action.item)
+            is FileBrowserAction.DragUpdated -> onDragUpdated(action.hoveredItemId)
+            FileBrowserAction.DragCancelled -> onDragCancelled()
+            is FileBrowserAction.DragDropped -> onDragDropped(
+                targetFolderId = action.targetFolderId,
+                targetFolderName = action.targetFolderName,
+            )
+            FileBrowserAction.ConfirmPendingMove -> onConfirmPendingMove()
+            FileBrowserAction.CancelPendingMove -> {
+                _state.update { it.copy(pendingMoveTarget = null) }
+            }
+            FileBrowserAction.DismissErrorSnackbar -> {
+                _state.update {
+                    it.copy(
+                        batchDeleteRetryIds = emptyList(),
+                        batchMoveRetryItemIds = emptyList(),
+                        batchMoveRetryTarget = null,
+                    )
+                }
+            }
+            is FileBrowserAction.RetryBatchDelete -> retryBatchDelete(action.itemIds)
+            is FileBrowserAction.RetryBatchMove -> retryBatchMove(
+                itemIds = action.itemIds,
+                targetParentId = action.targetParentId,
+            )
+        }
+    }
+
+    // -----------------------------------------------------------------
+    // UPG-010 E-flow-1 — drag handlers
+    // -----------------------------------------------------------------
+
+    /**
+     * UPG-010-018/019/028: start a drag. Blocked when offline. Routes by
+     * current selection mode:
+     *  - `isSelectionMode == false` → [DragState.SingleItemDrag] (the dragged
+     *    item only). Does NOT enter selection mode per GAP-010-001 Option A.
+     *  - `isSelectionMode == true` → [DragState.MultiSelectDrag] with the
+     *    full selected set + the dragged row auto-added if missing.
+     */
+    private fun onDragStarted(item: Item) {
+        val snapshot = _state.value
+        if (snapshot.isOffline) return // UPG-010-028
+        if (snapshot.dragState !is DragState.Idle) return
+        val next = if (snapshot.isSelectionMode) {
+            DragState.MultiSelectDrag(
+                selectedIds = snapshot.selectedIds + item.id,
+            )
+        } else {
+            DragState.SingleItemDrag(itemId = item.id)
+        }
+        _state.update { it.copy(dragState = next) }
+    }
+
+    /**
+     * UPG-010-021/022/023: update the hovered target on the active drag
+     * variant. No-op when [DragState.Idle] (drag gesture ended before this
+     * pointer event landed).
+     */
+    private fun onDragUpdated(hoveredItemId: String?) {
+        _state.update { current ->
+            current.copy(
+                dragState = when (val active = current.dragState) {
+                    DragState.Idle -> active
+                    is DragState.SingleItemDrag -> active.copy(hoveredTargetId = hoveredItemId)
+                    is DragState.MultiSelectDrag -> active.copy(hoveredTargetId = hoveredItemId)
+                },
+            )
+        }
+    }
+
+    /**
+     * UPG-010-025: drag released on an invalid target. Reset to Idle.
+     * Preserves selection state for `MultiSelectDrag` (UPG-010-035) — the
+     * user might still want to move via the action sheet.
+     */
+    private fun onDragCancelled() {
+        _state.update { it.copy(dragState = DragState.Idle) }
+    }
+
+    /**
+     * UPG-010-024 + UX FIX: drag released on a valid folder target. Stages
+     * the move in [FileBrowserState.pendingMoveTarget] and surfaces a
+     * confirmation dialog instead of firing batchMove directly. Drag state
+     * is reset so the row's drop highlight clears; selection state is
+     * preserved until the user confirms (cancel keeps selection so they
+     * can re-drag).
+     */
+    private fun onDragDropped(targetFolderId: String, targetFolderName: String) {
+        val snapshot = _state.value
+        val ids: List<String> = when (val active = snapshot.dragState) {
+            is DragState.SingleItemDrag -> listOf(active.itemId)
+            is DragState.MultiSelectDrag -> active.selectedIds.toList()
+            DragState.Idle -> return
+        }
+        val wasMulti = snapshot.dragState is DragState.MultiSelectDrag
+        _state.update {
+            it.copy(
+                dragState = DragState.Idle,
+                pendingMoveTarget = PendingMoveTarget(
+                    targetFolderId = targetFolderId,
+                    targetFolderName = targetFolderName,
+                    itemIds = ids,
+                    wasMultiSelect = wasMulti,
+                ),
+            )
+        }
+    }
+
+    /**
+     * UX FIX: user tapped Move in the drag-drop confirmation dialog. Fires
+     * the staged batchMove against the destination and clears
+     * [FileBrowserState.pendingMoveTarget]. Selection mode is cleared
+     * for the multi-select case (matches the pre-confirmation behaviour
+     * once the move is committed).
+     */
+    private fun onConfirmPendingMove() {
+        val target = _state.value.pendingMoveTarget ?: return
+        _state.update {
+            it.copy(
+                pendingMoveTarget = null,
+                isSelectionMode = if (target.wasMultiSelect) false else it.isSelectionMode,
+                selectedIds = if (target.wasMultiSelect) emptySet() else it.selectedIds,
+            )
+        }
+        viewModelScope.launch {
+            executeDragMove(target.itemIds, target.targetFolderId, target.targetFolderName)
+        }
+    }
+
+    /**
+     * UPG-010-024/026: drag-initiated move uses the sync batch endpoint (≤100
+     * items — the UI page size is below the threshold). On success emits a
+     * `Kind=Move` snackbar with the destination folder name; on failure emits
+     * a `Kind=Error` + Retry snackbar carrying the same ids + target.
+     */
+    private suspend fun executeDragMove(
+        ids: List<String>,
+        targetFolderId: String,
+        targetFolderName: String,
+    ) {
+        if (ids.isEmpty()) return
+        // GAP-010-004: sync batch endpoints return atomic 204-or-error, no per-item breakdown.
+        // Kind=BulkPartial reserved for async batch path (>100 items). Use Kind=Error + Retry at sync tier.
+        fileRepository.batchMove(ids, targetFolderId)
+            .onSuccess {
+                _state.update {
+                    it.copy(
+                        batchMoveRetryItemIds = emptyList(),
+                        batchMoveRetryTarget = null,
+                    )
+                }
+                eventChannel.send(
+                    FileBrowserEvent.ShowMoveSuccessSnackbar(folderName = targetFolderName),
+                )
+                _refreshSignal.emit(Unit)
+            }
+            .onFailure {
+                _state.update {
+                    it.copy(
+                        batchMoveRetryItemIds = ids,
+                        batchMoveRetryTarget = targetFolderId,
+                    )
+                }
+                eventChannel.send(
+                    FileBrowserEvent.ShowMoveErrorSnackbar(
+                        failedCount = ids.size,
+                        retryIds = ids,
+                        targetParentId = targetFolderId,
+                    ),
+                )
+            }
+    }
+
+    /**
+     * UPG-010-030: Retry from the delete-error snackbar. Re-runs the sync
+     * batch delete with the same IDs. Bypasses the confirmation dialog —
+     * the user already confirmed once before the failure.
+     */
+    private fun retryBatchDelete(itemIds: List<String>) {
+        if (itemIds.isEmpty()) return
+        viewModelScope.launch {
+            // GAP-010-004: sync batch endpoints return atomic 204-or-error, no per-item breakdown.
+            // Kind=BulkPartial reserved for async batch path (>100 items). Use Kind=Error + Retry at sync tier.
+            fileRepository.batchDelete(itemIds)
+                .onSuccess {
+                    _state.update {
+                        it.copy(
+                            isSelectionMode = false,
+                            selectedIds = emptySet(),
+                            batchDeleteRetryIds = emptyList(),
+                        )
+                    }
+                    eventChannel.send(
+                        FileBrowserEvent.ShowDeleteSuccessSnackbar(deletedCount = itemIds.size),
+                    )
+                    _refreshSignal.emit(Unit)
+                }
+                .onFailure {
+                    _state.update { it.copy(batchDeleteRetryIds = itemIds) }
+                    eventChannel.send(
+                        FileBrowserEvent.ShowDeleteErrorSnackbar(
+                            failedCount = itemIds.size,
+                            retryIds = itemIds,
+                        ),
+                    )
+                }
+        }
+    }
+
+    /**
+     * UPG-010-031: Retry from the move-error snackbar. Re-runs the sync batch
+     * move with the same IDs + target.
+     */
+    private fun retryBatchMove(itemIds: List<String>, targetParentId: String?) {
+        if (itemIds.isEmpty()) return
+        viewModelScope.launch {
+            // GAP-010-004: sync batch endpoints return atomic 204-or-error, no per-item breakdown.
+            // Kind=BulkPartial reserved for async batch path (>100 items). Use Kind=Error + Retry at sync tier.
+            fileRepository.batchMove(itemIds, targetParentId)
+                .onSuccess {
+                    _state.update {
+                        it.copy(
+                            batchMoveRetryItemIds = emptyList(),
+                            batchMoveRetryTarget = null,
+                        )
+                    }
+                    _refreshSignal.emit(Unit)
+                }
+                .onFailure {
+                    _state.update {
+                        it.copy(
+                            batchMoveRetryItemIds = itemIds,
+                            batchMoveRetryTarget = targetParentId,
+                        )
+                    }
+                    eventChannel.send(
+                        FileBrowserEvent.ShowMoveErrorSnackbar(
+                            failedCount = itemIds.size,
+                            retryIds = itemIds,
+                            targetParentId = targetParentId,
+                        ),
+                    )
+                }
         }
     }
 
@@ -312,8 +574,14 @@ class FileBrowserViewModel(
         val newStack = currentState.folderStack.dropLast(1)
         val parentFolder = currentState.folderStack.lastOrNull()
 
+        // UPG-010-005: navigating up while in selection mode clears the selection.
         _state.update {
-            it.copy(currentFolder = parentFolder, folderStack = newStack)
+            it.copy(
+                currentFolder = parentFolder,
+                folderStack = newStack,
+                isSelectionMode = false,
+                selectedIds = emptySet(),
+            )
         }
         parentIdFlow.value = parentFolder?.id
     }
@@ -325,7 +593,15 @@ class FileBrowserViewModel(
      */
     private fun navigateToRoot() {
         if (_state.value.folderStack.isEmpty() && _state.value.currentFolder == null) return
-        _state.update { it.copy(currentFolder = null, folderStack = emptyList()) }
+        // UPG-010-005: navigating to root while in selection mode clears the selection.
+        _state.update {
+            it.copy(
+                currentFolder = null,
+                folderStack = emptyList(),
+                isSelectionMode = false,
+                selectedIds = emptySet(),
+            )
+        }
         parentIdFlow.value = null
     }
 
@@ -533,6 +809,7 @@ class FileBrowserViewModel(
                 showCreateFolderDialog = false,
                 showRenameDialog = false,
                 showDeleteDialog = false,
+                showBatchDeleteDialog = false,
                 showMovePickerFor = null,
                 deleteTargetChildCount = null,
                 dialogError = null,
@@ -557,15 +834,31 @@ class FileBrowserViewModel(
         if (ids.isEmpty()) return
         viewModelScope.launch {
             if (ids.size <= FileRepository.BATCH_SYNC_THRESHOLD) {
+                // GAP-010-004: sync batch endpoints return atomic 204-or-error, no per-item breakdown.
+                // Kind=BulkPartial reserved for async batch path (>100 items). Use Kind=Error + Retry at sync tier.
                 fileRepository.batchDelete(ids)
                     .onSuccess {
                         _state.update {
-                            it.copy(isSelectionMode = false, selectedIds = emptySet())
+                            it.copy(
+                                isSelectionMode = false,
+                                selectedIds = emptySet(),
+                                batchDeleteRetryIds = emptyList(),
+                            )
                         }
+                        eventChannel.send(
+                            FileBrowserEvent.ShowDeleteSuccessSnackbar(deletedCount = ids.size),
+                        )
                         _refreshSignal.emit(Unit)
                     }
-                    .onFailure { error ->
-                        eventChannel.send(FileBrowserEvent.ShowError(error.toDispatchedUiText()))
+                    .onFailure {
+                        // UPG-010-016/029: preserve isSelectionMode + selectedIds so user can retry.
+                        _state.update { it.copy(batchDeleteRetryIds = ids) }
+                        eventChannel.send(
+                            FileBrowserEvent.ShowDeleteErrorSnackbar(
+                                failedCount = ids.size,
+                                retryIds = ids,
+                            ),
+                        )
                     }
             } else {
                 fileRepository.batchDeleteAsync(ids)
@@ -594,15 +887,35 @@ class FileBrowserViewModel(
         if (ids.isEmpty()) return
         viewModelScope.launch {
             if (ids.size <= FileRepository.BATCH_SYNC_THRESHOLD) {
+                // GAP-010-004: sync batch endpoints return atomic 204-or-error, no per-item breakdown.
+                // Kind=BulkPartial reserved for async batch path (>100 items). Use Kind=Error + Retry at sync tier.
                 fileRepository.batchMove(ids, targetParentId)
                     .onSuccess {
                         _state.update {
-                            it.copy(isSelectionMode = false, selectedIds = emptySet())
+                            it.copy(
+                                isSelectionMode = false,
+                                selectedIds = emptySet(),
+                                batchMoveRetryItemIds = emptyList(),
+                                batchMoveRetryTarget = null,
+                            )
                         }
                         _refreshSignal.emit(Unit)
                     }
-                    .onFailure { error ->
-                        eventChannel.send(FileBrowserEvent.ShowError(error.toDispatchedUiText()))
+                    .onFailure {
+                        // UPG-010-031: preserve selection + populate retry state.
+                        _state.update {
+                            it.copy(
+                                batchMoveRetryItemIds = ids,
+                                batchMoveRetryTarget = targetParentId,
+                            )
+                        }
+                        eventChannel.send(
+                            FileBrowserEvent.ShowMoveErrorSnackbar(
+                                failedCount = ids.size,
+                                retryIds = ids,
+                                targetParentId = targetParentId,
+                            ),
+                        )
                     }
             } else {
                 fileRepository.batchMoveAsync(ids, targetParentId)

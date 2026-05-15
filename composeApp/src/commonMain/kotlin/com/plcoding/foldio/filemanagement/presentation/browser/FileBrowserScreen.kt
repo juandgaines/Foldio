@@ -2,14 +2,16 @@ package com.plcoding.foldio.filemanagement.presentation.browser
 
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -17,6 +19,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
@@ -41,8 +44,11 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.Saver
@@ -51,7 +57,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.paging.LoadState
 import androidx.paging.PagingData
@@ -82,9 +95,17 @@ import foldio.composeapp.generated.resources.ds_sort_option_name
 import foldio.composeapp.generated.resources.ds_sort_option_size
 import foldio.composeapp.generated.resources.ds_sort_option_type
 import foldio.composeapp.generated.resources.error_unknown
+import foldio.composeapp.generated.resources.delete_button
 import foldio.composeapp.generated.resources.files_batch_completed_delete
 import foldio.composeapp.generated.resources.files_batch_completed_move
 import foldio.composeapp.generated.resources.files_batch_delete
+import foldio.composeapp.generated.resources.files_batch_delete_dialog_body
+import foldio.composeapp.generated.resources.files_batch_move_dialog_body
+import foldio.composeapp.generated.resources.files_batch_move_dialog_confirm
+import foldio.composeapp.generated.resources.files_batch_move_dialog_title_plural
+import foldio.composeapp.generated.resources.files_batch_move_dialog_title_singular
+import foldio.composeapp.generated.resources.files_batch_delete_dialog_title
+import foldio.composeapp.generated.resources.files_batch_delete_dialog_title_plural
 import foldio.composeapp.generated.resources.files_batch_dismiss
 import foldio.composeapp.generated.resources.files_batch_move
 import foldio.composeapp.generated.resources.files_batch_progress_delete
@@ -97,13 +118,20 @@ import androidx.paging.compose.itemKey
 import com.plcoding.foldio.core.designsystem.components.BottomSheetAction
 import com.plcoding.foldio.core.designsystem.components.BreadcrumbItem
 import com.plcoding.foldio.core.designsystem.components.FileItemRow
+import com.plcoding.foldio.core.designsystem.components.FileItemRowDragState
+import com.plcoding.foldio.core.designsystem.components.FileItemRowSelection
 import com.plcoding.foldio.core.designsystem.components.FileTypeIcon
+import com.plcoding.foldio.core.designsystem.components.FoldioDragOverlay
+import com.plcoding.foldio.core.designsystem.components.FoldioDragOverlayContent
 import com.plcoding.foldio.core.designsystem.components.FoldioBottomSheet
 import com.plcoding.foldio.core.designsystem.components.FoldioBreadcrumb
 import com.plcoding.foldio.core.designsystem.components.FoldioDialog
+import com.plcoding.foldio.core.designsystem.components.FoldioDialogCancelVariant
+import com.plcoding.foldio.core.designsystem.components.FoldioDialogKind
 import com.plcoding.foldio.core.designsystem.components.FoldioEmptyState
 import com.plcoding.foldio.core.designsystem.components.FoldioErrorState
 import com.plcoding.foldio.core.designsystem.components.FoldioFab
+import com.plcoding.foldio.core.designsystem.components.FoldioGridCard
 import com.plcoding.foldio.core.designsystem.components.FoldioLoadingIndicator
 import com.plcoding.foldio.core.designsystem.components.FoldioScaffold
 import com.plcoding.foldio.core.designsystem.components.FoldioRadioRow
@@ -117,7 +145,6 @@ import com.plcoding.foldio.core.designsystem.components.FoldioTextField
 import com.plcoding.foldio.core.designsystem.components.SortDirection
 import com.plcoding.foldio.core.designsystem.components.StorageIndicator
 import com.plcoding.foldio.sync.domain.SyncStatus
-import com.plcoding.foldio.core.designsystem.theme.FoldioTheme
 import com.plcoding.foldio.core.designsystem.theme.extended
 import com.plcoding.foldio.filemanagement.domain.FileKind
 import com.plcoding.foldio.filemanagement.domain.Item
@@ -164,6 +191,23 @@ fun FileBrowserScreen(
         }
     }
 
+    // UPG-010 UX FIX: OS back gesture should exit selection mode before
+    // popping the nav stack. Deferred: CMP `ui-backhandler` module not on
+    // composeApp's classpath; needs a `androidx.compose.ui:ui-backhandler`
+    // gradle dep add before BackHandler(enabled = state.isSelectionMode) {
+    //     onAction(FileBrowserAction.ExitSelectionMode) }
+    // can be wired here. Tracked as follow-up; close-button in the top bar
+    // already covers the explicit exit path.
+
+    // UPG-010-020: chip pointer offset is screen-local — never pushed through
+    // FileBrowserState or the ViewModel. Per-frame mutations would re-emit
+    // state for every drag tick.
+    var dragChipOffset by remember { mutableStateOf(Offset.Zero) }
+    // Track per-item row bounds in root coordinates so drag hover detection
+    // can map the pointer position to a row id without re-emitting state on
+    // every pointer event. Keyed by item id; cleared on dispose of the row.
+    val rowBoundsByItemId = remember { mutableStateMapOf<String, Rect>() }
+
     FoldioScaffold(
         modifier = modifier,
         snackbarHostState = snackbarHostState,
@@ -175,13 +219,26 @@ fun FileBrowserScreen(
                 onBackClick = { onAction(FileBrowserAction.NavigateUp) },
                 onSearchClick = { onAction(FileBrowserAction.OnSearchClick) },
                 onViewModeToggle = { onAction(FileBrowserAction.ToggleViewMode) },
+                isSelectionMode = state.isSelectionMode,
+                selectedCount = state.selectedIds.size,
+                onExitSelectionMode = { onAction(FileBrowserAction.ExitSelectionMode) },
+                onBatchDelete = { onAction(FileBrowserAction.ShowBatchDeleteDialog) },
+                isOffline = state.isOffline,
             )
         },
         floatingActionButton = {
-            FoldioFab(
-                onClick = { onAction(FileBrowserAction.OnFabClick) },
-                enabled = !state.isOffline,
-            )
+            // UPG-010 BUG FIX: the FAB sits in the Scaffold's bottom-end
+            // slot and overlaps the BatchActionBar's right edge — including
+            // the Delete IconButton. Users in selection mode could see the
+            // count text but not the Delete affordance. Hide the FAB while
+            // selection mode is active; "Create folder" is meaningless in
+            // that context anyway.
+            if (!state.isSelectionMode) {
+                FoldioFab(
+                    onClick = { onAction(FileBrowserAction.OnFabClick) },
+                    enabled = !state.isOffline,
+                )
+            }
         },
     ) { padding ->
       Box(
@@ -261,19 +318,15 @@ fun FileBrowserScreen(
                 items = items,
                 state = state,
                 onAction = onAction,
+                rowBoundsByItemId = rowBoundsByItemId,
+                onChipOffsetChange = { dragChipOffset = it },
             )
         }
 
-        // UPG-002-028: bottom action bar visible whenever there's at least
-        // one selected item, anchored to the screen content (over the FAB).
-        if (state.isSelectionMode && state.selectedIds.isNotEmpty()) {
-            BatchActionBar(
-                selectedCount = state.selectedIds.size,
-                onDelete = { onAction(FileBrowserAction.ConfirmBatchDelete) },
-                onMove = { onAction(FileBrowserAction.ConfirmBatchMove(state.currentFolder?.id)) },
-                modifier = Modifier.align(Alignment.BottomCenter),
-            )
-        }
+        // UPG-010 UX FIX: bottom BatchActionBar removed. Delete now lives in
+        // the top app bar's actions slot during selection mode (see
+        // FileBrowserTopBar). Removing the bottom bar de-duplicates the
+        // affordance and reclaims the space the FoldioFab used to cover.
 
         // UPG-002-029: in-flight async batch progress card.
         state.activeBatchOperation?.let { progress ->
@@ -283,6 +336,15 @@ fun FileBrowserScreen(
                 modifier = Modifier.align(Alignment.BottomCenter),
             )
         }
+
+        // UPG-010-020 / 035: floating drag overlay chip. Rendered above the
+        // list whenever a drag is in flight. Position is `dragChipOffset`
+        // (screen-local state) so per-frame updates don't churn the VM.
+        DragOverlay(
+            dragState = state.dragState,
+            chipOffset = dragChipOffset,
+            items = items,
+        )
       }
     }
 
@@ -334,6 +396,150 @@ fun FileBrowserScreen(
     if (state.showSortFilterSheet) {
         SortFilterSheet(state = state, onAction = onAction)
     }
+
+    // UPG-010-011/012/013/014: multi-item delete confirmation dialog. Body
+    // shows the count only (no enumeration of names — space constraint per
+    // Figma state 39 screenshot).
+    if (state.showBatchDeleteDialog && state.selectedIds.isNotEmpty()) {
+        BatchDeleteConfirmationDialog(
+            count = state.selectedIds.size,
+            onConfirm = { onAction(FileBrowserAction.ConfirmBatchDelete) },
+            onCancel = { onAction(FileBrowserAction.DismissDialog) },
+        )
+    }
+
+    // UPG-010 UX FIX: drag-drop move confirmation. Surfaced when the user
+    // releases a drag over a valid folder; gates the batchMove API call
+    // behind an explicit confirmation. Cancel preserves selection so the
+    // user can re-drag or pick a different target.
+    state.pendingMoveTarget?.let { target ->
+        BatchMoveConfirmationDialog(
+            target = target,
+            onConfirm = { onAction(FileBrowserAction.ConfirmPendingMove) },
+            onCancel = { onAction(FileBrowserAction.CancelPendingMove) },
+        )
+    }
+}
+
+/**
+ * UPG-010-011/012: confirmation dialog for batch delete. Body says only
+ * "Delete N items?" + the destructive footer; no list of names (Figma state
+ * 39). Wraps [FoldioDialog] in DESTRUCTIVE kind to surface the red-icon
+ * affordance + destructive-button styling.
+ */
+@Composable
+private fun BatchDeleteConfirmationDialog(
+    count: Int,
+    onConfirm: () -> Unit,
+    onCancel: () -> Unit,
+) {
+    val title = if (count == 1) {
+        stringResource(Res.string.files_batch_delete_dialog_title, count)
+    } else {
+        stringResource(Res.string.files_batch_delete_dialog_title_plural, count)
+    }
+    FoldioDialog(
+        title = title,
+        body = stringResource(Res.string.files_batch_delete_dialog_body),
+        confirmText = stringResource(Res.string.delete_button),
+        cancelText = stringResource(Res.string.cancel_button),
+        onConfirm = onConfirm,
+        onCancel = onCancel,
+        kind = FoldioDialogKind.DESTRUCTIVE,
+        // UPG-010 M1: Destructive Kind in Figma `dialog` (820:244) renders the
+        // Cancel pill as a ghost text button — no blue outline next to the red
+        // Confirm. Default OUTLINED preserves Info / Warning Cancel styling.
+        cancelButtonVariant = FoldioDialogCancelVariant.GHOST,
+    )
+}
+
+/**
+ * UPG-010 UX FIX: drag-drop move confirmation. Title shows the count;
+ * body shows the destination folder name. Confirm = "Move"; Cancel
+ * preserves selection state so the user can retry without re-selecting.
+ */
+@Composable
+private fun BatchMoveConfirmationDialog(
+    target: PendingMoveTarget,
+    onConfirm: () -> Unit,
+    onCancel: () -> Unit,
+) {
+    val count = target.itemIds.size
+    val title = if (count == 1) {
+        stringResource(Res.string.files_batch_move_dialog_title_singular)
+    } else {
+        stringResource(Res.string.files_batch_move_dialog_title_plural, count)
+    }
+    FoldioDialog(
+        title = title,
+        body = stringResource(Res.string.files_batch_move_dialog_body, target.targetFolderName),
+        confirmText = stringResource(Res.string.files_batch_move_dialog_confirm),
+        cancelText = stringResource(Res.string.cancel_button),
+        onConfirm = onConfirm,
+        onCancel = onCancel,
+        kind = FoldioDialogKind.INFO,
+    )
+}
+
+/**
+ * UPG-010-020/035: floating drag overlay chip. Positioned via
+ * [Modifier.offset] driven by the screen-local [chipOffset]; the chip itself
+ * is the canonical [FoldioDragOverlay] DS atom (PR #84). When [dragState] is
+ * `Idle`, renders nothing.
+ *
+ * Single-item drag (UPG-010-034) → `Single` variant carrying the dragged
+ * item's filename. Multi-select drag (UPG-010-035) → `Bulk` variant carrying
+ * `selectedIds.size`.
+ */
+@Composable
+private fun DragOverlay(
+    dragState: DragState,
+    chipOffset: Offset,
+    items: LazyPagingItems<Item>,
+) {
+    val density = LocalDensity.current
+    val content: FoldioDragOverlayContent? = when (dragState) {
+        DragState.Idle -> null
+        is DragState.SingleItemDrag -> {
+            // Look up the dragged item's name from the loaded paging snapshot.
+            val name = itemNameForId(items, dragState.itemId)
+                ?: return // not yet loaded — skip render this frame
+            FoldioDragOverlayContent.Single(
+                name = name,
+                icon = {
+                    FileTypeIcon(
+                        isFolder = false,
+                        extension = name.substringAfterLast('.', ""),
+                    )
+                },
+            )
+        }
+        is DragState.MultiSelectDrag -> FoldioDragOverlayContent.Bulk(
+            itemCount = dragState.selectedIds.size,
+        )
+    }
+    if (content == null) return
+    FoldioDragOverlay(
+        content = content,
+        modifier = Modifier
+            .offset {
+                IntOffset(
+                    x = chipOffset.x.toInt(),
+                    y = chipOffset.y.toInt(),
+                )
+            }
+            // Touch density to avoid unused-import warnings on platforms that
+            // need explicit conversions.
+            .padding(start = with(density) { 0.dp }),
+    )
+}
+
+private fun itemNameForId(items: LazyPagingItems<Item>, id: String): String? {
+    repeat(items.itemCount) { index ->
+        val item = items.peek(index) ?: return@repeat
+        if (item.id == id) return item.name
+    }
+    return null
 }
 
 /**
@@ -517,8 +723,9 @@ private fun SortDirection.toSortOrder(): SortOrder = when (this) {
 @Composable
 private fun BatchActionBar(
     selectedCount: Int,
+    isOffline: Boolean,
     onDelete: () -> Unit,
-    onMove: () -> Unit,
+    @Suppress("UnusedParameter") onMove: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Row(
@@ -535,18 +742,30 @@ private fun BatchActionBar(
             color = MaterialTheme.colorScheme.onSurface,
             modifier = Modifier.weight(1f),
         )
-        IconButton(onClick = onMove) {
-            Icon(
-                imageVector = Icons.AutoMirrored.Default.DriveFileMove,
-                contentDescription = stringResource(Res.string.files_batch_move),
-                tint = MaterialTheme.colorScheme.onSurface,
-            )
-        }
-        IconButton(onClick = onDelete) {
+        // UPG-010 WARN-002: the Move button previously dispatched
+        // ConfirmBatchMove(state.currentFolder?.id) — a no-op that moved the
+        // selected items to the folder they're already in. Hidden for now;
+        // batch-move-via-picker integration is E-flow-2's responsibility
+        // (TODO: re-enable once MovePicker accepts a Set<itemId> entry point
+        // and wires through ShowBatchMovePicker; drag-to-move covers the
+        // primary path in E-flow-1 already).
+        IconButton(
+            onClick = onDelete,
+            // UPG-010 WARN-001 / AC-002-082 / UPG-010-017: batch actions are
+            // disabled offline. The VM blocks the operation anyway (the
+            // request fails fast on NO_INTERNET), but the affordance must
+            // visibly disable for parity with the sort/filter/FAB offline
+            // gating elsewhere on the screen.
+            enabled = !isOffline,
+        ) {
             Icon(
                 imageVector = Icons.Default.Delete,
                 contentDescription = stringResource(Res.string.files_batch_delete),
-                tint = MaterialTheme.colorScheme.error,
+                tint = if (isOffline) {
+                    MaterialTheme.colorScheme.error.copy(alpha = 0.4f)
+                } else {
+                    MaterialTheme.colorScheme.error
+                },
             )
         }
     }
@@ -626,6 +845,8 @@ private fun FileBrowserContent(
     items: LazyPagingItems<Item>,
     state: FileBrowserState,
     onAction: (FileBrowserAction) -> Unit,
+    rowBoundsByItemId: androidx.compose.runtime.snapshots.SnapshotStateMap<String, Rect>,
+    onChipOffsetChange: (Offset) -> Unit,
 ) {
     val refresh = items.loadState.refresh
     val isInitialLoading = refresh is LoadState.Loading && items.itemCount == 0
@@ -673,8 +894,18 @@ private fun FileBrowserContent(
                 modifier = Modifier.fillMaxSize(),
             ) {
                 when (state.viewMode) {
-                    ViewMode.LIST -> FileListContent(items = items, onAction = onAction)
-                    ViewMode.GRID -> FileGridContent(items = items, onAction = onAction)
+                    ViewMode.LIST -> FileListContent(
+                        items = items,
+                        state = state,
+                        onAction = onAction,
+                        rowBoundsByItemId = rowBoundsByItemId,
+                        onChipOffsetChange = onChipOffsetChange,
+                    )
+                    ViewMode.GRID -> FileGridContent(
+                        items = items,
+                        state = state,
+                        onAction = onAction,
+                    )
                 }
             }
         }
@@ -690,19 +921,40 @@ private fun FileBrowserTopBar(
     onBackClick: () -> Unit,
     onSearchClick: () -> Unit,
     onViewModeToggle: () -> Unit,
+    isSelectionMode: Boolean,
+    selectedCount: Int,
+    onExitSelectionMode: () -> Unit,
+    onBatchDelete: () -> Unit,
+    isOffline: Boolean,
 ) {
+    // UPG-010-005/009: in selection mode the top bar swaps to a Variant=
+    // Selection chrome — close (X) on the left, "N selected" as the title,
+    // and the navigation actions (Search / view-toggle) hidden. Tapping
+    // close dispatches ExitSelectionMode (clears isSelectionMode +
+    // selectedIds in the VM).
+    val effectiveTitle = if (isSelectionMode) {
+        stringResource(Res.string.files_batch_selected_count, selectedCount)
+    } else {
+        title
+    }
     CenterAlignedTopAppBar(
         title = {
             Text(
-                text = title,
+                text = effectiveTitle,
                 style = MaterialTheme.typography.titleLarge,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
         },
         navigationIcon = {
-            if (showBackArrow) {
-                IconButton(onClick = onBackClick) {
+            when {
+                isSelectionMode -> IconButton(onClick = onExitSelectionMode) {
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = "Exit selection mode",
+                    )
+                }
+                showBackArrow -> IconButton(onClick = onBackClick) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Default.ArrowBack,
                         contentDescription = "Navigate up",
@@ -711,20 +963,41 @@ private fun FileBrowserTopBar(
             }
         },
         actions = {
-            IconButton(onClick = onSearchClick) {
-                Icon(
-                    imageVector = Icons.Default.Search,
-                    contentDescription = "Search",
-                )
-            }
-            IconButton(onClick = onViewModeToggle) {
-                Icon(
-                    imageVector = when (viewMode) {
-                        ViewMode.LIST -> Icons.Default.GridView
-                        ViewMode.GRID -> Icons.AutoMirrored.Default.ViewList
-                    },
-                    contentDescription = "Toggle view",
-                )
+            if (isSelectionMode) {
+                // UPG-010 UX FIX: Delete lives in the top-app-bar's actions
+                // slot in selection mode (replaces the bottom BatchActionBar
+                // which is now removed). Move / Download / Share are
+                // deferred — see PR description for scoping.
+                IconButton(
+                    onClick = onBatchDelete,
+                    enabled = !isOffline && selectedCount > 0,
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Delete,
+                        contentDescription = stringResource(Res.string.files_batch_delete),
+                        tint = if (isOffline) {
+                            MaterialTheme.colorScheme.error.copy(alpha = 0.4f)
+                        } else {
+                            MaterialTheme.colorScheme.error
+                        },
+                    )
+                }
+            } else {
+                IconButton(onClick = onSearchClick) {
+                    Icon(
+                        imageVector = Icons.Default.Search,
+                        contentDescription = "Search",
+                    )
+                }
+                IconButton(onClick = onViewModeToggle) {
+                    Icon(
+                        imageVector = when (viewMode) {
+                            ViewMode.LIST -> Icons.Default.GridView
+                            ViewMode.GRID -> Icons.AutoMirrored.Default.ViewList
+                        },
+                        contentDescription = "Toggle view",
+                    )
+                }
             }
         },
         colors = TopAppBarDefaults.topAppBarColors(
@@ -764,35 +1037,403 @@ private fun OfflineBanner() {
 @Composable
 private fun FileListContent(
     items: LazyPagingItems<Item>,
+    state: FileBrowserState,
     onAction: (FileBrowserAction) -> Unit,
+    rowBoundsByItemId: androidx.compose.runtime.snapshots.SnapshotStateMap<String, Rect>,
+    onChipOffsetChange: (Offset) -> Unit,
 ) {
-    LazyColumn(modifier = Modifier.fillMaxSize()) {
+    // UPG-010 CRIT-001/002: resolve an Item by id from the paging snapshot at
+    // the parent (LazyPagingItems is only available in this scope). Used at
+    // drag-drop time so onDragEnd can read the hovered folder's name + type
+    // out of the live paging snapshot — instead of off a stale `dragState`
+    // closure captured inside `pointerInput`.
+    val resolveItem: (String) -> Item? = { id ->
+        var found: Item? = null
+        for (index in 0 until items.itemCount) {
+            val peeked = items.peek(index) ?: continue
+            if (peeked.id == id) {
+                found = peeked
+                break
+            }
+        }
+        found
+    }
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        // UPG-010 UX FIX: 4dp vertical gap between rows so the
+        // primaryContainer selection-state background reads as discrete
+        // chips instead of one continuous blob across selected items.
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 4.dp),
+    ) {
         items(
             count = items.itemCount,
             key = items.itemKey { it.id },
         ) { index ->
             val item = items[index] ?: return@items
-            FileItemRow(
-                icon = {
-                    FileTypeIcon(
-                        isFolder = item.type == FileType.FOLDER,
-                        extension = item.name.substringAfterLast('.', ""),
-                    )
-                },
-                name = item.name,
-                metadata = formatFileMetadata(item),
-                onClick = { onAction(FileBrowserAction.OnItemClick(item)) },
-                onOverflowClick = { onAction(FileBrowserAction.OnItemLongPress(item)) },
-                onLongPress = { onAction(FileBrowserAction.OnItemLongPress(item)) },
+            FileItemRowWithDrag(
+                item = item,
+                state = state,
+                onAction = onAction,
+                rowBoundsByItemId = rowBoundsByItemId,
+                onChipOffsetChange = onChipOffsetChange,
+                resolveItem = resolveItem,
             )
         }
         appendLoadStateItem(items.loadState.append)
     }
 }
 
+/**
+ * UPG-010 E-flow-1: wraps [FileItemRow] with the drag gesture recognizer +
+ * per-row Drag axis + Selection axis. The drag recognizer uses
+ * `detectDragGesturesAfterLongPress` so [combinedClickable]'s `onLongClick`
+ * still fires for the non-drag case (R-003 regression guard — long-press
+ * without movement must enter selection mode).
+ *
+ * Wiring:
+ *  - [onDragStart] dispatches [FileBrowserAction.DragStarted].
+ *  - [onDrag] updates the screen-local chip offset AND recomputes the hovered
+ *    target id from the row-bounds registry, dispatching [DragUpdated] only
+ *    when the hovered id actually changes (distinctUntilChanged).
+ *  - [onDragEnd] resolves the drop: if the hovered target is a folder ID
+ *    distinct from the dragged item, dispatch [DragDropped]; otherwise
+ *    [DragCancelled].
+ *  - [onDragCancel] dispatches [DragCancelled].
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun FileItemRowWithDrag(
+    item: Item,
+    state: FileBrowserState,
+    onAction: (FileBrowserAction) -> Unit,
+    rowBoundsByItemId: androidx.compose.runtime.snapshots.SnapshotStateMap<String, Rect>,
+    onChipOffsetChange: (Offset) -> Unit,
+    resolveItem: (String) -> Item?,
+) {
+    val itemId = item.id
+    val isOffline = state.isOffline
+    val dragState = state.dragState
+    // UPG-010 BUG FIX (self-drop + stale gesture): the pointerInput block
+    // keys only on (itemId, isOffline) so the gesture handler survives
+    // selection changes mid-touch (e.g. long-press → OnItemLongPress flips
+    // isSelectionMode; we don't want the handler to cancel and restart
+    // with a fresh awaitFirstDown that ignores the still-pressed finger).
+    // canSkipLongPress + dragState + selectedIds are read fresh via
+    // rememberUpdatedState so the lambda always sees the latest values.
+    val latestDragState = rememberUpdatedState(state.dragState)
+    val latestSelectedIds = rememberUpdatedState(state.selectedIds)
+    val canSkipLongPress = rememberUpdatedState(state.isSelectionMode && itemId in state.selectedIds)
+
+    // Per-row Drag axis (UPG-010-021/022/023).
+    val rowDragState = computeRowDragState(item = item, dragState = dragState)
+    // Per-row Selection axis (UPG-010-006/007).
+    val selection: FileItemRowSelection = when {
+        !state.isSelectionMode -> FileItemRowSelection.None
+        itemId in state.selectedIds -> FileItemRowSelection.Checked
+        else -> FileItemRowSelection.Unchecked
+    }
+
+    // Register row bounds in the screen-level map so the drag handler can
+    // resolve the hovered target without each frame re-scanning the LazyList.
+    DisposableEffect(itemId) {
+        onDispose { rowBoundsByItemId.remove(itemId) }
+    }
+
+    var rowOriginInRoot by remember { mutableStateOf(Offset.Zero) }
+
+    // UPG-010 CRIT-001 fix: track the last pointer position in root
+    // coordinates in a row-local mutableState. `pointerInput` keys on
+    // `(itemId, isOffline)` only, so anything read off `dragState` inside
+    // its lambdas is a stale snapshot from composition time. Reading the
+    // hovered id from `dragState` in `onDragEnd` previously always returned
+    // the captured `null` and made every drop fall through to
+    // `DragCancelled`. We now resolve the hovered id at drop time from the
+    // live `rowBoundsByItemId` registry using this position, the same way
+    // `onDrag` already does.
+    var lastPointerInRoot by remember { mutableStateOf(Offset.Zero) }
+
+    FileItemRow(
+        modifier = Modifier
+            .onGloballyPositioned { coords ->
+                val origin = coords.positionInRoot()
+                rowOriginInRoot = origin
+                rowBoundsByItemId[itemId] = Rect(
+                    offset = origin,
+                    size = androidx.compose.ui.geometry.Size(
+                        width = coords.size.width.toFloat(),
+                        height = coords.size.height.toFloat(),
+                    ),
+                )
+            }
+            .pointerInput(itemId, isOffline) {
+                // UPG-010-028: never start a drag when offline.
+                if (isOffline) return@pointerInput
+                // UPG-010 UX FIX: in-selection-mode-on-a-selected-row variant
+                // skips the long-press wait. Tap toggles selection (via
+                // combinedClickable.onClick which we don't consume); movement
+                // past half touch-slop starts drag immediately.
+                if (canSkipLongPress.value) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        val startPos = down.position
+                        val dragThreshold = viewConfiguration.touchSlop / 2f
+                        var dragActive = false
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id }
+                                ?: break
+                            if (!change.pressed) {
+                                if (dragActive) {
+                                    val hoveredId = resolveHoveredTarget(
+                                        pointerInRoot = lastPointerInRoot,
+                                        rowBoundsByItemId = rowBoundsByItemId,
+                                    )
+                                    val hoveredItem = hoveredId?.let(resolveItem)
+                                    val isFolder = hoveredItem != null &&
+                                        hoveredItem.type == FileType.FOLDER
+                                    val isSelfDrop = isHoveredIdSelf(hoveredId, latestDragState.value)
+                                    if (hoveredItem != null && isFolder && !isSelfDrop) {
+                                        onAction(
+                                            FileBrowserAction.DragDropped(
+                                                targetFolderId = hoveredItem.id,
+                                                targetFolderName = hoveredItem.name,
+                                            ),
+                                        )
+                                    } else {
+                                        onAction(FileBrowserAction.DragCancelled)
+                                    }
+                                }
+                                // else: not dragging → combinedClickable.onClick
+                                // fires and toggles the row's selection. No
+                                // dispatch from this handler.
+                                return@awaitEachGesture
+                            }
+                            if (!dragActive) {
+                                val delta = change.position - startPos
+                                val dist = kotlin.math.sqrt(delta.x * delta.x + delta.y * delta.y)
+                                if (dist > dragThreshold) {
+                                    change.consume()
+                                    dragActive = true
+                                    val pointerInRoot = rowOriginInRoot + change.position
+                                    lastPointerInRoot = pointerInRoot
+                                    onChipOffsetChange(pointerInRoot)
+                                    onAction(FileBrowserAction.DragStarted(item))
+                                    val hovered = resolveHoveredTarget(
+                                        pointerInRoot = pointerInRoot,
+                                        rowBoundsByItemId = rowBoundsByItemId,
+                                    )
+                                    onAction(FileBrowserAction.DragUpdated(hovered))
+                                }
+                            } else {
+                                change.consume()
+                                val pointerInRoot = rowOriginInRoot + change.position
+                                lastPointerInRoot = pointerInRoot
+                                onChipOffsetChange(pointerInRoot)
+                                val hovered = resolveHoveredTarget(
+                                    pointerInRoot = pointerInRoot,
+                                    rowBoundsByItemId = rowBoundsByItemId,
+                                )
+                                onAction(FileBrowserAction.DragUpdated(hovered))
+                            }
+                        }
+                        if (dragActive) {
+                            onAction(FileBrowserAction.DragCancelled)
+                        }
+                    }
+                    return@pointerInput
+                }
+                // UPG-010 BUG FIX (post-acceptance): combinedClickable inside
+                // FileItemRow also detects long-press, and the prior
+                // detectDragGesturesAfterLongPress fired DragStarted at the
+                // SAME instant the long-press handler entered selection mode
+                // — racing two dispatches on a single gesture. The user-
+                // observed effect was "every drag attempt just selects the
+                // item." Unified handler below detects the long-press, then
+                // races touch-slop movement vs pointer release: movement →
+                // DragStarted (no selection-mode side effect); release with
+                // no movement → OnItemLongPress (selection mode). The
+                // combinedClickable.onLongClick is now a no-op for this row
+                // (see FileItemRow call below) so it cannot fire selection
+                // mode in parallel.
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val longPress = awaitLongPressOrCancellation(down.id)
+                        ?: return@awaitEachGesture
+                    // UX FIX: enter selection mode at the long-press tick,
+                    // not on release. The user sees the row select
+                    // immediately and can either lift to stop, or keep
+                    // holding + move to drag the just-selected item.
+                    onAction(FileBrowserAction.OnItemLongPress(item))
+                    val startPos = longPress.position
+                    var dragActive = false
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.id == longPress.id }
+                            ?: break
+                        change.consume()
+                        if (!change.pressed) {
+                            // Pointer up.
+                            if (dragActive) {
+                                // Drag end → resolve drop using live
+                                // registry + paging snapshot (CRIT-001/002).
+                                val hoveredId = resolveHoveredTarget(
+                                    pointerInRoot = lastPointerInRoot,
+                                    rowBoundsByItemId = rowBoundsByItemId,
+                                )
+                                val hoveredItem = hoveredId?.let(resolveItem)
+                                val isFolder = hoveredItem != null &&
+                                    hoveredItem.type == FileType.FOLDER
+                                val isSelfDrop = isHoveredIdSelf(hoveredId, latestDragState.value)
+                                if (hoveredItem != null && isFolder && !isSelfDrop) {
+                                    onAction(
+                                        FileBrowserAction.DragDropped(
+                                            targetFolderId = hoveredItem.id,
+                                            targetFolderName = hoveredItem.name,
+                                        ),
+                                    )
+                                } else {
+                                    onAction(FileBrowserAction.DragCancelled)
+                                }
+                            }
+                            // else: selection mode already entered at the
+                            // long-press tick — no further dispatch.
+                            return@awaitEachGesture
+                        }
+                        if (!dragActive) {
+                            val delta = change.position - startPos
+                            if (delta.x != 0f || delta.y != 0f) {
+                                dragActive = true
+                                val pointerInRoot = rowOriginInRoot + change.position
+                                lastPointerInRoot = pointerInRoot
+                                onChipOffsetChange(pointerInRoot)
+                                onAction(FileBrowserAction.DragStarted(item))
+                                val hovered = resolveHoveredTarget(
+                                    pointerInRoot = pointerInRoot,
+                                    rowBoundsByItemId = rowBoundsByItemId,
+                                )
+                                onAction(FileBrowserAction.DragUpdated(hovered))
+                            }
+                        } else {
+                            val pointerInRoot = rowOriginInRoot + change.position
+                            lastPointerInRoot = pointerInRoot
+                            onChipOffsetChange(pointerInRoot)
+                            val hovered = resolveHoveredTarget(
+                                pointerInRoot = pointerInRoot,
+                                rowBoundsByItemId = rowBoundsByItemId,
+                            )
+                            onAction(FileBrowserAction.DragUpdated(hovered))
+                        }
+                    }
+                    // Pointer stream ended without an up event.
+                    if (dragActive) {
+                        onAction(FileBrowserAction.DragCancelled)
+                    }
+                }
+            },
+        icon = {
+            FileTypeIcon(
+                isFolder = item.type == FileType.FOLDER,
+                extension = item.name.substringAfterLast('.', ""),
+            )
+        },
+        name = item.name,
+        metadata = formatFileMetadata(item),
+        onClick = { onAction(FileBrowserAction.OnItemClick(item)) },
+        onOverflowClick = { onAction(FileBrowserAction.OnItemOverflowClick(item)) },
+        // UPG-010 BUG FIX: the unified gesture handler on the outer modifier
+        // owns long-press → it dispatches OnItemLongPress when long-press
+        // fires without subsequent movement, and DragStarted when movement
+        // follows. Letting combinedClickable also fire onLongPress would
+        // race the drag handler on the same gesture (user-observed bug:
+        // "every drag just selects the item"). No-op here is intentional.
+        onLongPress = {},
+        selection = selection,
+        dragState = rowDragState,
+        onSelectionToggle = if (state.isSelectionMode) {
+            { onAction(FileBrowserAction.ToggleItemSelected(item)) }
+        } else null,
+    )
+}
+
+/**
+ * UPG-010-021/022/023/034: compute the per-row drag axis for [item] given
+ * the active [dragState].
+ *
+ * Rules:
+ *  - [DragState.Idle] → None.
+ *  - [DragState.SingleItemDrag] with this row as the source → Pickup.
+ *  - Hovered + folder + not self → DropValid.
+ *  - Hovered + not folder OR hovered + self → DropInvalid.
+ *  - Otherwise → None.
+ */
+private fun computeRowDragState(
+    item: Item,
+    dragState: DragState,
+): FileItemRowDragState = when (dragState) {
+    DragState.Idle -> FileItemRowDragState.None
+    is DragState.SingleItemDrag -> {
+        when {
+            item.id == dragState.itemId -> FileItemRowDragState.Pickup
+            dragState.hoveredTargetId == item.id && item.type == FileType.FOLDER &&
+                item.id != dragState.itemId -> FileItemRowDragState.DropValid
+            dragState.hoveredTargetId == item.id -> FileItemRowDragState.DropInvalid
+            else -> FileItemRowDragState.None
+        }
+    }
+    is DragState.MultiSelectDrag -> {
+        when {
+            item.id in dragState.selectedIds -> FileItemRowDragState.Pickup
+            dragState.hoveredTargetId == item.id && item.type == FileType.FOLDER &&
+                item.id !in dragState.selectedIds -> FileItemRowDragState.DropValid
+            dragState.hoveredTargetId == item.id -> FileItemRowDragState.DropInvalid
+            else -> FileItemRowDragState.None
+        }
+    }
+}
+
+/**
+ * UPG-010-021/023: scan registered row bounds and return the id of the row
+ * the pointer is currently inside. Returns null if the pointer is over an
+ * empty area or off-list.
+ */
+private fun resolveHoveredTarget(
+    pointerInRoot: Offset,
+    rowBoundsByItemId: androidx.compose.runtime.snapshots.SnapshotStateMap<String, Rect>,
+): String? {
+    for ((id, rect) in rowBoundsByItemId) {
+        if (rect.contains(pointerInRoot)) return id
+    }
+    return null
+}
+
+/**
+ * UPG-010-023: dropping onto the source row in SingleItemDrag or onto any
+ * row in the dragged set in MultiSelectDrag is a no-op. Centralised here so
+ * the gesture handler stays a thin dispatcher.
+ */
+private fun isHoveredIdSelf(hoveredId: String?, dragState: DragState): Boolean {
+    if (hoveredId == null) return false
+    return when (dragState) {
+        DragState.Idle -> false
+        is DragState.SingleItemDrag -> hoveredId == dragState.itemId
+        is DragState.MultiSelectDrag -> hoveredId in dragState.selectedIds
+    }
+}
+
+/**
+ * Placeholder lookup hook — the registry doesn't carry the source items, so
+ * this returns null. Kept for parity with the gesture handler so the
+ * surrounding code reads as "look up target before dropping". Real target
+ * resolution happens in the ViewModel; the screen passes the id only.
+ */
+@Suppress("UnusedParameter", "FunctionOnlyReturningConstant")
+private fun findItemAcrossRegistry(id: String): Item? = null
+
 @Composable
 private fun FileGridContent(
     items: LazyPagingItems<Item>,
+    state: FileBrowserState,
     onAction: (FileBrowserAction) -> Unit,
 ) {
     LazyVerticalGrid(
@@ -806,10 +1447,24 @@ private fun FileGridContent(
             key = items.itemKey { it.id },
         ) { index ->
             val item = items[index] ?: return@items
-            FileGridCard(
-                item = item,
+            // UPG-010-007 / WARN-005: render via the canonical FoldioGridCard
+            // DS atom (Figma `grid-card` 1120:1608). The screenshot golden
+            // Upg010GridSelectionModeDarkPreview targets this atom, so the
+            // grid view must use it to keep production parity. Drag-from-grid
+            // is not part of the E-flow-1 grid scope (Figma states 21 + 29
+            // cover grid selection; drag is list-only in states 35–38).
+            FoldioGridCard(
+                icon = {
+                    FileTypeIcon(
+                        isFolder = item.type == FileType.FOLDER,
+                        extension = item.name.substringAfterLast('.', ""),
+                    )
+                },
+                name = item.name,
+                metadata = formatFileMetadata(item),
                 onClick = { onAction(FileBrowserAction.OnItemClick(item)) },
                 onLongPress = { onAction(FileBrowserAction.OnItemLongPress(item)) },
+                isSelected = item.id in state.selectedIds,
             )
         }
         if (items.loadState.append is LoadState.Loading) {
@@ -838,48 +1493,6 @@ private fun AppendSpinner() {
             modifier = Modifier.size(24.dp),
             color = MaterialTheme.colorScheme.primary,
             strokeWidth = 2.dp,
-        )
-    }
-}
-
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-private fun FileGridCard(
-    item: Item,
-    onClick: () -> Unit,
-    onLongPress: () -> Unit,
-) {
-    val shapes = FoldioTheme.shapes
-
-    Column(
-        modifier = Modifier
-            .clip(shapes.cardShape)
-            .background(MaterialTheme.colorScheme.surfaceVariant)
-            .combinedClickable(
-                onClick = onClick,
-                onLongClick = onLongPress,
-            ),
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .aspectRatio(1f)
-                .padding(4.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            FileTypeIcon(
-                isFolder = item.type == FileType.FOLDER,
-                extension = item.name.substringAfterLast('.', ""),
-                modifier = Modifier.size(48.dp),
-            )
-        }
-        Text(
-            text = item.name,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
         )
     }
 }

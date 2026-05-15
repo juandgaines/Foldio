@@ -2,6 +2,7 @@ package com.plcoding.foldio.navigation
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.LaunchedEffect
@@ -15,7 +16,18 @@ import androidx.navigation.NavGraphBuilder
 import androidx.navigation.compose.composable
 import androidx.navigation.navigation
 import androidx.navigation.toRoute
+import androidx.compose.material3.SnackbarResult
 import com.plcoding.foldio.core.presentation.util.ObserveAsEvents
+import foldio.composeapp.generated.resources.Res
+import foldio.composeapp.generated.resources.files_batch_delete_error_plural
+import foldio.composeapp.generated.resources.files_batch_delete_error_singular
+import foldio.composeapp.generated.resources.files_batch_delete_success_plural
+import foldio.composeapp.generated.resources.files_batch_delete_success_singular
+import foldio.composeapp.generated.resources.files_batch_move_error_plural
+import foldio.composeapp.generated.resources.files_batch_move_error_singular
+import foldio.composeapp.generated.resources.files_batch_move_success
+import foldio.composeapp.generated.resources.files_batch_retry
+import org.jetbrains.compose.resources.getString
 import com.plcoding.foldio.filemanagement.presentation.browser.FileBrowserAction
 import com.plcoding.foldio.filemanagement.presentation.browser.FileBrowserEvent
 import com.plcoding.foldio.filemanagement.presentation.browser.FileBrowserScreen
@@ -130,8 +142,85 @@ fun NavGraphBuilder.homeNavGraph(navController: NavController) {
                         navController.navigate(MovePickerRoute(event.itemId))
                     }
                     is FileBrowserEvent.ShowError -> {
+                        // UPG-010-032: error snackbars (delete + move + open-folder
+                        // failures + batch SSE failures) display for 10 s so the
+                        // user has time to read recovery details. Material 3
+                        // `SnackbarDuration.Long` is the 10 s preset; success
+                        // snackbars keep the default Short (4 s) convention.
                         snackbarHostState.currentSnackbarData?.dismiss()
-                        snackbarHostState.showSnackbar(event.message.asStringAsync())
+                        snackbarHostState.showSnackbar(
+                            message = event.message.asStringAsync(),
+                            duration = SnackbarDuration.Long,
+                        )
+                    }
+                    // UPG-010 E-flow-1: batch-outcome snackbars. The screen-level
+                    // SnackbarHost shows the string via Material3 default rendering
+                    // today; a follow-up will route these through `FoldioSnackbar`
+                    // Kind=Success/Error/Move once the host supports the custom
+                    // snackbar slot. For now we surface localized copy so the
+                    // user gets the correct outcome message and ACs UPG-010-015 /
+                    // UPG-010-026 are observable in code.
+                    is FileBrowserEvent.ShowDeleteSuccessSnackbar -> {
+                        snackbarHostState.currentSnackbarData?.dismiss()
+                        val resId = if (event.deletedCount == 1) {
+                            Res.string.files_batch_delete_success_singular
+                        } else {
+                            Res.string.files_batch_delete_success_plural
+                        }
+                        snackbarHostState.showSnackbar(
+                            getString(resId, event.deletedCount),
+                        )
+                    }
+                    is FileBrowserEvent.ShowDeleteErrorSnackbar -> {
+                        snackbarHostState.currentSnackbarData?.dismiss()
+                        val resId = if (event.failedCount == 1) {
+                            Res.string.files_batch_delete_error_singular
+                        } else {
+                            Res.string.files_batch_delete_error_plural
+                        }
+                        val result = snackbarHostState.showSnackbar(
+                            message = getString(resId, event.failedCount),
+                            actionLabel = getString(Res.string.files_batch_retry),
+                            withDismissAction = true,
+                            duration = SnackbarDuration.Long,
+                        )
+                        if (result == SnackbarResult.ActionPerformed) {
+                            viewModel.onAction(
+                                FileBrowserAction.RetryBatchDelete(event.retryIds),
+                            )
+                        } else {
+                            viewModel.onAction(FileBrowserAction.DismissErrorSnackbar)
+                        }
+                    }
+                    is FileBrowserEvent.ShowMoveSuccessSnackbar -> {
+                        snackbarHostState.currentSnackbarData?.dismiss()
+                        snackbarHostState.showSnackbar(
+                            getString(Res.string.files_batch_move_success, event.folderName),
+                        )
+                    }
+                    is FileBrowserEvent.ShowMoveErrorSnackbar -> {
+                        snackbarHostState.currentSnackbarData?.dismiss()
+                        val resId = if (event.failedCount == 1) {
+                            Res.string.files_batch_move_error_singular
+                        } else {
+                            Res.string.files_batch_move_error_plural
+                        }
+                        val result = snackbarHostState.showSnackbar(
+                            message = getString(resId, event.failedCount),
+                            actionLabel = getString(Res.string.files_batch_retry),
+                            withDismissAction = true,
+                            duration = SnackbarDuration.Long,
+                        )
+                        if (result == SnackbarResult.ActionPerformed) {
+                            viewModel.onAction(
+                                FileBrowserAction.RetryBatchMove(
+                                    itemIds = event.retryIds,
+                                    targetParentId = event.targetParentId,
+                                ),
+                            )
+                        } else {
+                            viewModel.onAction(FileBrowserAction.DismissErrorSnackbar)
+                        }
                     }
                 }
             }

@@ -92,7 +92,71 @@ data class FileBrowserState(
      * `OPERATION_PROGRESS` / `OPERATION_COMPLETED` / `OPERATION_FAILED` events.
      */
     val activeBatchOperation: BatchProgress? = null,
+    /**
+     * UPG-010-011: visibility of the multi-item delete confirmation
+     * `FoldioDialog`. `true` means the dialog is up; tapping Delete in the
+     * batch action bar flips this on, ConfirmBatchDelete or DismissDialog
+     * flips it off.
+     */
+    val showBatchDeleteDialog: Boolean = false,
+    /**
+     * UPG-010 UX FIX: pending drag-drop move target. Populated when the user
+     * releases a drag over a valid folder; cleared on confirm or cancel of
+     * the move-confirmation dialog. Null while no move is pending.
+     */
+    val pendingMoveTarget: PendingMoveTarget? = null,
+    /**
+     * UPG-010 E-flow-1: three-state drag machine.
+     * `Idle` is the default; `SingleItemDrag` and `MultiSelectDrag` are the
+     * two transient drag-in-flight states. Chip pointer offset is held
+     * screen-locally (NOT here) so per-frame updates do not trigger ViewModel
+     * state recomposition (UPG-010-020).
+     */
+    val dragState: DragState = DragState.Idle,
+    /**
+     * UPG-010-029/030: pending batch-delete retry list. Populated when
+     * `batchDelete` fails so a Retry tap in the error snackbar can re-submit
+     * the same IDs without forcing the user back into selection mode.
+     * Cleared on success or `DismissErrorSnackbar`.
+     */
+    val batchDeleteRetryIds: List<String> = emptyList(),
+    /**
+     * UPG-010-031: pending batch-move retry IDs. Populated when `batchMove`
+     * fails so a Retry tap in the error snackbar can re-submit the same IDs
+     * with the same target. Cleared on success or `DismissErrorSnackbar`.
+     */
+    val batchMoveRetryItemIds: List<String> = emptyList(),
+    /**
+     * UPG-010-031: pending batch-move retry target. `null` = no pending retry
+     * (Retry hidden); non-null is the target parent ID (empty string = root).
+     */
+    val batchMoveRetryTarget: String? = null,
 )
+
+/**
+ * UPG-010 E-flow-1: three-state drag machine (GAP-010-001 resolved — Option A).
+ *
+ * - [Idle] — default, no drag in flight. No `FoldioDragOverlay` rendered.
+ * - [SingleItemDrag] — drag started from a single row while NOT in selection
+ *   mode. The chip shows the dragged item's filename (UPG-010-034).
+ * - [MultiSelectDrag] — drag started while in selection mode; carries the
+ *   full selected set + the dragged row. Chip shows "N items" (UPG-010-035).
+ *
+ * `hoveredTargetId` in both active variants is the folder ID currently under
+ * the pointer (null when hovering non-target areas), driving per-row Drag axis
+ * (DropValid / DropInvalid) overrides in the screen.
+ */
+sealed interface DragState {
+    data object Idle : DragState
+    data class SingleItemDrag(
+        val itemId: String,
+        val hoveredTargetId: String? = null,
+    ) : DragState
+    data class MultiSelectDrag(
+        val selectedIds: Set<String>,
+        val hoveredTargetId: String? = null,
+    ) : DragState
+}
 
 /**
  * Snapshot of an in-flight async batch operation (UPG-002-029). Pure VM
@@ -109,3 +173,16 @@ data class BatchProgress(
 enum class BatchKind { DELETE, MOVE }
 
 enum class ViewMode { LIST, GRID }
+
+/**
+ * UPG-010 UX FIX: pending drag-drop move target. Holds the resolved
+ * destination folder + the ids that will be moved on confirmation. The
+ * batchMove API call is gated behind a confirmation dialog (per user
+ * request) so accidental drops can be cancelled.
+ */
+data class PendingMoveTarget(
+    val targetFolderId: String,
+    val targetFolderName: String,
+    val itemIds: List<String>,
+    val wasMultiSelect: Boolean,
+)
