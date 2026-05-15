@@ -34,6 +34,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.receiveAsFlow
@@ -494,8 +495,22 @@ class FileBrowserViewModel(
      * collector lives in viewModelScope and is cancelled on VM clear.
      */
     private fun observeRailFolders() {
-        parentIdFlow
-            .flatMapLatest { parentId -> fileRepository.observeFolderChildren(parentId) }
+        // UPG-015 (issue #90): rail shows the PARENT of the current folder's
+        // children with the current folder highlighted in the rows — not the
+        // current folder's children. This makes "what's currently selected"
+        // visible to the user (matches Figma `2305:14248` with the Selected
+        // row treatment). The rail's parent is therefore the last entry on
+        // `folderStack` (the ancestor chain excludes the current folder).
+        //  - Root view (currentFolder == null, folderStack empty) → parent = null,
+        //    rail shows root's children with no selection.
+        //  - One level in (currentFolder = /Work, folderStack = []) →
+        //    parent = null, rail shows root's children with /Work highlighted.
+        //  - Deep (currentFolder = /Work/Web, folderStack = [Work]) →
+        //    parent = /Work, rail shows /Work's children with /Web highlighted.
+        _state
+            .map { it.folderStack.lastOrNull()?.id }
+            .distinctUntilChanged()
+            .flatMapLatest { railParentId -> fileRepository.observeFolderChildren(railParentId) }
             .onEach { folders ->
                 _state.update {
                     it.copy(

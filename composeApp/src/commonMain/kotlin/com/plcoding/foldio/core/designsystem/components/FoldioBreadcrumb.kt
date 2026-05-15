@@ -1,8 +1,10 @@
 package com.plcoding.foldio.core.designsystem.components
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
@@ -12,11 +14,13 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -75,20 +79,35 @@ fun FoldioBreadcrumb(
         }
 
         Column(modifier = modifier) {
+            // UPG-015 (issue #90) — pill chrome rebuilt to match Figma `824:253`:
+            //  - 1dp border via `outlineVariant`
+            //  - 10dp corner radius (was 20dp)
+            //  - 4dp gap between items, 15dp leading / 1dp trailing padding
+            //  - 13sp Inter Medium text (current crumb in onSurface, ancestors
+            //    in onSurfaceVariant — last-crumb emphasis is now textual, not
+            //    color-coded with primary)
+            //  - chevron_right separator at 14sp tint onSurfaceVariant
             Row(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(20.dp))
-                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(MaterialTheme.colorScheme.surface)
+                    .border(
+                        width = 1.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant,
+                        shape = RoundedCornerShape(10.dp),
+                    )
                     .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                    .padding(start = 15.dp, end = 1.dp, top = 1.dp, bottom = 1.dp),
                 verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 visibleItems.forEachIndexed { index, item ->
                     val isLast = index == visibleItems.lastIndex
                     if (item == null) {
                         Text(
                             text = "…",
-                            style = MaterialTheme.typography.bodySmall,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier
                                 .clickable { onOverflowExpandedChange?.invoke(true) }
@@ -97,13 +116,14 @@ fun FoldioBreadcrumb(
                     } else {
                         val isCurrent = isLast
                         val color = if (isCurrent) {
-                            MaterialTheme.colorScheme.primary
+                            MaterialTheme.colorScheme.onSurface
                         } else {
                             MaterialTheme.colorScheme.onSurfaceVariant
                         }
                         Text(
                             text = item.name,
-                            style = MaterialTheme.typography.bodySmall,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
                             color = color,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -116,10 +136,10 @@ fun FoldioBreadcrumb(
                     }
                     if (!isLast) {
                         Icon(
-                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            imageVector = Icons.Default.ChevronRight,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(16.dp),
+                            modifier = Modifier.size(14.dp),
                         )
                     }
                 }

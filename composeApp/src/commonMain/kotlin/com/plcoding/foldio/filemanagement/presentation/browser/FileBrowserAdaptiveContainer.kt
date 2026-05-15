@@ -246,20 +246,19 @@ private fun FileBrowserRailPane(
     state: FileBrowserState,
     onAction: (FileBrowserAction) -> Unit,
 ) {
-    val header: FolderTreeHeader = if (state.railCurrentFolder == null) {
+    // UPG-015 (issue #90): rail anchor = PARENT of current folder. Crumbs
+    // shown in the rail header are `folderStack` (the ancestor chain that
+    // excludes `currentFolder`). The current folder itself appears as a
+    // highlighted ROW, not as the trailing crumb, so users see "this is
+    // the folder I'm in" without losing sibling context.
+    val header: FolderTreeHeader = if (state.folderStack.isEmpty()) {
         FolderTreeHeader.Root
     } else {
         val crumbs = buildList {
             add(BreadcrumbItem(id = null, name = "Folders"))
-            state.railFolderStack.forEach { folder ->
+            state.folderStack.forEach { folder ->
                 add(BreadcrumbItem(id = folder.id, name = folder.name))
             }
-            add(
-                BreadcrumbItem(
-                    id = state.railCurrentFolder.id,
-                    name = state.railCurrentFolder.name,
-                ),
-            )
         }
         FolderTreeHeader.Nested(crumbs = crumbs)
     }
@@ -288,8 +287,9 @@ private fun FileBrowserRailPane(
         },
         onCreateFolder = { onAction(FileBrowserAction.RailCreateFolder) },
         onBreadcrumbCrumbClick = { idx ->
-            val currentIndex = 1 + state.railFolderStack.size // index of railCurrentFolder
-            if (idx == currentIndex) return@FoldioFolderTreeDrawer
+            // Crumb 0 = "Folders" / root; crumb i (1..stack.size) = folderStack[i-1].
+            // The last crumb is now the rail's anchor (parent of current) so it
+            // remains tappable as a "drill rail one level up" action.
             onAction(FileBrowserAction.RailNavigateUp(crumbIndex = idx))
         },
         modifier = Modifier.fillMaxSize(),
