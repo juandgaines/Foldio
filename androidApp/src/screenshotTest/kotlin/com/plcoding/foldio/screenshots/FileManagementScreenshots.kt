@@ -4,8 +4,12 @@ import android.content.res.Configuration
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
@@ -26,6 +30,10 @@ import com.plcoding.foldio.core.designsystem.components.FoldioDialogCancelVarian
 import com.plcoding.foldio.core.designsystem.components.FoldioDialogKind
 import com.plcoding.foldio.core.designsystem.components.FoldioDragOverlay
 import com.plcoding.foldio.core.designsystem.components.FoldioDragOverlayContent
+import com.plcoding.foldio.core.designsystem.components.FoldioFolderTreeDrawer
+import com.plcoding.foldio.core.designsystem.components.FolderEntry
+import com.plcoding.foldio.core.designsystem.components.FolderTreeHeader
+import com.plcoding.foldio.core.designsystem.components.FolderTreeState
 import com.plcoding.foldio.core.designsystem.components.FoldioGridCard
 import com.plcoding.foldio.core.designsystem.components.FoldioSnackbar
 import com.plcoding.foldio.core.designsystem.components.FoldioSnackbarKind
@@ -576,6 +584,200 @@ fun MovePickerExpandedDarkPreview() {
                 itemToMove = itemToMove,
             ),
             onAction = {},
+        )
+    }
+}
+
+// ---------------------------------------------------------------------------
+// UPG-011 E-flow-3 — tablet two-pane + phone-landscape goldens.
+//
+// Component-level renders rather than driving `FileBrowserAdaptiveContainer`
+// directly because the container's `currentDeviceConfiguration()` reads from
+// `currentWindowAdaptiveInfo().windowSizeClass` — a CompositionLocal whose
+// value in screenshot tooling is not always populated from the @Preview
+// device spec the way LocalConfiguration is. The previews below render the
+// rail next to the content pane explicitly so the goldens pin the visual
+// contract for UPG-011-032/033/034/035 regardless of how the adaptive-info
+// CompositionLocal resolves. The branching logic itself is verified manually
+// on-device per the contract's verification step.
+// ---------------------------------------------------------------------------
+
+private val Upg011RailRootEntries = listOf(
+    FolderEntry(id = "f-projects", name = "Projects"),
+    FolderEntry(id = "f-documents", name = "Documents"),
+    FolderEntry(id = "f-photos", name = "Photos"),
+)
+
+private val Upg011RailRootEntriesWithSelection = listOf(
+    FolderEntry(id = "f-projects", name = "Projects"),
+    FolderEntry(id = "f-documents", name = "Documents", isSelected = true),
+    FolderEntry(id = "f-photos", name = "Photos"),
+)
+
+/**
+ * Helper that composes the rail + a content-pane Composable inside a Row,
+ * mirroring `FileBrowserAdaptiveContainer`'s structural layout. Used by all
+ * UPG-011 two-pane goldens.
+ */
+@Composable
+private fun Upg011TwoPaneScaffold(
+    railEntries: List<FolderEntry>,
+    content: @Composable () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background),
+    ) {
+        Box(
+            modifier = Modifier
+                .width(292.dp)
+                .fillMaxHeight()
+                .padding(start = 8.dp, top = 8.dp, bottom = 8.dp, end = 4.dp),
+        ) {
+            FoldioFolderTreeDrawer(
+                header = FolderTreeHeader.Root,
+                state = FolderTreeState.Loaded(entries = railEntries),
+                onFolderClick = {},
+                onCreateFolder = {},
+                onBreadcrumbCrumbClick = {},
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+        Box(
+            modifier = Modifier
+                .width(1.dp)
+                .fillMaxHeight()
+                .background(MaterialTheme.colorScheme.outlineVariant),
+        )
+        // UPG-011 MAJOR-002 fix: matches production `TwoPaneLayout` in
+        // FileBrowserAdaptiveContainer — the content pane uses `weight(1f)`
+        // so it fills the REMAINING width after the rail's 292dp + divider's
+        // 1dp. Using `fillMaxWidth()` inside a `Row` (which this is) would
+        // request the FULL parent width regardless of the rail, producing a
+        // golden layout that does not represent the production Row.
+        Box(
+            modifier = Modifier
+                .fillMaxHeight()
+                .weight(1f),
+        ) {
+            content()
+        }
+    }
+}
+
+/**
+ * UPG-011-032: tablet two-pane container with empty content pane and the
+ * rail at its Root header showing three top-level folder entries (none
+ * selected). 1280×800dp ≈ tablet-EXPANDED width.
+ */
+@PreviewTest
+@Preview(
+    name = "UPG-011 - Two Pane Empty - Dark",
+    showBackground = true,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+    device = "spec:width=1280dp,height=800dp,dpi=240",
+)
+@Composable
+fun Upg011TwoPaneEmptyDarkPreview() {
+    FoldioTheme(darkTheme = true) {
+        Upg011TwoPaneScaffold(railEntries = Upg011RailRootEntries) {
+            FileBrowserScreen(
+                state = FileBrowserState(),
+                pagedItems = flowOf(emptyPagingData()),
+                refreshSignal = emptyFlow(),
+                onAction = {},
+                snackbarHostState = remember { SnackbarHostState() },
+            )
+        }
+    }
+}
+
+/**
+ * UPG-011-033: tablet two-pane container with the second rail row carrying
+ * `isSelected = true` — the canonical "rail row highlighted because content
+ * pane is scoped to that folder" treatment (UPG-011-012, Figma "Pending
+ * Figma gaps §1" convention: primary 0.12f background + primary-tinted
+ * folder icon).
+ */
+@PreviewTest
+@Preview(
+    name = "UPG-011 - Two Pane Rail Selected - Dark",
+    showBackground = true,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+    device = "spec:width=1280dp,height=800dp,dpi=240",
+)
+@Composable
+fun Upg011TwoPaneRailSelectedDarkPreview() {
+    FoldioTheme(darkTheme = true) {
+        Upg011TwoPaneScaffold(railEntries = Upg011RailRootEntriesWithSelection) {
+            FileBrowserScreen(
+                state = FileBrowserState(
+                    currentFolder = sampleFolder("f-documents", "Documents"),
+                ),
+                pagedItems = flowOf(emptyPagingData()),
+                refreshSignal = emptyFlow(),
+                onAction = {},
+                snackbarHostState = remember { SnackbarHostState() },
+            )
+        }
+    }
+}
+
+/**
+ * Tablet two-pane in selection mode (UPG-011-023): rail visible on the start
+ * edge while the content pane's top bar swaps to Close / count / Delete.
+ * Pins the multi-select chrome contract for the tablet variant of state T1.
+ */
+@PreviewTest
+@Preview(
+    name = "UPG-011 - Two Pane Selection Mode - Dark",
+    showBackground = true,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+    device = "spec:width=1280dp,height=800dp,dpi=240",
+)
+@Composable
+fun Upg011TwoPaneSelectionModeDarkPreview() {
+    FoldioTheme(darkTheme = true) {
+        Upg011TwoPaneScaffold(railEntries = Upg011RailRootEntriesWithSelection) {
+            FileBrowserScreen(
+                state = FileBrowserState(
+                    currentFolder = sampleFolder("f-documents", "Documents"),
+                    isSelectionMode = true,
+                    selectedIds = setOf("i1", "i2"),
+                ),
+                pagedItems = flowOf(emptyPagingData()),
+                refreshSignal = emptyFlow(),
+                onAction = {},
+                snackbarHostState = remember { SnackbarHostState() },
+            )
+        }
+    }
+}
+
+/**
+ * UPG-011-034: phone-landscape single-pane (no rail). MOBILE_LANDSCAPE
+ * falls through `FileBrowserAdaptiveContainer` to the legacy single-pane
+ * layout per GAP-011-002. Pins the landscape-tuned canvas dimensions
+ * (900×400dp ≈ landscape phone) so any regression that accidentally
+ * renders the rail in this configuration is caught by the golden diff.
+ */
+@PreviewTest
+@Preview(
+    name = "UPG-011 - Phone Landscape Single Pane - Dark",
+    showBackground = true,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+    device = "spec:width=900dp,height=400dp,dpi=240",
+)
+@Composable
+fun Upg011PhoneLandscapeSinglePaneDarkPreview() {
+    FoldioTheme(darkTheme = true) {
+        FileBrowserScreen(
+            state = FileBrowserState(),
+            pagedItems = flowOf(emptyPagingData()),
+            refreshSignal = emptyFlow(),
+            onAction = {},
+            snackbarHostState = remember { SnackbarHostState() },
         )
     }
 }

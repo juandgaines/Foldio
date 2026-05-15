@@ -154,6 +154,16 @@ import com.plcoding.foldio.filemanagement.domain.SortOrder
 import com.plcoding.foldio.filemanagement.presentation.util.formatFileMetadata
 import kotlinx.coroutines.flow.Flow
 
+/**
+ * @param onChipOffsetChange Optional hoist of the drag-chip pointer position.
+ *   When non-null (the canonical path used by `FileBrowserAdaptiveContainer`),
+ *   the screen propagates window-root pointer offsets to the parent and the
+ *   parent owns the [FoldioDragOverlay] render — this keeps the chip in the
+ *   coordinate space shared with the rail in two-pane mode so the chip
+ *   tracks the finger correctly across both panes. When null (existing
+ *   screenshot previews / direct callers), the screen keeps an internal
+ *   `dragChipOffset` mutableState and renders the overlay inline.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun FileBrowserScreen(
@@ -163,6 +173,7 @@ fun FileBrowserScreen(
     onAction: (FileBrowserAction) -> Unit,
     modifier: Modifier = Modifier,
     snackbarHostState: SnackbarHostState? = null,
+    onChipOffsetChange: ((Offset) -> Unit)? = null,
 ) {
     val items: LazyPagingItems<Item> = pagedItems.collectAsLazyPagingItems()
 
@@ -202,7 +213,20 @@ fun FileBrowserScreen(
     // UPG-010-020: chip pointer offset is screen-local — never pushed through
     // FileBrowserState or the ViewModel. Per-frame mutations would re-emit
     // state for every drag tick.
-    var dragChipOffset by remember { mutableStateOf(Offset.Zero) }
+    //
+    // UPG-011-031 fix: when `onChipOffsetChange` is hoisted (the canonical
+    // two-pane path via `FileBrowserAdaptiveContainer`), pass offsets to the
+    // parent and skip the inline overlay. The parent renders the overlay at
+    // the adaptive-container's root Box so the chip tracks the finger across
+    // both panes. When the callback is null we fall back to the legacy
+    // self-contained path (existing screenshot previews / direct callers).
+    var internalDragChipOffset by remember { mutableStateOf(Offset.Zero) }
+    val effectiveChipOffsetCallback: (Offset) -> Unit = if (onChipOffsetChange != null) {
+        onChipOffsetChange
+    } else {
+        { internalDragChipOffset = it }
+    }
+    val renderInlineOverlay = onChipOffsetChange == null
     // Track per-item row bounds in root coordinates so drag hover detection
     // can map the pointer position to a row id without re-emitting state on
     // every pointer event. Keyed by item id; cleared on dispose of the row.
@@ -319,7 +343,7 @@ fun FileBrowserScreen(
                 state = state,
                 onAction = onAction,
                 rowBoundsByItemId = rowBoundsByItemId,
-                onChipOffsetChange = { dragChipOffset = it },
+                onChipOffsetChange = effectiveChipOffsetCallback,
             )
         }
 
@@ -340,11 +364,18 @@ fun FileBrowserScreen(
         // UPG-010-020 / 035: floating drag overlay chip. Rendered above the
         // list whenever a drag is in flight. Position is `dragChipOffset`
         // (screen-local state) so per-frame updates don't churn the VM.
-        DragOverlay(
-            dragState = state.dragState,
-            chipOffset = dragChipOffset,
-            items = items,
-        )
+        //
+        // UPG-011-031 fix: in two-pane mode the adaptive container owns the
+        // overlay (it sits in the outer Box that wraps both rail + content
+        // panes), so the screen skips this inline render. The container
+        // exposes the same `DragOverlay` signature it imports from here.
+        if (renderInlineOverlay) {
+            DragOverlay(
+                dragState = state.dragState,
+                chipOffset = internalDragChipOffset,
+                items = items,
+            )
+        }
       }
     }
 
@@ -492,7 +523,7 @@ private fun BatchMoveConfirmationDialog(
  * `selectedIds.size`.
  */
 @Composable
-private fun DragOverlay(
+internal fun DragOverlay(
     dragState: DragState,
     chipOffset: Offset,
     items: LazyPagingItems<Item>,

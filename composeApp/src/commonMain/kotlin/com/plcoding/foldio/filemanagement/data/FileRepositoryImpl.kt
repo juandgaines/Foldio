@@ -130,6 +130,10 @@ internal class FileRepositoryImpl(
             }
     }
 
+    override fun observeFolderChildren(parentId: String?): Flow<List<Item>> =
+        itemDao.observeFoldersByParentId(parentId)
+            .map { entities -> entities.map { it.toDomain() } }
+
     override suspend fun getItem(
         id: String,
     ): Result<Item, DataError> {

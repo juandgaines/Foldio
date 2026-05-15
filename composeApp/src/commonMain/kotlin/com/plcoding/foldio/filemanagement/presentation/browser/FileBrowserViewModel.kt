@@ -64,6 +64,15 @@ class FileBrowserViewModel(
             observeSyncStatus()
             observeBatchSyncEvents()
             loadStorageUsage()
+            // UPG-011 (rail/content same-source): the rail's folder list is
+            // a reactive collection of Room's FOLDER children keyed on the
+            // same parentIdFlow that drives content paging. Both views
+            // update at the same Room-tick. The flow is auto-cancelled by
+            // `flatMapLatest` when parentIdFlow changes (no need to
+            // explicitly clear stale entries). Network freshness is
+            // delegated to the content pane's paging RemoteMediator — the
+            // rail is a Room observer, not a network client.
+            observeRailFolders()
         }
         .stateIn(
             scope = viewModelScope,
@@ -325,7 +334,145 @@ class FileBrowserViewModel(
                 itemIds = action.itemIds,
                 targetParentId = action.targetParentId,
             )
+            // UPG-011 E-flow-3 — tablet folder-tree rail
+            is FileBrowserAction.RailNavigateInto -> railNavigateInto(action.folder)
+            is FileBrowserAction.RailNavigateUp -> railNavigateUp(action.crumbIndex)
+            FileBrowserAction.RailCreateFolder -> {
+                // GAP-011-004: same dialog as the FAB / context-menu path; the
+                // only difference is the parent id stashed in
+                // `pendingCreateFolderParentId` so `createFolder()` picks up
+                // the rail's current folder instead of the content pane's.
+                _state.update {
+                    it.copy(
+                        showCreateFolderDialog = true,
+                        pendingCreateFolderParentId = it.railCurrentFolder?.id,
+                    )
+                }
+            }
+            FileBrowserAction.LoadRailRoot -> Unit // No-op — observeRailFolders auto-loads.
         }
+    }
+
+    /**
+     * UPG-011 MAJOR-001 fix: prime the rail's root-level folders. Idempotent —
+     * skips the reload if the rail is already populated (e.g. configuration
+     * change replays the `LaunchedEffect(Unit)` dispatch from the adaptive
+     * container's two-pane branch). Only dispatched when the rail actually
+     * renders, so phone sessions never pay the network cost.
+     */
+    // -----------------------------------------------------------------
+    // UPG-011 E-flow-3 — tablet folder-tree rail handlers
+    // -----------------------------------------------------------------
+
+    /**
+     * UPG-011-010/011/025: drill the rail (and content pane) into [folder].
+     * Pushes onto the rail stack and also routes the content pane to the same
+     * folder. Per UPG-011-025 (which mirrors UPG-010-005 for `NavigateUp`),
+     * rail-folder taps clear selection mode in the content pane.
+     */
+    private fun railNavigateInto(folder: Item) {
+        val snapshot = _state.value
+        // Push current rail folder onto stack if it exists; otherwise we're
+        // drilling from root and the stack stays empty until next drill.
+        val newRailStack = snapshot.railFolderStack + listOfNotNull(snapshot.railCurrentFolder)
+        val newContentStack = snapshot.folderStack + listOfNotNull(snapshot.currentFolder)
+        _state.update {
+            it.copy(
+                // Rail side
+                railCurrentFolder = folder,
+                railFolderStack = newRailStack,
+                // Content pane mirrors the rail tap so the user sees the
+                // tapped folder's children alongside the rail's drill state.
+                currentFolder = folder,
+                folderStack = newContentStack,
+                // UPG-011-025: clear selection mode like NavigateUp does.
+                isSelectionMode = false,
+                selectedIds = emptySet(),
+            )
+        }
+        parentIdFlow.value = folder.id
+        // Rail entries auto-refresh via observeRailFolders flatMapLatest on parentIdFlow.
+    }
+
+    /**
+     * UPG-011-013: jump the rail to a breadcrumb ancestor at [crumbIndex].
+     * Crumb index 0 = root (rail back to top-level). Higher indices step
+     * into ancestors of `railCurrentFolder`. The content pane mirrors the new
+     * rail scope (consistent with UPG-011-010 navigation contract).
+     */
+    private fun railNavigateUp(crumbIndex: Int) {
+        val snapshot = _state.value
+        // Build the full breadcrumb the same way the rail header does:
+        // Root (idx 0) → stack entries → railCurrentFolder.
+        // crumbIndex 0 = Root; we drop the rail to its empty state.
+        // crumbIndex i ∈ [1..stack.size] = railFolderStack[i-1] becomes the
+        // new railCurrentFolder; entries before it stay on the stack.
+        if (crumbIndex == 0) {
+            _state.update {
+                it.copy(
+                    railCurrentFolder = null,
+                    railFolderStack = emptyList(),
+                    // Content pane follows rail to root.
+                    currentFolder = null,
+                    folderStack = emptyList(),
+                    isSelectionMode = false,
+                    selectedIds = emptySet(),
+                )
+            }
+            parentIdFlow.value = null
+            // Rail auto-refreshes via observeRailFolders.
+            return
+        }
+        val targetIndex = crumbIndex - 1 // crumb 1 = stack[0]
+        if (targetIndex !in snapshot.railFolderStack.indices) return
+        val target = snapshot.railFolderStack[targetIndex]
+        val newStack = snapshot.railFolderStack.subList(0, targetIndex)
+        _state.update {
+            it.copy(
+                railCurrentFolder = target,
+                railFolderStack = newStack,
+                // Content pane mirrors the rail.
+                currentFolder = target,
+                folderStack = newStack,
+                isSelectionMode = false,
+                selectedIds = emptySet(),
+            )
+        }
+        parentIdFlow.value = target.id
+        // Rail auto-refreshes via observeRailFolders.
+    }
+
+    /**
+     * Fetch the rail's entry list (folder children of [parentId]) via the
+     * existing `FileRepository.getItems` endpoint. The rail is folders-only;
+     * file entries are filtered out before commit. Errors are swallowed
+     * silently — the rail falls back to empty rather than blocking the screen.
+     */
+    /**
+     * UPG-011 BUG FIX (rail/content same-source): observe FOLDER children of
+     * the current parent from Room. Subscribes to the same Room table that
+     * backs the content pane's paging — both views update at the same
+     * Room-tick. `flatMapLatest` on `parentIdFlow` auto-cancels the
+     * previous emission when the user navigates, so there's no stale-list
+     * window where rail and content disagree.
+     *
+     * Always-on for the lifetime of the ViewModel: collecting a Room Flow
+     * is essentially free (no network), and keeping it warm means
+     * navigation transitions don't have to set up a fresh collector. The
+     * collector lives in viewModelScope and is cancelled on VM clear.
+     */
+    private fun observeRailFolders() {
+        parentIdFlow
+            .flatMapLatest { parentId -> fileRepository.observeFolderChildren(parentId) }
+            .onEach { folders ->
+                _state.update {
+                    it.copy(
+                        railEntries = folders.sortedBy { f -> f.name.lowercase() },
+                        railIsLoading = false,
+                    )
+                }
+            }
+            .launchIn(viewModelScope)
     }
 
     // -----------------------------------------------------------------
@@ -574,16 +721,28 @@ class FileBrowserViewModel(
         val newStack = currentState.folderStack.dropLast(1)
         val parentFolder = currentState.folderStack.lastOrNull()
 
+        // UPG-011 BUG FIX: rail and content navigate together. Pop the rail
+        // one level alongside content so the tablet panel doesn't stall on
+        // back-nav. Rail invariant: railFolderStack mirrors folderStack and
+        // railCurrentFolder mirrors currentFolder (kept in sync by every
+        // navigation handler — railNavigateInto, NavigateToFolder, and now
+        // navigateUp + navigateToRoot).
+        val newRailStack = currentState.railFolderStack.dropLast(1)
+        val newRailCurrent = currentState.railFolderStack.lastOrNull()
+
         // UPG-010-005: navigating up while in selection mode clears the selection.
         _state.update {
             it.copy(
                 currentFolder = parentFolder,
                 folderStack = newStack,
+                railCurrentFolder = newRailCurrent,
+                railFolderStack = newRailStack,
                 isSelectionMode = false,
                 selectedIds = emptySet(),
             )
         }
         parentIdFlow.value = parentFolder?.id
+        // Rail auto-refreshes via observeRailFolders flatMapLatest on parentIdFlow.
     }
 
     /**
@@ -594,15 +753,20 @@ class FileBrowserViewModel(
     private fun navigateToRoot() {
         if (_state.value.folderStack.isEmpty() && _state.value.currentFolder == null) return
         // UPG-010-005: navigating to root while in selection mode clears the selection.
+        // UPG-011 BUG FIX: rail also resets to root so the tablet panel
+        // doesn't stall pointing at a deeper folder.
         _state.update {
             it.copy(
                 currentFolder = null,
                 folderStack = emptyList(),
+                railCurrentFolder = null,
+                railFolderStack = emptyList(),
                 isSelectionMode = false,
                 selectedIds = emptySet(),
             )
         }
         parentIdFlow.value = null
+        // Rail auto-refreshes via observeRailFolders.
     }
 
     /**
@@ -691,7 +855,12 @@ class FileBrowserViewModel(
         viewModelScope.launch {
             _state.update { it.copy(isDialogLoading = true, dialogError = null) }
 
-            val parentId = _state.value.currentFolder?.id
+            // UPG-011-014: rail-driven create-folder targets the rail's
+            // current folder (set via `pendingCreateFolderParentId`); legacy
+            // FAB / context-menu paths fall back to the content pane folder.
+            val snapshot = _state.value
+            val parentId = snapshot.pendingCreateFolderParentId
+                ?: snapshot.currentFolder?.id
             fileRepository.createFolder(name = name.trim(), parentId = parentId)
                 .onSuccess {
                     _state.update {
@@ -699,9 +868,13 @@ class FileBrowserViewModel(
                             showCreateFolderDialog = false,
                             isDialogLoading = false,
                             dialogError = null,
+                            pendingCreateFolderParentId = null,
                         )
                     }
                     _refreshSignal.emit(Unit)
+                    // UPG-011-014: rail auto-refreshes via observeRailFolders
+                    // — the new folder lands in Room and the rail's Flow
+                    // re-emits with the updated list. No manual reload here.
                 }
                 .onFailure { error ->
                     _state.update {
@@ -814,6 +987,7 @@ class FileBrowserViewModel(
                 deleteTargetChildCount = null,
                 dialogError = null,
                 isDialogLoading = false,
+                pendingCreateFolderParentId = null,
             )
         }
     }

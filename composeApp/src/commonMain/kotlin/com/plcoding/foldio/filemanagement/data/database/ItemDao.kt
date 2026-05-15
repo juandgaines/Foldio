@@ -4,6 +4,7 @@ import androidx.paging.PagingSource
 import androidx.room.Dao
 import androidx.room.Query
 import androidx.room.Upsert
+import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface ItemDao {
@@ -81,6 +82,15 @@ interface ItemDao {
 
     @Query("SELECT * FROM items WHERE parentId IS :parentId ORDER BY CASE WHEN type='FOLDER' THEN 0 ELSE 1 END ASC, name ASC")
     suspend fun getByParentId(parentId: String?): List<ItemEntity>
+
+    /**
+     * UPG-011 BUG FIX (rail/content same-source): emits a fresh list of FOLDER
+     * children whenever Room's `items` table changes for the given parent.
+     * Used by the tablet rail so it reacts at the same Room-tick as the
+     * content paging — no more "rail lags behind content" misalignment.
+     */
+    @Query("SELECT * FROM items WHERE parentId IS :parentId AND type = 'FOLDER' ORDER BY name ASC")
+    fun observeFoldersByParentId(parentId: String?): Flow<List<ItemEntity>>
 
     @Query("SELECT * FROM items WHERE id = :id")
     suspend fun getById(id: String): ItemEntity?

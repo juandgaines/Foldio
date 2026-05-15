@@ -46,6 +46,19 @@ interface FileRepository {
         limit: Int = 50,
     ): Result<PaginatedItems, DataError>
 
+    /**
+     * UPG-011 BUG FIX (rail/content same-source): observe FOLDER children of
+     * [parentId] from the local Room cache. Updates whenever the Room
+     * `items` table changes (e.g. when content-pane paging fetches a new
+     * page, RemoteMediator writes folders, or the user creates/renames/
+     * deletes a folder). The tablet rail subscribes to this so it reacts
+     * at the same Room-tick as the content pane.
+     *
+     * Does NOT trigger a network fetch on its own — the rail relies on the
+     * content pane's paging to keep the underlying Room data fresh.
+     */
+    fun observeFolderChildren(parentId: String?): Flow<List<Item>>
+
     suspend fun getItem(id: String): Result<Item, DataError>
 
     suspend fun getRecents(limit: Int = 20): Result<List<Item>, DataError>

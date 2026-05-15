@@ -30,7 +30,7 @@ import foldio.composeapp.generated.resources.files_batch_retry
 import org.jetbrains.compose.resources.getString
 import com.plcoding.foldio.filemanagement.presentation.browser.FileBrowserAction
 import com.plcoding.foldio.filemanagement.presentation.browser.FileBrowserEvent
-import com.plcoding.foldio.filemanagement.presentation.browser.FileBrowserScreen
+import com.plcoding.foldio.filemanagement.presentation.browser.FileBrowserAdaptiveContainer
 import com.plcoding.foldio.filemanagement.presentation.browser.FileBrowserViewModel
 import com.plcoding.foldio.filemanagement.presentation.move.MovePickerEvent
 import com.plcoding.foldio.filemanagement.presentation.move.MovePickerScreen
@@ -225,7 +225,10 @@ fun NavGraphBuilder.homeNavGraph(navController: NavController) {
                 }
             }
 
-            FileBrowserScreen(
+            // UPG-011 E-flow-3: adaptive container branches on
+            // currentDeviceConfiguration() and renders the two-pane layout
+            // (rail + content) on tablet/desktop, single-pane elsewhere.
+            FileBrowserAdaptiveContainer(
                 state = state,
                 pagedItems = viewModel.pagedItems,
                 refreshSignal = viewModel.refreshSignal,

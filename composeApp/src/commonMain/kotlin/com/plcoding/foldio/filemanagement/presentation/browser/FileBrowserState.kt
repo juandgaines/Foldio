@@ -131,6 +131,53 @@ data class FileBrowserState(
      * (Retry hidden); non-null is the target parent ID (empty string = root).
      */
     val batchMoveRetryTarget: String? = null,
+    /**
+     * UPG-011-011: rail drill-down stack. Mirrors `folderStack`'s shape but is
+     * scoped to the tablet folder-tree rail (left pane). The rail navigates
+     * independently from the content pane — tapping a rail row updates BOTH
+     * (the content pane navigates into the tapped folder, and the rail drills
+     * into it so the user sees its children + selected-row highlight).
+     *
+     * Empty list = rail is at root; entries are ancestors leading up to
+     * [railCurrentFolder]. Always [].size == [railCurrentFolder].depth-from-root.
+     */
+    val railFolderStack: List<Item> = emptyList(),
+    /**
+     * UPG-011-011: folder whose children the rail currently shows. `null` = rail
+     * is at root (showing top-level folders). Drives:
+     *  - The rail header: `Root` vs `Nested(crumbs)`.
+     *  - The selected-row treatment per UPG-011-012 (when this matches an entry
+     *    in the rail's loaded entries, the row renders `isSelected = true`).
+     *  - The `parentId` passed to `FileRepository.getItems` when refreshing the
+     *    rail's entry list.
+     */
+    val railCurrentFolder: Item? = null,
+    /**
+     * UPG-011-011: rail's currently-loaded list of folder children at
+     * [railCurrentFolder]. Populated by the VM via `FileRepository.getItems`
+     * on rail drill events; `isLoading` below drives the skeleton state.
+     *
+     * Filtered to `FileType.FOLDER` only — the rail is a folder navigator,
+     * not a file list. Sorted by name ascending to match the breadcrumb-style
+     * navigation pattern (deterministic alphabetic).
+     */
+    val railEntries: List<Item> = emptyList(),
+    /**
+     * UPG-011-011: true while the rail is fetching the children of
+     * [railCurrentFolder] from the repository. Drives `FolderTreeState.Loading`
+     * (skeleton rows). Cleared when entries arrive (success or empty).
+     */
+    val railIsLoading: Boolean = false,
+    /**
+     * UPG-011-014 + GAP-011-004: parent folder id for the next CreateFolder
+     * confirmation. `null` means "use [currentFolder]?.id" (the legacy FAB +
+     * breadcrumb path). Non-null means "use this id — the dialog was opened
+     * from the rail header against [railCurrentFolder]."
+     *
+     * Cleared on dialog dismiss / success so a subsequent FAB-driven open
+     * defaults back to the content-pane scope.
+     */
+    val pendingCreateFolderParentId: String? = null,
 )
 
 /**

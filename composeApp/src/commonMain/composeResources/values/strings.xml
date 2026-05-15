@@ -366,6 +366,8 @@
     <string name="files_batch_move_dialog_title_plural">Move %1$d items?</string>
     <string name="files_batch_move_dialog_body">Move to "%1$s"?</string>
     <string name="files_batch_move_dialog_confirm">Move</string>
+    <string name="folder_tree_empty_title">No folders here</string>
+    <string name="folder_tree_empty_subtitle">Tap the + icon above to create one.</string>
 
     <!-- DS components: top bar back button content description -->
     <string name="ds_browse_top_bar_back_a11y">Back</string>

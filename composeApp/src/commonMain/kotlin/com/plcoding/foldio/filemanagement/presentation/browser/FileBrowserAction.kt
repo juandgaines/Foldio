@@ -186,4 +186,47 @@ sealed interface FileBrowserAction {
         val itemIds: List<String>,
         val targetParentId: String?,
     ) : FileBrowserAction
+
+    // UPG-011 E-flow-3 — tablet folder-tree rail (left pane) navigation
+    //
+    // The rail navigates independently from the content pane but drives it:
+    // tapping a rail folder ALSO navigates the content pane into that folder
+    // (and clears selection mode per UPG-011-025). The rail's drill-down
+    // stack is independent state from `folderStack` so the rail can be at a
+    // deeper level than the content pane (e.g. content is at Root, rail is
+    // exploring `Documents/Q1/Reports`).
+
+    /**
+     * UPG-011-010/011: drill the rail into [folder] and navigate the content
+     * pane to its children. Clears selection mode per UPG-011-025.
+     */
+    data class RailNavigateInto(val folder: Item) : FileBrowserAction
+
+    /**
+     * UPG-011-013: jump the rail (and content pane) up to a breadcrumb
+     * ancestor at [crumbIndex]. Index 0 = root; higher indices walk back
+     * down the rail stack. Clears selection mode.
+     */
+    data class RailNavigateUp(val crumbIndex: Int) : FileBrowserAction
+
+    /**
+     * UPG-011-014: open the existing create-folder dialog scoped to the rail's
+     * current folder (`railCurrentFolder`) as parent. The dialog is the same
+     * one the FAB triggers; the only difference is the parent the new folder
+     * is created under (GAP-011-004 RESOLVED — reuse, no fork).
+     */
+    data object RailCreateFolder : FileBrowserAction
+
+    /**
+     * UPG-011 MAJOR-001 fix: prime the rail's root-level folders. Dispatched
+     * exclusively by [FileBrowserAdaptiveContainer]'s two-pane branch via a
+     * `LaunchedEffect(Unit)` — so the network round-trip ONLY happens on
+     * tablet / desktop windows where the rail actually renders. Phone-portrait
+     * and phone-landscape sessions never dispatch this and never pay the cost.
+     *
+     * The VM handler is idempotent: if `railEntries.isNotEmpty()`, it skips
+     * the reload (avoids re-fetching on configuration change / process death
+     * restore where the rail data is already in state).
+     */
+    data object LoadRailRoot : FileBrowserAction
 }

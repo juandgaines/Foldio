@@ -945,6 +945,7 @@ private class Upg010FakeFileRepository : FileRepository {
     }
 
     override fun searchPaged(query: String): Flow<PagingData<Item>> = flowOf(PagingData.empty())
+    override fun observeFolderChildren(parentId: String?): Flow<List<Item>> = flowOf(emptyList())
 
     override suspend fun getItems(
         parentId: String?,

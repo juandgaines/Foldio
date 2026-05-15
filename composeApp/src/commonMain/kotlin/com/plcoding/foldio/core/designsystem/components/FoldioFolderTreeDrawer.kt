@@ -19,12 +19,17 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
+import foldio.composeapp.generated.resources.Res
+import foldio.composeapp.generated.resources.folder_tree_empty_subtitle
+import foldio.composeapp.generated.resources.folder_tree_empty_title
+import org.jetbrains.compose.resources.stringResource
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
@@ -113,6 +118,14 @@ sealed interface FolderTreeHeader {
 sealed interface FolderTreeState {
     data class Loaded(val entries: List<FolderEntry>) : FolderTreeState
     data object Loading : FolderTreeState
+
+    /**
+     * No folder children at this level. Renders a centered placeholder
+     * (re-uses [FoldioEmptyState] in CARD density) inviting the user to
+     * create the first folder via the header's Create-folder icon. The
+     * Create affordance in the header stays enabled.
+     */
+    data object Empty : FolderTreeState
 }
 
 private val PanelWidth = 280.dp
@@ -158,6 +171,7 @@ fun FoldioFolderTreeDrawer(
     val rowCount = when (state) {
         is FolderTreeState.Loaded -> state.entries.size
         is FolderTreeState.Loading -> SKELETON_WIDTHS.size
+        is FolderTreeState.Empty -> 0
     }
     Surface(
         modifier = modifier.width(PanelWidth),
@@ -203,6 +217,16 @@ fun FoldioFolderTreeDrawer(
                                 entry = entry,
                                 rowIndex = index,
                                 onClick = { onFolderClick(entry.id) },
+                            )
+                        }
+                    }
+                    is FolderTreeState.Empty -> {
+                        item(key = "__empty__") {
+                            FoldioEmptyState(
+                                message = stringResource(Res.string.folder_tree_empty_title),
+                                icon = Icons.Outlined.FolderOpen,
+                                subtitle = stringResource(Res.string.folder_tree_empty_subtitle),
+                                density = EmptyStateDensity.CARD,
                             )
                         }
                     }
