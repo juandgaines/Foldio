@@ -6,15 +6,10 @@ sealed interface FileBrowserEvent {
     data class ShowError(val message: UiText) : FileBrowserEvent
     data class NavigateToFileDetail(val itemId: String) : FileBrowserEvent
     data object NavigateToSearch : FileBrowserEvent
-    data class NavigateToMovePicker(val itemId: String) : FileBrowserEvent
-
-    /**
-     * UPG-013-007: navigate to the batch (multi-item) move picker. Carries
-     * the snapshot of `selectedIds` taken at the moment the user tapped
-     * the Move icon — selection state is preserved on the FileBrowserVM
-     * so a picker-cancel returns to the same selection (R-013-003).
-     */
-    data class NavigateToBatchMovePicker(val itemIds: List<String>) : FileBrowserEvent
+    // UPG-014: NavigateToMovePicker / NavigateToBatchMovePicker removed.
+    // The Move picker is now a dialog hosted from FileBrowserScreen and
+    // driven by `showMovePickerFor` / `showBatchMovePickerForIds` state
+    // fields — no NavGraph round-trip.
 
     // UPG-010 E-flow-1: batch-outcome snackbars
 

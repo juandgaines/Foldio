@@ -32,12 +32,8 @@ import com.plcoding.foldio.filemanagement.presentation.browser.FileBrowserAction
 import com.plcoding.foldio.filemanagement.presentation.browser.FileBrowserEvent
 import com.plcoding.foldio.filemanagement.presentation.browser.FileBrowserAdaptiveContainer
 import com.plcoding.foldio.filemanagement.presentation.browser.FileBrowserViewModel
-import com.plcoding.foldio.filemanagement.presentation.move.MovePickerEvent
-import com.plcoding.foldio.filemanagement.presentation.move.MovePickerScreen
-import com.plcoding.foldio.filemanagement.presentation.move.MovePickerViewModel
-import com.plcoding.foldio.filemanagement.presentation.picker.BatchMovePickerEvent
-import com.plcoding.foldio.filemanagement.presentation.picker.BatchMovePickerScreen
-import com.plcoding.foldio.filemanagement.presentation.picker.BatchMovePickerViewModel
+import com.plcoding.foldio.filemanagement.presentation.browser.BatchMovePickerDialogHost
+import com.plcoding.foldio.filemanagement.presentation.browser.MovePickerDialogHost
 import com.plcoding.foldio.filemanagement.presentation.recents.RecentsEvent
 import com.plcoding.foldio.filemanagement.presentation.recents.RecentsScreen
 import com.plcoding.foldio.filemanagement.presentation.recents.RecentsViewModel
@@ -117,45 +113,11 @@ fun NavGraphBuilder.homeNavGraph(navController: NavController) {
                 }
             }
 
-            // MovePicker now performs the move PATCH itself (AC-002-094) so
-            // it can stay open on CIRCULAR_MOVE / VERSION_CONFLICT. It signals
-            // success by setting `moveDidSucceed = true` on the FileBrowser
-            // backstack entry's savedStateHandle; we consume it here to trigger
-            // a Refresh (which re-pulls storage usage + RemoteMediator REFRESH).
-            // Paging 3 already observes Room so the item list updates even
-            // without this Refresh — this is only for the secondary state.
-            val savedStateHandle = navController.currentBackStackEntry?.savedStateHandle
-            // CRIT-001 (Phase 6b fix): two LaunchedEffect blocks consume distinct
-            // savedStateHandle keys ("moveDidSucceed" for the single-item picker,
-            // "batchMoveTargetParentId" for the batch picker). Compose identifies
-            // effects by their key list — using identical keys collapses them into
-            // one slot and only the *second* block runs, silently dropping the
-            // first. Pass each block's signal-key as a distinct second key so
-            // both effects get their own slot and both fire.
-            LaunchedEffect(savedStateHandle, "moveDidSucceed") {
-                val moveDidSucceed = savedStateHandle
-                    ?.get<Boolean>("moveDidSucceed")
-                    ?: return@LaunchedEffect
-                savedStateHandle.remove<Boolean>("moveDidSucceed")
-                if (moveDidSucceed) viewModel.onAction(FileBrowserAction.Refresh)
-            }
-
-            // UPG-013: batch-move picker confirm result. The picker writes
-            // the target parent id here and pops back; we re-dispatch
-            // `ConfirmBatchMove` so the existing FileBrowserVM.batchMove
-            // path handles the API call + selection clear + retry-on-error
-            // snackbar (UPG-010-031). This avoids duplicating the move RPC
-            // surface inside the picker (R-013-006: ConfirmBatchMove path
-            // unchanged).
-            LaunchedEffect(savedStateHandle, "batchMoveTargetParentId") {
-                val targetParentId = savedStateHandle
-                    ?.get<String>("batchMoveTargetParentId")
-                    ?: return@LaunchedEffect
-                savedStateHandle.remove<String>("batchMoveTargetParentId")
-                viewModel.onAction(
-                    FileBrowserAction.ConfirmBatchMove(targetParentId = targetParentId),
-                )
-            }
+            // UPG-014: Move picker is now an in-screen dialog (hosted from
+            // FileBrowserScreen). The savedStateHandle round-trip
+            // ("moveDidSucceed" / "batchMoveTargetParentId") is gone — the
+            // dialog reaches the host via FileBrowserAction directly, so
+            // there is nothing for the NavGraph to bridge.
 
             ObserveAsEvents(viewModel.events) { event ->
                 when (event) {
@@ -164,16 +126,6 @@ fun NavGraphBuilder.homeNavGraph(navController: NavController) {
                     }
                     FileBrowserEvent.NavigateToSearch -> {
                         navController.navigate(SearchRoute)
-                    }
-                    is FileBrowserEvent.NavigateToMovePicker -> {
-                        navController.navigate(MovePickerRoute(event.itemId))
-                    }
-                    is FileBrowserEvent.NavigateToBatchMovePicker -> {
-                        // UPG-013-009: push the multi-item picker. Selection
-                        // state is preserved on the FileBrowserVM so a
-                        // picker-cancel returns to the same selection
-                        // (R-013-003).
-                        navController.navigate(BatchMovePickerRoute(itemIds = event.itemIds))
                     }
                     is FileBrowserEvent.ShowError -> {
                         // UPG-010-032: error snackbars (delete + move + open-folder
@@ -269,6 +221,24 @@ fun NavGraphBuilder.homeNavGraph(navController: NavController) {
                 onAction = viewModel::onAction,
                 snackbarHostState = snackbarHostState,
             )
+
+            // UPG-014: Move picker dialogs. Each host owns a Koin-scoped
+            // picker VM keyed on the picker payload (item id / item ids).
+            // Hosted at the NavGraph composable layer so FileBrowserScreen
+            // stays stateless and previewable — Koin context is only
+            // required where the picker is actually rendered.
+            state.showMovePickerFor?.let { item ->
+                MovePickerDialogHost(
+                    itemId = item.id,
+                    onAction = viewModel::onAction,
+                )
+            }
+            state.showBatchMovePickerForIds?.let { ids ->
+                BatchMovePickerDialogHost(
+                    itemIds = ids,
+                    onAction = viewModel::onAction,
+                )
+            }
         }
 
         composable<RecentsRoute> {
@@ -357,79 +327,8 @@ fun NavGraphBuilder.homeNavGraph(navController: NavController) {
             )
         }
 
-        composable<MovePickerRoute> { backStackEntry ->
-            val route = backStackEntry.toRoute<MovePickerRoute>()
-            val viewModel = koinViewModel<MovePickerViewModel>(
-                parameters = { parametersOf(route.itemId) }
-            )
-            val state by viewModel.state.collectAsStateWithLifecycle()
-
-            LaunchedEffect(Unit) { viewModel.onStart() }
-
-            ObserveAsEvents(viewModel.events) { event ->
-                when (event) {
-                    MovePickerEvent.MoveSucceeded -> {
-                        // VM already performed the PATCH + Room upsert + remote_keys
-                        // cleanup. Signal FileBrowser to refresh secondary state
-                        // (storage usage, pager cursors) and pop back. The item
-                        // list itself updates via Room observation regardless.
-                        navController.previousBackStackEntry
-                            ?.savedStateHandle
-                            ?.set("moveDidSucceed", true)
-                        navController.popBackStack()
-                    }
-                    MovePickerEvent.NavigateBack -> {
-                        navController.popBackStack()
-                    }
-                    is MovePickerEvent.ShowError -> {
-                        // Error is surfaced in-picker via state.error; the picker
-                        // stays open so the user can pick another target (AC-002-094).
-                    }
-                }
-            }
-
-            MovePickerScreen(
-                state = state,
-                onAction = viewModel::onAction,
-            )
-        }
-
-        // UPG-013-010: batch (multi-item) move picker destination. Pushed by
-        // FileBrowser on `NavigateToBatchMovePicker`. The picker hosts a
-        // folder-tree UI mirroring `MovePickerScreen` but does NOT perform
-        // the move call itself — on confirm, it writes the target id to
-        // FileBrowser's savedStateHandle and pops back, where the existing
-        // `LaunchedEffect(savedStateHandle)` consumer re-dispatches
-        // `ConfirmBatchMove` → FileBrowserVM.batchMove() (UPG-013-011).
-        // Cancel pops back with no dispatch — selection state survives
-        // (UPG-013-012 + R-013-003).
-        composable<BatchMovePickerRoute> { backStackEntry ->
-            val route = backStackEntry.toRoute<BatchMovePickerRoute>()
-            val viewModel = koinViewModel<BatchMovePickerViewModel>(
-                parameters = { parametersOf(route.itemIds) }
-            )
-            val state by viewModel.state.collectAsStateWithLifecycle()
-
-            LaunchedEffect(Unit) { viewModel.onStart() }
-
-            ObserveAsEvents(viewModel.events) { event ->
-                when (event) {
-                    is BatchMovePickerEvent.MoveConfirmed -> {
-                        navController.previousBackStackEntry
-                            ?.savedStateHandle
-                            ?.set("batchMoveTargetParentId", event.targetParentId)
-                        navController.popBackStack()
-                    }
-                    BatchMovePickerEvent.NavigateBack -> {
-                        navController.popBackStack()
-                    }
-                }
-            }
-
-            BatchMovePickerScreen(
-                state = state,
-                onAction = viewModel::onAction,
-            )
-        }
+        // UPG-014: MovePickerRoute + BatchMovePickerRoute composable
+        // destinations removed. The Move picker is now a dialog hosted from
+        // FileBrowserScreen.
     }
 }

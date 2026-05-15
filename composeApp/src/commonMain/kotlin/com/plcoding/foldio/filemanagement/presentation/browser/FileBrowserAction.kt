@@ -108,14 +108,37 @@ sealed interface FileBrowserAction {
     data class ConfirmBatchMove(val targetParentId: String?) : FileBrowserAction
 
     /**
-     * UPG-013-005: open the multi-item Move picker. Dispatched from the
-     * Move IconButton in the top-bar `actions` slot in selection mode.
-     * The VM snapshots `selectedIds` and emits
-     * [FileBrowserEvent.NavigateToBatchMovePicker] without clearing
-     * selection state so a picker-cancel returns the user to the same
-     * selection (UPG-013-006 + R-013-003).
+     * UPG-014: open the multi-item Move picker DIALOG (was full-screen route
+     * pre-UPG-014). The VM snapshots `selectedIds` into
+     * [FileBrowserState.showBatchMovePickerForIds] WITHOUT clearing selection
+     * state so a picker-cancel returns the user to the same selection
+     * (R-013-003).
      */
     data object ShowBatchMovePicker : FileBrowserAction
+
+    /**
+     * UPG-014: close the single-item Move picker dialog. Dispatched on
+     * cancel / outside-tap / system back from the picker. Clears
+     * [FileBrowserState.showMovePickerFor]. No selection state to preserve
+     * here (single-item case is not in selection mode).
+     */
+    data object DismissMovePicker : FileBrowserAction
+
+    /**
+     * UPG-014: close the batch Move picker dialog. Dispatched on cancel.
+     * Clears [FileBrowserState.showBatchMovePickerForIds]; selection state
+     * (`isSelectionMode` + `selectedIds`) is intentionally preserved so a
+     * picker-cancel returns the user to the same selection.
+     */
+    data object DismissBatchMovePicker : FileBrowserAction
+
+    /**
+     * UPG-014: signal that the single-item Move picker completed the PATCH
+     * itself. Dismisses the dialog (clears [FileBrowserState.showMovePickerFor])
+     * and triggers a Refresh so secondary state (storage usage, pager cursors)
+     * re-syncs. Paging item list updates via Room observation regardless.
+     */
+    data object OnMovePickerSucceeded : FileBrowserAction
 
     /**
      * Dismiss the live async batch progress card (after completion or after

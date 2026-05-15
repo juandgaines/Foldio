@@ -153,6 +153,16 @@ private val DisabledCtaAlpha = 0.38f
  *   outside-tap on the Compose `Dialog`).
  * @param modifier First optional parameter per DS convention. Applied to
  *   the outer card Surface.
+ * @param primaryEnabledOverride Optional override for the primary-CTA
+ *   enablement. `null` (default) defers to state-based logic
+ *   (`state is FolderPickerState.Default` → enabled). Non-null forces the
+ *   CTA enablement to this value regardless of [state]. Used by consumers
+ *   that need to gate the CTA on additional logic — e.g. UPG-014 picker
+ *   drill-down model where "at root, no destination picked yet" must disable
+ *   Move even though [state] is `Default`. Read-mode "Upload here" uses the
+ *   same override so callers can pin disable-at-root for that mode too.
+ *   Ignored in the Read/Empty action-row variant (which has its own two-
+ *   button slate).
  * @param dialogProperties Hoisted Compose `DialogProperties`. Default keeps
  *   back-press + outside-tap dismissal enabled.
  */
@@ -169,6 +179,7 @@ fun FoldioFolderPickerDialog(
     onUploadToRoot: () -> Unit,
     onCancel: () -> Unit,
     modifier: Modifier = Modifier,
+    primaryEnabledOverride: Boolean? = null,
     dialogProperties: DialogProperties = DialogProperties(),
 ) {
     Dialog(
@@ -187,6 +198,7 @@ fun FoldioFolderPickerDialog(
             onUploadToRoot = onUploadToRoot,
             onCancel = onCancel,
             modifier = modifier,
+            primaryEnabledOverride = primaryEnabledOverride,
         )
     }
 }
@@ -217,6 +229,7 @@ fun FoldioFolderPickerCard(
     onUploadToRoot: () -> Unit,
     onCancel: () -> Unit,
     modifier: Modifier = Modifier,
+    primaryEnabledOverride: Boolean? = null,
 ) {
     Surface(
         modifier = modifier.width(OuterCardWidth),
@@ -249,6 +262,7 @@ fun FoldioFolderPickerCard(
                 onCreateFolder = onCreateFolder,
                 onUploadToRoot = onUploadToRoot,
                 onCancel = onCancel,
+                primaryEnabledOverride = primaryEnabledOverride,
             )
         }
     }
@@ -403,6 +417,7 @@ private fun PickerActionRow(
     onCreateFolder: () -> Unit,
     onUploadToRoot: () -> Unit,
     onCancel: () -> Unit,
+    primaryEnabledOverride: Boolean? = null,
 ) {
     // Read/Empty swaps Cancel for a two-button row: ghost "Upload to Root" +
     // primary "Create folder". Both 140dp, right-aligned, no Cancel.
@@ -432,7 +447,11 @@ private fun PickerActionRow(
         is FolderPickerMode.Move -> "Move"
         FolderPickerMode.Read -> "Upload here"
     }
-    val primaryEnabled = state is FolderPickerState.Default
+    // UPG-014: consumers (e.g. picker drill-down at root with no destination
+    // chosen) may need to disable the CTA even though [state] is Default. The
+    // override wins when non-null; otherwise the state-based default applies.
+    val primaryEnabled = primaryEnabledOverride
+        ?: (state is FolderPickerState.Default)
 
     Row(
         modifier = Modifier.fillMaxWidth(),

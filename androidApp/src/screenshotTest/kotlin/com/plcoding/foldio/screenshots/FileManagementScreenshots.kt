@@ -43,11 +43,10 @@ import com.plcoding.foldio.filemanagement.domain.FileType
 import com.plcoding.foldio.filemanagement.presentation.browser.FileBrowserScreen
 import com.plcoding.foldio.filemanagement.presentation.browser.FileBrowserState
 import com.plcoding.foldio.filemanagement.presentation.browser.ViewMode
-import com.plcoding.foldio.filemanagement.presentation.move.FolderNode
-import com.plcoding.foldio.filemanagement.presentation.move.MovePickerScreen
-import com.plcoding.foldio.filemanagement.presentation.move.MovePickerState
-import com.plcoding.foldio.filemanagement.presentation.picker.BatchMovePickerScreen
-import com.plcoding.foldio.filemanagement.presentation.picker.BatchMovePickerState
+import com.plcoding.foldio.core.designsystem.components.BreadcrumbItem
+import com.plcoding.foldio.core.designsystem.components.FolderPickerMode
+import com.plcoding.foldio.core.designsystem.components.FolderPickerState
+import com.plcoding.foldio.core.designsystem.components.FoldioFolderPickerCard
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.DriveFileMove
 import androidx.compose.material.icons.filled.Close
@@ -325,53 +324,49 @@ fun RecentsEmptyLightPreview() {
 }
 
 // ---------------------------------------------------------------------------
-// MovePickerScreen — expanded folder tree with selected highlight.
-// No paging, renders from `state.rootFolders: List<FolderNode>` directly.
+// UPG-014 — single-item Move picker dialog at nested drill level.
+// Uses the `FoldioFolderPickerCard` (Dialog-less variant) so layoutlib paints
+// the picker into the screenshot surface.
 // ---------------------------------------------------------------------------
 
 @PreviewTest
-@Preview(name = "MovePicker - Expanded - Light", showBackground = true)
+@Preview(name = "UPG-014 - SingleMovePickerDialog - Dark", showBackground = true,
+    uiMode = Configuration.UI_MODE_NIGHT_YES)
 @Composable
-fun MovePickerExpandedLightPreview() {
-    val work = sampleFolder("work", "Work")
-    val projects = sampleFolder("projects", "Projects")
-    val archive = sampleFolder("archive", "Archive")
-    val personal = sampleFolder("personal", "Personal")
-    // Item currently lives under "archive" — the tree row for Archive will
-    // render the "Current location" subtitle (AC-002-034).
-    val itemToMove = Item(
-        id = "item-being-moved",
-        name = "Q1_Report.pdf",
-        type = FileType.REGULAR,
-        parentId = "archive",
-        mimeType = "application/pdf",
-        sizeBytes = 1_800_000L,
-        currentVersionId = "v1",
-        createdAt = FIXED_NOW,
-        updatedAt = FIXED_NOW,
-    )
-
-    FoldioTheme(darkTheme = false) {
-        MovePickerScreen(
-            state = MovePickerState(
-                rootFolders = listOf(
-                    FolderNode(
-                        item = work,
-                        depth = 0,
-                        isExpanded = true,
-                        children = listOf(
-                            FolderNode(item = projects, depth = 1),
-                            FolderNode(item = archive, depth = 1),
-                        ),
-                    ),
-                    FolderNode(item = personal, depth = 0),
+fun Upg014SingleMovePickerDialogDarkPreview() {
+    FoldioTheme(darkTheme = true) {
+        Box(
+            modifier = Modifier
+                .background(MaterialTheme.colorScheme.background)
+                .padding(16.dp),
+        ) {
+            FoldioFolderPickerCard(
+                mode = FolderPickerMode.Move(
+                    itemCount = 1,
+                    singleItemName = "Q1_Report.pdf",
                 ),
-                selectedFolderId = "projects",
-                itemToMoveId = itemToMove.id,
-                itemToMove = itemToMove,
-            ),
-            onAction = {},
-        )
+                state = FolderPickerState.Default,
+                treeHeader = FolderTreeHeader.Nested(
+                    crumbs = listOf(
+                        BreadcrumbItem(id = null, name = "Root"),
+                        BreadcrumbItem(id = "work", name = "Work"),
+                    ),
+                ),
+                treeState = FolderTreeState.Loaded(
+                    entries = listOf(
+                        FolderEntry(id = "projects", name = "Projects"),
+                        FolderEntry(id = "archive", name = "Archive"),
+                    ),
+                ),
+                onFolderClick = {},
+                onBreadcrumbCrumbClick = {},
+                onCreateFolder = {},
+                onPrimaryAction = {},
+                onUploadToRoot = {},
+                onCancel = {},
+                primaryEnabledOverride = true,
+            )
+        }
     }
 }
 
@@ -552,53 +547,8 @@ fun Upg010DeleteSuccessSnackbarDarkPreview() {
     }
 }
 
-@PreviewTest
-@Preview(
-    name = "MovePicker - Expanded - Dark",
-    showBackground = true,
-    uiMode = Configuration.UI_MODE_NIGHT_YES,
-)
-@Composable
-fun MovePickerExpandedDarkPreview() {
-    val work = sampleFolder("work", "Work")
-    val projects = sampleFolder("projects", "Projects")
-    val archive = sampleFolder("archive", "Archive")
-    val personal = sampleFolder("personal", "Personal")
-    val itemToMove = Item(
-        id = "item-being-moved",
-        name = "Q1_Report.pdf",
-        type = FileType.REGULAR,
-        parentId = "archive",
-        mimeType = "application/pdf",
-        sizeBytes = 1_800_000L,
-        currentVersionId = "v1",
-        createdAt = FIXED_NOW,
-        updatedAt = FIXED_NOW,
-    )
-
-    FoldioTheme(darkTheme = true) {
-        MovePickerScreen(
-            state = MovePickerState(
-                rootFolders = listOf(
-                    FolderNode(
-                        item = work,
-                        depth = 0,
-                        isExpanded = true,
-                        children = listOf(
-                            FolderNode(item = projects, depth = 1),
-                            FolderNode(item = archive, depth = 1),
-                        ),
-                    ),
-                    FolderNode(item = personal, depth = 0),
-                ),
-                selectedFolderId = "projects",
-                itemToMoveId = itemToMove.id,
-                itemToMove = itemToMove,
-            ),
-            onAction = {},
-        )
-    }
-}
+// UPG-014: legacy MovePicker - Expanded - Dark preview removed (replaced by
+// Upg014SingleMovePickerDialogDarkPreview above).
 
 // ---------------------------------------------------------------------------
 // UPG-011 E-flow-3 — tablet two-pane + phone-landscape goldens.
@@ -1092,45 +1042,50 @@ fun Upg013SelectionTopBarWithMoveDarkPreview() {
 }
 
 /**
- * UPG-013-026: BatchMovePicker screen with 3 items being moved. Title reads
- * "Move 3 items", one folder ("Projects") is selected (highlighted), and the
- * "Move here" primary button is enabled. The "Current location" subtitle
- * never renders for the batch case (UPG-013-016) — the source items'
- * parents are not annotated on the tree.
+ * UPG-014: BatchMovePicker as a dialog card with 3 items being moved. Title
+ * reads "Move 3 items"; user is drilled into "Work" with two folder children
+ * visible. The "Move" primary button is enabled because entries are loaded
+ * and there is no in-flight confirm. Renders the `FoldioFolderPickerCard`
+ * variant so layoutlib paints the card into the screenshot surface (the
+ * `Dialog` wrapper does not paint into preview).
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @PreviewTest
 @Preview(
-    name = "UPG-013 - BatchMovePicker Plural - Dark",
+    name = "UPG-014 - BatchMovePickerDialog - Dark",
     showBackground = true,
     uiMode = Configuration.UI_MODE_NIGHT_YES,
 )
 @Composable
-fun Upg013BatchMovePickerPluralDarkPreview() {
-    val work = sampleFolder("work", "Work")
-    val projects = sampleFolder("projects", "Projects")
-    val archive = sampleFolder("archive", "Archive")
-    val personal = sampleFolder("personal", "Personal")
-
+fun Upg014BatchMovePickerDialogDarkPreview() {
     FoldioTheme(darkTheme = true) {
-        BatchMovePickerScreen(
-            state = BatchMovePickerState(
-                itemIds = listOf("item-a", "item-b", "item-c"),
-                rootFolders = listOf(
-                    FolderNode(
-                        item = work,
-                        depth = 0,
-                        isExpanded = true,
-                        children = listOf(
-                            FolderNode(item = projects, depth = 1),
-                            FolderNode(item = archive, depth = 1),
-                        ),
+        Box(
+            modifier = Modifier
+                .background(MaterialTheme.colorScheme.background)
+                .padding(16.dp),
+        ) {
+            FoldioFolderPickerCard(
+                mode = FolderPickerMode.Move(itemCount = 3),
+                state = FolderPickerState.Default,
+                treeHeader = FolderTreeHeader.Nested(
+                    crumbs = listOf(
+                        BreadcrumbItem(id = null, name = "Root"),
+                        BreadcrumbItem(id = "work", name = "Work"),
                     ),
-                    FolderNode(item = personal, depth = 0),
                 ),
-                selectedFolderId = "projects",
-            ),
-            onAction = {},
-        )
+                treeState = FolderTreeState.Loaded(
+                    entries = listOf(
+                        FolderEntry(id = "projects", name = "Projects"),
+                        FolderEntry(id = "archive", name = "Archive"),
+                    ),
+                ),
+                onFolderClick = {},
+                onBreadcrumbCrumbClick = {},
+                onCreateFolder = {},
+                onPrimaryAction = {},
+                onUploadToRoot = {},
+                onCancel = {},
+                primaryEnabledOverride = true,
+            )
+        }
     }
 }

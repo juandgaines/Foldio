@@ -31,6 +31,13 @@ data class FileBrowserState(
      */
     val deleteTargetChildCount: Int? = null,
     val showMovePickerFor: Item? = null,
+    /**
+     * UPG-014: when non-null the batch (multi-item) Move picker dialog is
+     * open and the picker VM operates on these item IDs. Snapshot of
+     * `selectedIds` at the moment the user tapped Move; preserved here so
+     * `selectedIds` itself stays untouched (selection survives a cancel).
+     */
+    val showBatchMovePickerForIds: List<String>? = null,
     val dialogError: UiText? = null,
     val isDialogLoading: Boolean = false,
     /**

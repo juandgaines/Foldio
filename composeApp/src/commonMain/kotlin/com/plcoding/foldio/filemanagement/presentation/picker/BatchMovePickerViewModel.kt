@@ -2,12 +2,11 @@ package com.plcoding.foldio.filemanagement.presentation.picker
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.plcoding.foldio.core.domain.util.map
 import com.plcoding.foldio.core.domain.util.onFailure
 import com.plcoding.foldio.core.domain.util.onSuccess
 import com.plcoding.foldio.filemanagement.domain.FileRepository
 import com.plcoding.foldio.filemanagement.domain.FileType
-import com.plcoding.foldio.filemanagement.presentation.move.FolderNode
+import com.plcoding.foldio.filemanagement.domain.Item
 import com.plcoding.foldio.filemanagement.presentation.util.toDispatchedUiText
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -17,22 +16,19 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 /**
- * UPG-013 — picker VM for batch (multi-item) Move flow.
+ * UPG-014 — batch (multi-item) Move picker, dialog-hosted.
  *
- * Mirrors `MovePickerViewModel`'s folder-tree loading / toggle / child-load
- * behaviour but is intentionally thinner: the actual `fileRepository.batchMove`
- * call lives on [com.plcoding.foldio.filemanagement.presentation.browser.FileBrowserViewModel.batchMove]
- * (already shipped in UPG-010 E-flow-1). On [BatchMovePickerAction.ConfirmMove]
- * this VM emits [BatchMovePickerEvent.MoveConfirmed], the NavGraph stores
- * `batchMoveTargetParentId` on the FileBrowser back-stack entry's
- * `savedStateHandle`, and the FileBrowser re-dispatches
- * `FileBrowserAction.ConfirmBatchMove(targetParentId)` — keeping the
- * existing snackbar / retry / refresh surface intact.
+ * Re-modelled from the previous full-screen expand-tree variant into a
+ * drill-down picker matching `FoldioFolderPickerDialog` (Figma 2019:13338).
+ * Behavioural contract is unchanged: the picker does NOT perform the batch
+ * RPC itself — on [BatchMovePickerAction.ConfirmMove] it emits
+ * [BatchMovePickerEvent.MoveConfirmed] carrying the current drill level's
+ * id, and the host re-dispatches `FileBrowserAction.ConfirmBatchMove` so
+ * the existing FileBrowserViewModel.batchMove path stays single-source-of-
+ * truth (UPG-010-031).
  *
- * @param itemIds the selected-item IDs from the FileBrowser at the moment
- *   the user tapped Move. Used here only to filter source items out of the
- *   move-target tree (you can't move a folder into itself).
- * @param fileRepository used to list folders for the picker tree (read-only).
+ * Constructor signature is unchanged from UPG-013 — what changes is the
+ * state-shape and the action surface.
  */
 class BatchMovePickerViewModel(
     private val itemIds: List<String>,
@@ -48,118 +44,89 @@ class BatchMovePickerViewModel(
     private val excludedIds: Set<String> = itemIds.toSet()
     private var started = false
 
-    /** Called from the screen via `LaunchedEffect(Unit) { viewModel.onStart() }`. */
     fun onStart() {
         if (started) return
         started = true
-        loadRootFolders()
+        loadEntries(parent = null)
     }
 
     fun onAction(action: BatchMovePickerAction) {
         when (action) {
-            is BatchMovePickerAction.ToggleFolder -> toggleFolder(action.folderId)
-            is BatchMovePickerAction.SelectFolder -> {
-                _state.update { it.copy(selectedFolderId = action.folderId) }
-            }
+            is BatchMovePickerAction.DrillInto -> drillInto(action.folderId)
+            is BatchMovePickerAction.DrillUp -> drillUp(action.crumbIndex)
             BatchMovePickerAction.ConfirmMove -> confirmMove()
-            BatchMovePickerAction.GoBack -> {
+            BatchMovePickerAction.Cancel -> {
                 viewModelScope.launch {
-                    eventChannel.send(BatchMovePickerEvent.NavigateBack)
+                    eventChannel.send(BatchMovePickerEvent.Cancelled)
                 }
             }
         }
     }
 
-    private fun loadRootFolders() {
+    private fun loadEntries(parent: Item?) {
         viewModelScope.launch {
-            _state.update { it.copy(isLoading = true) }
+            _state.update { it.copy(isLoading = true, error = null) }
 
-            fileRepository.getItems(parentId = null, cursor = null, limit = 100)
+            fileRepository.getItems(parentId = parent?.id, cursor = null, limit = 100)
                 .onSuccess { paginated ->
                     val folders = paginated.items
                         .filter { it.type == FileType.FOLDER && it.id !in excludedIds }
-                        .map { FolderNode(item = it, depth = 0) }
-                    _state.update { it.copy(rootFolders = folders, isLoading = false) }
+                    _state.update {
+                        it.copy(
+                            currentParent = parent,
+                            entries = folders,
+                            isLoading = false,
+                        )
+                    }
                 }
                 .onFailure { error ->
                     _state.update {
-                        it.copy(error = error.toDispatchedUiText(), isLoading = false)
+                        it.copy(
+                            isLoading = false,
+                            error = error.toDispatchedUiText(),
+                        )
                     }
                 }
         }
     }
 
-    private fun toggleFolder(folderId: String) {
-        viewModelScope.launch {
-            // Resolve the new tree OUTSIDE the `update { }` lambda — `MutableStateFlow.update`
-            // is a non-suspend CAS-retry loop; calling suspend work inside it fires the
-            // network request multiple times on contention and doesn't compile.
-            val newTree = toggleInList(_state.value.rootFolders, folderId)
-            _state.update { it.copy(rootFolders = newTree) }
-        }
+    private fun drillInto(folderId: String) {
+        val target = _state.value.entries.firstOrNull { it.id == folderId } ?: return
+        val newStack = _state.value.currentParent
+            ?.let { _state.value.drillStack + it }
+            ?: _state.value.drillStack
+        _state.update { it.copy(drillStack = newStack) }
+        loadEntries(parent = target)
     }
 
-    private suspend fun toggleInList(
-        nodes: List<FolderNode>,
-        targetId: String,
-    ): List<FolderNode> {
-        return nodes.map { node ->
-            if (node.item.id == targetId) {
-                if (node.isExpanded) {
-                    node.copy(isExpanded = false)
-                } else {
-                    if (node.children.isEmpty() && !node.isLoadingChildren) {
-                        val children = loadChildren(node.item.id, node.depth + 1)
-                        node.copy(isExpanded = true, children = children)
-                    } else {
-                        node.copy(isExpanded = true)
-                    }
-                }
-            } else {
-                node.copy(children = toggleInList(node.children, targetId))
-            }
+    private fun drillUp(crumbIndex: Int) {
+        val current = _state.value
+        if (crumbIndex == 0) {
+            _state.update { it.copy(drillStack = emptyList()) }
+            loadEntries(parent = null)
+            return
         }
-    }
-
-    private suspend fun loadChildren(parentId: String, depth: Int): List<FolderNode> {
-        return fileRepository.getItems(parentId = parentId, cursor = null, limit = 100)
-            .map { paginated ->
-                paginated.items
-                    .filter { it.type == FileType.FOLDER && it.id !in excludedIds }
-                    .map { FolderNode(item = it, depth = depth) }
-            }
-            .let { result ->
-                when (result) {
-                    is com.plcoding.foldio.core.domain.util.Result.Success -> result.data
-                    is com.plcoding.foldio.core.domain.util.Result.Failure -> emptyList()
-                }
-            }
+        val stackIdx = crumbIndex - 1
+        if (stackIdx !in current.drillStack.indices) return
+        val newParent = current.drillStack[stackIdx]
+        val newStack = current.drillStack.take(stackIdx)
+        _state.update { it.copy(drillStack = newStack) }
+        loadEntries(parent = newParent)
     }
 
     /**
-     * UPG-013-014 — confirms the target and emits [BatchMovePickerEvent.MoveConfirmed].
-     *
-     * The picker does NOT call `fileRepository.batchMove` directly; the NavGraph
-     * translates this event into a `FileBrowserAction.ConfirmBatchMove(targetParentId)`
-     * dispatch on pop-back. This means the existing FileBrowserVM error / retry /
-     * refresh path (UPG-010-031) handles failure surfaces — there is no risk of
-     * the picker swallowing CIRCULAR_MOVE errors silently because the move call
-     * is gated by the existing snackbar surface, not by this picker.
+     * Emits [BatchMovePickerEvent.MoveConfirmed] with the current drill
+     * level's id (or null if at root — batchMove accepts root targets).
+     * Clears `isConfirming` immediately after emit so the picker is reusable
+     * if for any reason the host dismiss is delayed.
      */
     private fun confirmMove() {
-        val targetId = _state.value.selectedFolderId ?: return
         if (_state.value.isConfirming) return
+        val targetId = _state.value.currentParent?.id // null = root
 
         _state.update { it.copy(isConfirming = true, error = null) }
         viewModelScope.launch {
             eventChannel.send(BatchMovePickerEvent.MoveConfirmed(targetParentId = targetId))
-            // MAJOR-001 (Phase 6b fix): clear `isConfirming` after the event is
-            // emitted. The single-item MovePickerViewModel clears this because it
-            // owns the move RPC; the batch picker only emits a confirm event
-            // (the FileBrowserVM owns the RPC). Without this reset, if the pop
-            // back to FileBrowser is delayed for any reason the "Move here"
-            // button stays disabled forever. Clearing here keeps the state
-            // consistent — if the picker is reused (no pop) it remains usable.
             _state.update { it.copy(isConfirming = false) }
         }
     }

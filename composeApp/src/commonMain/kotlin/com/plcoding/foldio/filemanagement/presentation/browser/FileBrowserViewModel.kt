@@ -238,10 +238,23 @@ class FileBrowserViewModel(
             }
             is FileBrowserAction.ShowDeleteDialog -> showDeleteDialog(action.item)
             is FileBrowserAction.ShowMovePicker -> {
+                // UPG-014: the Move picker is now a dialog hosted from
+                // FileBrowserScreen; setting this state field renders the
+                // dialog. No navigate-event emit.
                 _state.update { it.copy(showMovePickerFor = action.item) }
-                viewModelScope.launch {
-                    eventChannel.send(FileBrowserEvent.NavigateToMovePicker(action.item.id))
-                }
+            }
+            FileBrowserAction.DismissMovePicker -> {
+                _state.update { it.copy(showMovePickerFor = null) }
+            }
+            FileBrowserAction.DismissBatchMovePicker -> {
+                // Selection state intentionally preserved (R-013-003).
+                _state.update { it.copy(showBatchMovePickerForIds = null) }
+            }
+            FileBrowserAction.OnMovePickerSucceeded -> {
+                // UPG-014: single-item picker performed the PATCH itself.
+                // Dismiss + trigger Refresh for storage usage / cursor sync.
+                _state.update { it.copy(showMovePickerFor = null) }
+                refresh()
             }
             FileBrowserAction.OnSearchClick -> {
                 viewModelScope.launch {
@@ -304,23 +317,25 @@ class FileBrowserViewModel(
                 _state.update { it.copy(showBatchDeleteDialog = false) }
                 batchDelete()
             }
-            is FileBrowserAction.ConfirmBatchMove -> batchMove(action.targetParentId)
+            is FileBrowserAction.ConfirmBatchMove -> {
+                // UPG-014: clear picker-dialog state up-front so the dialog
+                // dismisses immediately when the user confirms; the actual
+                // batchMove RPC runs through the existing path (UPG-010-031),
+                // surfacing success/error via snackbar without keeping the
+                // dialog in the way.
+                _state.update { it.copy(showBatchMovePickerForIds = null) }
+                batchMove(action.targetParentId)
+            }
             FileBrowserAction.ShowBatchMovePicker -> {
-                // UPG-013-006: snapshot selectedIds and emit a navigation
-                // event. Selection state (isSelectionMode + selectedIds) is
-                // intentionally PRESERVED here — the NavGraph handles
-                // picker-cancel by popping back with no dispatch, leaving
-                // the user in the same selection mode (R-013-003). On
-                // confirm, the FileBrowser's existing savedStateHandle
-                // consumer re-dispatches ConfirmBatchMove → batchMove(),
-                // which clears selection on its success path.
+                // UPG-014: snapshot selectedIds into a state field that
+                // drives the dialog render in FileBrowserScreen. Selection
+                // state (isSelectionMode + selectedIds) is intentionally
+                // PRESERVED — DismissBatchMovePicker clears only the
+                // picker-payload field, leaving selection so the user can
+                // retry without re-selecting (R-013-003).
                 val ids = _state.value.selectedIds.toList()
                 if (ids.isEmpty() || _state.value.isOffline) return
-                viewModelScope.launch {
-                    eventChannel.send(
-                        FileBrowserEvent.NavigateToBatchMovePicker(itemIds = ids),
-                    )
-                }
+                _state.update { it.copy(showBatchMovePickerForIds = ids) }
             }
             FileBrowserAction.DismissBatchProgress -> {
                 _state.update { it.copy(activeBatchOperation = null) }
@@ -694,10 +709,12 @@ class FileBrowserViewModel(
                     _refreshSignal.emit(Unit)
                 }
                 .onFailure {
+                    // UPG-014 ARCH-001 fix: coerce null root-target to "" so
+                    // the retry-snackbar gate fires (null = no-pending sentinel).
                     _state.update {
                         it.copy(
                             batchMoveRetryItemIds = itemIds,
-                            batchMoveRetryTarget = targetParentId,
+                            batchMoveRetryTarget = targetParentId ?: "",
                         )
                     }
                     eventChannel.send(
@@ -1094,10 +1111,15 @@ class FileBrowserViewModel(
                     }
                     .onFailure {
                         // UPG-010-031: preserve selection + populate retry state.
+                        // UPG-014 ARCH-001 fix: `batchMoveRetryTarget` uses null
+                        // as "no pending retry" sentinel and "" as the root-move
+                        // target. A null `targetParentId` here means "move to
+                        // root" — coerce to "" so the retry-snackbar gate
+                        // (`batchMoveRetryTarget != null`) fires.
                         _state.update {
                             it.copy(
                                 batchMoveRetryItemIds = ids,
-                                batchMoveRetryTarget = targetParentId,
+                                batchMoveRetryTarget = targetParentId ?: "",
                             )
                         }
                         eventChannel.send(
