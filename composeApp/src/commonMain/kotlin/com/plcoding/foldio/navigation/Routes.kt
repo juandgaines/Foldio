@@ -90,8 +90,29 @@ data object SyncRoute
 @Serializable
 data object SettingsRoute
 
+/**
+ * Search route.
+ *
+ * [currentFolderId] — folder the user was browsing when they tapped Search.
+ * Drives the "Current" scope chip behavior in `SearchScreen` (AC-W6-030):
+ *   - non-null → "Current" chip is selectable and forwards this id as
+ *     `parentId` to `GET /search` when selected.
+ *   - null → "Current" chip is hidden; the screen is "Everywhere"-only.
+ *
+ * [currentFolderName] — display name of the launching folder, used to
+ * label the "Current" scope chip ("Projects" instead of the generic
+ * "Current"). Null when at root.
+ *
+ * Routes carry primitives only; the screen / VM is extracted at the
+ * `composable<SearchRoute>` layer via `backStackEntry.toRoute<SearchRoute>()`
+ * and the value is injected through Koin `parametersOf(...)` (presentation
+ * rule: ViewModels never import Route classes).
+ */
 @Serializable
-data object SearchRoute
+data class SearchRoute(
+    val currentFolderId: String? = null,
+    val currentFolderName: String? = null,
+)
 
 // UPG-014: MovePickerRoute + BatchMovePickerRoute removed. The Move picker
 // is no longer a NavGraph destination — it's an in-screen dialog rendered

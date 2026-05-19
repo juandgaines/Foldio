@@ -6,6 +6,13 @@ sealed interface HomeEvent {
     data object NavigateToStorageSettings : HomeEvent
     data class NavigateToFile(val itemId: String, val parentId: String?) : HomeEvent
 
+    /**
+     * AC-W6-002: top-bar Search affordance — open the search screen with no
+     * "current folder" context (Home isn't a folder), so the Search screen
+     * runs Everywhere-only.
+     */
+    data object NavigateToSearch : HomeEvent
+
     // PR #63 fix-loop-2 additions
     /** Routes to the account / settings surface from the top-bar avatar. */
     data object NavigateToAccount : HomeEvent

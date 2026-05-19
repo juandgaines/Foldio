@@ -105,7 +105,10 @@ internal class FileRepositoryImpl(
         }
     }
 
-    override fun searchPaged(query: String): Flow<PagingData<Item>> {
+    override fun searchPaged(
+        query: String,
+        parentId: String?,
+    ): Flow<PagingData<Item>> {
         return Pager(
             config = PagingConfig(
                 pageSize = SEARCH_PAGE_SIZE,
@@ -113,7 +116,13 @@ internal class FileRepositoryImpl(
                 initialLoadSize = SEARCH_PAGE_SIZE,
                 enablePlaceholders = false,
             ),
-            pagingSourceFactory = { SearchPagingSource(query, filesApiService) },
+            pagingSourceFactory = {
+                SearchPagingSource(
+                    query = query,
+                    filesApiService = filesApiService,
+                    parentId = parentId,
+                )
+            },
         ).flow
     }
 

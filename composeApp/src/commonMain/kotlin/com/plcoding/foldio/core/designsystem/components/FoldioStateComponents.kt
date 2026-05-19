@@ -162,17 +162,24 @@ fun FoldioErrorState(
             FoldioPrimaryButton(
                 text = primaryActionText ?: stringResource(Res.string.action_retry),
                 onClick = onRetry,
-                modifier = Modifier.padding(horizontal = 48.dp)
+                modifier = Modifier.width(160.dp)
             )
         }
     }
 }
 
+/**
+ * @param iconPlate optional rounded illustration plate rendered behind [icon],
+ *   mirroring [FoldioErrorState]'s `iconPlate` slot. Pass non-null to render
+ *   the Figma 72×72 tonal-circle plate used by Search Variants B/D (empty +
+ *   no-results). Ignored under CARD density.
+ */
 @Composable
 fun FoldioEmptyState(
     message: String,
     modifier: Modifier = Modifier,
     icon: ImageVector? = null,
+    iconPlate: ErrorIconPlate? = null,
     subtitle: String? = null,
     actionText: String? = null,
     onAction: (() -> Unit)? = null,
@@ -190,12 +197,29 @@ fun FoldioEmptyState(
         val iconSize = if (density == EmptyStateDensity.CARD) 36.dp else 64.dp
         val horizontalPadding = if (density == EmptyStateDensity.CARD) 12.dp else 32.dp
         if (icon != null) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(iconSize),
-            )
+            if (iconPlate != null && density == EmptyStateDensity.SCREEN) {
+                Box(
+                    modifier = Modifier
+                        .size(iconPlate.size)
+                        .clip(CircleShape)
+                        .background(iconPlate.backgroundColor),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = iconPlate.iconTint,
+                        modifier = Modifier.size(36.dp),
+                    )
+                }
+            } else {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(iconSize),
+                )
+            }
             VerticalSpacer(height = if (density == EmptyStateDensity.CARD) 8.dp else 16.dp)
         }
         Text(
@@ -203,7 +227,7 @@ fun FoldioEmptyState(
             style = if (density == EmptyStateDensity.CARD) {
                 MaterialTheme.typography.bodyMedium
             } else {
-                MaterialTheme.typography.bodyLarge
+                MaterialTheme.typography.titleSmall
             },
             color = MaterialTheme.colorScheme.onSurface,
             textAlign = TextAlign.Center,

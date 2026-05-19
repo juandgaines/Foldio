@@ -59,8 +59,14 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import com.plcoding.foldio.filemanagement.presentation.recents.RecentsScreen
 import com.plcoding.foldio.filemanagement.presentation.recents.RecentsState
+import com.plcoding.foldio.filemanagement.presentation.search.SearchEmptyNoInput
+import com.plcoding.foldio.filemanagement.presentation.search.SearchErrorState
+import com.plcoding.foldio.filemanagement.presentation.search.SearchNoResultsState
+import com.plcoding.foldio.filemanagement.presentation.search.SearchScope
 import com.plcoding.foldio.filemanagement.presentation.search.SearchScreen
+import com.plcoding.foldio.filemanagement.presentation.search.SearchSkeletonList
 import com.plcoding.foldio.filemanagement.presentation.search.SearchState
+import com.plcoding.foldio.filemanagement.presentation.search.previewParentPathResolver
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlin.time.Instant
@@ -245,7 +251,20 @@ fun FileBrowserSubfolderLightPreview() {
 }
 
 // ---------------------------------------------------------------------------
-// SearchScreen — default (no query) + no-results + structural
+// SearchScreen — W6 variants per `docs/design-cache/search.md`. Variant A
+// (recents) is out-of-scope per W6 (no consumer wire-up for the recent-
+// searches DS atom this iteration). Variants C / E (populated results) are
+// skipped because `collectAsLazyPagingItems()` always renders LoadState.
+// Loading on the first composed frame — the Paging-3 + screenshot-test
+// limitation documented at the top of this file.
+//
+// What IS covered:
+//   - B-style blank-query empty state (no input) — Light + Dark
+//   - D — no-results for a non-blank query
+//   - F — initial-load skeleton (5 rows, shimmer auto-disabled in
+//     LocalInspectionMode)
+//   - G — server-unreachable error state with Retry CTA
+//   - H — offline (Everywhere disabled + inline-card banner)
 // ---------------------------------------------------------------------------
 
 @PreviewTest
@@ -257,6 +276,7 @@ fun SearchDefaultLightPreview() {
             state = SearchState(),
             pagedResults = flowOf(emptyPagingData()),
             onAction = {},
+            resolveParentPath = previewParentPathResolver,
         )
     }
 }
@@ -274,6 +294,165 @@ fun SearchDefaultDarkPreview() {
             state = SearchState(),
             pagedResults = flowOf(emptyPagingData()),
             onAction = {},
+            resolveParentPath = previewParentPathResolver,
+        )
+    }
+}
+
+// Variant A-equivalent: Current chip selected (launched from a folder).
+// The query field is empty so the body renders the blank-query empty
+// state, but the chip strip shows both Current + Everywhere with Current
+// selected — captures the chip-set fidelity for the inside-a-folder entry.
+@PreviewTest
+@Preview(
+    name = "Search - Current chip selected - Dark",
+    showBackground = true,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+)
+@Composable
+fun SearchCurrentChipSelectedDarkPreview() {
+    FoldioTheme(darkTheme = true) {
+        SearchScreen(
+            state = SearchState(
+                currentFolderId = "folder-abc",
+                // Non-trivial name so the chip shows the actual folder
+                // label (e.g. "Projects") instead of the generic "Current".
+                currentFolderName = "Projects",
+                scope = SearchScope.Current,
+            ),
+            pagedResults = flowOf(emptyPagingData()),
+            onAction = {},
+            resolveParentPath = previewParentPathResolver,
+        )
+    }
+}
+
+// Variants D / F / G can NOT be captured by passing PagingData with a
+// pre-set sourceLoadStates into SearchScreen — collectAsLazyPagingItems
+// always renders LoadState.Loading on the first composed frame (see the
+// Paging-3 limitation at the top of this file). Instead, the three
+// state-bodies are rendered directly as standalone composables (they're
+// public in the search package for exactly this purpose). Chrome
+// (chips strip + offline banner) is still covered via `SearchScreen`
+// previews above and below.
+
+@Composable
+private fun ThemedSurface(content: @Composable () -> Unit) {
+    // The state-body previews bypass FoldioScaffold, so they need an
+    // explicit `colorScheme.background` fill to render legibly in dark
+    // mode (otherwise the bare composable renders against the default
+    // android:transparent and titles disappear).
+    FoldioTheme(darkTheme = true) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background),
+        ) {
+            content()
+        }
+    }
+}
+
+// Variant D — no-results body.
+@PreviewTest
+@Preview(
+    name = "Search - No results body - Dark",
+    showBackground = true,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+)
+@Composable
+fun SearchNoResultsBodyDarkPreview() {
+    ThemedSurface { SearchNoResultsState(query = "xyznotfound") }
+}
+
+// Variant F — skeleton body (5 rows).
+@PreviewTest
+@Preview(
+    name = "Search - Skeleton body - Dark",
+    showBackground = true,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+)
+@Composable
+fun SearchSkeletonBodyDarkPreview() {
+    ThemedSurface { SearchSkeletonList() }
+}
+
+// Variant G — error body with cloud_off icon + Retry CTA.
+@PreviewTest
+@Preview(
+    name = "Search - Error body - Dark",
+    showBackground = true,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+)
+@Composable
+fun SearchErrorBodyDarkPreview() {
+    ThemedSurface { SearchErrorState(onRetry = {}) }
+}
+
+// Variant B — no-input body (independent capture, separate from the
+// full SearchScreen so the body styling can be audited without the
+// surrounding chrome).
+@PreviewTest
+@Preview(
+    name = "Search - No input body - Dark",
+    showBackground = true,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+)
+@Composable
+fun SearchNoInputBodyDarkPreview() {
+    ThemedSurface { SearchEmptyNoInput() }
+}
+
+// Variant A — populated recents. Query is blank AND `recentSearches` is
+// non-empty so the body renders FoldioRecentSearchesList instead of the
+// no-input empty state.
+@PreviewTest
+@Preview(
+    name = "Search - With recent searches - Dark",
+    showBackground = true,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+)
+@Composable
+fun SearchWithRecentSearchesPreview() {
+    FoldioTheme(darkTheme = true) {
+        SearchScreen(
+            state = SearchState(
+                recentSearches = listOf(
+                    "quarterly report",
+                    "budget 2026",
+                    "project alpha",
+                    "invoices",
+                    "tax docs",
+                ),
+            ),
+            pagedResults = flowOf(emptyPagingData()),
+            onAction = {},
+            resolveParentPath = previewParentPathResolver,
+        )
+    }
+}
+
+// Variant H — offline. Disabled Everywhere chip + inline-card banner.
+// Query is blank to keep the body as the no-input empty state; the
+// chrome (banner + chips) is what this variant proves.
+@PreviewTest
+@Preview(
+    name = "Search - Offline - Dark",
+    showBackground = true,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+)
+@Composable
+fun SearchOfflineDarkPreview() {
+    FoldioTheme(darkTheme = true) {
+        SearchScreen(
+            state = SearchState(
+                currentFolderId = "folder-abc",
+                scope = SearchScope.Current,
+                isOffline = true,
+            ),
+            pagedResults = flowOf(emptyPagingData()),
+            onAction = {},
+            resolveParentPath = previewParentPathResolver,
         )
     }
 }

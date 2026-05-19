@@ -3,8 +3,12 @@ package com.plcoding.foldio.filemanagement.di
 import com.plcoding.foldio.core.database.FoldioDatabase
 import com.plcoding.foldio.filemanagement.data.FileRepositoryImpl
 import com.plcoding.foldio.filemanagement.data.FilesApiService
+import com.plcoding.foldio.filemanagement.data.ItemPathResolverImpl
+import com.plcoding.foldio.filemanagement.data.RecentSearchesRepositoryImpl
 import com.plcoding.foldio.filemanagement.data.StorageApiService
 import com.plcoding.foldio.filemanagement.domain.FileRepository
+import com.plcoding.foldio.filemanagement.domain.ItemPathResolver
+import com.plcoding.foldio.filemanagement.domain.RecentSearchesRepository
 import com.plcoding.foldio.filemanagement.presentation.browser.FileBrowserViewModel
 import com.plcoding.foldio.filemanagement.presentation.move.MovePickerViewModel
 import com.plcoding.foldio.filemanagement.presentation.picker.BatchMovePickerViewModel
@@ -20,7 +24,10 @@ val fileManagementModule = module {
     singleOf(::FilesApiService)
     singleOf(::StorageApiService)
     singleOf(::FileRepositoryImpl) bind FileRepository::class
+    singleOf(::ItemPathResolverImpl) bind ItemPathResolver::class
+    single<RecentSearchesRepository> { RecentSearchesRepositoryImpl(recentSearchesDao = get()) }
     single { get<FoldioDatabase>().itemDao() }
+    single { get<FoldioDatabase>().recentSearchesDao() }
     // NB: remoteKeysDao is registered in coreModule (it's a core-level DAO used
     // by Paging infrastructure). Do NOT re-register here — Koin with duplicate
     // definition checking would throw at startup (flagged in PR #12 review).
@@ -32,6 +39,24 @@ val fileManagementModule = module {
     viewModel { params ->
         BatchMovePickerViewModel(itemIds = params.get(), fileRepository = get())
     }
-    viewModelOf(::SearchViewModel)
+    // SearchViewModel takes optional `currentFolderId` + `currentFolderName`
+    // primitives passed at navigation time via
+    // `parametersOf(route.currentFolderId, route.currentFolderName)`. Per the
+    // typed-route pattern (CLAUDE.md presentation rules) the route extraction
+    // happens at the `composable<SearchRoute>` layer; here we just thread the
+    // primitives into the constructor. Indexed reads via
+    // `params.values.getOrNull(i)` are required because both args are
+    // `String?` — Koin's by-type `getOrNull<String>()` would return the
+    // first match twice (see EmailVerifyViewModel bugfix 2026-05-08).
+    viewModel { params ->
+        SearchViewModel(
+            fileRepository = get(),
+            networkObserver = get(),
+            itemPathResolver = get(),
+            recentSearchesRepository = get(),
+            currentFolderId = params.values.getOrNull(0) as? String,
+            currentFolderName = params.values.getOrNull(1) as? String,
+        )
+    }
     viewModelOf(::RecentsViewModel)
 }

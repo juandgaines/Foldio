@@ -10,6 +10,8 @@ import com.plcoding.foldio.core.database.pagination.RemoteKeysDao
 import com.plcoding.foldio.core.database.pagination.RemoteKeysEntity
 import com.plcoding.foldio.filemanagement.data.database.ItemDao
 import com.plcoding.foldio.filemanagement.data.database.ItemEntity
+import com.plcoding.foldio.filemanagement.data.database.RecentSearchEntity
+import com.plcoding.foldio.filemanagement.data.database.RecentSearchesDao
 
 @Database(
     entities = [
@@ -17,14 +19,16 @@ import com.plcoding.foldio.filemanagement.data.database.ItemEntity
         RemoteKeysEntity::class,
         ItemEntity::class,
         ConflictEntity::class,
+        RecentSearchEntity::class,
     ],
-    version = 2
+    version = 3
 )
 @ConstructedBy(FoldioDatabaseConstructor::class)
 abstract class FoldioDatabase : RoomDatabase() {
     abstract fun remoteKeysDao(): RemoteKeysDao
     abstract fun itemDao(): ItemDao
     abstract fun conflictDao(): ConflictDao
+    abstract fun recentSearchesDao(): RecentSearchesDao
 }
 
 @Suppress("NO_ACTUAL_FOR_EXPECT")

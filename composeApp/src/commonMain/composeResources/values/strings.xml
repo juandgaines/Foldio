@@ -201,7 +201,7 @@
     <string name="drag_state_drop_valid">Valid drop target</string>
     <string name="drag_state_drop_invalid">Invalid drop target — cannot drop here</string>
     <string name="drag_state_drop_valid_metadata">Drop to move here</string>
-    <string name="drag_state_drop_invalid_metadata">Can\'t move here</string>
+    <string name="drag_state_drop_invalid_metadata">Can't move here</string>
 
     <!-- Drag overlay chip (screen reader) — floating chip that follows the
          finger during a drag-to-move gesture. Phase E PR-6. Figma gap: chip is
@@ -256,9 +256,23 @@
     <!-- File management: search -->
     <string name="search_placeholder">Search files…</string>
     <string name="search_start_typing">Start typing to search</string>
-    <string name="search_no_results">No results for '%1$s'</string>
+    <string name="search_start_typing_subtitle">Find files and folders by name</string>
+    <string name="search_no_results">No results for "%1$s"</string>
+    <string name="search_no_results_subtitle">Try a different spelling or search everywhere</string>
     <string name="search_scope_in_folder">Searching in %1$s</string>
     <string name="search_scope_everywhere">Search everywhere</string>
+    <string name="search_clear_a11y">Clear search</string>
+    <string name="search_back_a11y">Go back</string>
+    <!-- Variant G — error state -->
+    <string name="search_error_title">Can&apos;t reach search</string>
+    <string name="search_error_body">Check your connection and try again.</string>
+    <string name="search_error_retry">Retry</string>
+    <!-- Variant H — offline disabled-Everywhere banner -->
+    <string name="search_offline_everywhere_banner">You&apos;re offline — Search everywhere is unavailable.</string>
+    <!-- Subtitle "Root" for items that live at root -->
+    <string name="search_result_root_label">Root</string>
+    <!-- Home top bar search affordance -->
+    <string name="home_search_a11y">Search</string>
 
     <!-- File management: recents -->
     <string name="recents_title">Recents</string>
@@ -425,15 +439,15 @@
     <string name="home_tab_label">Home</string>
     <string name="home_recent_section_title">Recent</string>
     <string name="home_recent_see_all">See all</string>
-    <string name="home_sync_error_banner">Couldn\'t sync. Tap to retry.</string>
+    <string name="home_sync_error_banner">Couldn't sync. Tap to retry.</string>
     <string name="home_storage_critical_banner">Storage almost full — %1$s of %2$s</string>
-    <string name="home_offline_banner">You\'re offline — viewing cached files.</string>
+    <string name="home_offline_banner">You're offline — viewing cached files.</string>
     <string name="home_empty_title">No files yet</string>
     <string name="home_empty_subtitle">Your recent files will appear here.</string>
     <string name="home_brand_avatar_a11y">Account</string>
     <!-- W4.5 fix-loop-2 — full-error state replacing entire body when both
          storage + recents loads fail with no prior cache -->
-    <string name="home_full_error_title">Couldn\'t load Home</string>
+    <string name="home_full_error_title">Couldn't load Home</string>
     <string name="home_full_error_subtitle">Check your connection and try again. Your local files are still safe.</string>
     <string name="home_full_error_retry">Try again</string>
     <string name="home_full_error_offline_files">Go to Offline files</string>

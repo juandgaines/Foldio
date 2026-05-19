@@ -5,7 +5,19 @@ import com.plcoding.foldio.core.presentation.util.UiText
 sealed interface FileBrowserEvent {
     data class ShowError(val message: UiText) : FileBrowserEvent
     data class NavigateToFileDetail(val itemId: String) : FileBrowserEvent
-    data object NavigateToSearch : FileBrowserEvent
+    /**
+     * AC-W6-030: carries the user's current folder id so the Search screen
+     * can default to the "Current" scope chip. Null when the user is at
+     * root — the Search screen then hides "Current" and runs Everywhere-only.
+     *
+     * [currentFolderName] is plumbed to the Search screen so the "Current"
+     * scope-chip label can show the actual folder name ("Projects") instead
+     * of the generic "Current". Null when at root (chip hidden anyway).
+     */
+    data class NavigateToSearch(
+        val currentFolderId: String?,
+        val currentFolderName: String?,
+    ) : FileBrowserEvent
     // UPG-014: NavigateToMovePicker / NavigateToBatchMovePicker removed.
     // The Move picker is now a dialog hosted from FileBrowserScreen and
     // driven by `showMovePickerFor` / `showBatchMovePickerForIds` state

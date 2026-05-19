@@ -69,6 +69,7 @@ class HomeViewModel(
             HomeAction.OnOperationsPillClick -> dispatch(HomeEvent.NavigateToOperationsQueue)
             HomeAction.OnStorageWarningClick -> dispatch(HomeEvent.NavigateToStorageSettings)
             HomeAction.OnAccountClick -> dispatch(HomeEvent.NavigateToAccount)
+            HomeAction.OnSearchClick -> dispatch(HomeEvent.NavigateToSearch)
             HomeAction.OnGoToOfflineFiles -> dispatch(HomeEvent.NavigateToOfflineFiles)
             is HomeAction.OnFileClick -> dispatch(
                 HomeEvent.NavigateToFile(

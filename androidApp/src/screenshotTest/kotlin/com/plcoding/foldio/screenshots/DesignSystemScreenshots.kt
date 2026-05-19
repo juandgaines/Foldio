@@ -1597,10 +1597,12 @@ fun FoldioEmptyStatePreview() {
     FoldioTheme(darkTheme = true) {
         DarkSurface {
             // No icon — `material-icons-extended` not on screenshotTest classpath.
+            // Generic copy: this DS atom is reused across empty search results,
+            // empty folders, etc. — preview shouldn't suggest a specific feature.
             FoldioEmptyState(
-                message = "No files yet",
-                subtitle = "Upload your first file to get started.",
-                actionText = "Upload",
+                message = "Nothing here yet",
+                subtitle = "Items will appear here once available.",
+                actionText = "Refresh",
                 onAction = {},
             )
         }

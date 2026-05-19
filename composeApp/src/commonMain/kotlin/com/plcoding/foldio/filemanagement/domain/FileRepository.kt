@@ -43,9 +43,17 @@ interface FileRepository {
 
     /**
      * Remote-only paged stream of search results. The returned Flow is scoped
-     * to a single [query] — on query change, the caller creates a new Flow.
+     * to a single ([query], [parentId]) pair — callers re-key the Flow on
+     * either input changing.
+     *
+     * When [parentId] is non-null the search is scoped recursively to the
+     * subtree rooted at that folder (per `docs/backend-api/07-search.md`);
+     * when null the search runs across the whole user tree.
      */
-    fun searchPaged(query: String): Flow<PagingData<Item>>
+    fun searchPaged(
+        query: String,
+        parentId: String? = null,
+    ): Flow<PagingData<Item>>
 
     // Non-paged reads (used by MovePicker folder tree + Recents fixed list)
 

@@ -86,10 +86,23 @@ internal class FilesApiService(
             queryParams = mapOf("limit" to limit),
         ).map { it.items }
 
+    /**
+     * Searches items by name. Per `docs/backend-api/07-search.md`:
+     *   - When [parentId] is null, the search runs across the user's entire
+     *     item tree.
+     *   - When [parentId] is non-null, the search is scoped recursively to
+     *     the subtree rooted at that folder; the folder itself is excluded.
+     *     Cross-user IDs or non-folder IDs silently return an empty page.
+     *
+     * The `parentId` query parameter is omitted entirely when null so the
+     * server applies the default "everywhere" scope (matches the contract
+     * in the same backend doc).
+     */
     suspend fun search(
         query: String,
         cursor: String?,
         limit: Int,
+        parentId: String? = null,
     ): Result<PaginatedItemsDto, DataError.Remote> =
         httpClient.get<PaginatedItemsDto>(
             route = "/search",
@@ -97,6 +110,7 @@ internal class FilesApiService(
                 put("q", query)
                 cursor?.let { put("cursor", it) }
                 put("limit", limit)
+                parentId?.let { put("parentId", it) }
             },
         )
 

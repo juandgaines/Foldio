@@ -276,7 +276,13 @@ class FileBrowserViewModel(
             }
             FileBrowserAction.OnSearchClick -> {
                 viewModelScope.launch {
-                    eventChannel.send(FileBrowserEvent.NavigateToSearch)
+                    val folder = _state.value.currentFolder
+                    eventChannel.send(
+                        FileBrowserEvent.NavigateToSearch(
+                            currentFolderId = folder?.id,
+                            currentFolderName = folder?.name,
+                        )
+                    )
                 }
             }
             FileBrowserAction.RetrySyncConnection -> retrySyncConnection()

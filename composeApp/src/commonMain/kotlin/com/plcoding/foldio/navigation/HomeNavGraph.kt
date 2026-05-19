@@ -86,6 +86,17 @@ fun NavGraphBuilder.homeNavGraph(navController: NavController) {
                     HomeEvent.NavigateToOfflineFiles -> {
                         navController.navigate(FileBrowserRoute())
                     }
+                    // AC-W6-002: Home → Search opens the screen with no
+                    // current-folder context (Home isn't a folder), so the
+                    // Search screen runs Everywhere-only.
+                    HomeEvent.NavigateToSearch -> {
+                        navController.navigate(
+                            SearchRoute(
+                                currentFolderId = null,
+                                currentFolderName = null,
+                            )
+                        )
+                    }
                 }
             }
 
@@ -124,8 +135,13 @@ fun NavGraphBuilder.homeNavGraph(navController: NavController) {
                     is FileBrowserEvent.NavigateToFileDetail -> {
                         // File detail screen is a future wave
                     }
-                    FileBrowserEvent.NavigateToSearch -> {
-                        navController.navigate(SearchRoute)
+                    is FileBrowserEvent.NavigateToSearch -> {
+                        navController.navigate(
+                            SearchRoute(
+                                currentFolderId = event.currentFolderId,
+                                currentFolderName = event.currentFolderName,
+                            )
+                        )
                     }
                     is FileBrowserEvent.ShowError -> {
                         // UPG-010-032: error snackbars (delete + move + open-folder
@@ -297,9 +313,24 @@ fun NavGraphBuilder.homeNavGraph(navController: NavController) {
             )
         }
 
-        composable<SearchRoute> {
-            val viewModel = koinViewModel<SearchViewModel>()
+        composable<SearchRoute> { backStackEntry ->
+            val route = backStackEntry.toRoute<SearchRoute>()
+            // AC-W6-030: plumb the launching folder id + name into the VM so
+            // it can pick the default scope (Current vs Everywhere), forward
+            // the id as `parentId` when scope=Current, and label the Current
+            // chip with the folder name. Null id = Search opened from Home /
+            // root, in which case the chip is hidden anyway.
+            val viewModel = koinViewModel<SearchViewModel>(
+                parameters = {
+                    parametersOf(route.currentFolderId, route.currentFolderName)
+                },
+            )
             val state by viewModel.state.collectAsStateWithLifecycle()
+
+            // Connectivity-observer subscription (and any other one-shot
+            // bootstrap) lives in vm.onStart() — idempotent, guarded by an
+            // internal `started` flag.
+            LaunchedEffect(Unit) { viewModel.onStart() }
 
             ObserveAsEvents(viewModel.events) { event ->
                 when (event) {
@@ -324,6 +355,7 @@ fun NavGraphBuilder.homeNavGraph(navController: NavController) {
                 state = state,
                 pagedResults = viewModel.pagedResults,
                 onAction = viewModel::onAction,
+                resolveParentPath = viewModel::resolveParentPath,
             )
         }
 

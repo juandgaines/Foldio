@@ -332,7 +332,7 @@ private class RecordingFileRepository : FileRepository {
         filesOnly: Boolean,
     ): Flow<PagingData<Item>> = flowOf(PagingData.empty())
 
-    override fun searchPaged(query: String): Flow<PagingData<Item>> = flowOf(PagingData.empty())
+    override fun searchPaged(query: String, parentId: String?): Flow<PagingData<Item>> = flowOf(PagingData.empty())
     override fun observeFolderChildren(parentId: String?): Flow<List<Item>> = flowOf(emptyList())
 
     override suspend fun getItems(

@@ -6,6 +6,7 @@ import com.plcoding.foldio.auth.data.token.installTokenInterceptor
 import com.plcoding.foldio.auth.domain.SessionEventBus
 import com.plcoding.foldio.auth.domain.SessionManager
 import com.plcoding.foldio.conflicts.data.database.MIGRATION_1_2
+import com.plcoding.foldio.filemanagement.data.database.MIGRATION_2_3
 import com.plcoding.foldio.core.domain.crypto.MasterKeyStore
 import com.plcoding.foldio.core.data.coroutines.StandardDispatcherProvider
 import com.plcoding.foldio.core.data.network.createHttpClient
@@ -72,7 +73,7 @@ val coreModule = module {
 
     single<FoldioDatabase> {
         get<DatabaseFactory>().create()
-            .addMigrations(MIGRATION_1_2)
+            .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
             .fallbackToDestructiveMigration(dropAllTables = true)
             .build()
     }

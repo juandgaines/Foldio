@@ -18,6 +18,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -29,8 +32,10 @@ import androidx.compose.ui.unit.dp
 import com.plcoding.foldio.core.designsystem.components.ErrorIconPlate
 import com.plcoding.foldio.core.designsystem.components.FileItemRow
 import com.plcoding.foldio.core.designsystem.components.FileTypeIcon
+import com.plcoding.foldio.core.designsystem.components.FoldioAvatar
 import com.plcoding.foldio.core.designsystem.components.FoldioBrandTopBar
 import com.plcoding.foldio.core.designsystem.components.FoldioEmptyState
+import com.plcoding.foldio.core.designsystem.components.HorizontalSpacer
 import com.plcoding.foldio.core.designsystem.components.FoldioErrorState
 import com.plcoding.foldio.core.designsystem.components.FoldioFileKind
 import com.plcoding.foldio.core.designsystem.components.FoldioInlineCard
@@ -57,6 +62,7 @@ import com.plcoding.foldio.filemanagement.presentation.util.formatRelativeTime
 import com.plcoding.foldio.sync.domain.SyncStatus
 import foldio.composeapp.generated.resources.Res
 import foldio.composeapp.generated.resources.home_brand_avatar_a11y
+import foldio.composeapp.generated.resources.home_search_a11y
 import foldio.composeapp.generated.resources.home_empty_subtitle
 import foldio.composeapp.generated.resources.home_empty_title
 import foldio.composeapp.generated.resources.home_full_error_offline_files
@@ -90,10 +96,29 @@ fun HomeScreen(
     FoldioScaffold(
         modifier = modifier,
         topBar = {
+            // AC-W6-002: top-bar Search icon sits to the left of the avatar.
+            // Routes via HomeAction.OnSearchClick → HomeEvent.NavigateToSearch
+            // (no current-folder context — Home isn't a folder).
+            val searchA11y = stringResource(Res.string.home_search_a11y)
+            val avatarA11y = stringResource(Res.string.home_brand_avatar_a11y)
             FoldioBrandTopBar(
-                avatarInitial = state.userInitial ?: "?",
-                onAvatarClick = { onAction(HomeAction.OnAccountClick) },
-                avatarContentDescription = stringResource(Res.string.home_brand_avatar_a11y),
+                trailing = {
+                    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                        IconButton(onClick = { onAction(HomeAction.OnSearchClick) }) {
+                            Icon(
+                                imageVector = Icons.Default.Search,
+                                contentDescription = searchA11y,
+                                tint = MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                        HorizontalSpacer(width = 4.dp)
+                        FoldioAvatar(
+                            initial = state.userInitial ?: "?",
+                            onClick = { onAction(HomeAction.OnAccountClick) },
+                            contentDescription = avatarA11y,
+                        )
+                    }
+                },
             )
         },
     ) { padding ->

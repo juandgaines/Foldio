@@ -1,11 +1,19 @@
 # Search — Design Cache
 
-**Date:** 2026-05-07
+**Date:** 2026-05-19 (W6 refresh — supersedes 2026-05-07 entry)
 **Figma file key:** `p3GmbWG5ZFgHFM4BzXHzCw`
 **Feature node:** `1211:6744` — `Row 2 — NEW Variations (2026-04) · Phone portrait · Search`
 **Deep link:** https://www.figma.com/design/p3GmbWG5ZFgHFM4BzXHzCw/Foldio?node-id=1211-6744
-**Spec:** `docs/spec-sections/002-file-folder-management-spec.md` (search is part of file-management UX) + `docs/backend-api/07-search.md`
+**Spec:** `docs/spec-sections/002-file-folder-management-spec.md` + `docs/backend-api/07-search.md`
+**Acceptance criteria:** `docs/specs/W6-search-acceptance.md`
 **Screenshot directory:** `docs/design-cache/search-screenshots/`
+
+> **W6 refresh notes (2026-05-19):** This cache was re-analyzed against the current
+> codebase for W6. The Figma structure is unchanged from 2026-05-07 (8 phone-portrait
+> variants + 3 adaptive). New sections added below: Component Reuse Plan, Drift/DSM
+> Blockers, and Open Design Question. Screenshot URLs remain as captured 2026-05-07
+> (short-lived — re-fetch if expired). The `scope=everywhere` note in §Cross-spec
+> linkage is incorrect: `GET /search` has no scope parameter; see Open Design Question.
 
 ---
 
@@ -251,6 +259,75 @@ those variants to `empty-state` (5 declared scenarios per inventory).**
 **Inline banner drift (Variant H).** The Figma frame's own label says "swap
 to Banner primitive". Use `inline-card` Kind=Info on implementation —
 do not re-create the inline banner.
+
+---
+
+---
+
+## Component Reuse Plan (W6)
+
+### Reusable as-is — no W6 work needed
+
+| Component | Source file | Notes |
+|---|---|---|
+| `SearchPagingSource` | `filemanagement/data/SearchPagingSource.kt:20` | Remote-only, opaque cursors, blank-query guard — correct |
+| `FilesApiService.search()` | `filemanagement/data/FilesApiService.kt:89` | Hits `GET /search` with q/cursor/limit — correct |
+| `FileRepository.searchPaged()` | `filemanagement/data/FileRepositoryImpl.kt:108` | Wraps SearchPagingSource in Pager — correct |
+| `SearchViewModel` (debounce + paging) | `filemanagement/presentation/search/SearchViewModel.kt:24` | 300ms debounce, `flatMapLatest`, `cachedIn` — correct |
+| `SearchRoute` | `navigation/Routes.kt:94` | Declared and wired in NavGraph |
+| `FoldioScopeChips` | `core/designsystem/components/FoldioScopeChips.kt:28` | Matches Figma node `1204:6736` — correct shape |
+| Files top-bar to Search nav | `navigation/HomeNavGraph.kt:127` | `FileBrowserEvent.NavigateToSearch -> navigate(SearchRoute)` already wired |
+
+### Needs rework in W6
+
+| Component | Source file | Gap |
+|---|---|---|
+| `SearchResultRow` (inline) | `filemanagement/presentation/search/SearchScreen.kt:253` | Must be replaced by `FoldioSearchListItem`; currently shows `formatFileMetadata()` as subtitle instead of `parentPath` breadcrumb per Figma |
+| `FoldioSearchListItem.parentPath` | `core/designsystem/components/FoldioSearchListItem.kt:34` | Shape correct but `parentPath` requires a path-resolver helper — `Item` has no `parentPath` field; domain layer work needed |
+| `SearchViewModel.ToggleSearchEverywhere` | `filemanagement/presentation/search/SearchViewModel.kt:73` | Toggles flag but explicitly not wired into API (comment: "Wave 2 scope limitation") — must wire or formally defer |
+| Offline disabled chip state | `filemanagement/presentation/search/SearchScreen.kt` | No offline detection; "Everywhere" chip never disabled (Variant H missing) |
+| Error state retry button | `filemanagement/presentation/search/SearchScreen.kt` | No Retry CTA on network error (Variant G missing) |
+| Home to Search entry point | `navigation/HomeNavGraph.kt` | No `HomeEvent.NavigateToSearch` exists — replan W6 requires it |
+| Empty-state scenarios | `filemanagement/presentation/search/SearchScreen.kt:141,151` | Hardcoded `FoldioEmptyState`; Figma needs distinct Scenario=NoInput and Scenario=NoResults |
+
+### Consumer-wired in this iteration
+
+| Component | Wiring |
+|---|---|
+| `FoldioRecentSearchesList` (`core/designsystem/components/FoldioRecentSearchesList.kt:32`) | Wired by `SearchScreen` when `state.query.isBlank()` AND `state.recentSearches.isNotEmpty()`. Backed by `RecentSearchesRepository.observeRecent(limit=10)`. Picking a row → `SearchAction.PickRecent`; Clear all → `SearchAction.ClearAllRecents`. Queries persist on `SearchAction.SubmitQuery` (IME Search action). |
+
+---
+
+## Drift / DSM Blockers
+
+| DS component | Drift | Blocks W6 ship |
+|---|---|---|
+| `search-list-item` (`1205:6798`) | `SearchScreen` uses inline `SearchResultRow` instead of `FoldioSearchListItem` | Yes — must migrate |
+| `scope-chips` disabled state (`1204:6736`) | No `everywhereScopeEnabled` param on `FoldioScopeChips` | Yes — add param for Variant H |
+| Empty-state Scenario=NoInput / NoResults | Inline-drawn in Figma; DS `empty-state` lacks these scenarios | Partial — implement inline; file DS follow-up |
+| `inline-card` Kind=Info (`813:293`) | Variant H uses placeholder banner; must swap to `inline-card` | Yes |
+| `recent-searches` (`1206:6756`) | DS atom + consumer wired (Room-backed) | Cleared — Variant A renders populated recents from `state.recentSearches` |
+
+---
+
+## Open Design Question
+
+**Scope chip "Current folder" vs API contract.**
+
+`GET /search` (`docs/backend-api/07-search.md`) accepts only `q`, `cursor`, and `limit`.
+There is no `scope`, `parentId`, or folder-filter parameter. The "Search in current folder"
+vs "Search everywhere" scope chips cannot be differentiated server-side against the
+documented API. The prior cache's Cross-spec linkage section incorrectly references a
+`scope=everywhere` query param — that parameter does not exist.
+
+Options:
+1. Client-side parentId post-filter on `PagingData` via `.filter {}` — breaks accurate
+   counts and pagination semantics.
+2. Always query globally; "Current" chip disabled or hidden for W6; document as limitation.
+3. Backend adds `parentId` to `GET /search` (requires backend change).
+
+**Recommended for W6:** Option 2 — remove the current-folder scope limitation. Display
+both chips but treat "Current" as a UI stub that defers to global search. See AC-W6-030.
 
 ---
 
