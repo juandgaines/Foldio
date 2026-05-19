@@ -181,6 +181,10 @@ fun FileBrowserScreen(
     // breadcrumb in its header; the content-pane breadcrumb is redundant.
     // Default false preserves the existing single-pane look.
     hideBreadcrumb: Boolean = false,
+    // UPG-016 C1 — enable the mobile-only expanded popover on the content-pane
+    // breadcrumb. The adaptive container opts in for COMPACT (mobile) and
+    // keeps it false on tablet so the rail's breadcrumb stays read-only.
+    breadcrumbExpandable: Boolean = false,
 ) {
     val items: LazyPagingItems<Item> = pagedItems.collectAsLazyPagingItems()
 
@@ -313,6 +317,13 @@ fun FileBrowserScreen(
 
             if (!hideBreadcrumb) {
             val breadcrumbPath = buildBreadcrumbPath(state.folderStack, state.currentFolder)
+            // UPG-016 C3 — expanded popover state hoisted at the screen level
+            // and keyed on the current folder id so navigating dismisses the
+            // popover automatically. Presentation-only state — fine to live in
+            // `remember`; not part of any persisted ViewModel surface.
+            var breadcrumbExpanded by remember(state.currentFolder?.id) {
+                mutableStateOf(false)
+            }
             FoldioBreadcrumb(
                 path = breadcrumbPath,
                 onItemClick = { folderId ->
@@ -321,10 +332,28 @@ fun FileBrowserScreen(
                     // currentFolder and would spin-fire NavigateUp until the UI freezes
                     // (PR #13 review). Collapse the whole traversal into one ViewModel
                     // action that clears stack + currentFolder atomically.
+                    // UPG-016 ARCH-001 — ancestor (non-null) crumbs route through
+                    // `OpenFolder(id)` so the user actually navigates to that
+                    // ancestor instead of silently no-op'ing.
                     if (folderId == null) {
                         onAction(FileBrowserAction.NavigateToRoot)
+                    } else {
+                        onAction(FileBrowserAction.OpenFolder(folderId))
                     }
                 },
+                // UPG-016 pinned-trailing — pill must fill the row so the
+                // pinned-trailing current crumb can sit flush against the
+                // screen's right edge margin. Without `fillMaxWidth()` the
+                // pill grows intrinsically and there is no right edge for
+                // the trailing region to pin to (the very bug this fix
+                // exists to close — issue surfaced via screenshot of
+                // `Root > … > xasqwe > qweqweqw` clipped on the right).
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp),
+                expandable = breadcrumbExpandable,
+                expanded = breadcrumbExpanded,
+                onExpandedChange = { breadcrumbExpanded = it },
             )
             }
 

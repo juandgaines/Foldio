@@ -47,6 +47,7 @@ internal class FileRepositoryImpl(
         sortBy: SortBy,
         sortOrder: SortOrder,
         kindFilter: FileKind?,
+        filesOnly: Boolean,
     ): Flow<PagingData<Item>> {
         return Pager(
             config = PagingConfig(
@@ -55,6 +56,11 @@ internal class FileRepositoryImpl(
                 initialLoadSize = PAGE_SIZE * 2,
                 enablePlaceholders = false,
             ),
+            // RemoteMediator is UNCHANGED — the server still returns mixed
+            // folders + files and writes them all to Room. UPG-016 Pattern A
+            // filters at the Room read layer (DAO) so the cache stays
+            // canonical (one row per item) and the rail's separate observer
+            // query keeps working off the same Room state.
             remoteMediator = FilesRemoteMediator(
                 parentId = parentId,
                 filesApiService = filesApiService,
@@ -73,24 +79,24 @@ internal class FileRepositoryImpl(
                 // returns only items matching the current sort/filter.
                 when (sortBy) {
                     SortBy.NAME -> if (sortOrder == SortOrder.ASC) {
-                        itemDao.pagingSourceByNameAsc(parentId)
+                        itemDao.pagingSourceByNameAsc(parentId, filesOnly)
                     } else {
-                        itemDao.pagingSourceByNameDesc(parentId)
+                        itemDao.pagingSourceByNameDesc(parentId, filesOnly)
                     }
                     SortBy.DATE -> if (sortOrder == SortOrder.ASC) {
-                        itemDao.pagingSourceByDateAsc(parentId)
+                        itemDao.pagingSourceByDateAsc(parentId, filesOnly)
                     } else {
-                        itemDao.pagingSourceByDateDesc(parentId)
+                        itemDao.pagingSourceByDateDesc(parentId, filesOnly)
                     }
                     SortBy.SIZE -> if (sortOrder == SortOrder.ASC) {
-                        itemDao.pagingSourceBySizeAsc(parentId)
+                        itemDao.pagingSourceBySizeAsc(parentId, filesOnly)
                     } else {
-                        itemDao.pagingSourceBySizeDesc(parentId)
+                        itemDao.pagingSourceBySizeDesc(parentId, filesOnly)
                     }
                     SortBy.TYPE -> if (sortOrder == SortOrder.ASC) {
-                        itemDao.pagingSourceByTypeAsc(parentId)
+                        itemDao.pagingSourceByTypeAsc(parentId, filesOnly)
                     } else {
-                        itemDao.pagingSourceByTypeDesc(parentId)
+                        itemDao.pagingSourceByTypeDesc(parentId, filesOnly)
                     }
                 }
             },

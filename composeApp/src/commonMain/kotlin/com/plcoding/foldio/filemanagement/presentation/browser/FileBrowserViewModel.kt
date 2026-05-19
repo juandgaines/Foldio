@@ -89,6 +89,17 @@ class FileBrowserViewModel(
     private val sortOrderFlow = MutableStateFlow(SortOrder.ASC)
     private val kindFilterFlow = MutableStateFlow<FileKind?>(null)
 
+    /**
+     * UPG-016 Pattern A — set by the adaptive container via the
+     * `OnTwoPaneChange` action whenever the window class changes
+     * (rotation / multi-window split). When `true`, the content pane's
+     * paged stream filters out folders so the rail (folders-only) and
+     * the content pane (files-only) don't render the same entries twice.
+     * Phone single-pane stays `false` so the mixed list with folders
+     * pinned first is preserved.
+     */
+    private val _isTwoPane = MutableStateFlow(false)
+
     private val _refreshSignal = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     val refreshSignal = _refreshSignal.asSharedFlow()
 
@@ -104,8 +115,9 @@ class FileBrowserViewModel(
         sortByFlow,
         sortOrderFlow,
         kindFilterFlow,
-    ) { parentId, sortBy, sortOrder, kindFilter ->
-        PagedQuery(parentId, sortBy, sortOrder, kindFilter)
+        _isTwoPane,
+    ) { parentId, sortBy, sortOrder, kindFilter, isTwoPane ->
+        PagedQuery(parentId, sortBy, sortOrder, kindFilter, filesOnly = isTwoPane)
     }
         .distinctUntilChanged()
         .flatMapLatest { query ->
@@ -114,6 +126,7 @@ class FileBrowserViewModel(
                 sortBy = query.sortBy,
                 sortOrder = query.sortOrder,
                 kindFilter = query.kindFilter,
+                filesOnly = query.filesOnly,
             )
         }
         .cachedIn(viewModelScope)
@@ -123,6 +136,10 @@ class FileBrowserViewModel(
         val sortBy: SortBy,
         val sortOrder: SortOrder,
         val kindFilter: FileKind?,
+        // UPG-016 Pattern A — sourced from `_isTwoPane`. When `true`, the
+        // content paging stream filters out folders so the tablet two-pane
+        // rail + content don't duplicate the same entries.
+        val filesOnly: Boolean,
     )
 
     /**
@@ -383,6 +400,15 @@ class FileBrowserViewModel(
                 }
             }
             FileBrowserAction.LoadRailRoot -> Unit // No-op — observeRailFolders auto-loads.
+            is FileBrowserAction.OnTwoPaneChange -> {
+                // UPG-016 Pattern A — adaptive container reports the current
+                // window class's two-pane mode. The MutableStateFlow update
+                // is participating in the `pagedItems` combine, so a flip
+                // tears down and rebuilds the paging stream with the new
+                // `filesOnly` value. distinctUntilChanged on the upstream
+                // dedupes no-op replays.
+                _isTwoPane.value = action.isTwoPane
+            }
         }
     }
 
@@ -495,20 +521,21 @@ class FileBrowserViewModel(
      * collector lives in viewModelScope and is cancelled on VM clear.
      */
     private fun observeRailFolders() {
-        // UPG-015 (issue #90): rail shows the PARENT of the current folder's
-        // children with the current folder highlighted in the rows — not the
-        // current folder's children. This makes "what's currently selected"
-        // visible to the user (matches Figma `2305:14248` with the Selected
-        // row treatment). The rail's parent is therefore the last entry on
-        // `folderStack` (the ancestor chain excludes the current folder).
-        //  - Root view (currentFolder == null, folderStack empty) → parent = null,
-        //    rail shows root's children with no selection.
-        //  - One level in (currentFolder = /Work, folderStack = []) →
-        //    parent = null, rail shows root's children with /Work highlighted.
-        //  - Deep (currentFolder = /Work/Web, folderStack = [Work]) →
-        //    parent = /Work, rail shows /Work's children with /Web highlighted.
+        // Rail shows the CURRENT folder's children (folders only). The user
+        // drills into a child by tapping it — that child becomes the new
+        // current folder and the rail re-anchors. The rail-header breadcrumb
+        // (built in `FileBrowserRailPane`) shows the full ancestor chain
+        // *including* current so the user always sees where they are.
+        //  - Root view (currentFolder == null) → rail shows root's children.
+        //  - One level in (currentFolder = /Work) → rail shows /Work's children.
+        //  - Deep (currentFolder = /Work/Web) → rail shows /Web's children.
+        //
+        // Supersedes the UPG-015 "sibling view with highlighted current" choice,
+        // which made drilling impossible once Pattern A removed folder rows
+        // from the content pane (issue: rail-tap drill broken on tablet,
+        // 2026-05-19).
         _state
-            .map { it.folderStack.lastOrNull()?.id }
+            .map { it.currentFolder?.id }
             .distinctUntilChanged()
             .flatMapLatest { railParentId -> fileRepository.observeFolderChildren(railParentId) }
             .onEach { folders ->

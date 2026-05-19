@@ -24,12 +24,21 @@ interface FileRepository {
      * Default parameter values keep existing callers like
      * `pagedItems(parentId)` source-compatible; only the new sort/filter
      * UI passes the optional arguments.
+     *
+     * UPG-016 Pattern A — when [filesOnly] is true, the paged stream
+     * excludes folders. Used by the tablet two-pane content stream so the
+     * rail (folders-only) and the content (files-only) don't render the
+     * same entries twice. Phone single-pane keeps `filesOnly = false` so
+     * the mixed list with folders-pinned-first is preserved (no
+     * regression). Default `false` keeps every existing caller
+     * source-compatible.
      */
     fun pagedItems(
         parentId: String?,
         sortBy: SortBy = SortBy.NAME,
         sortOrder: SortOrder = SortOrder.ASC,
         kindFilter: FileKind? = null,
+        filesOnly: Boolean = false,
     ): Flow<PagingData<Item>>
 
     /**

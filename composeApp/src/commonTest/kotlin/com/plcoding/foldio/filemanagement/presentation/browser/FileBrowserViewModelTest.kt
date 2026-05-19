@@ -410,6 +410,7 @@ private class FakeFileRepository : FileRepository {
         val sortBy: SortBy,
         val sortOrder: SortOrder,
         val kindFilter: FileKind?,
+        val filesOnly: Boolean,
     )
 
     val pagedItemsCalls = mutableListOf<PagedItemsCall>()
@@ -430,8 +431,9 @@ private class FakeFileRepository : FileRepository {
         sortBy: SortBy,
         sortOrder: SortOrder,
         kindFilter: FileKind?,
+        filesOnly: Boolean,
     ): Flow<PagingData<Item>> {
-        pagedItemsCalls += PagedItemsCall(parentId, sortBy, sortOrder, kindFilter)
+        pagedItemsCalls += PagedItemsCall(parentId, sortBy, sortOrder, kindFilter, filesOnly)
         return flowOf(PagingData.empty())
     }
 

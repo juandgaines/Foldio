@@ -339,12 +339,15 @@ private val InvalidEntries = listOf(
 fun FoldioFolderTreeDrawerRootDarkPreview() {
     FoldioTheme(darkTheme = true) {
         DarkSurfacePart2 {
+            // UPG-016 E3 — DS atom no longer hardcodes 280dp width; standalone
+            // callers (this preview, tablet rail) must pass an explicit width.
             FoldioFolderTreeDrawer(
                 header = FolderTreeHeader.Root,
                 state = FolderTreeState.Loaded(entries = RootEntries),
                 onFolderClick = {},
                 onCreateFolder = {},
                 onBreadcrumbCrumbClick = {},
+                modifier = Modifier.width(280.dp),
             )
         }
     }
@@ -368,6 +371,7 @@ fun FoldioFolderTreeDrawerNestedDarkPreview() {
                 onFolderClick = {},
                 onCreateFolder = {},
                 onBreadcrumbCrumbClick = {},
+                modifier = Modifier.width(280.dp),
             )
         }
     }
@@ -391,6 +395,7 @@ fun FoldioFolderTreeDrawerLoadingDarkPreview() {
                 onFolderClick = {},
                 onCreateFolder = {},
                 onBreadcrumbCrumbClick = {},
+                modifier = Modifier.width(280.dp),
             )
         }
     }
@@ -414,6 +419,7 @@ fun FoldioFolderTreeDrawerInvalidDarkPreview() {
                 onFolderClick = {},
                 onCreateFolder = {},
                 onBreadcrumbCrumbClick = {},
+                modifier = Modifier.width(280.dp),
             )
         }
     }

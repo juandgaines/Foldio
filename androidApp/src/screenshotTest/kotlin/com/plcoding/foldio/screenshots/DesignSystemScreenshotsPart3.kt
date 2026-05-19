@@ -118,7 +118,7 @@ private val PickerInvalidEntries = listOf(
     showBackground = true,
     uiMode = Configuration.UI_MODE_NIGHT_YES,
     widthDp = PREVIEW_WIDTH_PICKER,
-    heightDp = 560,
+    heightDp = 620,
 )
 @Composable
 fun FoldioFolderPickerDialogReadDefaultDarkPreview() {
@@ -151,7 +151,7 @@ fun FoldioFolderPickerDialogReadDefaultDarkPreview() {
     showBackground = true,
     uiMode = Configuration.UI_MODE_NIGHT_YES,
     widthDp = PREVIEW_WIDTH_PICKER,
-    heightDp = 560,
+    heightDp = 620,
 )
 @Composable
 fun FoldioFolderPickerDialogMoveDefaultDarkPreview() {
@@ -217,7 +217,7 @@ fun FoldioFolderPickerDialogReadEmptyDarkPreview() {
     showBackground = true,
     uiMode = Configuration.UI_MODE_NIGHT_YES,
     widthDp = PREVIEW_WIDTH_PICKER,
-    heightDp = 560,
+    heightDp = 520,
 )
 @Composable
 fun FoldioFolderPickerDialogReadLoadingDarkPreview() {
@@ -250,7 +250,7 @@ fun FoldioFolderPickerDialogReadLoadingDarkPreview() {
     showBackground = true,
     uiMode = Configuration.UI_MODE_NIGHT_YES,
     widthDp = PREVIEW_WIDTH_PICKER,
-    heightDp = 620,
+    heightDp = 720,
 )
 @Composable
 fun FoldioFolderPickerDialogMoveInvalidDarkPreview() {

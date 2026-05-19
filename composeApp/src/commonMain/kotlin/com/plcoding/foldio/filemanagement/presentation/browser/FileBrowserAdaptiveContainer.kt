@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -89,6 +90,21 @@ fun FileBrowserAdaptiveContainer(
         DeviceConfiguration.MOBILE_LANDSCAPE -> false
     }
 
+    // UPG-016 Pattern A — propagate two-pane mode to the ViewModel so the
+    // content pane's paging stream filters out folders when the rail is
+    // showing them. Fires on first composition AND every window-class
+    // change (rotation, multi-window split). The VM dedupes via its
+    // `MutableStateFlow` + the `distinctUntilChanged` on the combine.
+    LaunchedEffect(useTwoPane) {
+        onAction(FileBrowserAction.OnTwoPaneChange(useTwoPane))
+    }
+
+    // UPG-016 C1 — only the mobile single-pane content-pane breadcrumb is
+    // expandable. Tablet two-pane mode hides the content-pane breadcrumb
+    // entirely (`hideBreadcrumb = true`) and the rail breadcrumb stays
+    // non-expandable per Figma.
+    val breadcrumbExpandable = !useTwoPane
+
     // UPG-011 BUG FIX: hardware/OS back must walk the folder stack first
     // (and clear selection mode if active) BEFORE the nav graph pops the
     // screen. Same precedence as the top-bar back arrow:
@@ -149,6 +165,7 @@ fun FileBrowserAdaptiveContainer(
                 onAction = onAction,
                 snackbarHostState = snackbarHostState,
                 onChipOffsetChange = { dragChipOffset = it },
+                breadcrumbExpandable = breadcrumbExpandable,
             )
         }
 
@@ -246,18 +263,20 @@ private fun FileBrowserRailPane(
     state: FileBrowserState,
     onAction: (FileBrowserAction) -> Unit,
 ) {
-    // UPG-015 (issue #90): rail anchor = PARENT of current folder. Crumbs
-    // shown in the rail header are `folderStack` (the ancestor chain that
-    // excludes `currentFolder`). The current folder itself appears as a
-    // highlighted ROW, not as the trailing crumb, so users see "this is
-    // the folder I'm in" without losing sibling context.
-    val header: FolderTreeHeader = if (state.folderStack.isEmpty()) {
+    // Rail anchor = CURRENT folder; rail entries are current's children. The
+    // header breadcrumb is the full path Root → ancestors → current so the
+    // user always sees where they are. Tapping a row drills INTO that
+    // folder (it becomes the new current; rail re-anchors).
+    val header: FolderTreeHeader = if (state.folderStack.isEmpty() && state.currentFolder == null) {
         FolderTreeHeader.Root
     } else {
         val crumbs = buildList {
             add(BreadcrumbItem(id = null, name = "Folders"))
             state.folderStack.forEach { folder ->
                 add(BreadcrumbItem(id = folder.id, name = folder.name))
+            }
+            state.currentFolder?.let { current ->
+                add(BreadcrumbItem(id = current.id, name = current.name))
             }
         }
         FolderTreeHeader.Nested(crumbs = crumbs)
@@ -271,7 +290,10 @@ private fun FileBrowserRailPane(
                 FolderEntry(
                     id = item.id,
                     name = item.name,
-                    isSelected = item.id == state.currentFolder?.id,
+                    // No row is "selected" — the current folder is conveyed via
+                    // the header breadcrumb (last crumb). Rail entries are
+                    // exclusively children-to-drill-into.
+                    isSelected = false,
                 )
             },
         )
@@ -287,9 +309,9 @@ private fun FileBrowserRailPane(
         },
         onCreateFolder = { onAction(FileBrowserAction.RailCreateFolder) },
         onBreadcrumbCrumbClick = { idx ->
-            // Crumb 0 = "Folders" / root; crumb i (1..stack.size) = folderStack[i-1].
-            // The last crumb is now the rail's anchor (parent of current) so it
-            // remains tappable as a "drill rail one level up" action.
+            // Crumb 0 = "Folders" / root; crumb i (1..folderStack.size) =
+            // folderStack[i-1]; final crumb = currentFolder (no-op via
+            // out-of-range guard in railNavigateUp).
             onAction(FileBrowserAction.RailNavigateUp(crumbIndex = idx))
         },
         modifier = Modifier.fillMaxSize(),

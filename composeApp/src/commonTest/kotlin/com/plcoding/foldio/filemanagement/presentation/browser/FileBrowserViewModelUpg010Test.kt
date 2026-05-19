@@ -939,6 +939,7 @@ private class Upg010FakeFileRepository : FileRepository {
         sortBy: SortBy,
         sortOrder: SortOrder,
         kindFilter: FileKind?,
+        filesOnly: Boolean,
     ): Flow<PagingData<Item>> {
         pagedItemsCalls += Unit
         return flowOf(PagingData.empty())

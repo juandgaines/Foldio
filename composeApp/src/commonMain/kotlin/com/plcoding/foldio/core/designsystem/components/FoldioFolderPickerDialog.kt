@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Folder
@@ -101,7 +102,15 @@ sealed interface FolderPickerState {
     data class Invalid(val message: String) : FolderPickerState
 }
 
-private val OuterCardWidth = 340.dp
+// UPG-016 (revised 2026-05-15) — dialog is now responsive instead of fixed
+// at 340dp. On phones the card fills 92% of available width minus 16dp side
+// margins; on tablets/landscape it caps at 480dp so the inner content has
+// room to breathe without spanning the whole window. The empty/loading
+// states still pick their fixed-height drawer sizes from below.
+private val OuterCardMaxWidth = 480.dp
+private val OuterCardMinWidth = 300.dp
+private val OuterCardSideMargin = 16.dp
+private val OuterCardWidthFraction = 0.92f
 private val OuterCardCornerRadius = 20.dp
 private val OuterCardPadding = 20.dp
 private val SectionGap = 14.dp
@@ -118,6 +127,13 @@ private val EmptyCardCorner = 16.dp
 private val EmptyIconTileSize = 48.dp
 private val EmptyIconTileCorner = 14.dp
 private val DisabledCtaAlpha = 0.38f
+
+// UPG-016 E2 — fixed drawer heights per Figma. Default/Invalid frames are
+// 349.5dp tall; Loading is 245.5dp (skeleton rows + no extra empty-state).
+// Half-dp rounded to nearest whole-dp because Compose dp ints are integers
+// and the visual delta is sub-pixel.
+private val PickerDrawerHeightDefault = 349.dp
+private val PickerDrawerHeightLoading = 246.dp
 
 /**
  * Modal folder-picker dialog. Hosts a [FoldioFolderTreeDrawer] for the
@@ -180,26 +196,38 @@ fun FoldioFolderPickerDialog(
     onCancel: () -> Unit,
     modifier: Modifier = Modifier,
     primaryEnabledOverride: Boolean? = null,
-    dialogProperties: DialogProperties = DialogProperties(),
+    dialogProperties: DialogProperties = DialogProperties(usePlatformDefaultWidth = false),
 ) {
     Dialog(
         onDismissRequest = onCancel,
         properties = dialogProperties,
     ) {
-        FoldioFolderPickerCard(
-            mode = mode,
-            state = state,
-            treeHeader = treeHeader,
-            treeState = treeState,
-            onFolderClick = onFolderClick,
-            onBreadcrumbCrumbClick = onBreadcrumbCrumbClick,
-            onCreateFolder = onCreateFolder,
-            onPrimaryAction = onPrimaryAction,
-            onUploadToRoot = onUploadToRoot,
-            onCancel = onCancel,
-            modifier = modifier,
-            primaryEnabledOverride = primaryEnabledOverride,
-        )
+        // UPG-016 (revised) — opt out of platform default width and host the
+        // card inside a Box with horizontal margins. The Card sizes itself
+        // responsively via Modifier.fillMaxWidth + widthIn cap. Result: phones
+        // get ~92% width minus 16dp side margins; tablets cap at 480dp so the
+        // content doesn't span the whole window.
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = OuterCardSideMargin),
+            contentAlignment = Alignment.Center,
+        ) {
+            FoldioFolderPickerCard(
+                mode = mode,
+                state = state,
+                treeHeader = treeHeader,
+                treeState = treeState,
+                onFolderClick = onFolderClick,
+                onBreadcrumbCrumbClick = onBreadcrumbCrumbClick,
+                onCreateFolder = onCreateFolder,
+                onPrimaryAction = onPrimaryAction,
+                onUploadToRoot = onUploadToRoot,
+                onCancel = onCancel,
+                modifier = modifier,
+                primaryEnabledOverride = primaryEnabledOverride,
+            )
+        }
     }
 }
 
@@ -231,9 +259,15 @@ fun FoldioFolderPickerCard(
     modifier: Modifier = Modifier,
     primaryEnabledOverride: Boolean? = null,
 ) {
+    // UPG-016 D1 — Surface bg is `surfaceVariant` (`#222228`) per Figma
+    // `2019:13338` (was `surfaceContainerHighest`).
+    // Width: responsive — fill 92% of available width on phones, cap at
+    // 480dp on wider screens, never narrower than 300dp.
     Surface(
-        modifier = modifier.width(OuterCardWidth),
-        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+        modifier = modifier
+            .fillMaxWidth(OuterCardWidthFraction)
+            .widthIn(min = OuterCardMinWidth, max = OuterCardMaxWidth),
+        color = MaterialTheme.colorScheme.surfaceVariant,
         shape = RoundedCornerShape(OuterCardCornerRadius),
     ) {
         Column(
@@ -252,6 +286,11 @@ fun FoldioFolderPickerCard(
                 onCreateFolder = onCreateFolder,
                 onBreadcrumbCrumbClick = onBreadcrumbCrumbClick,
             )
+            // UPG-016 (revised 2026-05-15) — the inline "Create folder here"
+            // row was redundant with the create-folder icon-button inside the
+            // drawer header (FoldioFolderTreeDrawer.CreateFolderIconButton).
+            // Per user direction, the drawer-header icon is the SINGLE entry
+            // point; this body no longer renders a duplicate affordance.
             if (state is FolderPickerState.Invalid) {
                 InvalidWarningBanner(message = state.message)
             }
@@ -318,12 +357,22 @@ private fun PickerBody(
     when (state) {
         FolderPickerState.Empty -> PickerEmptyCard()
         else -> {
+            // UPG-016 E2 — fixed drawer height: 349dp Default/Invalid,
+            // 246dp Loading (per Figma `2305:14248` / `2313:14260`). E3 —
+            // fill-width inside the dialog (300dp inner after 20dp padding).
+            val drawerHeight = when (state) {
+                FolderPickerState.Loading -> PickerDrawerHeightLoading
+                else -> PickerDrawerHeightDefault
+            }
             FoldioFolderTreeDrawer(
                 header = treeHeader,
                 state = treeState,
                 onFolderClick = onFolderClick,
                 onCreateFolder = onCreateFolder,
                 onBreadcrumbCrumbClick = onBreadcrumbCrumbClick,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(drawerHeight),
             )
         }
     }
@@ -390,7 +439,7 @@ private fun InvalidWarningBanner(message: String) {
                 BorderStroke(1.dp, warning.copy(alpha = 0.3f)),
                 shape = RoundedCornerShape(WarningBannerCorner),
             )
-            .padding(horizontal = 12.dp, vertical = 8.dp),
+            .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(
@@ -511,13 +560,20 @@ private fun PickerPrimaryButton(
     onClick: () -> Unit,
 ) {
     val effectiveAlpha = if (enabled) 1f else DisabledCtaAlpha
+    // UPG-016 WARN-001 — `Modifier.alpha(x)` establishes a compositing layer
+    // that applies to every subsequent draw modifier and child composable. The
+    // previous order placed `.background(primary)` BEFORE `.alpha(...)`, so the
+    // background draw committed at full opacity and only the child Text faded.
+    // Putting `.alpha(effectiveAlpha)` first means the layer is set up before
+    // `.background(...)` draws into it, so the disabled state correctly fades
+    // both the fill and the label to 0.38.
     Box(
         modifier = Modifier
             .width(width)
             .height(PickerButtonHeight)
+            .alpha(effectiveAlpha)
             .clip(RoundedCornerShape(PickerButtonCornerRadius))
             .background(MaterialTheme.colorScheme.primary)
-            .alpha(effectiveAlpha)
             .then(if (enabled) Modifier.clickable(onClick = onClick) else Modifier)
             .semantics {
                 role = Role.Button
@@ -533,3 +589,5 @@ private fun PickerPrimaryButton(
         )
     }
 }
+
+// ---------------------------------------------------------------------------

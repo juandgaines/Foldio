@@ -173,8 +173,13 @@ fun FoldioFolderTreeDrawer(
         is FolderTreeState.Loading -> SKELETON_WIDTHS.size
         is FolderTreeState.Empty -> 0
     }
+    // UPG-016 E3 — drop the hardcoded `.width(PanelWidth)` so the dialog can
+    // host the drawer at fill-width (300dp inside the 340dp picker after 20dp
+    // padding) while the tablet rail keeps its 280dp via the caller-supplied
+    // modifier. Tree-drawer is now agnostic to width; PanelWidth retained as
+    // a public design token for callers that want the legacy 280dp.
     Surface(
-        modifier = modifier.width(PanelWidth),
+        modifier = modifier,
         color = MaterialTheme.colorScheme.surface,
         shape = RoundedCornerShape(PanelCornerRadius),
     ) {
@@ -246,8 +251,9 @@ private fun FolderTreeHeaderRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(28.dp),
+            .padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         when (header) {
             is FolderTreeHeader.Root -> {
@@ -271,6 +277,7 @@ private fun FolderTreeHeaderRow(
                             val idx = header.crumbs.indexOfFirst { it.id == id }
                             if (idx >= 0) onBreadcrumbCrumbClick(idx)
                         },
+                        modifier = Modifier.fillMaxWidth(),
                     )
                 }
             }

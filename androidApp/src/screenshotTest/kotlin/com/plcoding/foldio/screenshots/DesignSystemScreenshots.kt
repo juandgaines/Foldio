@@ -9,6 +9,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
@@ -808,11 +811,16 @@ fun FoldioBrowseTopBarSearchPreview() {
 fun FoldioBreadcrumbInlinePreview() {
     FoldioTheme(darkTheme = true) {
         DarkSurface {
+            // UPG-016 F1 — use a 4-crumb path so the golden exercises the
+            // overflow collapse rule (path.size > MAX_INLINE_CRUMBS). Expected
+            // render: `… > Projects > Assets` matching Figma `1110:1606`
+            // Default crop.
             FoldioBreadcrumb(
                 path = listOf(
-                    BreadcrumbItem(id = null, name = "Home"),
-                    BreadcrumbItem(id = "1", name = "Documents"),
-                    BreadcrumbItem(id = "2", name = "Reports"),
+                    BreadcrumbItem(id = null, name = "Root"),
+                    BreadcrumbItem(id = "1", name = "Work"),
+                    BreadcrumbItem(id = "2", name = "Projects"),
+                    BreadcrumbItem(id = "3", name = "Assets"),
                 ),
                 onItemClick = {},
             )
@@ -820,30 +828,75 @@ fun FoldioBreadcrumbInlinePreview() {
     }
 }
 
+// UPG-016 — `Expanded` variant per Figma frame `1110:1579`.
+//
+// The full FoldioBreadcrumb(expandable=true, expanded=true) renders its
+// popover via Compose `Popup`, which is invisible to layoutlib previews (same
+// limitation as `Dialog` / `ModalBottomSheet` — only paints to real windows
+// and ALSO inserts an opaque-white render artifact in alpha14).
+//
+// The chevron-down hint inside FoldioBreadcrumb is gated on `expanded == true`
+// (UPG-016 F2 fix), but we cannot set `expanded = true` here without the
+// Popup artifact wrecking the golden. The preview therefore renders the pill
+// in its Default-shape (no chevron), composes the chevron-down icon manually
+// to match what production paints between the pill and the popover, and then
+// renders the popover panel directly via `BreadcrumbExpandedPanel`. Production
+// callers always use the wrapped FoldioBreadcrumb; this preview pins the
+// visual contract for the Expanded variant.
 @PreviewTest
 @Preview(
-    name = "Breadcrumb - overflow expanded",
+    name = "Breadcrumb - expanded",
     showBackground = true,
     uiMode = Configuration.UI_MODE_NIGHT_YES,
     widthDp = PREVIEW_WIDTH_PHONE,
+    heightDp = 380,
 )
 @Composable
-fun FoldioBreadcrumbOverflowPreview() {
+fun FoldioBreadcrumbExpandedPreview() {
     FoldioTheme(darkTheme = true) {
         DarkSurface {
-            FoldioBreadcrumb(
-                path = listOf(
-                    BreadcrumbItem(id = null, name = "Home"),
-                    BreadcrumbItem(id = "1", name = "Projects"),
-                    BreadcrumbItem(id = "2", name = "Foldio"),
-                    BreadcrumbItem(id = "3", name = "Design"),
-                    BreadcrumbItem(id = "4", name = "Wave 6"),
-                    BreadcrumbItem(id = "5", name = "Specs"),
-                ),
-                onItemClick = {},
-                overflowExpanded = true,
-                onOverflowExpandedChange = {},
-            )
+            androidx.compose.foundation.layout.Column(
+                verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(4.dp),
+            ) {
+                val path = listOf(
+                    BreadcrumbItem(id = null, name = "Root"),
+                    BreadcrumbItem(id = "1", name = "Work"),
+                    BreadcrumbItem(id = "2", name = "Projects"),
+                    BreadcrumbItem(id = "3", name = "Assets"),
+                )
+                // Pill (Default shape — no chevron renders here because we
+                // pass `expanded = false` to keep layoutlib from spawning
+                // the Popup artifact).
+                FoldioBreadcrumb(
+                    path = path,
+                    onItemClick = {},
+                    expandable = true,
+                    expanded = false,
+                    onExpandedChange = {},
+                )
+                // Chevron-down hint, manually composed to mirror the
+                // production-shape gating on `expanded == true`. Matches
+                // FoldioBreadcrumb's own chevron render: 14dp icon, tint
+                // `onSurfaceVariant`, centered beneath the pill.
+                Box(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentAlignment = androidx.compose.ui.Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.KeyboardArrowDown,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(14.dp),
+                    )
+                }
+                // Popover panel content rendered inline because `Popup`
+                // doesn't paint in layoutlib. See KDoc on
+                // `BreadcrumbExpandedPanel`.
+                com.plcoding.foldio.core.designsystem.components.BreadcrumbExpandedPanel(
+                    path = path,
+                    onPick = {},
+                )
+            }
         }
     }
 }

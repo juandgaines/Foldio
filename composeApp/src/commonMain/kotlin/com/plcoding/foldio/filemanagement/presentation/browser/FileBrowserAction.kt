@@ -251,6 +251,18 @@ sealed interface FileBrowserAction {
     data object RailCreateFolder : FileBrowserAction
 
     /**
+     * UPG-016 Pattern A — the adaptive container reports whether the current
+     * window class renders as two-pane (rail + content) or single-pane.
+     * The VM forwards [isTwoPane] into the `pagedItems` flow's `filesOnly`
+     * input so the content pane shows files-only on tablet two-pane (rail
+     * already shows folders) and the mixed list everywhere else. Dispatched
+     * via a `LaunchedEffect(useTwoPane)` from `FileBrowserAdaptiveContainer`
+     * so it fires on first composition and on every window-class change
+     * (rotation, multi-window split).
+     */
+    data class OnTwoPaneChange(val isTwoPane: Boolean) : FileBrowserAction
+
+    /**
      * UPG-011 MAJOR-001 fix: prime the rail's root-level folders. Dispatched
      * exclusively by [FileBrowserAdaptiveContainer]'s two-pane branch via a
      * `LaunchedEffect(Unit)` — so the network round-trip ONLY happens on

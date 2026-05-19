@@ -329,6 +329,7 @@ private class RecordingFileRepository : FileRepository {
         sortBy: SortBy,
         sortOrder: SortOrder,
         kindFilter: FileKind?,
+        filesOnly: Boolean,
     ): Flow<PagingData<Item>> = flowOf(PagingData.empty())
 
     override fun searchPaged(query: String): Flow<PagingData<Item>> = flowOf(PagingData.empty())

@@ -330,8 +330,16 @@ fun RecentsEmptyLightPreview() {
 // ---------------------------------------------------------------------------
 
 @PreviewTest
-@Preview(name = "UPG-014 - SingleMovePickerDialog - Dark", showBackground = true,
-    uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Preview(
+    name = "UPG-014 - SingleMovePickerDialog - Dark",
+    showBackground = true,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+    // UPG-016 — drawer now has a fixed 349dp height + the new "Create
+    // folder here" inline row, push preview height up so the footer
+    // Cancel/Move row renders inside the captured surface.
+    widthDp = 380,
+    heightDp = 640,
+)
 @Composable
 fun Upg014SingleMovePickerDialogDarkPreview() {
     FoldioTheme(darkTheme = true) {
@@ -1054,6 +1062,8 @@ fun Upg013SelectionTopBarWithMoveDarkPreview() {
     name = "UPG-014 - BatchMovePickerDialog - Dark",
     showBackground = true,
     uiMode = Configuration.UI_MODE_NIGHT_YES,
+    widthDp = 380,
+    heightDp = 640,
 )
 @Composable
 fun Upg014BatchMovePickerDialogDarkPreview() {
