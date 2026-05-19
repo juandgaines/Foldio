@@ -277,10 +277,15 @@
     <!-- File management: recents -->
     <string name="recents_title">Recents</string>
     <string name="recents_empty">No recent files yet</string>
+    <string name="recents_empty_message">No recent files yet</string>
     <string name="recents_section_today">TODAY</string>
     <string name="recents_section_yesterday">YESTERDAY</string>
     <string name="recents_section_this_week">THIS WEEK</string>
     <string name="recents_section_earlier">EARLIER</string>
+    <string name="recents_error_message">Couldn't load recents</string>
+    <string name="recents_error_subtitle">Check your connection and try again</string>
+    <string name="recents_offline_banner">You're offline. Showing cached recents.</string>
+    <string name="recents_refresh_error_banner">Couldn't refresh. Showing previously loaded recents.</string>
 
     <!-- File management: item conflict errors -->
     <string name="error_duplicate_name">A file or folder with this name already exists</string>

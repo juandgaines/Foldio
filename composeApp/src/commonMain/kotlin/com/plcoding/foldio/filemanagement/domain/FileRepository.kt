@@ -55,6 +55,19 @@ interface FileRepository {
         parentId: String? = null,
     ): Flow<PagingData<Item>>
 
+    /**
+     * Remote-only paged stream of the user's recents (`GET /files/recents`).
+     * Backs the W7 standalone Recents tab. Items are upserted into the local
+     * Room cache as a side effect on each successful page fetch so the
+     * existing offline-cached surfaces (browser / move-picker) stay warm —
+     * but the Recents UI itself reads from the network through the paging
+     * source (no `RemoteMediator`, no Room-backed `PagingSource`).
+     *
+     * The non-paged [getRecents] remains for the Home strip, which consumes
+     * a flat 5-item list and does not paginate.
+     */
+    fun pagedRecents(): Flow<PagingData<Item>>
+
     // Non-paged reads (used by MovePicker folder tree + Recents fixed list)
 
     suspend fun getItems(

@@ -72,11 +72,14 @@ internal class FilesApiService(
     /**
      * GET `/files/recents` returns a paginated `FileListDto` envelope per
      * `docs/backend-api/03-items.md` — same shape as `GET /files`. The
-     * recents UI only consumes a flat list, so this method unwraps the
+     * Home strip consumes a flat list, so this method unwraps the
      * envelope and returns the items directly. Pagination cursors are
-     * intentionally discarded (the recents endpoint caps at 20 items and
-     * the spec doesn't expose paging at the UI layer in this iteration —
-     * see UPG-002 R3 PR1 commit 1 spec correction).
+     * intentionally discarded for this call path (the Home strip caps at
+     * 5 items and the underlying endpoint defaults to limit=20 — see
+     * UPG-002 R3 PR1 commit 1 spec correction).
+     *
+     * The W7 Recents tab uses [getRecentsPaged] instead, which preserves
+     * the cursor envelope for Paging 3.
      */
     suspend fun getRecents(
         limit: Int,
@@ -85,6 +88,25 @@ internal class FilesApiService(
             route = "/files/recents",
             queryParams = mapOf("limit" to limit),
         ).map { it.items }
+
+    /**
+     * GET `/files/recents` with cursor-aware envelope return for the W7
+     * standalone Recents tab. Mirrors the [search] shape — opaque server
+     * cursors that the client never decodes. [cursor] is omitted from the
+     * query string when null (initial page) so the server applies its
+     * default ordering.
+     */
+    suspend fun getRecentsPaged(
+        cursor: String?,
+        limit: Int,
+    ): Result<PaginatedItemsDto, DataError.Remote> =
+        httpClient.get<PaginatedItemsDto>(
+            route = "/files/recents",
+            queryParams = buildMap {
+                cursor?.let { put("cursor", it) }
+                put("limit", limit)
+            },
+        )
 
     /**
      * Searches items by name. Per `docs/backend-api/07-search.md`:

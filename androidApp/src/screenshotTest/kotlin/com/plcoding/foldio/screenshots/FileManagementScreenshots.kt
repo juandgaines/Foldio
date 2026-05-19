@@ -57,8 +57,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
-import com.plcoding.foldio.filemanagement.presentation.recents.RecentsScreen
-import com.plcoding.foldio.filemanagement.presentation.recents.RecentsState
+import com.plcoding.foldio.filemanagement.presentation.recents.RecentsEmptyState
+import com.plcoding.foldio.filemanagement.presentation.recents.RecentsErrorState
+import com.plcoding.foldio.filemanagement.presentation.recents.RecentsSkeletonList
+import com.plcoding.foldio.filemanagement.presentation.recents.RecentsTopBar
+import com.plcoding.foldio.core.designsystem.components.FoldioScaffold
 import com.plcoding.foldio.filemanagement.presentation.search.SearchEmptyNoInput
 import com.plcoding.foldio.filemanagement.presentation.search.SearchErrorState
 import com.plcoding.foldio.filemanagement.presentation.search.SearchNoResultsState
@@ -458,35 +461,74 @@ fun SearchOfflineDarkPreview() {
 }
 
 // ---------------------------------------------------------------------------
-// RecentsScreen — populated (both themes) + empty. These render correctly
-// because RecentsScreen takes `state.items: List<Item>` directly (no paging).
+// RecentsScreen — W7 standalone tab.
+//
+// After the Paging 3 migration the screen reads from `pagedItems:
+// Flow<PagingData<Item>>` instead of `state.items: List<Item>`. The first-
+// frame `collectAsLazyPagingItems()` limitation documented at the top of
+// this file applies: populated lists always render as `LoadState.Loading`
+// on the first composed frame, so the populated state is covered by the
+// live-ADB Phase 6 audit (not a Compose golden).
+//
+// What IS covered here:
+//   - Skeleton — 6 × 72dp rows, rendered via the public `RecentsSkeletonList`
+//     composable so the LazyPagingItems first-frame Loading shape is
+//     bypassed entirely (Figma Screen 5). Wrapped in `RecentsBodyScaffold`
+//     so the top-bar chrome appears below y=0 (W7 F4 fix).
+//   - Empty   — Figma Screen 2 NoRecent. Renders `RecentsEmptyState`
+//     **directly** via `RecentsBodyScaffold` to bypass the Paging 3
+//     first-frame LoadState.Loading limitation (W7 F1 fix). Previously
+//     this preview routed through `RecentsScreen(pagedItems = flowOf(...))`
+//     which always rendered the skeleton because `collectAsLazyPagingItems`
+//     emits `LoadState.Loading` on the first composed frame regardless of
+//     the supplied PagingData.
+//   - Error   — `RecentsErrorState` wrapped in a `Surface(background)` so
+//     the dark theme actually applies under the bare composable (W7 F2 fix).
+//     Previously the Dark and Light goldens were pixel-identical because
+//     `FoldioErrorState` has no themed container of its own and Compose
+//     painted the default white background under `uiMode=NIGHT_YES`.
+//   - Offline banner — `RecentsLoadedBody` direct call with `isOffline=true`
+//     and a synthetic empty `PagingData` flow + LazyPagingItems collector;
+//     `categorizeByTime(FIXED_NOW)` puts every sample item in the EARLIER
+//     bucket so the section header is deterministic.
 // ---------------------------------------------------------------------------
 
-@PreviewTest
-@Preview(name = "Recents - Populated - Light", showBackground = true)
+/**
+ * Shared scaffold for the Recents body-level previews (Skeleton, Empty).
+ * Renders the same `RecentsTopBar` chrome the live screen uses, so the
+ * goldens include the "Recents" title bar (Figma Screen 5 expects the
+ * skeleton to sit below `app-bar / browse`, not at y=0). W7 F4 fix.
+ */
 @Composable
-fun RecentsPopulatedLightPreview() {
-    FoldioTheme(darkTheme = false) {
-        RecentsScreen(
-            state = RecentsState(items = sampleItems),
-            onAction = {},
-        )
+private fun RecentsBodyScaffold(content: @Composable () -> Unit) {
+    FoldioScaffold(
+        topBar = { RecentsTopBar() },
+    ) { padding ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .background(MaterialTheme.colorScheme.background),
+        ) {
+            content()
+        }
     }
 }
 
-@PreviewTest
-@Preview(
-    name = "Recents - Populated - Dark",
-    showBackground = true,
-    uiMode = Configuration.UI_MODE_NIGHT_YES,
-)
+/**
+ * Surface wrapper for the Error-state previews. `FoldioErrorState` has no
+ * themed container of its own, so the bare composable would render against
+ * Compose's default white scrim — making the Dark golden identical to the
+ * Light one. W7 F2 fix.
+ */
 @Composable
-fun RecentsPopulatedDarkPreview() {
-    FoldioTheme(darkTheme = true) {
-        RecentsScreen(
-            state = RecentsState(items = sampleItems),
-            onAction = {},
-        )
+private fun RecentsErrorSurface(content: @Composable () -> Unit) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background),
+    ) {
+        content()
     }
 }
 
@@ -495,10 +537,76 @@ fun RecentsPopulatedDarkPreview() {
 @Composable
 fun RecentsEmptyLightPreview() {
     FoldioTheme(darkTheme = false) {
-        RecentsScreen(
-            state = RecentsState(),
-            onAction = {},
-        )
+        RecentsBodyScaffold {
+            RecentsEmptyState()
+        }
+    }
+}
+
+@PreviewTest
+@Preview(
+    name = "Recents - Empty - Dark",
+    showBackground = true,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+)
+@Composable
+fun RecentsEmptyDarkPreview() {
+    FoldioTheme(darkTheme = true) {
+        RecentsBodyScaffold {
+            RecentsEmptyState()
+        }
+    }
+}
+
+@PreviewTest
+@Preview(name = "Recents - Skeleton - Light", showBackground = true)
+@Composable
+fun RecentsSkeletonLightPreview() {
+    FoldioTheme(darkTheme = false) {
+        RecentsBodyScaffold {
+            RecentsSkeletonList()
+        }
+    }
+}
+
+@PreviewTest
+@Preview(
+    name = "Recents - Skeleton - Dark",
+    showBackground = true,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+)
+@Composable
+fun RecentsSkeletonDarkPreview() {
+    FoldioTheme(darkTheme = true) {
+        RecentsBodyScaffold {
+            RecentsSkeletonList()
+        }
+    }
+}
+
+@PreviewTest
+@Preview(name = "Recents - Error - Light", showBackground = true)
+@Composable
+fun RecentsErrorLightPreview() {
+    FoldioTheme(darkTheme = false) {
+        RecentsErrorSurface {
+            RecentsErrorState(onRetry = {})
+        }
+    }
+}
+
+@PreviewTest
+@Preview(
+    name = "Recents - Error - Dark",
+    showBackground = true,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+)
+@Composable
+fun RecentsErrorDarkPreview() {
+    FoldioTheme(darkTheme = true) {
+        RecentsErrorSurface {
+            RecentsErrorState(onRetry = {})
+        }
     }
 }
 

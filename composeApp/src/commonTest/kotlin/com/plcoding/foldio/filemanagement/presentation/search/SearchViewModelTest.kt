@@ -301,6 +301,8 @@ private class RecordingFileRepository : FileRepository {
         return flowOf(PagingData.empty())
     }
 
+    override fun pagedRecents(): Flow<PagingData<Item>> = flowOf(PagingData.empty())
+
     override fun observeFolderChildren(parentId: String?): Flow<List<Item>> = flowOf(emptyList())
 
     override suspend fun getItems(

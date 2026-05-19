@@ -126,6 +126,23 @@ internal class FileRepositoryImpl(
         ).flow
     }
 
+    override fun pagedRecents(): Flow<PagingData<Item>> {
+        return Pager(
+            config = PagingConfig(
+                pageSize = RECENTS_PAGE_SIZE,
+                prefetchDistance = 5,
+                initialLoadSize = RECENTS_PAGE_SIZE,
+                enablePlaceholders = false,
+            ),
+            pagingSourceFactory = {
+                RecentsPagingSource(
+                    filesApiService = filesApiService,
+                    itemDao = itemDao,
+                )
+            },
+        ).flow
+    }
+
     // --- Non-paged reads ---
     //
     // No withContext wrappers: Ktor suspend calls manage their own threading,
@@ -358,5 +375,10 @@ internal class FileRepositoryImpl(
     private companion object {
         const val PAGE_SIZE = 20
         const val SEARCH_PAGE_SIZE = 30
+        // W7: recents endpoint defaults to limit=20 server-side
+        // (`docs/backend-api/03-items.md`). 30 matches the search page
+        // size so the first paint covers a full viewport (~11 visible
+        // rows on a Pixel 4 / 6 portrait phone, ~14 on tablet portrait).
+        const val RECENTS_PAGE_SIZE = 30
     }
 }

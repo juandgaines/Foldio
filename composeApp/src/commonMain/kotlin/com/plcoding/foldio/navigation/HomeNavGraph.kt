@@ -281,6 +281,8 @@ fun NavGraphBuilder.homeNavGraph(navController: NavController) {
 
             RecentsScreen(
                 state = state,
+                pagedItems = viewModel.pagedItems,
+                refreshSignal = viewModel.refreshSignal,
                 onAction = viewModel::onAction,
             )
         }

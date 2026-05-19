@@ -58,5 +58,8 @@ val fileManagementModule = module {
             currentFolderName = params.values.getOrNull(1) as? String,
         )
     }
+    // W7: RecentsViewModel needs NetworkObserver for the offline banner
+    // (AC-W7-024/-025/-027). Constructor injection — the observer is
+    // registered in the core data module.
     viewModelOf(::RecentsViewModel)
 }
