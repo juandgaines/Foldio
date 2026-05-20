@@ -150,6 +150,12 @@ kotlin {
             implementation(libs.ktor.client.content.negotiation)
             implementation(libs.ktor.client.auth)
             implementation(libs.ktor.serialization.kotlinx.json)
+
+            // Track B — Compose Multiplatform UI testing. Enables
+            // `runComposeUiTest { setContent { ... } }` for stateless DS atoms
+            // (e.g. FoldioFab) so the test runs on every KMP target including
+            // iosSimulatorArm64Test.
+            implementation(libs.compose.ui.test)
         }
     }
 }

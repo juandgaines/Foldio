@@ -97,6 +97,12 @@ dependencies {
     implementation(libs.koin.android)
     implementation(libs.google.material)
     debugImplementation(libs.compose.uiTooling)
+    // Compose UI test manifest must be on the *debug runtime* classpath (not
+    // testImplementation) so AGP's manifest merger pulls in the
+    // `ComponentActivity` host that `createComposeRule()` launches via
+    // `ActivityScenario`. Without it Robolectric raises
+    // "Unable to resolve activity for Intent ... ComponentActivity".
+    debugImplementation(libs.androidx.compose.ui.test.manifest)
     screenshotTestImplementation(libs.screenshot.validation.api)
     screenshotTestImplementation(libs.compose.uiTooling)
     screenshotTestImplementation(projects.composeApp)
@@ -119,4 +125,36 @@ dependencies {
     testImplementation(libs.kotlin.testJunit)
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
+
+    // ---------------------------------------------------------------------
+    // Track B — Compose UI + Navigation test infrastructure
+    // ---------------------------------------------------------------------
+    // The :composeApp module uses `com.android.kotlin.multiplatform.library`
+    // which does NOT generate JVM unit-test tasks for android (only
+    // iosSimulatorArm64Test). Compose UI + Navigation tests therefore live
+    // here in :androidApp where `com.android.application` provides a real
+    // `test` (JVM) source set with Robolectric support.
+    //
+    // We pull :composeApp via `testImplementation(projects.composeApp)` so
+    // tests can address the production screens (FileBrowserScreen, HomeNavGraph)
+    // they exercise.
+    testImplementation(projects.composeApp)
+    testImplementation(libs.robolectric)
+    testImplementation(libs.androidx.compose.ui.test.junit4.android)
+    testImplementation(libs.androidx.navigation.testing)
+    testImplementation(libs.androidx.testExt.junit)
+    testImplementation(libs.turbine)
+    testImplementation(libs.assertk)
+    // Pull the Compose surfaces the tests render. Compose Multiplatform's
+    // material3 / ui artifacts are not transitively exposed by :composeApp
+    // (those deps are `implementation` scope), so re-declare what the tests
+    // touch directly.
+    testImplementation(libs.compose.material3)
+    testImplementation(libs.compose.foundation)
+    testImplementation(libs.compose.ui)
+    testImplementation(libs.navigation.compose)
+    testImplementation(libs.paging.common)
+    testImplementation(libs.paging.compose)
+    // FileBrowserScreenTest builds sample `Item`s — needs Instant directly.
+    testImplementation(libs.kotlinx.datetime)
 }

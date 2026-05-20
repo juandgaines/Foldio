@@ -65,6 +65,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -307,6 +308,9 @@ fun FileBrowserScreen(
                 FoldioFab(
                     onClick = { onAction(FileBrowserAction.OnFabClick) },
                     enabled = !state.isOffline,
+                    // Track B test-infra: stable id so `FileBrowserRobot` can
+                    // locate the upload FAB without depending on icon CD copy.
+                    modifier = Modifier.testTag(FileBrowserTestTags.UPLOAD_FAB),
                     icon = {
                         Icon(
                             imageVector = Icons.Default.Add,
@@ -1992,6 +1996,21 @@ private val SortOrderSaver: Saver<SortOrder, String> = Saver(
     save = { it.name },
     restore = { SortOrder.valueOf(it) },
 )
+
+/**
+ * Stable test-tag identifiers for `FileBrowserScreen` Compose UI tests
+ * (Track B test-infra). The constants are public so the `FileBrowserRobot`
+ * (in :androidApp/src/test) can locate nodes without coupling to copy that
+ * may be localised or restyled.
+ *
+ * Keep the set small — prefer matching by user-visible text or
+ * `contentDescription` for accessibility-grade affordances. Add a testTag
+ * only when (a) there is no human-readable label, or (b) the human label is
+ * ambiguous (two FABs on the screen, two same-label rows, etc.).
+ */
+object FileBrowserTestTags {
+    const val UPLOAD_FAB: String = "fileBrowserUploadFab"
+}
 
 private val KindFilterSaver: Saver<FileKind?, String> = Saver(
     save = { it?.name.orEmpty() },
