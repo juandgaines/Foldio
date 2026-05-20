@@ -1,8 +1,3 @@
-// TODO(R5.2c-followup): wire androidInstrumentedTest source set + runner.
-// composeApp currently has no androidInstrumentedTest sourceSet declared in
-// build.gradle.kts and no test instrumentation runner configured; this file
-// will not be discovered by `:androidApp:connectedDebugAndroidTest` until that
-// infra lands. Tracked as deferred work out of R5.2b per team-lead direction.
 package com.plcoding.foldio.core.domain.crypto
 
 import androidx.test.ext.junit.runners.AndroidJUnit4

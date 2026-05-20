@@ -13,6 +13,8 @@ androidx-navigation = "2.9.2"
 androidx-room = "2.8.4"
 androidx-sqlite = "2.6.2"
 androidx-testExt = "1.3.0"
+androidx-test-runner = "1.6.2"
+androidx-test-core = "1.6.1"
 androidx-work = "2.11.2"
 coil = "3.4.0"
 composeMultiplatform = "1.10.3"
@@ -111,6 +113,13 @@ coil-network-ktor3 = { module = "io.coil-kt.coil3:coil-network-ktor3", version.r
 
 # WorkManager
 androidx-work-runtime-ktx = { module = "androidx.work:work-runtime-ktx", version.ref = "androidx-work" }
+# WorkManager test framework — instrumented-test-only, must not leak to release.
+androidx-work-testing = { module = "androidx.work:work-testing", version.ref = "androidx-work" }
+
+# AndroidX Test — instrumented (`androidDeviceTest`) source set only.
+androidx-test-runner = { module = "androidx.test:runner", version.ref = "androidx-test-runner" }
+androidx-test-core-ktx = { module = "androidx.test:core-ktx", version.ref = "androidx-test-core" }
+androidx-testExt-junit-ktx = { module = "androidx.test.ext:junit-ktx", version.ref = "androidx-testExt" }
 
 # Navigation
 navigation-compose = { module = "org.jetbrains.androidx.navigation:navigation-compose", version.ref = "androidx-navigation" }

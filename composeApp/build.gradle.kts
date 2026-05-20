@@ -22,6 +22,29 @@ kotlin {
         compilerOptions {
             jvmTarget.set(JvmTarget.JVM_11)
         }
+
+        // Wire up the instrumented-test compilation. The KMP Android library
+        // plugin doesn't create a `deviceTest` compilation unless one is
+        // explicitly requested. The resulting source-set name is
+        // `androidDeviceTest` (= "android" + capitalize("deviceTest")) — see
+        // KotlinMultiplatformAndroidPlugin.Companion.getNamePrefixedWithAndroidTarget.
+        // Dependencies for this set are declared via
+        // `sourceSets.getByName("androidDeviceTest").dependencies { ... }`
+        // below.
+        // Note: we deliberately do NOT set `sourceSetTreeName = "test"` here.
+        // Doing so makes the deviceTest source set inherit from `commonTest`,
+        // which then pulls every JVM-only test class (HomeViewModelTest,
+        // MainViewModelTest, etc. — many of which use backtick-quoted names
+        // with spaces) into the device-test classpath. D8 then refuses to
+        // dex them with "Space characters in SimpleName ... are not allowed
+        // prior to DEX version 040". Keeping the default `None` tree means
+        // `androidDeviceTest` only sees its own source set, which is exactly
+        // what we want for true instrumented tests.
+        withDeviceTestBuilder {
+            // intentionally unset — see comment above.
+        }.configure {
+            instrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        }
     }
 
     compilerOptions {
@@ -156,6 +179,20 @@ kotlin {
             // (e.g. FoldioFab) so the test runs on every KMP target including
             // iosSimulatorArm64Test.
             implementation(libs.compose.ui.test)
+        }
+        // Instrumented-test deps. Source set is named `androidDeviceTest` —
+        // it doesn't appear as a typesafe accessor on `sourceSets` because the
+        // KMP plugin registers the compilation lazily. Use `getByName(...)`.
+        // These dependencies are NOT shipped in production: they're only on
+        // the `androidDeviceTest` classpath which feeds into the test APK,
+        // never into the main library AAR or `:androidApp:assembleRelease`.
+        getByName("androidDeviceTest").dependencies {
+            implementation(libs.kotlin.testJunit)
+            implementation(libs.androidx.test.runner)
+            implementation(libs.androidx.test.core.ktx)
+            implementation(libs.androidx.testExt.junit.ktx)
+            implementation(libs.androidx.work.testing)
+            implementation(libs.kotlinx.coroutines.test)
         }
     }
 }
