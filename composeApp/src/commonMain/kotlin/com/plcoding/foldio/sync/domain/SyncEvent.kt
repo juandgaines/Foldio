@@ -40,7 +40,15 @@ sealed interface SyncEvent {
         override val eventId: String,
     ) : SyncEvent
 
-    /** Parsed but not yet consumed (Wave 4 upload UI). */
+    /**
+     * Per-chunk upload progress emitted by the backend on `PUT /uploads/{id}/chunks/{i}`.
+     *
+     * R5.1 introduces the encrypted upload pipeline in `upload/data/UploadRepositoryImpl`,
+     * which emits its own local [com.plcoding.foldio.upload.domain.UploadProgress] flow
+     * for the device performing the upload. This SSE event is the multi-device
+     * mirror so a second logged-in device can show a "syncing… {progress}%"
+     * indicator. The consumer lives in W5a (Sync tab), not R5.1.
+     */
     data class UploadProgress(
         val uploadId: String,
         val progress: Int,

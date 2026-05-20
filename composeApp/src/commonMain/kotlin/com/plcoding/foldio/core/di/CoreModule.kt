@@ -7,6 +7,7 @@ import com.plcoding.foldio.auth.domain.SessionEventBus
 import com.plcoding.foldio.auth.domain.SessionManager
 import com.plcoding.foldio.conflicts.data.database.MIGRATION_1_2
 import com.plcoding.foldio.filemanagement.data.database.MIGRATION_2_3
+import com.plcoding.foldio.upload.data.database.MIGRATION_3_4
 import com.plcoding.foldio.core.domain.crypto.MasterKeyStore
 import com.plcoding.foldio.core.data.coroutines.StandardDispatcherProvider
 import com.plcoding.foldio.core.data.network.createHttpClient
@@ -73,8 +74,16 @@ val coreModule = module {
 
     single<FoldioDatabase> {
         get<DatabaseFactory>().create()
-            .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
-            .fallbackToDestructiveMigration(dropAllTables = true)
+            .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+            // NB: do NOT add `.fallbackToDestructiveMigration(...)` here. With
+            // `items` and `conflicts` populated post-Wave 2/3, `recent_searches`
+            // holding user-typed history (W6), and the R5.1 `pending_uploads`
+            // table now carrying in-flight upload sessions (resume on cold
+            // restart), a destructive fallback would silently drop synced user
+            // data + an in-progress upload — contradicting CLAUDE.md
+            // §Reliability ("Never show blank screen for previously loaded
+            // data"). If a future build introduces a v1→vN skip path, write a
+            // composite `MIGRATION_1_N` instead.
             .build()
     }
 

@@ -1,0 +1,63 @@
+package com.plcoding.foldio.upload.data.database
+
+import androidx.room.Entity
+import androidx.room.Index
+import androidx.room.PrimaryKey
+
+/**
+ * One row per in-progress encrypted upload session.
+ *
+ * Persisted at `/uploads/initiate` time so that:
+ *
+ *  - Cold-start resume can re-derive nonce + AAD per chunk from
+ *    `(fileId, versionId, chunkIndex, chunkCount)` — these inputs are
+ *    stable across upload-session lifetimes per ZK-guide §10.
+ *  - The temp ciphertext file path is recoverable after process death.
+ *
+ * Stored columns (per R5.1 delta § Resume semantics):
+ *
+ *  - `uploadId` — server-side session id, PK.
+ *  - `fileId` / `versionId` — 36-char canonical UUID strings; converted to
+ *    16-byte big-endian arrays at the call site via [com.plcoding.foldio.upload.data.uuidBytes].
+ *    Stored as strings (not BLOB) so the table is human-debuggable.
+ *  - `plaintextSize`, `chunkSize`, `chunkCount` — chunking plan.
+ *  - `lastSuccessfulChunk` — local mirror of the server's resume cursor.
+ *    Updated after each successful chunk PUT so a cold start can resume
+ *    without a `GET /uploads/{id}/status` round trip (the status call is
+ *    still issued as a sanity check, but the local mirror is the canonical
+ *    starting point).
+ *  - `temporaryCipherFilePath` — absolute path to the on-disk temp file
+ *    holding the encrypted chunks. Survives process death; deleted on
+ *    success / cancel.
+ *  - `parentId`, `displayName`, `mimeType`, `baseVersionId`,
+ *    `keepBothToken` — re-issued verbatim on `/uploads/initiate` retry.
+ *  - `expectedCiphertextSha256` — cached so a resume doesn't need to
+ *    re-stream the temp file through SHA-256 again.
+ *
+ * Index on `(lastSuccessfulChunk, expiresAt)` is omitted — the table is
+ * expected to hold at most a handful of rows at any time (one per
+ * concurrent upload) and is queried only by `uploadId` (PK lookup) or
+ * fully scanned during cold-start resume discovery.
+ */
+@Entity(
+    tableName = "pending_uploads",
+    indices = [Index(value = ["fileId"])],
+)
+data class PendingUploadEntity(
+    @PrimaryKey val uploadId: String,
+    val fileId: String,
+    val versionId: String,
+    val plaintextSize: Long,
+    val chunkSize: Int,
+    val chunkCount: Int,
+    val lastSuccessfulChunk: Int,
+    val temporaryCipherFilePath: String,
+    val displayName: String,
+    val mimeType: String,
+    val parentId: String?,
+    val baseVersionId: String?,
+    val keepBothToken: String?,
+    val expectedCiphertextSha256: String,
+    val expiresAt: String,
+    val createdAt: Long,
+)

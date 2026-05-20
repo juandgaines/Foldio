@@ -1,0 +1,561 @@
+package com.plcoding.foldio.upload.data
+
+import com.plcoding.foldio.core.data.network.NetworkObserver
+import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
+import com.plcoding.foldio.core.domain.crypto.ChunkCipher
+import com.plcoding.foldio.core.domain.crypto.CiphertextDigest
+import com.plcoding.foldio.core.domain.crypto.MasterKey
+import com.plcoding.foldio.core.domain.crypto.MasterKeyVault
+import com.plcoding.foldio.core.domain.crypto.chunkAad
+import com.plcoding.foldio.core.domain.crypto.sha256Hex
+import com.plcoding.foldio.core.domain.util.DataError
+import com.plcoding.foldio.core.domain.util.Result
+import com.plcoding.foldio.filemanagement.domain.Item
+import com.plcoding.foldio.upload.data.database.PendingUploadDao
+import com.plcoding.foldio.upload.data.database.PendingUploadEntity
+import com.plcoding.foldio.upload.data.dto.CompleteUploadRequest
+import com.plcoding.foldio.upload.data.dto.InitiateUploadRequest
+import com.plcoding.foldio.upload.data.dto.UploadSessionStatus
+import com.plcoding.foldio.upload.data.dto.UploadStatusDto
+import com.plcoding.foldio.upload.domain.SourceFile
+import com.plcoding.foldio.upload.domain.UploadError
+import com.plcoding.foldio.upload.domain.UploadProgress
+import com.plcoding.foldio.upload.domain.UploadProgress.Phase
+import com.plcoding.foldio.upload.domain.UploadRepository
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.takeWhile
+import kotlinx.coroutines.withContext
+import kotlin.time.Clock
+import kotlin.uuid.ExperimentalUuidApi
+import kotlin.uuid.Uuid
+
+/**
+ * R5.1 reference implementation of the encrypted upload pipeline.
+ *
+ * ## Two-pass design (per R5.1 delta § Open questions #1)
+ *
+ * `expectedCiphertextSha256` must be sent at `/uploads/initiate` — before
+ * the first chunk PUT. There are two viable shapes:
+ *
+ *  - **Streaming with a "draft" initiate then update**: not supported by the
+ *    backend contract.
+ *  - **Two-pass encrypt-to-temp**: first pass writes ciphertext to a temp
+ *    file while a streaming SHA-256 accumulates; second pass reads the
+ *    temp file back during the chunk PUT loop.
+ *
+ * We pick the two-pass approach. Memory footprint is bounded to one chunk
+ * (5 MiB) at a time; disk usage is up to 1 GB for a max-size upload (~3% of
+ * a typical phone's free space). This is the contract documented in the
+ * delta doc.
+ *
+ * ## Resume semantics
+ *
+ * On every successful chunk PUT we (a) update the local
+ * `pending_uploads.lastSuccessfulChunk` mirror and (b) emit a progress
+ * snapshot. On resume the implementation reads back from
+ * `pending_uploads.temporaryCipherFilePath` rather than re-encrypting —
+ * resume MUST NOT re-derive a nonce, which would otherwise risk producing
+ * different ciphertext on a fresh `MasterKey` instance with the same bytes.
+ * The persisted temp file is the canonical record of "what the server is
+ * expecting".
+ *
+ * ## What happens on cancel
+ *
+ * `cancel(uploadId)` calls `DELETE /uploads/{id}`, removes the
+ * `pending_uploads` row, and tells the [TempCipherStore] to delete the
+ * underlying temp blob. Any in-flight `upload(...)` coroutine that observes
+ * the cancellation throws `CancellationException`, which is re-raised
+ * (NOT caught) so structured concurrency works correctly.
+ */
+@OptIn(ExperimentalUuidApi::class)
+internal class UploadRepositoryImpl(
+    private val apiService: UploadApiService,
+    private val chunkCipher: ChunkCipher,
+    private val masterKeyVault: MasterKeyVault,
+    private val pendingUploadDao: PendingUploadDao,
+    private val tempCipherStore: TempCipherStore,
+    private val dispatchers: DispatcherProvider,
+    private val networkObserver: NetworkObserver,
+    private val ciphertextDigestFactory: () -> CiphertextDigest = ::CiphertextDigest,
+    private val uuidFactory: () -> String = { Uuid.random().toString() },
+    private val deviceName: String? = null,
+) : UploadRepository {
+
+    // Per-upload progress flow. SharedFlow so multiple observers (e.g. UI +
+    // notification badge) can subscribe without buffering.
+    //
+    // TODO(R5.2 — flagged by Phase 6 code review WARN-003): `replay = 0` means
+    // a late subscriber (e.g. a ViewModel that subscribes after `Phase.DONE`
+    // has already been emitted) hangs in `takeWhile { it.phase != DONE }`
+    // indefinitely. R5.2 should either:
+    //   - bump replay to 1 and key the cache per correlationId, or
+    //   - switch to `StateFlow<Map<correlationId, UploadProgress>>`.
+    // Acceptable for R5.1 because there are no UI subscribers yet.
+    private val progressEvents = MutableSharedFlow<UploadProgress>(
+        replay = 0,
+        extraBufferCapacity = 64,
+    )
+
+    override fun observeProgress(correlationId: String): Flow<UploadProgress> {
+        return progressEvents.asSharedFlow()
+            .filter { it.uploadId == correlationId }
+            .takeWhile { it.phase != Phase.DONE }
+    }
+
+    override suspend fun upload(
+        source: SourceFile,
+        parentId: String?,
+        baseVersionId: String?,
+        keepBothToken: String?,
+    ): Result<Item, UploadError> = withContext(dispatchers.default) {
+        val masterKey = masterKeyVault.get()
+            ?: return@withContext Result.Failure(UploadError.VaultLocked)
+
+        // Pre-flight validation: don't open a session if the encrypted
+        // envelope would already overflow the 1 GB server limit. The server
+        // would also reject this — we mirror the check client-side to avoid
+        // wasting bandwidth on an inevitable 400.
+        val plaintextSize = source.length
+        val chunkSize = ChunkCipher.CHUNK_SIZE_BYTES
+        if (plaintextSize <= 0) {
+            return@withContext Result.Failure(UploadError.SourceUnreadable("plaintextSize=$plaintextSize"))
+        }
+        val chunkCount = ((plaintextSize + chunkSize - 1) / chunkSize).toInt()
+        val encryptedSize = plaintextSize + chunkCount.toLong() * ChunkCipher.OVERHEAD_BYTES
+        if (encryptedSize > MAX_UPLOAD_BYTES) {
+            return@withContext Result.Failure(UploadError.PayloadOverflow)
+        }
+
+        val fileId = uuidFactory()
+        val versionId = uuidFactory()
+        val fileIdBytes = uuidBytes(fileId)
+        val versionIdBytes = uuidBytes(versionId)
+
+        // --- Pass 1: encrypt every chunk to the temp store, accumulating SHA-256 ---
+
+        val tempHandle = tempCipherStore.allocate(uploadId = "tmp-$fileId")
+        val digest = ciphertextDigestFactory()
+
+        try {
+            encryptAllChunks(
+                source = source,
+                masterKey = masterKey,
+                fileId = fileId,
+                fileIdBytes = fileIdBytes,
+                versionIdBytes = versionIdBytes,
+                plaintextSize = plaintextSize,
+                chunkSize = chunkSize,
+                chunkCount = chunkCount,
+                tempHandle = tempHandle,
+                digest = digest,
+            )
+        } catch (e: CancellationException) {
+            tempCipherStore.delete(tempHandle)
+            throw e
+        } catch (e: Exception) {
+            tempCipherStore.delete(tempHandle)
+            return@withContext Result.Failure(
+                UploadError.SourceUnreadable(e.message ?: "encryption pass failed")
+            )
+        }
+
+        val ciphertextSha256 = digest.final()
+
+        // --- /uploads/initiate ---
+
+        val initiateRequest = InitiateUploadRequest.build(
+            fileName = source.displayName,
+            plaintextSize = plaintextSize,
+            mimeType = source.mimeType,
+            parentId = parentId,
+            chunkSize = chunkSize,
+            ciphertextSha256 = ciphertextSha256,
+            baseVersionId = baseVersionId,
+            keepBothToken = keepBothToken,
+        )
+
+        // Pre-session phase: key on the client-generated fileId. See
+        // `UploadRepository.observeProgress` KDoc for the correlation-id
+        // contract (and Phase 6 code review WARN-001 for the rationale).
+        emitProgress(
+            UploadProgress(
+                uploadId = fileId,
+                totalChunks = chunkCount,
+                completedChunks = 0,
+                phase = Phase.INITIATING,
+            )
+        )
+
+        val initiateResponse = when (val r = apiService.initiate(initiateRequest)) {
+            is Result.Success -> r.data
+            is Result.Failure -> {
+                tempCipherStore.delete(tempHandle)
+                return@withContext Result.Failure(r.error.toUploadError())
+            }
+        }
+
+        val uploadId = initiateResponse.uploadId
+
+        // Persist the resume record so a cold restart can pick up the
+        // in-flight session from `lastSuccessfulChunk + 1`.
+        pendingUploadDao.upsert(
+            PendingUploadEntity(
+                uploadId = uploadId,
+                fileId = fileId,
+                versionId = versionId,
+                plaintextSize = plaintextSize,
+                chunkSize = chunkSize,
+                chunkCount = chunkCount,
+                lastSuccessfulChunk = -1,
+                temporaryCipherFilePath = tempHandle,
+                displayName = source.displayName,
+                mimeType = source.mimeType,
+                parentId = parentId,
+                baseVersionId = baseVersionId,
+                keepBothToken = keepBothToken,
+                expectedCiphertextSha256 = ciphertextSha256,
+                expiresAt = initiateResponse.expiresAt,
+                createdAt = Clock.System.now().toEpochMilliseconds(),
+            )
+        )
+
+        // --- Stream chunks ---
+
+        val terminal = streamChunksFrom(
+            uploadId = uploadId,
+            startIndex = 0,
+            chunkCount = chunkCount,
+            chunkSize = chunkSize,
+            plaintextSize = plaintextSize,
+            tempHandle = tempHandle,
+        )
+        if (terminal is Result.Failure) {
+            return@withContext terminal
+        }
+
+        // --- /uploads/complete ---
+
+        finalize(
+            uploadId = uploadId,
+            chunkCount = chunkCount,
+            ciphertextSha256 = ciphertextSha256,
+            baseVersionId = baseVersionId,
+            tempHandle = tempHandle,
+        )
+    }
+
+    override suspend fun resume(uploadId: String): Result<Item, UploadError> =
+        withContext(dispatchers.default) {
+            val record = pendingUploadDao.findById(uploadId)
+                ?: return@withContext Result.Failure(
+                    UploadError.SourceUnreadable("no pending_uploads row for $uploadId")
+                )
+
+            // Authoritative cursor lives on the server.
+            val status = when (val r = apiService.status(uploadId)) {
+                is Result.Success -> r.data
+                is Result.Failure -> return@withContext Result.Failure(UploadError.Network(r.error))
+            }
+
+            when (UploadSessionStatus.parse(status.status)) {
+                UploadSessionStatus.COMPLETED ->
+                    return@withContext Result.Failure(UploadError.FatalUploadProtocol)
+                UploadSessionStatus.FAILED,
+                UploadSessionStatus.CANCELLED ->
+                    return@withContext Result.Failure(UploadError.SessionExpired)
+                else -> Unit // INITIATED / IN_PROGRESS — proceed
+            }
+
+            val startIndex = status.lastSuccessfulChunk + 1
+            if (startIndex < record.chunkCount) {
+                val terminal = streamChunksFrom(
+                    uploadId = uploadId,
+                    startIndex = startIndex,
+                    chunkCount = record.chunkCount,
+                    chunkSize = record.chunkSize,
+                    plaintextSize = record.plaintextSize,
+                    tempHandle = record.temporaryCipherFilePath,
+                )
+                if (terminal is Result.Failure) return@withContext terminal
+            }
+
+            finalize(
+                uploadId = uploadId,
+                chunkCount = record.chunkCount,
+                ciphertextSha256 = record.expectedCiphertextSha256,
+                baseVersionId = record.baseVersionId,
+                tempHandle = record.temporaryCipherFilePath,
+            )
+        }
+
+    override suspend fun cancel(uploadId: String): Result<Unit, UploadError> =
+        // Ktor and Room are main-safe; cancel has no CPU-bound work. We use
+        // `dispatchers.default` here to match the dispatcher used by
+        // `upload`/`resume` for structural consistency (Phase 6 WARN-002).
+        withContext(dispatchers.default) {
+            val record = pendingUploadDao.findById(uploadId)
+            // Best-effort server cancel; failure does not block local cleanup.
+            apiService.cancel(uploadId)
+            record?.let { tempCipherStore.delete(it.temporaryCipherFilePath) }
+            pendingUploadDao.delete(uploadId)
+            Result.Success(Unit)
+        }
+
+    // ---------- Internal helpers ----------
+
+    private suspend fun encryptAllChunks(
+        source: SourceFile,
+        masterKey: MasterKey,
+        fileId: String,
+        fileIdBytes: ByteArray,
+        versionIdBytes: ByteArray,
+        plaintextSize: Long,
+        chunkSize: Int,
+        chunkCount: Int,
+        tempHandle: String,
+        digest: CiphertextDigest,
+    ) {
+        for (index in 0 until chunkCount) {
+            val offset = index.toLong() * chunkSize
+            val length = if (index == chunkCount - 1) {
+                (plaintextSize - offset).toInt()
+            } else {
+                chunkSize
+            }
+            val plaintext = source.readChunk(offset, length)
+            check(plaintext.size == length) {
+                "SourceFile.readChunk returned ${plaintext.size}; expected $length at chunk $index"
+            }
+            val nonce = chunkCipher.deriveNonce(masterKey, fileIdBytes, versionIdBytes, index)
+            val aad = chunkAad(fileIdBytes, versionIdBytes, index, chunkCount)
+            val sealed = chunkCipher.seal(masterKey, nonce, aad, plaintext)
+            val wire = sealed.toWireBytes()
+            // Order matters: append AND digest in the same chunk-index order
+            // so the assembled-ciphertext SHA-256 matches the server's
+            // reassembly. Append first so a failure between digest update
+            // and append leaves a consistent state.
+            tempCipherStore.append(tempHandle, wire)
+            digest.update(wire)
+
+            // Pre-session phase: key on the client-generated fileId so a
+            // ViewModel that subscribes via `observeProgress(fileId)` sees the
+            // encrypt pass. See `UploadRepository.observeProgress` KDoc.
+            emitProgress(
+                UploadProgress(
+                    uploadId = fileId,
+                    totalChunks = chunkCount,
+                    completedChunks = index + 1,
+                    phase = Phase.ENCRYPTING,
+                )
+            )
+        }
+    }
+
+    private suspend fun streamChunksFrom(
+        uploadId: String,
+        startIndex: Int,
+        chunkCount: Int,
+        chunkSize: Int,
+        plaintextSize: Long,
+        tempHandle: String,
+    ): Result<Item, UploadError>? {
+        for (index in startIndex until chunkCount) {
+            val offset = index.toLong() * (chunkSize.toLong() + ChunkCipher.OVERHEAD_BYTES)
+            val length = if (index == chunkCount - 1) {
+                val lastPlainLen = (plaintextSize - index.toLong() * chunkSize).toInt()
+                lastPlainLen + ChunkCipher.OVERHEAD_BYTES
+            } else {
+                chunkSize + ChunkCipher.OVERHEAD_BYTES
+            }
+            val encryptedChunk = tempCipherStore.read(tempHandle, offset, length)
+            val checksumHex = sha256Hex(encryptedChunk)
+
+            val attempt = uploadChunkWithRetries(
+                uploadId = uploadId,
+                chunkIndex = index,
+                encryptedBytes = encryptedChunk,
+                checksumHex = checksumHex,
+            )
+            if (attempt is Result.Failure) {
+                return Result.Failure(attempt.error)
+            }
+
+            pendingUploadDao.setLastSuccessfulChunk(uploadId, index)
+            emitProgress(
+                UploadProgress(
+                    uploadId = uploadId,
+                    totalChunks = chunkCount,
+                    completedChunks = index + 1,
+                    phase = Phase.UPLOADING,
+                )
+            )
+        }
+        return null // no failure; caller proceeds to /complete
+    }
+
+    /**
+     * One chunk PUT, retrying transient failures up to
+     * [MAX_CHUNK_CHECKSUM_RETRIES] per AC-R5-1-029.
+     *
+     * Error-class handling:
+     *  - [UploadErrorCode.InvalidChunkSize] — fatal, no retry (AC-R5-1-030);
+     *    indicates a client-side logic bug. Mapped to
+     *    [UploadError.FatalUploadProtocol].
+     *  - [UploadErrorCode.WrongChunkIndex] — fatal, no retry (AC-R5-1-031);
+     *    also a client bug.
+     *  - [UploadErrorCode.ChunkChecksumMismatch] — retryable up to the
+     *    budget; a successful retry proves the original failure was a
+     *    transport-layer flip and not a deterministic encoder bug.
+     *  - [UploadErrorCode.SessionExpired] — propagates as
+     *    [UploadError.SessionExpired]; the caller re-initiates.
+     *  - [DataError.Remote.NO_INTERNET] — pipeline suspends on
+     *    `networkObserver.isConnected.first { it }` until connectivity
+     *    returns, then transparently retries the in-flight chunk
+     *    (AC-R5-1-035). Connectivity waits do NOT count against
+     *    [MAX_CHUNK_CHECKSUM_RETRIES] because the retry budget exists to
+     *    bound damage from server-side rejects; a network outage is an
+     *    exogenous condition that should not exhaust it. Once connectivity
+     *    returns, the same protocol-retry budget still applies to the
+     *    resumed PUT.
+     *  - Other transport / 5xx / generic 400 — retryable up to the budget.
+     *
+     * The server is idempotent for an already-accepted chunk index with a
+     * matching checksum (AC-R5-1-036), so a transparent re-PUT after
+     * reconnect is safe.
+     */
+    private suspend fun uploadChunkWithRetries(
+        uploadId: String,
+        chunkIndex: Int,
+        encryptedBytes: ByteArray,
+        checksumHex: String,
+    ): Result<Unit, UploadError> {
+        var attempts = 0
+        while (true) {
+            attempts++
+            when (val r = apiService.putChunk(uploadId, chunkIndex, encryptedBytes, checksumHex)) {
+                is Result.Success -> return Result.Success(Unit)
+                is Result.Failure -> {
+                    when (val err = r.error) {
+                        // Typed UPLOAD_* sub-codes parsed from the 400/409 body
+                        // by UploadApiService.putChunk. These let us distinguish
+                        // fatal protocol errors from retryable transport flips.
+                        UploadErrorCode.InvalidChunkSize ->
+                            return Result.Failure(UploadError.FatalUploadProtocol)
+                        UploadErrorCode.WrongChunkIndex ->
+                            return Result.Failure(UploadError.FatalUploadProtocol)
+                        UploadErrorCode.SessionExpired ->
+                            return Result.Failure(UploadError.SessionExpired)
+                        UploadErrorCode.SessionAlreadyCompleted ->
+                            return Result.Failure(UploadError.FatalUploadProtocol)
+                        UploadErrorCode.ChunkChecksumMismatch -> {
+                            if (attempts >= MAX_CHUNK_CHECKSUM_RETRIES) {
+                                return Result.Failure(UploadError.ChunkRetryExhausted(chunkIndex))
+                            }
+                            // Re-loop — same payload, same checksum. The chunk
+                            // is deterministic so a successful retry proves the
+                            // original failure was transport.
+                        }
+                        DataError.Remote.NO_INTERNET -> {
+                            // AC-R5-1-035: suspend until connectivity returns,
+                            // then retry the in-flight chunk transparently.
+                            // Do NOT consume the protocol-retry budget — the
+                            // network drop is exogenous to the protocol.
+                            attempts--
+                            networkObserver.isConnected.first { it }
+                            // Re-loop — re-PUT once online. Server is
+                            // idempotent for an accepted chunk (AC-R5-1-036).
+                        }
+                        DataError.Remote.BAD_REQUEST -> {
+                            if (attempts >= MAX_CHUNK_CHECKSUM_RETRIES) {
+                                return Result.Failure(UploadError.ChunkRetryExhausted(chunkIndex))
+                            }
+                            // Untyped 400 (body parse failure or body missing)
+                            // — fall back to bounded retry.
+                        }
+                        DataError.Remote.CONFLICT ->
+                            return Result.Failure(UploadError.FatalUploadProtocol)
+                        DataError.Remote.NOT_FOUND ->
+                            return Result.Failure(UploadError.SessionExpired)
+                        DataError.Remote.UNAUTHORIZED,
+                        DataError.Remote.FORBIDDEN,
+                        DataError.Remote.SERIALIZATION ->
+                            return Result.Failure(UploadError.Network(err as DataError.Remote))
+                        else -> {
+                            if (attempts >= MAX_CHUNK_CHECKSUM_RETRIES) {
+                                return Result.Failure(UploadError.ChunkRetryExhausted(chunkIndex))
+                            }
+                            // Transport (5xx, timeout, unknown) — re-loop.
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private suspend fun finalize(
+        uploadId: String,
+        chunkCount: Int,
+        ciphertextSha256: String,
+        baseVersionId: String?,
+        tempHandle: String,
+    ): Result<Item, UploadError> {
+        emitProgress(
+            UploadProgress(
+                uploadId = uploadId,
+                totalChunks = chunkCount,
+                completedChunks = chunkCount,
+                phase = Phase.FINALIZING,
+            )
+        )
+
+        val completeRequest = CompleteUploadRequest(
+            totalChunks = chunkCount,
+            fileChecksum = "sha256:$ciphertextSha256",
+            deviceName = deviceName,
+            baseVersionId = baseVersionId,
+        )
+
+        return when (val r = apiService.complete(uploadId, completeRequest)) {
+            is Result.Success -> {
+                pendingUploadDao.delete(uploadId)
+                tempCipherStore.delete(tempHandle)
+                emitProgress(
+                    UploadProgress(
+                        uploadId = uploadId,
+                        totalChunks = chunkCount,
+                        completedChunks = chunkCount,
+                        phase = Phase.DONE,
+                    )
+                )
+                Result.Success(r.data.toDomain())
+            }
+            is Result.Failure -> Result.Failure(r.error.toUploadError())
+        }
+    }
+
+    /**
+     * Tries to publish a progress snapshot without suspending. SharedFlow's
+     * `tryEmit` returns false when the buffer is full — we silently drop in
+     * that case (the next emit will surface the latest state).
+     */
+    private fun emitProgress(progress: UploadProgress) {
+        progressEvents.tryEmit(progress)
+    }
+
+    private companion object {
+        /**
+         * 1 GB — matches `foldio.upload.max-file-size-bytes` per
+         * `docs/backend-api/04-upload-flow.md`. Pre-flight check only;
+         * authoritative limit is enforced by the server.
+         */
+        const val MAX_UPLOAD_BYTES = 1_073_741_824L
+
+        const val MAX_CHUNK_CHECKSUM_RETRIES = 3
+    }
+}

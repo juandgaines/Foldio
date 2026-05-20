@@ -1,0 +1,282 @@
+package com.plcoding.foldio.upload.data
+
+import com.plcoding.foldio.core.data.network.constructRoute
+import com.plcoding.foldio.core.data.network.deleteEmpty
+import com.plcoding.foldio.core.data.network.get
+import com.plcoding.foldio.core.data.network.platformSafeCall
+import com.plcoding.foldio.core.data.network.responseToResult
+import com.plcoding.foldio.core.domain.util.DataError
+import com.plcoding.foldio.core.domain.util.EmptyResult
+import com.plcoding.foldio.core.domain.util.Result
+import com.plcoding.foldio.upload.data.dto.ChunkDto
+import com.plcoding.foldio.upload.data.dto.CompleteUploadDto
+import com.plcoding.foldio.upload.data.dto.CompleteUploadRequest
+import com.plcoding.foldio.upload.data.dto.InitiateUploadRequest
+import com.plcoding.foldio.upload.data.dto.InitiateUploadResponse
+import com.plcoding.foldio.upload.data.dto.UploadStatusDto
+import io.ktor.client.HttpClient
+import io.ktor.client.call.body
+import io.ktor.client.request.headers
+import io.ktor.client.request.post
+import io.ktor.client.request.put
+import io.ktor.client.request.setBody
+import io.ktor.client.request.url
+import io.ktor.client.statement.HttpResponse
+import io.ktor.http.ContentType
+import io.ktor.http.contentType
+import kotlinx.coroutines.CancellationException
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.json.jsonPrimitive
+
+/**
+ * Ktor client for the `/uploads` endpoints per `docs/backend-api/04-upload-flow.md`.
+ *
+ * Type signature notes:
+ *
+ * - [initiate] and [complete] return [Result] with the **feature** error
+ *   surface ([com.plcoding.foldio.core.domain.util.DataError]), not
+ *   `DataError.Remote`, because both endpoints have typed 4xx conflict
+ *   subtypes ([com.plcoding.foldio.upload.domain.UploadError.VersionConflict],
+ *   `KeepBothTokenInvalid`, `ChecksumMismatch`, etc.) that the repository
+ *   maps before returning. The conflict body parser is local to this class —
+ *   we don't share with `FilesApiService.parseConflictError` because the
+ *   error codes differ (UPLOAD_* vs FILE_*).
+ * - [putChunk] is the only endpoint that takes a raw byte body and a
+ *   custom header (`X-Chunk-Checksum`). It bypasses the inline
+ *   `httpClient.put<Request, Response>(...)` helper because the body is
+ *   not JSON.
+ */
+internal open class UploadApiService(
+    private val httpClient: HttpClient,
+) {
+
+    open suspend fun initiate(
+        request: InitiateUploadRequest,
+    ): Result<InitiateUploadResponse, DataError> {
+        var capturedResponse: HttpResponse? = null
+
+        val result: Result<InitiateUploadResponse, DataError> = platformSafeCall(
+            execute = {
+                httpClient.post {
+                    url(constructRoute("/uploads/initiate"))
+                    contentType(ContentType.Application.Json)
+                    setBody(request)
+                }
+            },
+            handleResponse = { response ->
+                capturedResponse = response
+                when (response.status.value) {
+                    in 200..299 -> responseToResult<InitiateUploadResponse>(response)
+                    400, 409 -> {
+                        // Conflict / validation may carry typed sub-codes;
+                        // parse the body and let the repository map.
+                        Result.Failure(DataError.Remote.CONFLICT)
+                    }
+                    401 -> Result.Failure(DataError.Remote.UNAUTHORIZED)
+                    403 -> Result.Failure(DataError.Remote.FORBIDDEN)
+                    404 -> Result.Failure(DataError.Remote.NOT_FOUND)
+                    408 -> Result.Failure(DataError.Remote.REQUEST_TIMEOUT)
+                    413 -> Result.Failure(DataError.Remote.PAYLOAD_TOO_LARGE)
+                    429 -> Result.Failure(DataError.Remote.TOO_MANY_REQUESTS)
+                    500 -> Result.Failure(DataError.Remote.SERVER_ERROR)
+                    503 -> Result.Failure(DataError.Remote.SERVICE_UNAVAILABLE)
+                    else -> Result.Failure(DataError.Remote.UNKNOWN)
+                }
+            },
+        )
+
+        return if (result is Result.Failure && result.error == DataError.Remote.CONFLICT) {
+            capturedResponse?.let { parseUploadErrorBody(it) }
+                ?: Result.Failure(DataError.Remote.CONFLICT)
+        } else {
+            result
+        }
+    }
+
+    /**
+     * Streams [encryptedBytes] (= `nonce ‖ ciphertext ‖ tag`) to
+     * `PUT /uploads/{uploadId}/chunks/{chunkIndex}`. Sets `Content-Type:
+     * application/octet-stream` and `X-Chunk-Checksum: sha256:<hex>` per
+     * `docs/backend-api/04-upload-flow.md`.
+     *
+     * Returns [Result] over the feature surface [DataError] (not just
+     * `DataError.Remote`) because 400 / 409 responses can carry typed
+     * [UploadErrorCode] sub-codes — specifically:
+     *  - 400 INVALID_CHUNK_SIZE — fatal, must NOT retry (AC-R5-1-030).
+     *  - 400 CHUNK_CHECKSUM_MISMATCH — retryable up to N times (AC-R5-1-029).
+     *  - 409 WRONG_CHUNK_INDEX / CHUNK_INDEX_OUT_OF_RANGE — fatal.
+     *  - 410 UPLOAD_SESSION_EXPIRED — caller must re-initiate.
+     *
+     * Untyped 400/409 (e.g. body parse failure) falls back to
+     * `DataError.Remote.BAD_REQUEST` / `CONFLICT` so the retry loop's
+     * transport-error fallback still applies.
+     */
+    open suspend fun putChunk(
+        uploadId: String,
+        chunkIndex: Int,
+        encryptedBytes: ByteArray,
+        chunkChecksumHex: String,
+    ): Result<ChunkDto, DataError> {
+        var capturedResponse: HttpResponse? = null
+
+        val result: Result<ChunkDto, DataError.Remote> = platformSafeCall(
+            execute = {
+                httpClient.put {
+                    url(constructRoute("/uploads/$uploadId/chunks/$chunkIndex"))
+                    contentType(ContentType.Application.OctetStream)
+                    headers {
+                        append("X-Chunk-Checksum", "sha256:$chunkChecksumHex")
+                    }
+                    setBody(encryptedBytes)
+                }
+            },
+            handleResponse = { response ->
+                capturedResponse = response
+                when (response.status.value) {
+                    in 200..299 -> responseToResult<ChunkDto>(response)
+                    400 -> Result.Failure(DataError.Remote.BAD_REQUEST)
+                    401 -> Result.Failure(DataError.Remote.UNAUTHORIZED)
+                    403 -> Result.Failure(DataError.Remote.FORBIDDEN)
+                    404 -> Result.Failure(DataError.Remote.NOT_FOUND)
+                    408 -> Result.Failure(DataError.Remote.REQUEST_TIMEOUT)
+                    409 -> Result.Failure(DataError.Remote.CONFLICT)
+                    410 -> Result.Failure(DataError.Remote.NOT_FOUND) // session expired
+                    413 -> Result.Failure(DataError.Remote.PAYLOAD_TOO_LARGE)
+                    429 -> Result.Failure(DataError.Remote.TOO_MANY_REQUESTS)
+                    500 -> Result.Failure(DataError.Remote.SERVER_ERROR)
+                    503 -> Result.Failure(DataError.Remote.SERVICE_UNAVAILABLE)
+                    else -> Result.Failure(DataError.Remote.UNKNOWN)
+                }
+            },
+        )
+
+        // For 400/409, parse the body for typed UPLOAD_* codes so the retry
+        // loop can distinguish fatal (INVALID_CHUNK_SIZE, WRONG_CHUNK_INDEX)
+        // from retryable (CHUNK_CHECKSUM_MISMATCH) and from generic transport
+        // failures. Untyped bodies fall back to the original DataError.Remote.
+        return if (result is Result.Failure &&
+            (result.error == DataError.Remote.BAD_REQUEST ||
+                result.error == DataError.Remote.CONFLICT)
+        ) {
+            capturedResponse?.let { parseUploadErrorBody(it) } ?: result
+        } else {
+            // Widen Result<_, DataError.Remote> to Result<_, DataError>.
+            @Suppress("UNCHECKED_CAST")
+            result as Result<ChunkDto, DataError>
+        }
+    }
+
+    open suspend fun status(
+        uploadId: String,
+    ): Result<UploadStatusDto, DataError.Remote> =
+        httpClient.get<UploadStatusDto>(route = "/uploads/$uploadId/status")
+
+    open suspend fun complete(
+        uploadId: String,
+        request: CompleteUploadRequest,
+    ): Result<CompleteUploadDto, DataError> {
+        var capturedResponse: HttpResponse? = null
+
+        val result: Result<CompleteUploadDto, DataError> = platformSafeCall(
+            execute = {
+                httpClient.post {
+                    url(constructRoute("/uploads/$uploadId/complete"))
+                    contentType(ContentType.Application.Json)
+                    setBody(request)
+                }
+            },
+            handleResponse = { response ->
+                capturedResponse = response
+                when (response.status.value) {
+                    in 200..299 -> responseToResult<CompleteUploadDto>(response)
+                    400, 409 -> Result.Failure(DataError.Remote.CONFLICT)
+                    401 -> Result.Failure(DataError.Remote.UNAUTHORIZED)
+                    403 -> Result.Failure(DataError.Remote.FORBIDDEN)
+                    404 -> Result.Failure(DataError.Remote.NOT_FOUND)
+                    408 -> Result.Failure(DataError.Remote.REQUEST_TIMEOUT)
+                    410 -> Result.Failure(DataError.Remote.NOT_FOUND) // session expired
+                    413 -> Result.Failure(DataError.Remote.PAYLOAD_TOO_LARGE)
+                    429 -> Result.Failure(DataError.Remote.TOO_MANY_REQUESTS)
+                    500 -> Result.Failure(DataError.Remote.SERVER_ERROR)
+                    503 -> Result.Failure(DataError.Remote.SERVICE_UNAVAILABLE)
+                    else -> Result.Failure(DataError.Remote.UNKNOWN)
+                }
+            },
+        )
+
+        return if (result is Result.Failure && result.error == DataError.Remote.CONFLICT) {
+            capturedResponse?.let { parseUploadErrorBody(it) }
+                ?: Result.Failure(DataError.Remote.CONFLICT)
+        } else {
+            result
+        }
+    }
+
+    open suspend fun cancel(uploadId: String): EmptyResult<DataError.Remote> =
+        httpClient.deleteEmpty(route = "/uploads/$uploadId")
+
+    /**
+     * Parses a non-2xx body for the typed UPLOAD_* error codes
+     * documented in `docs/backend-api/09-errors.md`. Mirrors
+     * `FilesApiService.parseConflictError` in shape; kept local because the
+     * code prefixes differ.
+     */
+    private suspend fun parseUploadErrorBody(
+        response: HttpResponse,
+    ): Result.Failure<DataError> {
+        return try {
+            val errorBody = response.body<com.plcoding.foldio.filemanagement.data.dto.ErrorResponseDto>()
+            when (errorBody.code) {
+                "FILE_VERSION_CONFLICT" -> {
+                    val currentVersionId = errorBody.details
+                        ?.get("currentVersionId")
+                        ?.jsonPrimitive
+                        ?.content
+                        ?.takeIf { it.isNotBlank() }
+                    if (currentVersionId != null) {
+                        Result.Failure(UploadErrorCode.VersionConflict(currentVersionId))
+                    } else {
+                        Result.Failure(DataError.Remote.CONFLICT)
+                    }
+                }
+                "CIPHERTEXT_CHECKSUM_MISMATCH" -> Result.Failure(UploadErrorCode.ChecksumMismatch)
+                "FILE_CHECKSUM_MISMATCH" -> Result.Failure(UploadErrorCode.ChecksumMismatch)
+                "KEEP_BOTH_TOKEN_INVALID" -> Result.Failure(UploadErrorCode.KeepBothTokenInvalid)
+                "FILE_TOO_LARGE" -> Result.Failure(UploadErrorCode.FileTooLarge)
+                "STORAGE_QUOTA_EXCEEDED" -> Result.Failure(UploadErrorCode.StorageQuotaExceeded)
+                "CHUNK_CHECKSUM_MISMATCH" -> Result.Failure(UploadErrorCode.ChunkChecksumMismatch)
+                "INVALID_CHUNK_SIZE" -> Result.Failure(UploadErrorCode.InvalidChunkSize)
+                "WRONG_CHUNK_INDEX" -> Result.Failure(UploadErrorCode.WrongChunkIndex)
+                "CHUNK_INDEX_OUT_OF_RANGE" -> Result.Failure(UploadErrorCode.WrongChunkIndex)
+                "SESSION_ALREADY_COMPLETED" -> Result.Failure(UploadErrorCode.SessionAlreadyCompleted)
+                "UPLOAD_SESSION_EXPIRED" -> Result.Failure(UploadErrorCode.SessionExpired)
+                else -> Result.Failure(DataError.Remote.CONFLICT)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: SerializationException) {
+            Result.Failure(DataError.Remote.CONFLICT)
+        } catch (_: IllegalArgumentException) {
+            Result.Failure(DataError.Remote.CONFLICT)
+        }
+    }
+}
+
+/**
+ * Internal sealed surface for typed UPLOAD_* error codes parsed from response
+ * bodies. The repository maps these to the public [com.plcoding.foldio.upload.domain.UploadError]
+ * variants — kept internal so the on-wire code names don't leak into the
+ * domain.
+ */
+internal sealed interface UploadErrorCode : com.plcoding.foldio.core.domain.util.DataError {
+    data class VersionConflict(val currentVersionId: String) : UploadErrorCode
+    data object ChecksumMismatch : UploadErrorCode
+    data object KeepBothTokenInvalid : UploadErrorCode
+    data object FileTooLarge : UploadErrorCode
+    data object StorageQuotaExceeded : UploadErrorCode
+    data object ChunkChecksumMismatch : UploadErrorCode
+    data object InvalidChunkSize : UploadErrorCode
+    data object WrongChunkIndex : UploadErrorCode
+    data object SessionAlreadyCompleted : UploadErrorCode
+    data object SessionExpired : UploadErrorCode
+}

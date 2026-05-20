@@ -6,6 +6,7 @@ import com.plcoding.foldio.deviceinfo.di.deviceInfoModule
 import com.plcoding.foldio.filemanagement.di.fileManagementModule
 import com.plcoding.foldio.home.di.homeModule
 import com.plcoding.foldio.sync.di.syncModule
+import com.plcoding.foldio.upload.di.uploadModule
 import org.koin.core.context.startKoin
 import org.koin.dsl.KoinAppDeclaration
 import org.koin.dsl.module
@@ -54,6 +55,7 @@ fun initKoin(
             homeModule,
             conflictsModule,
             syncModule,
+            uploadModule,
         )
     }
     // Wave 3: the SSE event dispatcher binds `SyncRepository.events` to cache
