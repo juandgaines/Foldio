@@ -20,9 +20,11 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.automirrored.filled.DriveFileMove
@@ -73,6 +75,8 @@ import com.plcoding.foldio.core.data.paging.DataErrorException
 import com.plcoding.foldio.filemanagement.presentation.util.toDispatchedUiText
 import foldio.composeapp.generated.resources.Res
 import foldio.composeapp.generated.resources.cancel_button
+import foldio.composeapp.generated.resources.cd_new_folder
+import foldio.composeapp.generated.resources.cd_upload_fab
 import foldio.composeapp.generated.resources.delete_file_body
 import foldio.composeapp.generated.resources.delete_folder_body
 import foldio.composeapp.generated.resources.delete_folder_empty_body
@@ -135,6 +139,10 @@ import com.plcoding.foldio.core.designsystem.components.FoldioGridCard
 import com.plcoding.foldio.core.designsystem.components.FoldioPaginationFooter
 import com.plcoding.foldio.core.designsystem.components.FoldioPullToRefresh
 import com.plcoding.foldio.core.designsystem.components.FoldioScaffold
+import com.plcoding.foldio.core.designsystem.components.FoldioSnackbar
+import com.plcoding.foldio.core.designsystem.components.FoldioSnackbarKind
+import com.plcoding.foldio.core.designsystem.components.FoldioSnackbarVisuals
+import com.plcoding.foldio.core.designsystem.components.SnackbarAction
 import com.plcoding.foldio.core.designsystem.components.FoldioSkeletonGridCard
 import com.plcoding.foldio.core.designsystem.components.FoldioSkeletonRow
 import com.plcoding.foldio.core.designsystem.components.FoldioRadioRow
@@ -246,6 +254,25 @@ fun FileBrowserScreen(
     FoldioScaffold(
         modifier = modifier,
         snackbarHostState = snackbarHostState,
+        // R5.2a: route every snackbar through `FoldioSnackbar` so the upload
+        // success/error snackbars (and any other call site that opts in via
+        // `FoldioSnackbarVisuals`) render with the DS chrome. Legacy call
+        // sites that still call `showSnackbar(message)` without custom
+        // visuals fall through to the INFO kind by default.
+        snackbarContent = { data ->
+            val visuals = data.visuals as? FoldioSnackbarVisuals
+            val kind = visuals?.kind ?: FoldioSnackbarKind.INFO
+            val actionLabel = data.visuals.actionLabel
+            FoldioSnackbar(
+                message = data.visuals.message,
+                kind = kind,
+                action = if (actionLabel != null) {
+                    SnackbarAction(label = actionLabel, onClick = { data.performAction() })
+                } else {
+                    null
+                },
+            )
+        },
         topBar = {
             FileBrowserTopBar(
                 title = state.currentFolder?.name ?: "Files",
@@ -253,6 +280,7 @@ fun FileBrowserScreen(
                 viewMode = state.viewMode,
                 onBackClick = { onAction(FileBrowserAction.NavigateUp) },
                 onSearchClick = { onAction(FileBrowserAction.OnSearchClick) },
+                onNewFolderClick = { onAction(FileBrowserAction.ShowCreateFolderDialog) },
                 onViewModeToggle = { onAction(FileBrowserAction.ToggleViewMode) },
                 isSelectionMode = state.isSelectionMode,
                 selectedCount = state.selectedIds.size,
@@ -271,9 +299,25 @@ fun FileBrowserScreen(
             // selection mode is active; "Create folder" is meaningless in
             // that context anyway.
             if (!state.isSelectionMode) {
+                // R5.2a: FAB is the upload affordance. The default DS icon is
+                // `Icons.Default.Add` (DS source-of-truth at Figma 813:265 —
+                // see r5-2a-upload-trigger.md §1); we override the content
+                // description so TalkBack/VoiceOver announces upload intent
+                // instead of the generic "Add" used elsewhere.
                 FoldioFab(
                     onClick = { onAction(FileBrowserAction.OnFabClick) },
                     enabled = !state.isOffline,
+                    icon = {
+                        Icon(
+                            imageVector = Icons.Default.Add,
+                            contentDescription = stringResource(Res.string.cd_upload_fab),
+                            tint = if (!state.isOffline) {
+                                MaterialTheme.colorScheme.onPrimary
+                            } else {
+                                MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.6f)
+                            },
+                        )
+                    },
                 )
             }
         },
@@ -1068,6 +1112,7 @@ private fun FileBrowserTopBar(
     viewMode: ViewMode,
     onBackClick: () -> Unit,
     onSearchClick: () -> Unit,
+    onNewFolderClick: () -> Unit,
     onViewModeToggle: () -> Unit,
     isSelectionMode: Boolean,
     selectedCount: Int,
@@ -1159,6 +1204,26 @@ private fun FileBrowserTopBar(
                     Icon(
                         imageVector = Icons.Default.Search,
                         contentDescription = "Search",
+                    )
+                }
+                // R5.2a: the FAB now owns "upload" (it used to open
+                // CreateFolder). New folder moves into the TopAppBar so
+                // the affordance remains discoverable. Same offline gate
+                // as the FAB — folder creation requires the backend round-
+                // trip too. Empty-state CTA at the list level still
+                // dispatches ShowCreateFolderDialog directly.
+                IconButton(
+                    onClick = onNewFolderClick,
+                    enabled = !isOffline,
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.CreateNewFolder,
+                        contentDescription = stringResource(Res.string.cd_new_folder),
+                        tint = if (isOffline) {
+                            MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        },
                     )
                 }
                 IconButton(onClick = onViewModeToggle) {

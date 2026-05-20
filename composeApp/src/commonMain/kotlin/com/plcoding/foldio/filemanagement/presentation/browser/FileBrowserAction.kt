@@ -1,5 +1,6 @@
 package com.plcoding.foldio.filemanagement.presentation.browser
 
+import com.plcoding.foldio.core.presentation.filepicker.PickResult
 import com.plcoding.foldio.filemanagement.domain.FileKind
 import com.plcoding.foldio.filemanagement.domain.Item
 import com.plcoding.foldio.filemanagement.domain.SortBy
@@ -27,7 +28,37 @@ sealed interface FileBrowserAction {
      * Does NOT enter selection mode — long-press is the only way to do that.
      */
     data class OnItemOverflowClick(val item: Item) : FileBrowserAction
+
+    /**
+     * R5.2a: FAB tap now triggers the OS file picker for upload (the
+     * "New folder" action moved to a dedicated top-bar IconButton). The
+     * ViewModel handles this by emitting a one-time
+     * [FileBrowserUploadEvent.OpenUploadPicker] event; the Screen
+     * launches the platform picker via `rememberFilePickerLauncher` and
+     * dispatches [PickerResult] when the user returns from the OS UI.
+     */
     data object OnFabClick : FileBrowserAction
+
+    /**
+     * R5.2a: result of the OS file picker, dispatched by the Screen
+     * after the platform launcher's callback fires.
+     *
+     *  - [PickResult.Cancelled] → no event (neutral user action,
+     *    AC-R5-2a-007 / AC-R5-2a-020).
+     *  - [PickResult.Unreadable] → emit `UploadFailed` snackbar event.
+     *  - [PickResult.Picked] → resolve the `PickedFile` into a
+     *    `SourceFile` via `SourceFileFactory` and start
+     *    `UploadRepository.upload(parentId = currentFolderId, ...)`.
+     */
+    data class PickerResult(val result: PickResult) : FileBrowserAction
+
+    /**
+     * R5.2a: user tapped "Retry" on the upload-error snackbar. Re-runs
+     * the upload pipeline with the last picked file (held in
+     * [FileBrowserState.lastUploadAttempt]) so the user does not have
+     * to re-open the OS picker.
+     */
+    data object RetryUpload : FileBrowserAction
 
     // Dialog actions
     data class CreateFolder(val name: String) : FileBrowserAction

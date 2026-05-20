@@ -16,6 +16,8 @@ import com.plcoding.foldio.core.domain.crypto.IosMasterKeyStore
 import com.plcoding.foldio.core.domain.crypto.MasterKeyStore
 import com.plcoding.foldio.core.preferences.OnboardingPreferences
 import com.plcoding.foldio.core.preferences.OnboardingPreferencesImpl
+import com.plcoding.foldio.upload.data.IosSourceFileFactory
+import com.plcoding.foldio.upload.domain.SourceFileFactory
 import okio.Path.Companion.toPath
 import org.koin.core.module.Module
 import org.koin.dsl.bind
@@ -90,4 +92,6 @@ actual val platformModule: Module = module {
     // FIX-LOOP-5 — notifications rationale (Figma 1:1387). MoKo Permissions
     // owns the OS-level prompt inside NotificationsRationaleScreen; no
     // platform binding needed here.
+
+    single<SourceFileFactory> { IosSourceFileFactory(get()) }
 }

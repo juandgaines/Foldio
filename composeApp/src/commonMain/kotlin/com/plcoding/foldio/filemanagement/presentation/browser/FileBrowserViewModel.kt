@@ -6,8 +6,11 @@ import androidx.paging.PagingData
 import androidx.paging.cachedIn
 import com.plcoding.foldio.core.data.network.NetworkObserver
 import com.plcoding.foldio.core.domain.util.DataError
+import com.plcoding.foldio.core.domain.util.Result
 import com.plcoding.foldio.core.domain.util.onFailure
 import com.plcoding.foldio.core.domain.util.onSuccess
+import com.plcoding.foldio.core.presentation.filepicker.PickResult
+import com.plcoding.foldio.core.presentation.filepicker.PickedFile
 import com.plcoding.foldio.filemanagement.domain.FileKind
 import com.plcoding.foldio.filemanagement.domain.FileRepository
 import com.plcoding.foldio.filemanagement.domain.Item
@@ -19,6 +22,11 @@ import com.plcoding.foldio.filemanagement.presentation.util.toDispatchedUiText
 import com.plcoding.foldio.sync.domain.SyncEvent
 import com.plcoding.foldio.sync.domain.SyncRepository
 import com.plcoding.foldio.sync.domain.SyncStatus
+import com.plcoding.foldio.upload.domain.SourceFileFactory
+import com.plcoding.foldio.upload.domain.UploadError
+import com.plcoding.foldio.upload.domain.UploadProgress
+import com.plcoding.foldio.upload.domain.UploadRepository
+import com.plcoding.foldio.upload.presentation.toUploadUiText
 import foldio.composeapp.generated.resources.Res
 import foldio.composeapp.generated.resources.files_batch_failed
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -48,6 +56,8 @@ class FileBrowserViewModel(
     private val fileRepository: FileRepository,
     private val networkObserver: NetworkObserver,
     private val syncRepository: SyncRepository,
+    private val uploadRepository: UploadRepository,
+    private val sourceFileFactory: SourceFileFactory,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(FileBrowserState())
@@ -83,6 +93,16 @@ class FileBrowserViewModel(
 
     private val eventChannel = Channel<FileBrowserEvent>()
     val events = eventChannel.receiveAsFlow()
+
+    /**
+     * R5.2a: upload-flow one-time events (open picker, upload started /
+     * completed / failed). Kept in a separate channel from [events] so the
+     * upload pipeline can emit a `UploadCompleted` while a CRUD `ShowError`
+     * is still queued without one starving the other. Consumed in the
+     * Screen via the canonical `ObserveAsEvents` pattern.
+     */
+    private val uploadEventChannel = Channel<FileBrowserUploadEvent>()
+    val uploadEvents = uploadEventChannel.receiveAsFlow()
 
     private val parentIdFlow = MutableStateFlow<String?>(null)
     private val sortByFlow = MutableStateFlow(SortBy.NAME)
@@ -243,7 +263,15 @@ class FileBrowserViewModel(
                     _state.update { it.copy(selectedItem = action.item) }
                 }
             }
-            FileBrowserAction.OnFabClick -> _state.update { it.copy(showCreateFolderDialog = true) }
+            FileBrowserAction.OnFabClick -> viewModelScope.launch {
+                // R5.2a: FAB now triggers the OS file picker for upload. The
+                // "New folder" affordance moved to a dedicated TopAppBar
+                // IconButton (FileBrowserAction.ShowCreateFolderDialog), so
+                // the FAB has a single responsibility.
+                uploadEventChannel.send(FileBrowserUploadEvent.OpenUploadPicker)
+            }
+            is FileBrowserAction.PickerResult -> onPickerResult(action.result)
+            FileBrowserAction.RetryUpload -> retryLastUpload()
             is FileBrowserAction.CreateFolder -> createFolder(action.name)
             is FileBrowserAction.RenameItem -> renameItem(action.newName)
             is FileBrowserAction.ConfirmDelete -> deleteItem(action.item)
@@ -1197,6 +1225,114 @@ class FileBrowserViewModel(
                         eventChannel.send(FileBrowserEvent.ShowError(error.toDispatchedUiText()))
                     }
             }
+        }
+    }
+
+    // -----------------------------------------------------------------
+    // R5.2a — upload flow (FAB → OS picker → UploadRepository.upload)
+    // -----------------------------------------------------------------
+
+    /**
+     * R5.2a: result of the OS file picker delivered by
+     * [FileBrowserAction.PickerResult]. Routes by [PickResult] variant:
+     *  - [PickResult.Cancelled] is a neutral user action — no event emitted
+     *    (AC-R5-2a-007 / AC-R5-2a-020).
+     *  - [PickResult.Unreadable] emits an `UploadFailed` snackbar event with
+     *    the mapped `SourceUnreadable` UiText (AC-R5-2a-021).
+     *  - [PickResult.Picked] kicks off [startUpload] with the current
+     *    folder id as parent (AC-R5-2a-013).
+     */
+    private fun onPickerResult(result: PickResult) {
+        when (result) {
+            PickResult.Cancelled -> Unit
+            is PickResult.Unreadable -> {
+                val reason = UploadError.SourceUnreadable(detail = result.message)
+                    .toUploadUiText()
+                if (reason != null) {
+                    viewModelScope.launch {
+                        uploadEventChannel.send(
+                            FileBrowserUploadEvent.UploadFailed(
+                                displayName = "",
+                                reason = reason,
+                            ),
+                        )
+                    }
+                }
+            }
+            is PickResult.Picked -> {
+                val parentId = _state.value.currentFolder?.id
+                startUpload(picked = result.file, parentId = parentId)
+            }
+        }
+    }
+
+    /**
+     * R5.2a: invoked when the user taps "Retry" on the upload-error snackbar.
+     * Re-runs the upload pipeline with the previously-picked file. No-op when
+     * there is no prior attempt to retry (snackbar should not be visible in
+     * that case).
+     */
+    private fun retryLastUpload() {
+        val attempt = _state.value.lastUploadAttempt ?: return
+        startUpload(picked = attempt.picked, parentId = attempt.parentId)
+    }
+
+    /**
+     * R5.2a: build a [SourceFile] from the picked reference and start the
+     * upload. Snapshots the attempt into [FileBrowserState.lastUploadAttempt]
+     * so the error-snackbar Retry can re-fire without re-prompting the OS
+     * picker (R5.2a UX — multi-pick / drag-and-drop arrives later).
+     *
+     * Progress observation runs in [viewModelScope] — appropriate for R5.2a's
+     * foreground-only happy path. R5.2c moves this to a Worker and observes
+     * progress from WorkManager / BGTaskScheduler.
+     */
+    private fun startUpload(picked: PickedFile, parentId: String?) {
+        _state.update {
+            it.copy(lastUploadAttempt = UploadAttempt(picked = picked, parentId = parentId))
+        }
+        viewModelScope.launch {
+            uploadEventChannel.send(FileBrowserUploadEvent.UploadStarted(picked.displayName))
+            sourceFileFactory.create(picked)
+                .onFailure { error ->
+                    error.toUploadUiText()?.let { reason ->
+                        uploadEventChannel.send(
+                            FileBrowserUploadEvent.UploadFailed(
+                                displayName = picked.displayName,
+                                reason = reason,
+                            ),
+                        )
+                    }
+                }
+                .onSuccess { source ->
+                    try {
+                        uploadRepository.upload(
+                            source = source,
+                            parentId = parentId,
+                            baseVersionId = null,
+                            keepBothToken = null,
+                        )
+                            .onSuccess {
+                                _state.update { it.copy(lastUploadAttempt = null) }
+                                uploadEventChannel.send(
+                                    FileBrowserUploadEvent.UploadCompleted(picked.displayName),
+                                )
+                                _refreshSignal.emit(Unit)
+                            }
+                            .onFailure { error ->
+                                error.toUploadUiText()?.let { reason ->
+                                    uploadEventChannel.send(
+                                        FileBrowserUploadEvent.UploadFailed(
+                                            displayName = picked.displayName,
+                                            reason = reason,
+                                        ),
+                                    )
+                                }
+                            }
+                    } finally {
+                        source.close()
+                    }
+                }
         }
     }
 

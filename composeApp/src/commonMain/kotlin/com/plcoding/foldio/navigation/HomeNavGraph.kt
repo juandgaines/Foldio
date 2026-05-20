@@ -26,11 +26,19 @@ import foldio.composeapp.generated.resources.files_batch_delete_success_singular
 import foldio.composeapp.generated.resources.files_batch_move_error_plural
 import foldio.composeapp.generated.resources.files_batch_move_error_singular
 import foldio.composeapp.generated.resources.files_batch_move_success
+import foldio.composeapp.generated.resources.action_retry
 import foldio.composeapp.generated.resources.files_batch_retry
+import foldio.composeapp.generated.resources.snackbar_upload_failed_template
+import foldio.composeapp.generated.resources.snackbar_upload_started_template
+import foldio.composeapp.generated.resources.snackbar_upload_success
 import org.jetbrains.compose.resources.getString
+import com.plcoding.foldio.core.designsystem.components.FoldioSnackbarKind
+import com.plcoding.foldio.core.designsystem.components.FoldioSnackbarVisuals
+import com.plcoding.foldio.core.presentation.filepicker.rememberFilePickerLauncher
 import com.plcoding.foldio.filemanagement.presentation.browser.FileBrowserAction
 import com.plcoding.foldio.filemanagement.presentation.browser.FileBrowserEvent
 import com.plcoding.foldio.filemanagement.presentation.browser.FileBrowserAdaptiveContainer
+import com.plcoding.foldio.filemanagement.presentation.browser.FileBrowserUploadEvent
 import com.plcoding.foldio.filemanagement.presentation.browser.FileBrowserViewModel
 import com.plcoding.foldio.filemanagement.presentation.browser.BatchMovePickerDialogHost
 import com.plcoding.foldio.filemanagement.presentation.browser.MovePickerDialogHost
@@ -222,6 +230,70 @@ fun NavGraphBuilder.homeNavGraph(navController: NavController) {
                             )
                         } else {
                             viewModel.onAction(FileBrowserAction.DismissErrorSnackbar)
+                        }
+                    }
+                }
+            }
+
+            // R5.2a: file-picker launcher for the upload FAB. Registered
+            // here (next to the VM) because `rememberFilePickerLauncher`
+            // hooks into the activity-result / view-controller lifecycle
+            // — composition-scoped state owned by the route entry, not the
+            // (stateless) FileBrowserScreen.
+            val pickerLauncher = rememberFilePickerLauncher { result ->
+                viewModel.onAction(FileBrowserAction.PickerResult(result))
+            }
+
+            // R5.2a: upload-flow one-time events. The VM emits OpenUploadPicker
+            // when the user taps the FAB; we launch the OS picker here so the
+            // platform actuals stay inside the launcher composable scope. The
+            // remaining events drive `FoldioSnackbar` via custom `SnackbarVisuals`
+            // (see `FoldioScaffold(snackbarContent = ...)` in `FileBrowserScreen`).
+            ObserveAsEvents(viewModel.uploadEvents) { event ->
+                when (event) {
+                    FileBrowserUploadEvent.OpenUploadPicker -> pickerLauncher.launch()
+                    is FileBrowserUploadEvent.UploadStarted -> {
+                        // R5.2a: terminal-state snackbars only at this PR; this
+                        // transient "Uploading…" snackbar is the user's only cue
+                        // that work started. R5.2b/c will replace it with a true
+                        // progress indicator (linear progress bar / notification).
+                        snackbarHostState.currentSnackbarData?.dismiss()
+                        snackbarHostState.showSnackbar(
+                            FoldioSnackbarVisuals(
+                                message = getString(
+                                    Res.string.snackbar_upload_started_template,
+                                    event.displayName,
+                                ),
+                                kind = FoldioSnackbarKind.INFO,
+                                duration = SnackbarDuration.Short,
+                            ),
+                        )
+                    }
+                    is FileBrowserUploadEvent.UploadCompleted -> {
+                        snackbarHostState.currentSnackbarData?.dismiss()
+                        snackbarHostState.showSnackbar(
+                            FoldioSnackbarVisuals(
+                                message = getString(Res.string.snackbar_upload_success),
+                                kind = FoldioSnackbarKind.SUCCESS,
+                            ),
+                        )
+                    }
+                    is FileBrowserUploadEvent.UploadFailed -> {
+                        snackbarHostState.currentSnackbarData?.dismiss()
+                        val body = getString(
+                            Res.string.snackbar_upload_failed_template,
+                            event.reason.asStringAsync(),
+                        )
+                        val result = snackbarHostState.showSnackbar(
+                            FoldioSnackbarVisuals(
+                                message = body,
+                                kind = FoldioSnackbarKind.ERROR,
+                                actionLabel = getString(Res.string.action_retry),
+                                duration = SnackbarDuration.Long,
+                            ),
+                        )
+                        if (result == SnackbarResult.ActionPerformed) {
+                            viewModel.onAction(FileBrowserAction.RetryUpload)
                         }
                     }
                 }

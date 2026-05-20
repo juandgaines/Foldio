@@ -103,10 +103,30 @@ sealed interface UploadError : DataError, Error {
     data object PayloadOverflow : UploadError
 
     /**
-     * The source file disappeared, was truncated, or returned an I/O error
-     * mid-stream.
+     * The picked source could not be opened or read — e.g.
+     * `ContentResolver.openInputStream(uri)` threw, `NSFileManager` failed
+     * the read, the file was deleted between pick and open, or the source
+     * was truncated mid-stream (R5.2a AC-R5-2a-021). The optional [cause]
+     * preserves the underlying exception for diagnostics; the UI maps this
+     * variant to a stable user-facing string and does not surface [cause]
+     * or [detail] to the user.
      */
-    data class SourceUnreadable(val message: String) : UploadError
+    data class SourceUnreadable(
+        val cause: Throwable? = null,
+        val detail: String? = null,
+    ) : UploadError
+
+    /**
+     * The user dismissed the OS file picker before selecting a file —
+     * `RESULT_CANCELED` on Android, `documentPickerWasCancelled` on iOS
+     * (R5.2a AC-R5-2a-020). Modeled as an error variant for type
+     * completeness of the upload-failure surface, but the presentation
+     * layer MUST treat this as a neutral user action and suppress any
+     * snackbar / error UI: `UploadError.toUploadUiText()` returns `null`
+     * for this case so callers can `?.let { showSnackbar(it) }` without
+     * special-casing.
+     */
+    data object PickerCancelled : UploadError
 
     /**
      * Any underlying `DataError.Remote` (network, 5xx, serialization, etc.)

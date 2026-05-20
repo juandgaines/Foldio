@@ -32,6 +32,9 @@ val fileManagementModule = module {
     // by Paging infrastructure). Do NOT re-register here — Koin with duplicate
     // definition checking would throw at startup (flagged in PR #12 review).
 
+    // R5.2a: FileBrowserViewModel now consumes UploadRepository + SourceFileFactory
+    // for the FAB-driven upload path. Both are bound in the upload module
+    // (shared-dev owns the SourceFileFactory actuals).
     viewModelOf(::FileBrowserViewModel)
     viewModel { params -> MovePickerViewModel(itemId = params.get(), fileRepository = get()) }
     // UPG-013-015: batch picker takes a typed `List<String>` from the

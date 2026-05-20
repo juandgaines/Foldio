@@ -22,6 +22,8 @@ import com.plcoding.foldio.core.domain.crypto.AndroidMasterKeyStore
 import com.plcoding.foldio.core.domain.crypto.MasterKeyStore
 import com.plcoding.foldio.core.preferences.OnboardingPreferences
 import com.plcoding.foldio.core.preferences.OnboardingPreferencesImpl
+import com.plcoding.foldio.upload.data.AndroidSourceFileFactory
+import com.plcoding.foldio.upload.domain.SourceFileFactory
 import okio.Path.Companion.toPath
 import org.koin.android.ext.koin.androidContext
 import org.koin.core.module.Module
@@ -109,4 +111,6 @@ actual val platformModule: Module = module {
     // FIX-LOOP-5 — notifications rationale (Figma 1:1387). The actual
     // OS-level permission flow is owned by MoKo Permissions inside
     // NotificationsRationaleScreen — no platform binding needed here.
+
+    single<SourceFileFactory> { AndroidSourceFileFactory(androidContext().contentResolver, get()) }
 }

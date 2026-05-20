@@ -69,10 +69,14 @@ class FileBrowserViewModelTest {
         fileRepository: FakeFileRepository = FakeFileRepository(),
         networkObserver: FakeNetworkObserver = FakeNetworkObserver(initial = true),
         syncRepository: FakeSyncRepository = FakeSyncRepository(),
+        uploadRepository: FakeUploadRepository = FakeUploadRepository(),
+        sourceFileFactory: FakeSourceFileFactory = FakeSourceFileFactory(),
     ) = FileBrowserViewModel(
         fileRepository = fileRepository,
         networkObserver = networkObserver,
         syncRepository = syncRepository,
+        uploadRepository = uploadRepository,
+        sourceFileFactory = sourceFileFactory,
     )
 
     // --- UPG-002-015 / UPG-002-016: Sort state transitions -------------------
@@ -403,7 +407,7 @@ class FileBrowserViewModelTest {
  * MockK / Mockito are NOT KMP-compatible, so this stays a plain class
  * (per `feedback_presentation_patterns` and Phase 5 dispatch rules).
  */
-private class FakeFileRepository : FileRepository {
+internal class FakeFileRepository : FileRepository {
 
     data class PagedItemsCall(
         val parentId: String?,
@@ -521,7 +525,7 @@ private class FakeFileRepository : FileRepository {
 
 // region FakeSyncRepository ----------------------------------------------------
 
-private class FakeSyncRepository : SyncRepository {
+internal class FakeSyncRepository : SyncRepository {
     private val _status = MutableStateFlow(SyncStatus.SYNCED)
     override val events: Flow<SyncEvent> = emptyFlow()
     override val status: StateFlow<SyncStatus> = _status.asStateFlow()

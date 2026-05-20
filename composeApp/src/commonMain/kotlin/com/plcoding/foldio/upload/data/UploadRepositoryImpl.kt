@@ -23,6 +23,7 @@ import com.plcoding.foldio.upload.domain.UploadProgress
 import com.plcoding.foldio.upload.domain.UploadProgress.Phase
 import com.plcoding.foldio.upload.domain.UploadRepository
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -124,7 +125,9 @@ internal class UploadRepositoryImpl(
         val plaintextSize = source.length
         val chunkSize = ChunkCipher.CHUNK_SIZE_BYTES
         if (plaintextSize <= 0) {
-            return@withContext Result.Failure(UploadError.SourceUnreadable("plaintextSize=$plaintextSize"))
+            return@withContext Result.Failure(
+                UploadError.SourceUnreadable(detail = "plaintextSize=$plaintextSize"),
+            )
         }
         val chunkCount = ((plaintextSize + chunkSize - 1) / chunkSize).toInt()
         val encryptedSize = plaintextSize + chunkCount.toLong() * ChunkCipher.OVERHEAD_BYTES
@@ -156,12 +159,12 @@ internal class UploadRepositoryImpl(
                 digest = digest,
             )
         } catch (e: CancellationException) {
-            tempCipherStore.delete(tempHandle)
+            withContext(NonCancellable) { tempCipherStore.delete(tempHandle) }
             throw e
         } catch (e: Exception) {
-            tempCipherStore.delete(tempHandle)
+            withContext(NonCancellable) { tempCipherStore.delete(tempHandle) }
             return@withContext Result.Failure(
-                UploadError.SourceUnreadable(e.message ?: "encryption pass failed")
+                UploadError.SourceUnreadable(cause = e, detail = "encryption pass failed"),
             )
         }
 
@@ -195,7 +198,7 @@ internal class UploadRepositoryImpl(
         val initiateResponse = when (val r = apiService.initiate(initiateRequest)) {
             is Result.Success -> r.data
             is Result.Failure -> {
-                tempCipherStore.delete(tempHandle)
+                withContext(NonCancellable) { tempCipherStore.delete(tempHandle) }
                 return@withContext Result.Failure(r.error.toUploadError())
             }
         }
@@ -254,7 +257,7 @@ internal class UploadRepositoryImpl(
         withContext(dispatchers.default) {
             val record = pendingUploadDao.findById(uploadId)
                 ?: return@withContext Result.Failure(
-                    UploadError.SourceUnreadable("no pending_uploads row for $uploadId")
+                    UploadError.SourceUnreadable(detail = "no pending_uploads row for $uploadId")
                 )
 
             // Authoritative cursor lives on the server.

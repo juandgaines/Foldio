@@ -198,6 +198,8 @@ Both share `team-protocol.md`, `scope-boundaries.md`, and `git-flow.md` (which l
 |------|------|---------|
 | Fix 5 auth spec gaps in Figma (loading states, network errors, reset password screen, lowercase rule, email validation) | `docs/design-cache/auth-figma-pending-tasks.md` | Figma edit access for `juandavidgaines@gmail.com` |
 | Provide light/dark variants for extended colors (success, warning, offline) | `docs/design-cache/extended-colors-pending-task.md` | Designer input needed |
+| Add `snackbar / Kind=Progress` Figma variant (in-app upload progress); needed for R5.2b background uploads | `docs/design-cache/r5-2a-pending-tasks.md` | Figma edit access for `juandavidgaines@gmail.com` |
+| Normalise `FoldioSnackbar` icon glyphs to match Figma (`check_circle`, `cancel`) — MINOR DS polish | `docs/design-cache/r5-2a-pending-tasks.md` | None — single-line code change |
 
 ## Cross-Cutting Requirements
 

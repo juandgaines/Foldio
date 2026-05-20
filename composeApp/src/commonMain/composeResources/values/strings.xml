@@ -465,4 +465,32 @@
     <string name="nav_tab_recents">Recents</string>
     <string name="nav_tab_sync">Sync</string>
     <string name="nav_tab_settings">Settings</string>
+
+    <!-- R5.2a: Upload trigger (FAB + folder-create relocation to TopAppBar). -->
+    <string name="cd_upload_fab">Upload file</string>
+    <string name="action_new_folder">New folder</string>
+    <string name="cd_new_folder">Create new folder</string>
+
+    <!-- R5.2a: Upload progress + outcome snackbars. -->
+    <string name="snackbar_upload_started_template">Uploading %1$s…</string>
+    <string name="snackbar_upload_success">File uploaded</string>
+    <string name="snackbar_upload_failed_template">Upload failed — %1$s</string>
+
+    <!-- R5.2a: UploadError → UiText mappings. Every named UploadError variant
+         that can surface in the R5.2a foreground path has a dedicated string
+         (AC-R5-2a-025). PickerCancelled is intentionally absent — it is a
+         neutral user action and produces no snackbar (AC-R5-2a-020). -->
+    <string name="upload_error_vault_locked">Please unlock the app before uploading.</string>
+    <string name="upload_error_source_unreadable">Could not read the selected file. Please try again.</string>
+    <string name="upload_error_file_too_large">File is too large to upload (1 GB limit).</string>
+    <string name="upload_error_payload_overflow">File is too large to upload (1 GB limit).</string>
+    <string name="upload_error_storage_quota_exceeded">Storage quota exceeded. Free up space or upgrade your plan.</string>
+    <string name="upload_error_version_conflict">This file was modified elsewhere. Refresh and try again.</string>
+    <string name="upload_error_checksum_mismatch">Upload failed integrity check. Please try again.</string>
+    <string name="upload_error_keep_both_token_invalid">Couldn't resolve the version conflict. Please try again.</string>
+    <string name="upload_error_fatal_protocol">Upload failed due to a protocol error. Please try again.</string>
+    <string name="upload_error_session_expired">Upload session expired. Please try again.</string>
+    <string name="upload_error_chunk_retry_exhausted">Upload failed after multiple retries. Please try again.</string>
+    <string name="upload_error_network_no_internet">No internet connection. The upload will resume when you\'re back online.</string>
+    <string name="upload_error_network_generic">Network error during upload. Please try again.</string>
 </resources>

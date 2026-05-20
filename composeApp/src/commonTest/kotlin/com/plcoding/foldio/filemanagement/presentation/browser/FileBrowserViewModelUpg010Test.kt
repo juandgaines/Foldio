@@ -70,10 +70,14 @@ class FileBrowserViewModelUpg010Test {
         fileRepository: Upg010FakeFileRepository = Upg010FakeFileRepository(),
         networkObserver: FakeNetworkObserver = FakeNetworkObserver(initial = true),
         syncRepository: Upg010FakeSyncRepository = Upg010FakeSyncRepository(),
+        uploadRepository: FakeUploadRepository = FakeUploadRepository(),
+        sourceFileFactory: FakeSourceFileFactory = FakeSourceFileFactory(),
     ) = FileBrowserViewModel(
         fileRepository = fileRepository,
         networkObserver = networkObserver,
         syncRepository = syncRepository,
+        uploadRepository = uploadRepository,
+        sourceFileFactory = sourceFileFactory,
     )
 
     // -------------------------------------------------------------------------

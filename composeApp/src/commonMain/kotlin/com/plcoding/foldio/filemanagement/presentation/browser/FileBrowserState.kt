@@ -1,5 +1,6 @@
 package com.plcoding.foldio.filemanagement.presentation.browser
 
+import com.plcoding.foldio.core.presentation.filepicker.PickedFile
 import com.plcoding.foldio.core.presentation.util.UiText
 import com.plcoding.foldio.filemanagement.domain.FileKind
 import com.plcoding.foldio.filemanagement.domain.Item
@@ -185,6 +186,28 @@ data class FileBrowserState(
      * defaults back to the content-pane scope.
      */
     val pendingCreateFolderParentId: String? = null,
+    /**
+     * R5.2a: snapshot of the last picked file plus the folder it was uploaded
+     * into. Held only so the "Retry" action on an error snackbar can re-fire
+     * the upload without forcing the user back through the OS picker. Cleared
+     * on upload success or when the user dismisses the snackbar by initiating
+     * a new upload.
+     *
+     * Holds METADATA + the opaque platform reference only (per AC-R5-2a-035) —
+     * never plaintext bytes. The reference is the same `String` the picker
+     * returned; the upload pipeline re-opens it via [SourceFileFactory].
+     */
+    val lastUploadAttempt: UploadAttempt? = null,
+)
+
+/**
+ * R5.2a: snapshot of a previously-attempted upload, used to support the
+ * Retry action on the upload-error snackbar without re-launching the OS
+ * picker. See [FileBrowserState.lastUploadAttempt].
+ */
+data class UploadAttempt(
+    val picked: PickedFile,
+    val parentId: String?,
 )
 
 /**

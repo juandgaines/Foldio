@@ -31,6 +31,16 @@ val uploadModule = module {
     single<ChunkCipher> { defaultChunkCipher() }
     single<TempCipherStore> { InMemoryTempCipherStore() }
     singleOf(::UploadApiService)
-    singleOf(::UploadRepositoryImpl) bind UploadRepository::class
+    single<UploadRepository> {
+        UploadRepositoryImpl(
+            apiService = get(),
+            chunkCipher = get(),
+            masterKeyVault = get(),
+            pendingUploadDao = get(),
+            tempCipherStore = get(),
+            dispatchers = get(),
+            networkObserver = get(),
+        )
+    }
     single { get<FoldioDatabase>().pendingUploadDao() }
 }
