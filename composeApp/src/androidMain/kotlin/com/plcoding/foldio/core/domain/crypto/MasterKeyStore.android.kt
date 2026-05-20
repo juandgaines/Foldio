@@ -146,6 +146,106 @@ class AndroidMasterKeyStore(
         clearInternal()
     }
 
+    override suspend fun enrollWorkerKey(masterKey: MasterKey) {
+        // Replace any prior worker blob so re-enrolment (e.g. login after a
+        // password change) supersedes the previous slot value.
+        withContext(dispatchers.io) { clearWorkerInternal() }
+
+        val secretKey = createWorkerKey()
+        val cipher = Cipher.getInstance(AES_GCM_NO_PADDING).apply {
+            init(Cipher.ENCRYPT_MODE, secretKey)
+        }
+        val keyBytes = masterKey.copyBytes()
+        val blob = try {
+            val ctAndTag = cipher.doFinal(keyBytes)
+            cipher.iv + ctAndTag
+        } finally {
+            keyBytes.fill(0)
+        }
+        withContext(dispatchers.io) {
+            workerBlobFile().writeBytes(blob)
+        }
+    }
+
+    override suspend fun unwrapWorkerKey(): MasterKey? = withContext(dispatchers.io) {
+        val f = workerBlobFile()
+        if (!f.exists()) return@withContext null
+        val blob = runCatching { f.readBytes() }.getOrNull() ?: return@withContext null
+        if (blob.size <= IV_BYTES) return@withContext null
+
+        val iv = blob.copyOfRange(0, IV_BYTES)
+        val ctAndTag = blob.copyOfRange(IV_BYTES, blob.size)
+        val secretKey = loadWorkerKey() ?: return@withContext null
+
+        val plain = runCatching {
+            val cipher = Cipher.getInstance(AES_GCM_NO_PADDING).apply {
+                init(Cipher.DECRYPT_MODE, secretKey, GCMParameterSpec(GCM_TAG_BITS, iv))
+            }
+            cipher.doFinal(ctAndTag)
+        }.getOrNull() ?: return@withContext null
+
+        try {
+            MasterKey(plain)
+        } finally {
+            plain.fill(0)
+        }
+    }
+
+    override suspend fun clearWorkerKey() = withContext(dispatchers.io) {
+        clearWorkerInternal()
+    }
+
+    private fun clearWorkerInternal() {
+        runCatching {
+            val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+            if (ks.containsAlias(WORKER_ALIAS)) ks.deleteEntry(WORKER_ALIAS)
+        }
+        runCatching {
+            val f = workerBlobFile()
+            if (f.exists()) f.delete()
+        }
+    }
+
+    private fun workerBlobFile(): File = File(context.filesDir, WORKER_BLOB_FILENAME)
+
+    private fun loadWorkerKey(): SecretKey? = runCatching {
+        val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+        (ks.getEntry(WORKER_ALIAS, null) as? KeyStore.SecretKeyEntry)?.secretKey
+    }.getOrNull()
+
+    private fun createWorkerKey(): SecretKey {
+        val builder = KeyGenParameterSpec.Builder(
+            WORKER_ALIAS,
+            KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
+        )
+            .setKeySize(KEY_SIZE_BITS)
+            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+            .setRandomizedEncryptionRequired(true)
+            // Worker slot: no user-auth requirement so a CoroutineWorker /
+            // BGTaskScheduler handler can decrypt without a prompt. The raw key
+            // never leaves the AndroidKeyStore HAL.
+            .setUserAuthenticationRequired(false)
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            runCatching { builder.setIsStrongBoxBacked(true) }
+        }
+
+        val generator = KeyGenerator.getInstance(
+            KeyProperties.KEY_ALGORITHM_AES,
+            ANDROID_KEYSTORE,
+        )
+        return try {
+            generator.init(builder.build())
+            generator.generateKey()
+        } catch (e: Exception) {
+            generator.init(
+                builder.setIsStrongBoxBacked(false).build(),
+            )
+            generator.generateKey()
+        }
+    }
+
     private fun clearInternal() {
         runCatching {
             val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
@@ -304,5 +404,8 @@ class AndroidMasterKeyStore(
             EnrolmentKind.BIOMETRIC -> "foldio_master_key_biometric.blob"
             EnrolmentKind.DEVICE_CREDENTIAL -> "foldio_master_key_device.blob"
         }
+
+        const val WORKER_ALIAS = "foldio_worker_master_key"
+        const val WORKER_BLOB_FILENAME = "worker_master_key.bin"
     }
 }

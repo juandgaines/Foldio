@@ -92,6 +92,42 @@ interface MasterKeyStore {
      * enrolment kinds. Safe to call when no enrolment exists.
      */
     suspend fun clear()
+
+    /**
+     * Persists [masterKey] into a SECOND, parallel platform secure-storage slot
+     * designed for background access. Unlike [enroll], this slot is ALWAYS
+     * silent — Android: Keystore alias with `setUserAuthenticationRequired(false)`;
+     * iOS: Keychain item with `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`.
+     *
+     * The foreground biometric / device-credential UX choice expressed via
+     * [enroll] is orthogonal to whether background uploads can read the key:
+     * the foreground app calls this immediately after a successful [enroll] /
+     * [unwrap] so background consumers (R5.2c `UploadWorker` /
+     * `BGTaskScheduler` handler) can read via [unwrapWorkerKey] without any
+     * user interaction. See ADR-011.
+     *
+     * Idempotent: calling twice replaces the previous slot value. Implementations
+     * dispatch hardware calls onto a background dispatcher.
+     */
+    suspend fun enrollWorkerKey(masterKey: MasterKey)
+
+    /**
+     * Returns the [MasterKey] from the Worker slot, or `null` if no slot has
+     * been enrolled OR if the device is in direct-boot mode (Android
+     * pre-user-unlock) / pre-first-unlock (iOS). Never prompts the user.
+     *
+     * Used by the R5.2c `WorkerMasterKeyProvider`. Foreground code should
+     * continue to use [MasterKeyVault.get] + [unwrap].
+     */
+    suspend fun unwrapWorkerKey(): MasterKey?
+
+    /**
+     * Removes the Worker slot blob + underlying hardware alias. MUST be called
+     * synchronously alongside [clear] on logout / token-reuse / inactivity —
+     * leaving it behind is a real security leak per ADR-011 §Consequences.
+     * Safe to call when no slot exists.
+     */
+    suspend fun clearWorkerKey()
 }
 
 /**

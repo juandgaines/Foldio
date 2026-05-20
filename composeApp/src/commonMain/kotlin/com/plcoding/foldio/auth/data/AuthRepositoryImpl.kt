@@ -182,6 +182,16 @@ internal class AuthRepositoryImpl(
         } catch (cancellation: CancellationException) {
             throw cancellation
         } catch (_: Throwable) { /* non-fatal */ }
+        // R5.2b / ADR-011 — populate the Worker-accessible slot so background
+        // uploads (R5.2c UploadWorker / BGTaskScheduler handler) can decrypt
+        // chunks without prompting the user. Paired with the enrol above —
+        // kept as a separate explicit call (not merged into a helper) so the
+        // pairing is visible to reviewers. Non-fatal on failure.
+        try {
+            masterKeyStore.enrollWorkerKey(masterKey)
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (_: Throwable) { /* non-fatal */ }
 
         val authInfo = AuthInfo(
             accessToken = response.accessToken,
@@ -338,6 +348,10 @@ internal class AuthRepositoryImpl(
             val email = sessionManager.getEmail()
             masterKeyVault.clear()
             masterKeyStore.clear()
+            // R5.2b / ADR-011 — wipe the Worker slot too; the password rotation
+            // invalidates the old master-key wrap and the next foreground
+            // login will re-populate both slots.
+            masterKeyStore.clearWorkerKey()
             sessionManager.clearSession()
             if (!email.isNullOrBlank()) {
                 kdfParamsCache.remove(email)
@@ -357,6 +371,11 @@ internal class AuthRepositoryImpl(
             // in memory would defeat that.
             masterKeyVault.clear()
             masterKeyStore.clear()
+            // R5.2b / ADR-011 — the Worker slot is parallel to the foreground
+            // enrolment and must be wiped synchronously on logout; leaving it
+            // behind would let a background upload after sign-out continue to
+            // decrypt content.
+            masterKeyStore.clearWorkerKey()
             // EXT-004 — drop the cached KDF entry for this account so a stale
             // logout doesn't leave per-account residue on disk.
             if (!email.isNullOrBlank()) {
@@ -431,6 +450,14 @@ internal class AuthRepositoryImpl(
                 masterKey,
                 EnrolmentKind.DEVICE_CREDENTIAL,
             )
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Throwable) { /* non-fatal */ }
+        // R5.2b / ADR-011 — re-populate the Worker slot after an offline
+        // re-lock unlock so background uploads survive. Same pairing pattern
+        // as login(); non-fatal on failure.
+        try {
+            masterKeyStore.enrollWorkerKey(masterKey)
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (_: Throwable) { /* non-fatal */ }

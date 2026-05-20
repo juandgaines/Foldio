@@ -5,3 +5,4 @@
 - [AC-002 File Management](ac002_file_management.md) — 101 AC items for Wave 2 file management; 1 ambiguous item flagged; output at docs/acceptance-criteria/AC-002-file-management.md
 - [AC-006 Multi-Device Sync](ac006_multi_device_sync.md) — 72 AC items for Wave 3 SSE sync; 3 ambiguous items flagged; output at docs/acceptance-criteria/AC-006-multi-device-sync.md
 - [UPG-001 Auth ZK/Argon2id Delta](upg001_auth_zk_argon2id.md) — 70 new ACs, 18 HIGH-risk regressions, 4 GAPs (2 Phase-3 blockers), closes DEV-001+DEV-002; output at docs/improvements/UPG-001-auth-zk-argon2id.md
+- [AC-R5-2b Worker Key Slot](ac_r5_2b_worker_key_slot.md) — 53 AC items (FUNC=23, ARCH=12, SEC=7, LIFECYCLE=4, OOS=7); 7 out-of-scope guards for R5.2c; output at docs/acceptance/r5-2b-worker-key-slot.md

@@ -125,7 +125,38 @@ class BiometricUnlockViewModelTest {
 
         assertEquals(1, store.unwrapCallCount)
         assertEquals(key, vault.get())
+        // R5.2b: Worker slot refreshed with the same key handed to the vault.
+        assertEquals(1, store.enrollWorkerKeyCallCount)
+        assertEquals(key, store.lastEnrolledWorkerKey)
         assertEquals(BiometricUnlockState.Stage.Unlocked, vm.state.value.stage)
+        assertTrue(emitted.any { it is BiometricUnlockEvent.Unlocked })
+
+        job.cancel()
+    }
+
+    // R5.2b RF-002: Worker-slot refresh is best-effort. A hardware transient on
+    // enrollWorkerKey must NOT roll back the foreground unlock — the vault was
+    // already populated and the user expects to land on Home.
+    @Test
+    fun `enrollWorkerKey hardware failure does not fail the foreground unlock`() = runTest {
+        val key = masterKey()
+        val store = EnrollWorkerKeyThrowingStore(unwrapped = key)
+        val vault = FakeMasterKeyVault()
+        val vm = BiometricUnlockViewModel(
+            authRepository = FakeAuthRepository(),
+            sessionManager = FakeSessionManager(),
+            masterKeyStore = store,
+            masterKeyVault = vault,
+        )
+        val emitted = mutableListOf<BiometricUnlockEvent>()
+        val job = launch { vm.events.toList(emitted) }
+
+        vm.onAction(BiometricUnlockAction.OnUseBiometricClick)
+        runCurrent()
+
+        assertEquals(key, vault.get())
+        assertEquals(BiometricUnlockState.Stage.Unlocked, vm.state.value.stage)
+        assertEquals(null, vm.state.value.errorBanner)
         assertTrue(emitted.any { it is BiometricUnlockEvent.Unlocked })
 
         job.cancel()
@@ -210,6 +241,8 @@ class BiometricUnlockViewModelTest {
 
         assertEquals(1, vault.clearCallCount)
         assertEquals(1, store.clearCallCount)
+        // R5.2b RF-001: account switch is logout — Worker slot wiped alongside.
+        assertEquals(1, store.clearWorkerKeyCallCount)
         assertTrue(emitted.any { it is BiometricUnlockEvent.NavigateToLogin })
 
         job.cancel()
@@ -243,4 +276,27 @@ private class ScriptedMasterKeyStore(
     override suspend fun enroll(masterKey: MasterKey, kind: EnrolmentKind) = Unit
     override suspend fun unwrap(): MasterKey = throw BiometricUnwrapException(failure)
     override suspend fun clear() = Unit
+    override suspend fun enrollWorkerKey(masterKey: MasterKey) = Unit
+    override suspend fun unwrapWorkerKey(): MasterKey? = null
+    override suspend fun clearWorkerKey() = Unit
+}
+
+/**
+ * [MasterKeyStore] whose `unwrap()` succeeds with [unwrapped] but `enrollWorkerKey`
+ * throws an `IllegalStateException` — used to assert RF-002: the foreground unlock
+ * must not roll back on a Worker-slot hardware transient.
+ */
+private class EnrollWorkerKeyThrowingStore(
+    private val unwrapped: MasterKey,
+) : MasterKeyStore {
+
+    override suspend fun isBiometricAvailable(): Boolean = true
+    override suspend fun enrolledKind(): EnrolmentKind = EnrolmentKind.BIOMETRIC
+    override suspend fun enroll(masterKey: MasterKey, kind: EnrolmentKind) = Unit
+    override suspend fun unwrap(): MasterKey = unwrapped
+    override suspend fun clear() = Unit
+    override suspend fun enrollWorkerKey(masterKey: MasterKey): Unit =
+        throw IllegalStateException("simulated Keystore transient")
+    override suspend fun unwrapWorkerKey(): MasterKey? = null
+    override suspend fun clearWorkerKey() = Unit
 }

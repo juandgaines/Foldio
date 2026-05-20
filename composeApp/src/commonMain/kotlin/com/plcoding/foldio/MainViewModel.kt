@@ -157,6 +157,13 @@ class MainViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Throwable) { /* best effort */ }
+            // R5.2b / ADR-011 — the foreground enrolment was cleared because
+            // the session went away; the Worker slot must follow suit.
+            try {
+                masterKeyStore.clearWorkerKey()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) { /* best effort */ }
             _enrolledKind.value = EnrolmentKindResolution.Resolved(null)
             return
         }
@@ -164,6 +171,18 @@ class MainViewModel(
         try {
             val masterKey = masterKeyStore.unwrap()
             masterKeyVault.set(masterKey)
+            // R5.2b / ADR-011 — refresh the Worker slot on every silent
+            // cold-start DEVICE_CREDENTIAL resume so background uploads after
+            // process death continue to find the key. Non-fatal on failure;
+            // worst case is the next Worker run discovers an absent slot and
+            // defers until foreground re-enrols.
+            try {
+                masterKeyStore.enrollWorkerKey(masterKey)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                logger.warn(TAG, "Failed to refresh Worker key slot on cold start", t)
+            }
             _enrolledKind.value = EnrolmentKindResolution.Resolved(
                 EnrolmentKind.DEVICE_CREDENTIAL,
             )
@@ -176,6 +195,11 @@ class MainViewModel(
             logger.warn(TAG, "Silent device-credential unwrap failed; clearing enrolment", t)
             try {
                 masterKeyStore.clear()
+            } catch (_: Throwable) { /* best effort */ }
+            // R5.2b / ADR-011 — pair clearWorkerKey with clear so a broken
+            // foreground blob does not leave a stale Worker slot behind.
+            try {
+                masterKeyStore.clearWorkerKey()
             } catch (_: Throwable) { /* best effort */ }
             _enrolledKind.value = EnrolmentKindResolution.Resolved(null)
         }

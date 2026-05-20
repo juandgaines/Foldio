@@ -7,6 +7,7 @@ import com.plcoding.foldio.upload.data.InMemoryTempCipherStore
 import com.plcoding.foldio.upload.data.TempCipherStore
 import com.plcoding.foldio.upload.data.UploadApiService
 import com.plcoding.foldio.upload.data.UploadRepositoryImpl
+import com.plcoding.foldio.upload.data.WorkerMasterKeyProvider
 import com.plcoding.foldio.upload.domain.UploadRepository
 import org.koin.core.module.dsl.singleOf
 import org.koin.dsl.bind
@@ -43,4 +44,7 @@ val uploadModule = module {
         )
     }
     single { get<FoldioDatabase>().pendingUploadDao() }
+    // [FUTURE-PHASE] STUB — bound for R5.2c UploadWorker consumption. See
+    // [WorkerMasterKeyProvider] KDoc and ADR-011.
+    singleOf(::WorkerMasterKeyProvider)
 }

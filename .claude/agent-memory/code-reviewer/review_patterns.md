@@ -4,6 +4,28 @@ description: Recurring issues and confirmed good patterns found during design sy
 type: feedback
 ---
 
+## R5.2b Worker Key Slot Review (2026-05-20) — security patterns to enforce
+
+**Account-switch paths MUST call `clearWorkerKey()` alongside `clear()`**
+
+Any code path that clears a user session (logout, account switch, token reuse, inactivity expiry) MUST call `masterKeyStore.clearWorkerKey()` in lockstep with `masterKeyStore.clear()`. The Worker slot is a parallel secure-storage slot (ADR-011) that is NOT cleared by `clear()`. Missing `clearWorkerKey()` is a security leak: a background upload can continue to decrypt content after the user has signed out.
+
+**Why:** `BiometricUnlockViewModel.OnSignInDifferentAccountClick` shipped without `clearWorkerKey()`. Account switching is semantically equivalent to logout — the Worker slot must follow the foreground slot.
+
+**How to apply:** For every new clear path added to any auth ViewModel or repository, grep for `masterKeyStore.clear()` and verify the immediately-following line is `masterKeyStore.clearWorkerKey()`. If a catch block swallows `clearWorkerKey()` via `runCatching`, verify the Worker slot is still cleared (runCatching still executes it — the swallow is for the result, not the call).
+
+---
+
+**Non-fatal `enrollWorkerKey` pattern — consistent across all call sites**
+
+`masterKeyStore.enrollWorkerKey(masterKey)` is non-fatal at every call site in the codebase (`AuthRepositoryImpl.login`, `AuthRepositoryImpl.unlockWithPassword`, `MainViewModel.resolveEnrolmentAndAutoUnwrap`). The pattern is always: outer `try/catch(CancellationException)` re-throw + `catch (_: Throwable) { /* non-fatal */ }`. Any ViewModel that calls `enrollWorkerKey` inside a larger `try` block covering a biometric/password prompt will accidentally treat a `enrollWorkerKey` hardware failure as a biometric failure — blocking the user from accessing their data even though the unlock succeeded.
+
+**Why:** `BiometricUnlockViewModel.unlockWithBiometric()` called `enrollWorkerKey` inside the same `try` block as `masterKeyStore.unwrap()`. A hardware error on the Worker slot write (e.g., Keystore transient failure) would surface as a biometric failure banner, keeping the user stuck on the lock screen.
+
+**How to apply:** Any suspend call after the critical "unwrap and set vault" success point should have its own isolated try/catch so it cannot shadow the success outcome.
+
+---
+
 ## W4.5 Home Review (2026-05-13) — recurrent patterns to enforce
 
 **ViewModels MUST NOT expose a public `onStart()` method**

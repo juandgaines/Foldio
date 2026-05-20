@@ -8,6 +8,7 @@ import com.plcoding.foldio.auth.domain.SessionManager
 import com.plcoding.foldio.auth.presentation.toAuthUiText
 import com.plcoding.foldio.core.domain.crypto.BiometricUnwrapException
 import com.plcoding.foldio.core.domain.crypto.EnrolmentKind
+import com.plcoding.foldio.core.domain.crypto.MasterKey
 import com.plcoding.foldio.core.domain.crypto.MasterKeyStore
 import com.plcoding.foldio.core.domain.crypto.MasterKeyVault
 import com.plcoding.foldio.core.domain.util.onFailure
@@ -71,6 +72,10 @@ class BiometricUnlockViewModel(
                     // session so LoginScreen starts clean.
                     masterKeyVault.clear()
                     runCatching { masterKeyStore.clear() }
+                    // R5.2b: account switch is logout — Worker slot MUST be wiped
+                    // alongside [clear] to avoid a background upload scheduled under
+                    // the prior session decrypting content after the switch. ADR-011.
+                    runCatching { masterKeyStore.clearWorkerKey() }
                     runCatching { sessionManager.clearSession() }
                     eventChannel.send(BiometricUnlockEvent.NavigateToLogin)
                 }
@@ -129,11 +134,10 @@ class BiometricUnlockViewModel(
                     errorBanner = null,
                 )
             }
-            try {
-                val masterKey = masterKeyStore.unwrap()
-                masterKeyVault.set(masterKey)
-                _state.update { it.copy(stage = BiometricUnlockState.Stage.Unlocked) }
-                eventChannel.send(BiometricUnlockEvent.Unlocked)
+            val masterKey: MasterKey = try {
+                val unwrapped = masterKeyStore.unwrap()
+                masterKeyVault.set(unwrapped)
+                unwrapped
             } catch (cancellation: CancellationException) {
                 throw cancellation
             } catch (_: BiometricUnwrapException) {
@@ -143,6 +147,7 @@ class BiometricUnlockViewModel(
                         errorBanner = UiText.Resource(Res.string.biometric_unlock_failed),
                     )
                 }
+                return@launch
             } catch (_: Throwable) {
                 _state.update {
                     it.copy(
@@ -150,7 +155,25 @@ class BiometricUnlockViewModel(
                         errorBanner = UiText.Resource(Res.string.biometric_unlock_failed),
                     )
                 }
+                return@launch
             }
+
+            // R5.2b: Worker slot refresh is best-effort. The foreground unlock already
+            // succeeded — populated MasterKeyVault, navigating to Home — so a hardware
+            // transient here must NOT lie about failure. R5.2c Worker reads the slot
+            // lazily, so worst case the next background upload re-derives via the
+            // foreground path. Matches the pattern at AuthRepositoryImpl.login and
+            // unlockWithPassword. ADR-011 §Lifecycle.
+            try {
+                masterKeyStore.enrollWorkerKey(masterKey)
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (_: Throwable) {
+                // Intentionally swallowed — see comment above.
+            }
+
+            _state.update { it.copy(stage = BiometricUnlockState.Stage.Unlocked) }
+            eventChannel.send(BiometricUnlockEvent.Unlocked)
         }
     }
 }

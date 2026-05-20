@@ -354,6 +354,7 @@ class FakeMasterKeyStore(
     private var enrolledKindValue: com.plcoding.foldio.core.domain.crypto.EnrolmentKind =
         com.plcoding.foldio.core.domain.crypto.EnrolmentKind.BIOMETRIC,
     private var biometricAvailable: Boolean = true,
+    initialWorkerSlot: MasterKey? = null,
 ) : MasterKeyStore {
 
     var clearCallCount: Int = 0
@@ -363,6 +364,16 @@ class FakeMasterKeyStore(
     var unwrapCallCount: Int = 0
         private set
     var lastEnrolledKind: com.plcoding.foldio.core.domain.crypto.EnrolmentKind? = null
+        private set
+
+    private var workerSlot: MasterKey? = initialWorkerSlot
+    var enrollWorkerKeyCallCount: Int = 0
+        private set
+    var clearWorkerKeyCallCount: Int = 0
+        private set
+    var unwrapWorkerKeyCallCount: Int = 0
+        private set
+    var lastEnrolledWorkerKey: MasterKey? = null
         private set
 
     override suspend fun isBiometricAvailable(): Boolean = biometricAvailable
@@ -391,6 +402,22 @@ class FakeMasterKeyStore(
     override suspend fun clear() {
         clearCallCount++
         enrolled = null
+    }
+
+    override suspend fun enrollWorkerKey(masterKey: MasterKey) {
+        enrollWorkerKeyCallCount++
+        workerSlot = masterKey
+        lastEnrolledWorkerKey = masterKey
+    }
+
+    override suspend fun unwrapWorkerKey(): MasterKey? {
+        unwrapWorkerKeyCallCount++
+        return workerSlot
+    }
+
+    override suspend fun clearWorkerKey() {
+        clearWorkerKeyCallCount++
+        workerSlot = null
     }
 }
 

@@ -85,6 +85,10 @@ class AuthRepositoryImplTest {
         assertEquals("access-token", sessionManager.lastSetSessionAuthInfo?.accessToken)
         assertEquals(1, vault.setCallCount)
         assertNotNull(vault.get())
+        // R5.2b / ADR-011 — Worker slot populated alongside the foreground
+        // DEVICE_CREDENTIAL enrolment so background uploads can decrypt.
+        assertEquals(1, store.enrollWorkerKeyCallCount)
+        assertNotNull(store.unwrapWorkerKey())
     }
 
     @Test
@@ -210,7 +214,11 @@ class AuthRepositoryImplTest {
             initialUserId = "user",
         )
         val vault = FakeMasterKeyVault(initial = MasterKey(ByteArray(MasterKey.BYTES) { 1 }))
-        val store = FakeMasterKeyStore()
+        val seededKey = MasterKey(ByteArray(MasterKey.BYTES) { 1 })
+        val store = FakeMasterKeyStore(
+            enrolled = seededKey,
+            initialWorkerSlot = seededKey,
+        )
         val api = FakeAuthApiService().apply {
             nextConfirmPasswordChangeResult = Result.Success(Unit)
         }
@@ -223,6 +231,12 @@ class AuthRepositoryImplTest {
         assertEquals(1, sessionManager.clearSessionCallCount)
         // MasterKeyStore.clear() also called via the noop holder mechanism — see helper below.
         assertEquals(1, store.clearCallCount)
+        // R5.2b / ADR-011 — Worker slot must follow the foreground enrolment
+        // out the door so password rotation does not leave a key that can
+        // still decrypt new (post-rotation) content for an attacker who had
+        // background access.
+        assertEquals(1, store.clearWorkerKeyCallCount)
+        assertNull(store.unwrapWorkerKey())
     }
 
     @Test
@@ -273,8 +287,12 @@ class AuthRepositoryImplTest {
             initialRefreshToken = "refresh-xyz",
             initialUserId = "user-1",
         )
-        val vault = FakeMasterKeyVault(initial = MasterKey(ByteArray(MasterKey.BYTES) { 1 }))
-        val store = FakeMasterKeyStore()
+        val seeded = MasterKey(ByteArray(MasterKey.BYTES) { 1 })
+        val vault = FakeMasterKeyVault(initial = seeded)
+        val store = FakeMasterKeyStore(
+            enrolled = seeded,
+            initialWorkerSlot = seeded,
+        )
         val api = FakeAuthApiService().apply {
             nextLogoutResult = Result.Success(Unit)
         }
@@ -286,6 +304,12 @@ class AuthRepositoryImplTest {
         assertEquals(1, api.logoutCallCount)
         assertEquals(1, sessionManager.clearSessionCallCount)
         assertEquals(1, vault.clearCallCount)
+        // R5.2b / ADR-011 — Worker slot must clear synchronously on logout;
+        // leaving it behind would let a background upload after sign-out
+        // continue to decrypt content.
+        assertEquals(1, store.clearCallCount)
+        assertEquals(1, store.clearWorkerKeyCallCount)
+        assertNull(store.unwrapWorkerKey())
     }
 
     @Test
@@ -308,6 +332,11 @@ class AuthRepositoryImplTest {
         assertEquals(DataError.Remote.SERVER_ERROR, result.error)
         assertEquals(1, sessionManager.clearSessionCallCount)
         assertEquals(1, vault.clearCallCount)
+        // R5.2b / ADR-011 — Worker slot must clear synchronously on logout
+        // EVEN when the server logout call fails; otherwise a still-running
+        // background upload could continue to decrypt content after the user
+        // already sees themselves as signed out.
+        assertEquals(1, store.clearWorkerKeyCallCount)
     }
 
     // endregion logout

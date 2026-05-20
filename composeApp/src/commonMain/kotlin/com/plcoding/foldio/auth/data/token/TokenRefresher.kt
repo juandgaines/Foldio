@@ -97,6 +97,10 @@ internal open class TokenRefresher(
 
             if (currentRefreshToken.isNullOrBlank()) {
                 masterKeyStore.clear()
+                // R5.2b / ADR-011 — Worker slot wiped in lockstep with the
+                // foreground enrolment so background uploads cannot continue
+                // under a now-orphaned key.
+                masterKeyStore.clearWorkerKey()
                 sessionManager.clearSession()
                 return@withLock Outcome.Failed
             }
@@ -130,6 +134,10 @@ internal open class TokenRefresher(
                         else -> SessionEvent.TokenInvalid
                     }
                     masterKeyStore.clear()
+                    // R5.2b / ADR-011 — Worker slot must be wiped on
+                    // AUTH_TOKEN_REUSE / InactivityExpired / TokenExpired etc.
+                    // alongside the foreground enrolment.
+                    masterKeyStore.clearWorkerKey()
                     sessionManager.clearSession()
                     sessionEventBus.tryEmit(event)
                     Outcome.Failed
