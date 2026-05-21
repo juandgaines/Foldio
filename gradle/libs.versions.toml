@@ -15,6 +15,7 @@ androidx-sqlite = "2.6.2"
 androidx-testExt = "1.3.0"
 androidx-test-runner = "1.6.2"
 androidx-test-core = "1.6.1"
+androidx-test-rules = "1.6.1"
 androidx-work = "2.11.2"
 coil = "3.4.0"
 composeMultiplatform = "1.10.3"
@@ -119,6 +120,7 @@ androidx-work-testing = { module = "androidx.work:work-testing", version.ref = "
 # AndroidX Test — instrumented (`androidDeviceTest`) source set only.
 androidx-test-runner = { module = "androidx.test:runner", version.ref = "androidx-test-runner" }
 androidx-test-core-ktx = { module = "androidx.test:core-ktx", version.ref = "androidx-test-core" }
+androidx-test-rules = { module = "androidx.test:rules", version.ref = "androidx-test-rules" }
 androidx-testExt-junit-ktx = { module = "androidx.test.ext:junit-ktx", version.ref = "androidx-testExt" }
 
 # Navigation

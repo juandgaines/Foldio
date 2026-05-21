@@ -209,6 +209,28 @@ Every new code review should flag these when found.
 
 ---
 
+## R5.2c UploadWorker + BGTaskScheduler Review (2026-05-20) — confirmed patterns and issues
+
+### Android Foreground Service Type Declaration (targetSdk 36)
+
+**`FOREGROUND_SERVICE_DATA_SYNC` permission + `foregroundServiceType` manifest attribute are both required on Android 14+ (API 34) when `setForeground()` is called with a typed service type.**
+
+WorkManager adds `FOREGROUND_SERVICE` permission via its own manifest, but that is NOT sufficient for typed foreground service types. If `UploadWorker.setForeground()` passes `FOREGROUND_SERVICE_TYPE_DATA_SYNC`, the source manifest must declare `android.permission.FOREGROUND_SERVICE_DATA_SYNC` AND the WorkManager `SystemForegroundService` must declare `android:foregroundServiceType="dataSync"` via a manifest merge override. Missing either causes `ForegroundServiceTypeNotAllowedException` on Android 14+ at runtime.
+
+**Why:** Introduced in Android 14 (API 34). Apps targeting SDK 34+ must be explicit about which foreground service types they use.
+
+**How to apply:** Any Worker that calls `setForeground(ForegroundInfo(..., serviceType))` must trigger a check of both the permission declaration and the service-type attribute. Flag as RF (required fix) if either is missing.
+
+---
+
+### `cancelAllUploads()` ordering in logout — `masterKeyStore.clear()` vs `clearWorkerKey()`
+
+`masterKeyStore.clear()` clears only the DEVICE_CREDENTIAL/BIOMETRIC enrolment slots (iterated from `EnrolmentKind.entries`). The WORKER_ALIAS is a separate slot NOT cleared by `clear()`. Therefore the ordering guarantee "cancel Workers BEFORE clearing the Worker slot" must be evaluated against `clearWorkerKey()`, not `clear()`. A sequence like `clear() → cancelAllUploads() → clearWorkerKey()` is CORRECT per ADR-011: Workers can still read the Worker slot during `cancelAllUploads()`, and the slot is only wiped after cooperative termination.
+
+**How to apply:** When reviewing logout / session-clear sequences, identify which store method clears the Worker slot (`clearWorkerKey()`), not `clear()`. The cancel must come before `clearWorkerKey()`.
+
+---
+
 ## UPG-001 ZK Auth Retrofit Review (2026-05-07) — confirmed patterns and issues
 
 ### Crypto / security

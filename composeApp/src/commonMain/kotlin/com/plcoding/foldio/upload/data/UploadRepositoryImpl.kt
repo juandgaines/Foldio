@@ -16,7 +16,6 @@ import com.plcoding.foldio.upload.data.database.PendingUploadEntity
 import com.plcoding.foldio.upload.data.dto.CompleteUploadRequest
 import com.plcoding.foldio.upload.data.dto.InitiateUploadRequest
 import com.plcoding.foldio.upload.data.dto.UploadSessionStatus
-import com.plcoding.foldio.upload.data.dto.UploadStatusDto
 import com.plcoding.foldio.upload.domain.SourceFile
 import com.plcoding.foldio.upload.domain.UploadError
 import com.plcoding.foldio.upload.domain.UploadProgress
@@ -26,7 +25,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
@@ -37,7 +35,7 @@ import kotlin.uuid.ExperimentalUuidApi
 import kotlin.uuid.Uuid
 
 /**
- * R5.1 reference implementation of the encrypted upload pipeline.
+ * R5.1 / R5.2c implementation of the encrypted upload pipeline.
  *
  * ## Two-pass design (per R5.1 delta § Open questions #1)
  *
@@ -66,13 +64,30 @@ import kotlin.uuid.Uuid
  * The persisted temp file is the canonical record of "what the server is
  * expecting".
  *
+ * ## R5.2c enqueue-and-return contract
+ *
+ * Post-R5.2c, [upload] no longer awaits the chunk PUT loop. The sequence is:
+ *
+ *  1. Encrypt plaintext → temp cipher blob (one streaming pass).
+ *  2. `POST /uploads/initiate` to mint the server `uploadId`.
+ *  3. Persist `PendingUploadEntity` (canonical "this upload should be running").
+ *  4. Enqueue the platform Worker / BGTask via [BackgroundUploadScheduler].
+ *  5. Return `Result.Success(uploadId)` IMMEDIATELY.
+ *
+ * The Worker then calls [resumeUpload] with the master key it pulls from
+ * [WorkerMasterKeyProvider] (ADR-011). Foreground observers watch terminal
+ * state via WorkInfo. The Worker reads ciphertext from
+ * `PendingUploadEntity.temporaryCipherFilePath` — no plaintext bytes ever
+ * reach the Worker.
+ *
  * ## What happens on cancel
  *
- * `cancel(uploadId)` calls `DELETE /uploads/{id}`, removes the
- * `pending_uploads` row, and tells the [TempCipherStore] to delete the
- * underlying temp blob. Any in-flight `upload(...)` coroutine that observes
- * the cancellation throws `CancellationException`, which is re-raised
- * (NOT caught) so structured concurrency works correctly.
+ * [cancel] calls `DELETE /uploads/{id}`, removes the `pending_uploads` row,
+ * and tells the [TempCipherStore] to delete the underlying temp blob.
+ * [cancelAllUploads] additionally cancels every in-flight Worker / BGTask
+ * BEFORE the master-key Worker slot is wiped at logout sites — ordering
+ * matters so a Worker mid-chunk-read terminates cooperatively rather than
+ * having the key vanish on its next read (ADR-011 §Consequences).
  */
 @OptIn(ExperimentalUuidApi::class)
 internal class UploadRepositoryImpl(
@@ -83,6 +98,7 @@ internal class UploadRepositoryImpl(
     private val tempCipherStore: TempCipherStore,
     private val dispatchers: DispatcherProvider,
     private val networkObserver: NetworkObserver,
+    private val backgroundUploadScheduler: BackgroundUploadScheduler,
     private val ciphertextDigestFactory: () -> CiphertextDigest = ::CiphertextDigest,
     private val uuidFactory: () -> String = { Uuid.random().toString() },
     private val deviceName: String? = null,
@@ -97,7 +113,9 @@ internal class UploadRepositoryImpl(
     // indefinitely. R5.2 should either:
     //   - bump replay to 1 and key the cache per correlationId, or
     //   - switch to `StateFlow<Map<correlationId, UploadProgress>>`.
-    // Acceptable for R5.1 because there are no UI subscribers yet.
+    // Acceptable for R5.1 because there are no UI subscribers yet. Post-R5.2c
+    // this flow only carries pre-session ENCRYPTING / INITIATING events
+    // (Worker-driven UPLOADING is observed via WorkInfo).
     private val progressEvents = MutableSharedFlow<UploadProgress>(
         replay = 0,
         extraBufferCapacity = 64,
@@ -114,7 +132,7 @@ internal class UploadRepositoryImpl(
         parentId: String?,
         baseVersionId: String?,
         keepBothToken: String?,
-    ): Result<Item, UploadError> = withContext(dispatchers.default) {
+    ): Result<String, UploadError> = withContext(dispatchers.default) {
         val masterKey = masterKeyVault.get()
             ?: return@withContext Result.Failure(UploadError.VaultLocked)
 
@@ -205,8 +223,9 @@ internal class UploadRepositoryImpl(
 
         val uploadId = initiateResponse.uploadId
 
-        // Persist the resume record so a cold restart can pick up the
-        // in-flight session from `lastSuccessfulChunk + 1`.
+        // Persist the resume record so the Worker (and cold-start retry) can
+        // pick up the in-flight session from `lastSuccessfulChunk + 1`. This
+        // is the canonical "this upload should be running" marker.
         pendingUploadDao.upsert(
             PendingUploadEntity(
                 uploadId = uploadId,
@@ -228,74 +247,32 @@ internal class UploadRepositoryImpl(
             )
         )
 
-        // --- Stream chunks ---
-
-        val terminal = streamChunksFrom(
-            uploadId = uploadId,
-            startIndex = 0,
-            chunkCount = chunkCount,
-            chunkSize = chunkSize,
-            plaintextSize = plaintextSize,
-            tempHandle = tempHandle,
-        )
-        if (terminal is Result.Failure) {
-            return@withContext terminal
-        }
-
-        // --- /uploads/complete ---
-
-        finalize(
-            uploadId = uploadId,
-            chunkCount = chunkCount,
-            ciphertextSha256 = ciphertextSha256,
-            baseVersionId = baseVersionId,
-            tempHandle = tempHandle,
-        )
+        // --- Enqueue the Worker / BGTask and return ---
+        //
+        // Enqueue-and-return per R5.2c. The chunk PUT loop runs in the
+        // platform Worker (Android) / BGTask handler (iOS); the VM observes
+        // terminal state via WorkInfo keyed on `uploadId`.
+        backgroundUploadScheduler.enqueueUpload(uploadId)
+        Result.Success(uploadId)
     }
 
     override suspend fun resume(uploadId: String): Result<Item, UploadError> =
         withContext(dispatchers.default) {
-            val record = pendingUploadDao.findById(uploadId)
-                ?: return@withContext Result.Failure(
-                    UploadError.SourceUnreadable(detail = "no pending_uploads row for $uploadId")
-                )
-
-            // Authoritative cursor lives on the server.
-            val status = when (val r = apiService.status(uploadId)) {
-                is Result.Success -> r.data
-                is Result.Failure -> return@withContext Result.Failure(UploadError.Network(r.error))
-            }
-
-            when (UploadSessionStatus.parse(status.status)) {
-                UploadSessionStatus.COMPLETED ->
-                    return@withContext Result.Failure(UploadError.FatalUploadProtocol)
-                UploadSessionStatus.FAILED,
-                UploadSessionStatus.CANCELLED ->
-                    return@withContext Result.Failure(UploadError.SessionExpired)
-                else -> Unit // INITIATED / IN_PROGRESS — proceed
-            }
-
-            val startIndex = status.lastSuccessfulChunk + 1
-            if (startIndex < record.chunkCount) {
-                val terminal = streamChunksFrom(
-                    uploadId = uploadId,
-                    startIndex = startIndex,
-                    chunkCount = record.chunkCount,
-                    chunkSize = record.chunkSize,
-                    plaintextSize = record.plaintextSize,
-                    tempHandle = record.temporaryCipherFilePath,
-                )
-                if (terminal is Result.Failure) return@withContext terminal
-            }
-
-            finalize(
-                uploadId = uploadId,
-                chunkCount = record.chunkCount,
-                ciphertextSha256 = record.expectedCiphertextSha256,
-                baseVersionId = record.baseVersionId,
-                tempHandle = record.temporaryCipherFilePath,
-            )
+            val masterKey = masterKeyVault.get()
+                ?: return@withContext Result.Failure(UploadError.VaultLocked)
+            streamResume(uploadId, masterKey)
         }
+
+    override suspend fun resumeUpload(
+        uploadId: String,
+        masterKey: MasterKey,
+    ): Result<Item, UploadError> = withContext(dispatchers.default) {
+        // Worker-driven path: master key arrives as a parameter from
+        // WorkerMasterKeyProvider so we never touch MasterKeyVault (the
+        // foreground in-memory vault is empty after process death, which is
+        // exactly when the Worker runs). See ADR-011.
+        streamResume(uploadId, masterKey)
+    }
 
     override suspend fun cancel(uploadId: String): Result<Unit, UploadError> =
         // Ktor and Room are main-safe; cancel has no CPU-bound work. We use
@@ -305,12 +282,94 @@ internal class UploadRepositoryImpl(
             val record = pendingUploadDao.findById(uploadId)
             // Best-effort server cancel; failure does not block local cleanup.
             apiService.cancel(uploadId)
+            // Cancel the in-flight Worker / BGTask for this upload — symmetric
+            // with the DELETE so the platform doesn't reschedule a stale row.
+            try {
+                backgroundUploadScheduler.cancelUpload(uploadId)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                // Best-effort — never block cleanup on the scheduler.
+            }
             record?.let { tempCipherStore.delete(it.temporaryCipherFilePath) }
             pendingUploadDao.delete(uploadId)
             Result.Success(Unit)
         }
 
+    override suspend fun cancelAllUploads() {
+        // Called by session-loss sites BEFORE MasterKeyStore.clearWorkerKey().
+        // Best-effort by contract — never propagate failures into the logout
+        // flow. CancellationException is rethrown so structured concurrency
+        // works (the calling coroutine may be tearing down).
+        try {
+            backgroundUploadScheduler.cancelAllUploads()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            // Swallowed — see KDoc.
+        }
+    }
+
     // ---------- Internal helpers ----------
+
+    /**
+     * Shared resume entry point used by both [resume] (foreground) and
+     * [resumeUpload] (Worker). Reads `/uploads/{id}/status` for the
+     * authoritative cursor, streams the missing chunks from the temp cipher
+     * blob, then finalizes.
+     *
+     * [masterKey] is required for symmetry with the foreground / Worker call
+     * sites — both must be able to prove they hold an unwrapped key — but
+     * the chunk loop itself does NOT re-encrypt. The temp cipher blob is the
+     * canonical ciphertext (re-deriving a nonce would produce different
+     * bytes; see class-level §Resume semantics).
+     */
+    @Suppress("UNUSED_PARAMETER")
+    private suspend fun streamResume(
+        uploadId: String,
+        masterKey: MasterKey,
+    ): Result<Item, UploadError> {
+        val record = pendingUploadDao.findById(uploadId)
+            ?: return Result.Failure(
+                UploadError.SourceUnreadable(detail = "no pending_uploads row for $uploadId")
+            )
+
+        // Authoritative cursor lives on the server.
+        val status = when (val r = apiService.status(uploadId)) {
+            is Result.Success -> r.data
+            is Result.Failure -> return Result.Failure(UploadError.Network(r.error))
+        }
+
+        when (UploadSessionStatus.parse(status.status)) {
+            UploadSessionStatus.COMPLETED ->
+                return Result.Failure(UploadError.FatalUploadProtocol)
+            UploadSessionStatus.FAILED,
+            UploadSessionStatus.CANCELLED ->
+                return Result.Failure(UploadError.SessionExpired)
+            else -> Unit // INITIATED / IN_PROGRESS — proceed
+        }
+
+        val startIndex = status.lastSuccessfulChunk + 1
+        if (startIndex < record.chunkCount) {
+            val terminal = streamChunksFrom(
+                uploadId = uploadId,
+                startIndex = startIndex,
+                chunkCount = record.chunkCount,
+                chunkSize = record.chunkSize,
+                plaintextSize = record.plaintextSize,
+                tempHandle = record.temporaryCipherFilePath,
+            )
+            if (terminal is Result.Failure) return terminal
+        }
+
+        return finalize(
+            uploadId = uploadId,
+            chunkCount = record.chunkCount,
+            ciphertextSha256 = record.expectedCiphertextSha256,
+            baseVersionId = record.baseVersionId,
+            tempHandle = record.temporaryCipherFilePath,
+        )
+    }
 
     private suspend fun encryptAllChunks(
         source: SourceFile,

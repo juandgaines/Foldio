@@ -1,11 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
     <!-- FIX-LOOP-5: post-login notifications rationale (Figma 1:1387). -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!--
+      R5.2c (RF-001): required on API 34+ for the UploadWorker's foreground
+      service. ForegroundInfo is built with FOREGROUND_SERVICE_TYPE_DATA_SYNC
+      (UploadWorker.kt) and Android 14 mandates a matching <uses-permission>
+      and a typed <service> entry — see the SystemForegroundService merge
+      override below.
+    -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
 
     <application
         android:name=".FoldioApplication"
@@ -56,6 +65,18 @@
                 <data android:scheme="https" android:host="foldio.app" android:pathPrefix="/auth/" />
             </intent-filter>
         </activity>
+
+        <!--
+          R5.2c (RF-001): WorkManager's manifest-merged SystemForegroundService
+          must declare foregroundServiceType="dataSync" on Android 14+ to match
+          the FOREGROUND_SERVICE_TYPE_DATA_SYNC bit UploadWorker passes to
+          setForeground(). tools:node="merge" augments the entry the
+          androidx.work AAR contributes rather than replacing it.
+        -->
+        <service
+            android:name="androidx.work.impl.foreground.SystemForegroundService"
+            android:foregroundServiceType="dataSync"
+            tools:node="merge" />
     </application>
 
 </manifest>

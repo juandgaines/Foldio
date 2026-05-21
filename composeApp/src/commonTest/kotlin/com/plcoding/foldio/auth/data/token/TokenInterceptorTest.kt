@@ -520,6 +520,11 @@ class TokenInterceptorTest {
             sessionEventBus = sessionEventBus,
             masterKeyStore = masterKeyStore,
             authApiServiceProvider = apiProvider,
+            // R5.2c: tests in this file never trigger the clear-paths that
+            // call cancelAllUploads(); fail loudly if a future change does.
+            uploadRepositoryProvider = {
+                error("UploadRepository must not be resolved by TokenInterceptorTest")
+            },
         )
     }
 

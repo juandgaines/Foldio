@@ -1,6 +1,6 @@
 target 'iosApp' do
   use_frameworks!
-  platform :ios, '18.2'
+  platform :ios, '26.0'
   pod 'composeApp', :path => '../composeApp'
   pod 'SQLCipher', '~> 4.6.1'
   pod 'Clibsodium', :path => 'Frameworks/Clibsodium'

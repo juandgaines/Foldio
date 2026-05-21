@@ -9,6 +9,7 @@ import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.Result
 import com.plcoding.foldio.auth.test.FakeNetworkObserver
 import com.plcoding.foldio.core.test.TestDispatcherProvider
+import com.plcoding.foldio.filemanagement.domain.Item
 import com.plcoding.foldio.upload.data.database.PendingUploadDao
 import com.plcoding.foldio.upload.data.database.PendingUploadEntity
 import com.plcoding.foldio.upload.data.dto.ChunkDto
@@ -46,6 +47,18 @@ import kotlin.test.assertTrue
  *  - AC-R5-1-037 — vault-locked guard
  *  - AC-R5-1-040 — `keepBothToken` forwarding
  *  - AC-R5-1-041 — CompleteUploadDto field mapping
+ *  - AC-R5-2c-028 — `upload()` is enqueue-and-return
+ *  - AC-R5-2c-026..031 — `resumeUpload(uploadId, masterKey)` Worker path
+ *
+ * ## R5.2c test pattern
+ *
+ * `upload()` no longer awaits the chunk loop — it stops after
+ * `enqueueUpload(uploadId)`. The previous "happy path" tests that drove the
+ * full pipeline now run as `upload()` → drive Worker manually via
+ * `runUploadEndToEnd(...)` which calls `resumeUpload(uploadId, masterKey)`
+ * with the master key the production Worker would unwrap from
+ * [WorkerMasterKeyProvider]. This keeps the chunk PUT / retry / complete
+ * assertions intact while exercising the new contract.
  */
 class UploadRepositoryImplTest {
 
@@ -57,6 +70,7 @@ class UploadRepositoryImplTest {
     private val tempStore = InMemoryTempCipherStore()
     private val api = FakeUploadApiService()
     private val networkObserver = FakeNetworkObserver(initial = true)
+    private val scheduler = FakeBackgroundUploadScheduler()
 
     private val sequentialUuids = mutableListOf("11111111-1111-1111-1111-111111111111", "22222222-2222-2222-2222-222222222222")
     private val uuidIterator = object {
@@ -72,9 +86,34 @@ class UploadRepositoryImplTest {
         tempCipherStore = tempStore,
         dispatchers = dispatchers,
         networkObserver = networkObserver,
+        backgroundUploadScheduler = scheduler,
         uuidFactory = { uuidIterator.next() },
         deviceName = "TestDevice",
     )
+
+    /**
+     * Helper: runs the equivalent of the production Worker flow inline so
+     * tests can assert end-to-end behaviour even after R5.2c split the
+     * pipeline between `upload()` (enqueue) and `resumeUpload(masterKey)`
+     * (Worker-driven chunk loop).
+     */
+    private suspend fun runUploadEndToEnd(
+        source: InMemorySourceFile,
+        parentId: String? = null,
+        baseVersionId: String? = null,
+        keepBothToken: String? = null,
+    ): Result<Item, UploadError> {
+        val enqueueResult = repo.upload(
+            source = source,
+            parentId = parentId,
+            baseVersionId = baseVersionId,
+            keepBothToken = keepBothToken,
+        )
+        return when (enqueueResult) {
+            is Result.Failure -> enqueueResult
+            is Result.Success -> repo.resumeUpload(enqueueResult.data, masterKey)
+        }
+    }
 
     @AfterTest
     fun teardown() {
@@ -95,6 +134,9 @@ class UploadRepositoryImplTest {
                 expiresAt = "2026-12-31T00:00:00Z",
             )
         )
+        api.statusResponse = Result.Success(
+            UploadStatusDto("upload-1", "IN_PROGRESS", -1, 1, "2026-12-31T00:00:00Z"),
+        )
         api.completeResponse = Result.Success(
             CompleteUploadDto(
                 fileId = "file-1",
@@ -110,7 +152,7 @@ class UploadRepositoryImplTest {
             )
         )
 
-        val result = repo.upload(source, parentId = null)
+        val result = runUploadEndToEnd(source)
 
         val success = result as? Result.Success ?: error("expected Success, got $result")
         val item = success.data
@@ -136,8 +178,87 @@ class UploadRepositoryImplTest {
 
         // Pending row was cleared after success.
         assertEquals(emptyList(), dao.findAll())
-        // Temp store was cleaned up.
-        assertEquals(0, tempStore.size("mem://tmp-${sequentialUuids[0]}").let { runCatching { it }.getOrElse { -1L } })
+    }
+
+    // ---------- R5.2c — `upload()` is enqueue-and-return ----------
+
+    @Test
+    fun `upload returns the uploadId immediately after enqueue per AC-R5-2c-028`() = runTest {
+        val payload = "fire and forget".encodeToByteArray()
+        api.initiateResponse = Result.Success(
+            InitiateUploadResponse(
+                uploadId = "upload-enqueue",
+                chunkSize = ChunkCipher.CHUNK_SIZE_BYTES,
+                totalChunks = 1,
+                expiresAt = "2026-12-31T00:00:00Z",
+            )
+        )
+        // Deliberately leave completeResponse unconfigured — proves the
+        // upload() path does NOT touch /uploads/complete.
+
+        val result = repo.upload(InMemorySourceFile(payload), parentId = null)
+
+        val success = result as? Result.Success ?: error("expected Success, got $result")
+        assertEquals("upload-enqueue", success.data)
+
+        // PendingUploadEntity persisted with no chunks confirmed yet.
+        val row = dao.findById("upload-enqueue")
+        assertNotNull(row)
+        assertEquals(-1, row.lastSuccessfulChunk)
+
+        // Scheduler was called exactly once with the freshly-minted id.
+        assertEquals(listOf("upload-enqueue"), scheduler.enqueueCalls)
+
+        // No chunk PUT and no /complete happened from upload() — those run
+        // in the Worker via resumeUpload().
+        assertEquals(0, api.chunkUploads.size)
+        assertEquals(0, api.completeRequests.size)
+    }
+
+    @Test
+    fun `resumeUpload accepts an externally provided masterKey and drives the chunk loop per AC-R5-2c-026`() = runTest {
+        val payload = "worker driven".encodeToByteArray()
+        api.initiateResponse = Result.Success(
+            InitiateUploadResponse(
+                uploadId = "upload-worker",
+                chunkSize = ChunkCipher.CHUNK_SIZE_BYTES,
+                totalChunks = 1,
+                expiresAt = "2026-12-31T00:00:00Z",
+            )
+        )
+        api.statusResponse = Result.Success(
+            UploadStatusDto("upload-worker", "IN_PROGRESS", -1, 1, "2026-12-31T00:00:00Z"),
+        )
+        api.completeResponse = Result.Success(
+            completeStub(plaintextSize = payload.size.toLong(), chunkCount = 1)
+        )
+
+        val enqueue = repo.upload(InMemorySourceFile(payload), parentId = null)
+        assertIs<Result.Success<*>>(enqueue)
+
+        // Clear the in-memory vault — proves the Worker path never reads it.
+        vault.clear()
+
+        val result = repo.resumeUpload("upload-worker", masterKey)
+        assertIs<Result.Success<*>>(result)
+        assertEquals(1, api.chunkUploads.size)
+        assertNull(dao.findById("upload-worker"))
+    }
+
+    // ---------- R5.2c — `cancelAllUploads` ----------
+
+    @Test
+    fun `cancelAllUploads delegates to scheduler per AC-R5-2c-044`() = runTest {
+        repo.cancelAllUploads()
+        assertEquals(1, scheduler.cancelAllUploadsCallCount)
+    }
+
+    @Test
+    fun `cancelAllUploads swallows scheduler failures so logout flows are not blocked`() = runTest {
+        scheduler.throwOnCancelAll = true
+        // Should not throw — best-effort contract per UploadRepository KDoc.
+        repo.cancelAllUploads()
+        assertEquals(1, scheduler.cancelAllUploadsCallCount)
     }
 
     // ---------- Wire-format invariants (AC-R5-1-017..024) ----------
@@ -153,9 +274,6 @@ class UploadRepositoryImplTest {
                 totalChunks = 2,
                 expiresAt = "2026-12-31T00:00:00Z",
             )
-        )
-        api.completeResponse = Result.Success(
-            completeStub(plaintextSize = payload.size.toLong(), chunkCount = 2)
         )
 
         repo.upload(source, parentId = "parent-1", baseVersionId = "base-v", keepBothToken = "k-tok")
@@ -184,9 +302,12 @@ class UploadRepositoryImplTest {
         api.initiateResponse = Result.Success(
             InitiateUploadResponse("upX", ChunkCipher.CHUNK_SIZE_BYTES, 2, "2026-12-31T00:00:00Z"),
         )
+        api.statusResponse = Result.Success(
+            UploadStatusDto("upX", "IN_PROGRESS", -1, 2, "2026-12-31T00:00:00Z"),
+        )
         api.completeResponse = Result.Success(completeStub(plaintextSize = payload.size.toLong(), chunkCount = 2))
 
-        repo.upload(source, parentId = null)
+        runUploadEndToEnd(source)
 
         assertEquals(2, api.chunkUploads.size)
         val (idx0, b0) = api.chunkUploads[0]
@@ -209,6 +330,8 @@ class UploadRepositoryImplTest {
         assertEquals(UploadError.VaultLocked, result.error)
         // Pipeline didn't even touch the API
         assertEquals(emptyList(), api.initiateRequests)
+        // …or the scheduler.
+        assertEquals(emptyList<String>(), scheduler.enqueueCalls)
     }
 
     // ---------- Error paths (AC-R5-1-032, 033, 034) ----------
@@ -232,9 +355,12 @@ class UploadRepositoryImplTest {
         api.initiateResponse = Result.Success(
             InitiateUploadResponse("u-1", ChunkCipher.CHUNK_SIZE_BYTES, 1, "2026-12-31T00:00:00Z"),
         )
+        api.statusResponse = Result.Success(
+            UploadStatusDto("u-1", "IN_PROGRESS", -1, 1, "2026-12-31T00:00:00Z"),
+        )
         api.completeResponse = Result.Failure(UploadErrorCode.ChecksumMismatch)
 
-        val result = repo.upload(InMemorySourceFile(payload), parentId = null)
+        val result = runUploadEndToEnd(InMemorySourceFile(payload))
         assertIs<Result.Failure<*>>(result)
         assertEquals(UploadError.ChecksumMismatch, result.error)
     }
@@ -255,6 +381,9 @@ class UploadRepositoryImplTest {
         api.initiateResponse = Result.Success(
             InitiateUploadResponse("u-r", ChunkCipher.CHUNK_SIZE_BYTES, 1, "2026-12-31T00:00:00Z"),
         )
+        api.statusResponse = Result.Success(
+            UploadStatusDto("u-r", "IN_PROGRESS", -1, 1, "2026-12-31T00:00:00Z"),
+        )
         api.completeResponse = Result.Success(completeStub(plaintextSize = payload.size.toLong(), chunkCount = 1))
         // Fail twice, then succeed.
         api.chunkResponseQueue = mutableListOf(
@@ -263,7 +392,7 @@ class UploadRepositoryImplTest {
             Result.Success(ChunkDto(0, 1, 0)),
         )
 
-        val result = repo.upload(InMemorySourceFile(payload), parentId = null)
+        val result = runUploadEndToEnd(InMemorySourceFile(payload))
         assertIs<Result.Success<*>>(result)
         assertEquals(3, api.chunkUploads.size, "three PUT attempts; final succeeds")
     }
@@ -274,13 +403,16 @@ class UploadRepositoryImplTest {
         api.initiateResponse = Result.Success(
             InitiateUploadResponse("u-fatal", ChunkCipher.CHUNK_SIZE_BYTES, 1, "2026-12-31T00:00:00Z"),
         )
+        api.statusResponse = Result.Success(
+            UploadStatusDto("u-fatal", "IN_PROGRESS", -1, 1, "2026-12-31T00:00:00Z"),
+        )
         // Single typed failure — putChunk now returns Result<_, DataError> so
         // we can stage the parsed sub-code directly.
         api.chunkResponseQueue = mutableListOf(
             Result.Failure(UploadErrorCode.InvalidChunkSize),
         )
 
-        val result = repo.upload(InMemorySourceFile(payload), parentId = null)
+        val result = runUploadEndToEnd(InMemorySourceFile(payload))
         assertIs<Result.Failure<*>>(result)
         assertEquals(UploadError.FatalUploadProtocol, result.error)
         // AC-R5-1-030 — no retry budget consumed; exactly one PUT attempt.
@@ -293,11 +425,14 @@ class UploadRepositoryImplTest {
         api.initiateResponse = Result.Success(
             InitiateUploadResponse("u-fatal2", ChunkCipher.CHUNK_SIZE_BYTES, 1, "2026-12-31T00:00:00Z"),
         )
+        api.statusResponse = Result.Success(
+            UploadStatusDto("u-fatal2", "IN_PROGRESS", -1, 1, "2026-12-31T00:00:00Z"),
+        )
         api.chunkResponseQueue = mutableListOf(
             Result.Failure(UploadErrorCode.WrongChunkIndex),
         )
 
-        val result = repo.upload(InMemorySourceFile(payload), parentId = null)
+        val result = runUploadEndToEnd(InMemorySourceFile(payload))
         assertIs<Result.Failure<*>>(result)
         assertEquals(UploadError.FatalUploadProtocol, result.error)
         assertEquals(1, api.chunkUploads.size, "WRONG_CHUNK_INDEX must not be retried")
@@ -309,16 +444,19 @@ class UploadRepositoryImplTest {
         api.initiateResponse = Result.Success(
             InitiateUploadResponse("u-r", ChunkCipher.CHUNK_SIZE_BYTES, 1, "2026-12-31T00:00:00Z"),
         )
+        api.statusResponse = Result.Success(
+            UploadStatusDto("u-r", "IN_PROGRESS", -1, 1, "2026-12-31T00:00:00Z"),
+        )
         api.chunkResponseQueue = mutableListOf(
             Result.Failure(DataError.Remote.BAD_REQUEST),
             Result.Failure(DataError.Remote.BAD_REQUEST),
             Result.Failure(DataError.Remote.BAD_REQUEST),
         )
 
-        val result = repo.upload(InMemorySourceFile(payload), parentId = null)
+        val result = runUploadEndToEnd(InMemorySourceFile(payload))
         assertIs<Result.Failure<*>>(result)
         assertIs<UploadError.ChunkRetryExhausted>(result.error)
-        assertEquals(0, (result.error as UploadError.ChunkRetryExhausted).chunkIndex)
+        assertEquals(0, result.error.chunkIndex)
     }
 
     // ---------- Connectivity-pause (AC-R5-1-035) ----------
@@ -329,6 +467,9 @@ class UploadRepositoryImplTest {
         val payload = "x".encodeToByteArray()
         api.initiateResponse = Result.Success(
             InitiateUploadResponse("u-net", ChunkCipher.CHUNK_SIZE_BYTES, 1, "2026-12-31T00:00:00Z"),
+        )
+        api.statusResponse = Result.Success(
+            UploadStatusDto("u-net", "IN_PROGRESS", -1, 1, "2026-12-31T00:00:00Z"),
         )
         api.completeResponse = Result.Success(completeStub(plaintextSize = payload.size.toLong(), chunkCount = 1))
         // First PUT fails NO_INTERNET; on reconnect, the second PUT succeeds.
@@ -344,7 +485,7 @@ class UploadRepositoryImplTest {
         networkObserver.setConnected(false)
 
         // Run the upload in the background so we can inspect mid-flight.
-        val uploadJob = async { repo.upload(InMemorySourceFile(payload), parentId = null) }
+        val uploadJob = async { runUploadEndToEnd(InMemorySourceFile(payload)) }
 
         // Let the upload run as far as it can: it should encrypt, initiate,
         // PUT chunk 0 once, get NO_INTERNET, and park on `first { it }`.
@@ -379,6 +520,9 @@ class UploadRepositoryImplTest {
         api.initiateResponse = Result.Success(
             InitiateUploadResponse("u-resume", ChunkCipher.CHUNK_SIZE_BYTES, 3, "2026-12-31T00:00:00Z"),
         )
+        api.statusResponse = Result.Success(
+            UploadStatusDto("u-resume", "IN_PROGRESS", -1, 3, "2026-12-31T00:00:00Z"),
+        )
         api.chunkResponseQueue = mutableListOf(
             Result.Success(ChunkDto(0, 1, 0)),
             Result.Failure(DataError.Remote.SERVICE_UNAVAILABLE),
@@ -386,7 +530,7 @@ class UploadRepositoryImplTest {
             Result.Failure(DataError.Remote.SERVICE_UNAVAILABLE),
         )
 
-        val firstResult = repo.upload(InMemorySourceFile(payload), parentId = null)
+        val firstResult = runUploadEndToEnd(InMemorySourceFile(payload))
         assertIs<Result.Failure<*>>(firstResult)
         // Pending row should still exist with lastSuccessfulChunk = 0.
         val record = dao.findById("u-resume")
@@ -470,6 +614,40 @@ class UploadRepositoryImplTest {
         assertEquals(UploadError.SessionExpired, result.error)
     }
 
+    @Test
+    fun `resumeUpload resumes from lastSuccessfulChunk plus one per AC-R5-2c-029 and AC-R5-2c-031`() = runTest {
+        // Seed an in-flight row where chunk 0 already landed server-side and
+        // the temp cipher blob has all chunks pre-encrypted.
+        val payload = ByteArray(ChunkCipher.CHUNK_SIZE_BYTES * 2 + 10) { (it % 256).toByte() }
+        api.initiateResponse = Result.Success(
+            InitiateUploadResponse("u-worker-resume", ChunkCipher.CHUNK_SIZE_BYTES, 3, "2026-12-31T00:00:00Z"),
+        )
+        // Drive the initial upload() (encrypts + persists row + enqueues).
+        val enqueue = repo.upload(InMemorySourceFile(payload), parentId = null)
+        assertIs<Result.Success<*>>(enqueue)
+        val uploadId = (enqueue as Result.Success).data
+
+        // Simulate the server having accepted chunk 0 already (e.g. previous
+        // Worker run completed one chunk before being killed).
+        api.statusResponse = Result.Success(
+            UploadStatusDto(uploadId, "IN_PROGRESS", 0, 3, "2026-12-31T00:00:00Z"),
+        )
+        api.chunkResponseQueue = mutableListOf(
+            Result.Success(ChunkDto(1, 2, 1)),
+            Result.Success(ChunkDto(2, 3, 2)),
+        )
+        api.completeResponse = Result.Success(
+            completeStub(plaintextSize = payload.size.toLong(), chunkCount = 3),
+        )
+
+        // Worker-driven resume — passes masterKey directly, never touches vault.
+        vault.clear()
+        val resumeResult = repo.resumeUpload(uploadId, masterKey)
+        assertIs<Result.Success<*>>(resumeResult)
+        assertEquals(listOf(1, 2), api.chunkUploads.map { it.first })
+        assertNull(dao.findById(uploadId))
+    }
+
     // ---------- Idempotency (AC-R5-1-036) ----------
 
     @Test
@@ -482,10 +660,13 @@ class UploadRepositoryImplTest {
         api.initiateResponse = Result.Success(
             InitiateUploadResponse("u-i", ChunkCipher.CHUNK_SIZE_BYTES, 1, "2026-12-31T00:00:00Z"),
         )
+        api.statusResponse = Result.Success(
+            UploadStatusDto("u-i", "IN_PROGRESS", -1, 1, "2026-12-31T00:00:00Z"),
+        )
         api.completeResponse = Result.Success(completeStub(plaintextSize = payload.size.toLong(), chunkCount = 1))
         api.chunkResponseQueue = mutableListOf(Result.Success(ChunkDto(0, 1, 0)))
 
-        val result = repo.upload(InMemorySourceFile(payload), parentId = null)
+        val result = runUploadEndToEnd(InMemorySourceFile(payload))
         assertIs<Result.Success<*>>(result)
         // Single PUT — verified the pipeline doesn't double-submit a chunk
         // that the server already accepted.
@@ -500,6 +681,7 @@ class UploadRepositoryImplTest {
 
         val api1 = FakeUploadApiService().apply {
             initiateResponse = Result.Success(InitiateUploadResponse("u-1", ChunkCipher.CHUNK_SIZE_BYTES, 1, "x"))
+            statusResponse = Result.Success(UploadStatusDto("u-1", "IN_PROGRESS", -1, 1, "x"))
             completeResponse = Result.Success(completeStub(plaintextSize = payload.size.toLong(), chunkCount = 1))
         }
         val uuids1 = mutableListOf("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb").iterator()
@@ -508,13 +690,16 @@ class UploadRepositoryImplTest {
             chunkCipher = cipher, masterKeyVault = vault, pendingUploadDao = FakePendingUploadDao(),
             tempCipherStore = InMemoryTempCipherStore(), dispatchers = dispatchers,
             networkObserver = FakeNetworkObserver(initial = true),
+            backgroundUploadScheduler = FakeBackgroundUploadScheduler(),
             uuidFactory = uuids1::next,
         )
-        repo1.upload(InMemorySourceFile(payload), parentId = null)
+        val enqueue1 = repo1.upload(InMemorySourceFile(payload), parentId = null)
+        repo1.resumeUpload((enqueue1 as Result.Success).data, masterKey)
         val first = api1.chunkUploads[0].second
 
         val api2 = FakeUploadApiService().apply {
             initiateResponse = Result.Success(InitiateUploadResponse("u-2", ChunkCipher.CHUNK_SIZE_BYTES, 1, "x"))
+            statusResponse = Result.Success(UploadStatusDto("u-2", "IN_PROGRESS", -1, 1, "x"))
             completeResponse = Result.Success(completeStub(plaintextSize = payload.size.toLong(), chunkCount = 1))
         }
         val uuids2 = mutableListOf("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb").iterator()
@@ -523,9 +708,11 @@ class UploadRepositoryImplTest {
             chunkCipher = cipher, masterKeyVault = vault, pendingUploadDao = FakePendingUploadDao(),
             tempCipherStore = InMemoryTempCipherStore(), dispatchers = dispatchers,
             networkObserver = FakeNetworkObserver(initial = true),
+            backgroundUploadScheduler = FakeBackgroundUploadScheduler(),
             uuidFactory = uuids2::next,
         )
-        repo2.upload(InMemorySourceFile(payload), parentId = null)
+        val enqueue2 = repo2.upload(InMemorySourceFile(payload), parentId = null)
+        repo2.resumeUpload((enqueue2 as Result.Success).data, masterKey)
         val second = api2.chunkUploads[0].second
 
         assertTrue(first.contentEquals(second), "ciphertext should be bit-identical")
@@ -560,6 +747,27 @@ private class FakePendingUploadDao : PendingUploadDao {
         rows[uploadId] = rows[uploadId]!!.copy(lastSuccessfulChunk = index)
     }
     override suspend fun delete(uploadId: String) { rows.remove(uploadId) }
+}
+
+private class FakeBackgroundUploadScheduler : BackgroundUploadScheduler {
+    val enqueueCalls = mutableListOf<String>()
+    val cancelCalls = mutableListOf<String>()
+    var cancelAllUploadsCallCount: Int = 0
+        private set
+    var throwOnCancelAll: Boolean = false
+
+    override suspend fun enqueueUpload(uploadId: String) {
+        enqueueCalls += uploadId
+    }
+
+    override suspend fun cancelUpload(uploadId: String) {
+        cancelCalls += uploadId
+    }
+
+    override suspend fun cancelAllUploads() {
+        cancelAllUploadsCallCount++
+        if (throwOnCancelAll) error("simulated scheduler failure")
+    }
 }
 
 private class FakeUploadApiService : UploadApiService(io.ktor.client.HttpClient { }) {

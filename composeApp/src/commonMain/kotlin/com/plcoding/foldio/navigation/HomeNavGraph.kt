@@ -35,6 +35,7 @@ import org.jetbrains.compose.resources.getString
 import com.plcoding.foldio.core.designsystem.components.FoldioSnackbarKind
 import com.plcoding.foldio.core.designsystem.components.FoldioSnackbarVisuals
 import com.plcoding.foldio.core.presentation.filepicker.rememberFilePickerLauncher
+import com.plcoding.foldio.upload.presentation.rememberPostNotificationsPermissionRequester
 import com.plcoding.foldio.filemanagement.presentation.browser.FileBrowserAction
 import com.plcoding.foldio.filemanagement.presentation.browser.FileBrowserEvent
 import com.plcoding.foldio.filemanagement.presentation.browser.FileBrowserAdaptiveContainer
@@ -244,6 +245,14 @@ fun NavGraphBuilder.homeNavGraph(navController: NavController) {
                 viewModel.onAction(FileBrowserAction.PickerResult(result))
             }
 
+            // R5.2c: POST_NOTIFICATIONS requester. Fired at the FAB-tap
+            // boundary so users who skipped the post-login rationale screen
+            // still get a chance to opt in before the first upload. Denial
+            // does NOT block the upload — UploadWorker.trySetForeground
+            // silently degrades per ERR-007.
+            val postNotificationsPermissionRequester =
+                rememberPostNotificationsPermissionRequester()
+
             // R5.2a: upload-flow one-time events. The VM emits OpenUploadPicker
             // when the user taps the FAB; we launch the OS picker here so the
             // platform actuals stay inside the launcher composable scope. The
@@ -251,7 +260,15 @@ fun NavGraphBuilder.homeNavGraph(navController: NavController) {
             // (see `FoldioScaffold(snackbarContent = ...)` in `FileBrowserScreen`).
             ObserveAsEvents(viewModel.uploadEvents) { event ->
                 when (event) {
-                    FileBrowserUploadEvent.OpenUploadPicker -> pickerLauncher.launch()
+                    FileBrowserUploadEvent.OpenUploadPicker -> {
+                        // Fire-and-forget: the dialog is async, the picker
+                        // opens immediately. If the user grants while the
+                        // picker is open the next upload will get the
+                        // notification; the current upload may run silently
+                        // — that's acceptable degraded UX.
+                        postNotificationsPermissionRequester.requestIfNeeded()
+                        pickerLauncher.launch()
+                    }
                     is FileBrowserUploadEvent.UploadStarted -> {
                         // R5.2a: terminal-state snackbars only at this PR; this
                         // transient "Uploading…" snackbar is the user's only cue

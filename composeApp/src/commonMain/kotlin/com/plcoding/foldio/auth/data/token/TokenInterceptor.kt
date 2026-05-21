@@ -4,6 +4,7 @@ import com.plcoding.foldio.auth.data.AuthApiService
 import com.plcoding.foldio.auth.domain.SessionEventBus
 import com.plcoding.foldio.auth.domain.SessionManager
 import com.plcoding.foldio.core.domain.crypto.MasterKeyStore
+import com.plcoding.foldio.upload.domain.UploadRepository
 import io.ktor.client.HttpClient
 import io.ktor.client.HttpClientConfig
 import io.ktor.client.plugins.auth.Auth
@@ -52,6 +53,7 @@ internal fun HttpClientConfig<*>.installTokenInterceptor(
     sessionEventBus: SessionEventBus,
     masterKeyStore: MasterKeyStore,
     authApiServiceProvider: () -> AuthApiService,
+    uploadRepositoryProvider: () -> UploadRepository,
 ) {
     installTokenInterceptor(
         sessionManager = sessionManager,
@@ -60,6 +62,7 @@ internal fun HttpClientConfig<*>.installTokenInterceptor(
             sessionEventBus = sessionEventBus,
             masterKeyStore = masterKeyStore,
             authApiServiceProvider = authApiServiceProvider,
+            uploadRepositoryProvider = uploadRepositoryProvider,
         ),
     )
 }

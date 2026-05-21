@@ -71,12 +71,14 @@ class FileBrowserViewModelTest {
         syncRepository: FakeSyncRepository = FakeSyncRepository(),
         uploadRepository: FakeUploadRepository = FakeUploadRepository(),
         sourceFileFactory: FakeSourceFileFactory = FakeSourceFileFactory(),
+        uploadProgressObserver: FakeUploadProgressObserver = FakeUploadProgressObserver(),
     ) = FileBrowserViewModel(
         fileRepository = fileRepository,
         networkObserver = networkObserver,
         syncRepository = syncRepository,
         uploadRepository = uploadRepository,
         sourceFileFactory = sourceFileFactory,
+        uploadProgressObserver = uploadProgressObserver.asObserver(),
     )
 
     // --- UPG-002-015 / UPG-002-016: Sort state transitions -------------------

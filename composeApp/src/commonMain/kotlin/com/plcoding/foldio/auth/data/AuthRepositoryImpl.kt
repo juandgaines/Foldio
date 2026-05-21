@@ -24,6 +24,7 @@ import com.plcoding.foldio.core.domain.util.Result
 import com.plcoding.foldio.core.domain.util.getOrElse
 import com.plcoding.foldio.core.domain.util.map
 import com.plcoding.foldio.core.domain.util.onSuccess
+import com.plcoding.foldio.upload.domain.UploadRepository
 import io.ktor.client.HttpClient
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.async
@@ -84,6 +85,12 @@ internal class AuthRepositoryImpl(
     // refreshTokens tries the stale refresh token and also 403's → user is
     // logged out in a loop. See `invalidateBearerCache` doc in TokenInterceptor.
     private val httpClient: HttpClient,
+    // R5.2c / ADR-011 — at every session-loss site we cancel in-flight upload
+    // Workers BEFORE wiping the master-key Worker slot. Reverse order risks a
+    // Worker on its next chunk read finding a missing key and surfacing as a
+    // real-looking failure; cancelling first lets Workers terminate
+    // cooperatively. Best-effort by `UploadRepository` contract.
+    private val uploadRepository: UploadRepository,
 ) : AuthRepository {
 
     override suspend fun login(
@@ -348,6 +355,10 @@ internal class AuthRepositoryImpl(
             val email = sessionManager.getEmail()
             masterKeyVault.clear()
             masterKeyStore.clear()
+            // R5.2c / ADR-011 — cancel in-flight upload Workers BEFORE wiping
+            // the Worker slot so they terminate cooperatively rather than
+            // hitting a missing key on the next chunk read.
+            uploadRepository.cancelAllUploads()
             // R5.2b / ADR-011 — wipe the Worker slot too; the password rotation
             // invalidates the old master-key wrap and the next foreground
             // login will re-populate both slots.
@@ -371,6 +382,10 @@ internal class AuthRepositoryImpl(
             // in memory would defeat that.
             masterKeyVault.clear()
             masterKeyStore.clear()
+            // R5.2c / ADR-011 — cancel in-flight upload Workers BEFORE wiping
+            // the Worker slot so they terminate cooperatively rather than
+            // hitting a missing key on the next chunk read.
+            uploadRepository.cancelAllUploads()
             // R5.2b / ADR-011 — the Worker slot is parallel to the foreground
             // enrolment and must be wiped synchronously on logout; leaving it
             // behind would let a background upload after sign-out continue to

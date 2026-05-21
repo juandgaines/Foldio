@@ -1,15 +1,21 @@
 package com.plcoding.foldio.filemanagement.presentation.browser
 
+import com.plcoding.foldio.core.domain.crypto.MasterKey
 import com.plcoding.foldio.core.domain.util.Result
 import com.plcoding.foldio.core.presentation.filepicker.PickedFile
 import com.plcoding.foldio.filemanagement.domain.FileType
 import com.plcoding.foldio.filemanagement.domain.Item
+import com.plcoding.foldio.upload.data.UploadProgressObserver
+import com.plcoding.foldio.upload.data.UploadProgressSource
+import com.plcoding.foldio.upload.data.UploadTerminalEvent
 import com.plcoding.foldio.upload.domain.SourceFile
 import com.plcoding.foldio.upload.domain.SourceFileFactory
 import com.plcoding.foldio.upload.domain.UploadError
 import com.plcoding.foldio.upload.domain.UploadProgress
 import com.plcoding.foldio.upload.domain.UploadRepository
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.flow
 import kotlin.time.Instant
 
@@ -21,15 +27,18 @@ import kotlin.time.Instant
 internal class FakeUploadRepository : UploadRepository {
 
     val uploadCalls = mutableListOf<UploadCall>()
-    var nextUploadResult: Result<Item, UploadError> =
-        Result.Success(stubUploadedItem())
+    var nextUploadResult: Result<String, UploadError> =
+        Result.Success("uploaded-item-id")
+
+    var cancelAllUploadsCallCount: Int = 0
+        private set
 
     override suspend fun upload(
         source: SourceFile,
         parentId: String?,
         baseVersionId: String?,
         keepBothToken: String?,
-    ): Result<Item, UploadError> {
+    ): Result<String, UploadError> {
         uploadCalls += UploadCall(
             displayName = source.displayName,
             mimeType = source.mimeType,
@@ -44,8 +53,17 @@ internal class FakeUploadRepository : UploadRepository {
     override suspend fun resume(uploadId: String): Result<Item, UploadError> =
         Result.Failure(UploadError.SessionExpired)
 
+    override suspend fun resumeUpload(
+        uploadId: String,
+        masterKey: MasterKey,
+    ): Result<Item, UploadError> = Result.Failure(UploadError.SessionExpired)
+
     override suspend fun cancel(uploadId: String): Result<Unit, UploadError> =
         Result.Success(Unit)
+
+    override suspend fun cancelAllUploads() {
+        cancelAllUploadsCallCount++
+    }
 
     override fun observeProgress(correlationId: String): Flow<UploadProgress> = flow { /* no-op */ }
 
@@ -88,6 +106,39 @@ private class StubSourceFile(picked: PickedFile) : SourceFile {
     override suspend fun readChunk(offset: Long, length: Int): ByteArray = ByteArray(0)
     override fun close() {
         closed = true
+    }
+}
+
+/**
+ * Test seam for [UploadProgressObserver]. Backs the observer with a
+ * hot SharedFlow the test can push terminal events onto. Pass the
+ * result of [asObserver] into the ViewModel; call [emitCompleted] /
+ * [emitFailed] from the test body to simulate Worker / BGTask terminal
+ * transitions.
+ */
+internal class FakeUploadProgressObserver {
+
+    private val events = MutableSharedFlow<UploadTerminalEvent>(
+        replay = 0,
+        extraBufferCapacity = 16,
+    )
+
+    private val source = object : UploadProgressSource {
+        override fun observe(): Flow<UploadTerminalEvent> = events.asSharedFlow()
+    }
+
+    fun asObserver(): UploadProgressObserver = UploadProgressObserver(source)
+
+    suspend fun emitCompleted(uploadId: String, displayName: String) {
+        events.emit(UploadTerminalEvent.Completed(uploadId, displayName))
+    }
+
+    suspend fun emitFailed(
+        uploadId: String,
+        displayName: String,
+        error: UploadError? = null,
+    ) {
+        events.emit(UploadTerminalEvent.Failed(uploadId, displayName, error))
     }
 }
 

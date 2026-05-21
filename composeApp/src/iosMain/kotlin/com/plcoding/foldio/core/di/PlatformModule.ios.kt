@@ -16,7 +16,14 @@ import com.plcoding.foldio.core.domain.crypto.IosMasterKeyStore
 import com.plcoding.foldio.core.domain.crypto.MasterKeyStore
 import com.plcoding.foldio.core.preferences.OnboardingPreferences
 import com.plcoding.foldio.core.preferences.OnboardingPreferencesImpl
+import com.plcoding.foldio.upload.data.BackgroundUploadScheduler
+import com.plcoding.foldio.upload.data.IosBackgroundUploadScheduler
+import com.plcoding.foldio.upload.data.IosFileTempCipherStore
 import com.plcoding.foldio.upload.data.IosSourceFileFactory
+import com.plcoding.foldio.upload.data.IosUploadProgressSource
+import com.plcoding.foldio.upload.data.TempCipherStore
+import com.plcoding.foldio.upload.data.UploadProgressObserver
+import com.plcoding.foldio.upload.data.UploadProgressSource
 import com.plcoding.foldio.upload.domain.SourceFileFactory
 import okio.Path.Companion.toPath
 import org.koin.core.module.Module
@@ -94,4 +101,31 @@ actual val platformModule: Module = module {
     // platform binding needed here.
 
     single<SourceFileFactory> { IosSourceFileFactory(get()) }
+
+    // R5.2c — BGTaskScheduler-backed background upload scheduler. The
+    // launch handler is registered on the Swift side in `iosApp/iosApp/
+    // iOSApp.swift` and calls back into Kotlin via
+    // `UploadBGTaskHandlerKt.handleUploadBackgroundTask`.
+    single<BackgroundUploadScheduler> {
+        IosBackgroundUploadScheduler(
+            dispatchers = get(),
+            logger = get(),
+        )
+    }
+
+    // R5.2c — Worker terminal-state observer. iOS source is a [FUTURE-PHASE]
+    // STUB (`emptyFlow()`); BGTask handler does not expose a
+    // foreground-observable terminal stream today. Bound here so the
+    // ViewModel can resolve it platform-neutrally. See
+    // UploadProgressObserver.ios.kt for the STUB rationale.
+    single<UploadProgressSource> { IosUploadProgressSource() }
+    single { UploadProgressObserver(get()) }
+
+    // R5.2c — TempCipherStore iOS binding. File-backed under
+    // NSDocumentDirectory/upload_temp_cipher/<uploadId>.bin so the BGTask
+    // handler can read previously-written chunks after the app process
+    // exits. Matches AndroidFileTempCipherStore's contract — same handle
+    // shape (`file://<absolute path>`) keeps UploadRepositoryImpl
+    // platform-agnostic.
+    single<TempCipherStore> { IosFileTempCipherStore(get()) }
 }

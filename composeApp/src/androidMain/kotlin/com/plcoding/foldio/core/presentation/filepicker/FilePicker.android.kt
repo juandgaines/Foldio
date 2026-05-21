@@ -27,14 +27,21 @@ actual fun rememberFilePickerLauncher(
             return@rememberLauncherForActivityResult
         }
         val resolver = context.contentResolver
-        val outcome = runCatching {
-            // Survives process death so the R5.2c Worker can re-open the URI.
+        // Best-effort persistable read grant — only needed so the R5.2c
+        // Worker can re-open the URI after process death. Android 13+
+        // routes media files (images, video) through the Photo Picker,
+        // whose URIs are NOT persistable (`SecurityException` on
+        // takePersistableUriPermission). When that happens, the foreground
+        // encryption pass still works (it uses the OS-granted temporary
+        // read), and Worker resume on process kill is degraded — best
+        // trade-off vs hard-failing every video / photo upload.
+        runCatching {
             resolver.takePersistableUriPermission(
                 uri,
                 Intent.FLAG_GRANT_READ_URI_PERMISSION,
             )
-            resolvePickedFile(resolver, uri)
         }
+        val outcome = runCatching { resolvePickedFile(resolver, uri) }
         outcome.fold(
             onSuccess = { onResult(PickResult.Picked(it)) },
             onFailure = { e ->

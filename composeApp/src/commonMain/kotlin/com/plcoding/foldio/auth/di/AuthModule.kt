@@ -95,6 +95,7 @@ val authModule = module {
             kdfParamsCache = get(),
             applicationScope = get(qualifier = ApplicationScopeQualifier),
             httpClient = get(),
+            uploadRepository = get(),
         )
     }
 

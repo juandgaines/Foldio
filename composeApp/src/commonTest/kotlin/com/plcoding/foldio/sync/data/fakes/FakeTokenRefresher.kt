@@ -17,6 +17,9 @@ internal class FakeTokenRefresher : TokenRefresher(
     sessionEventBus = SessionEventBus(),
     masterKeyStore = FakeMasterKeyStore(),
     authApiServiceProvider = { error("AuthApiService must not be resolved by the fake refresher") },
+    uploadRepositoryProvider = {
+        error("UploadRepository must not be resolved by the fake refresher")
+    },
 ) {
     var nextOutcome: Outcome = Outcome.Failed
     var tryRefreshCallCount: Int = 0

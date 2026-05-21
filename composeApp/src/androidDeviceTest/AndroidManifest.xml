@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!--
+        Test-only manifest. UploadNotificationInstrumentedTest exercises the
+        same setForeground(FOREGROUND_SERVICE_TYPE_DATA_SYNC) path
+        UploadWorker uses in production. The production androidApp manifest
+        already carries this permission + SystemForegroundService override
+        (RF-001 fix); the composeApp instrumented test APK builds in
+        isolation from androidApp, so it needs its own copy.
+    -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <application>
+        <!--
+            Add the dataSync FGS type to WorkManager's SystemForegroundService.
+            tools:replace overrides the library manifest's foregroundServiceType
+            attribute (rather than tools:node="merge" which is for whole-element
+            merging and doesn't propagate attributes from a partial declaration).
+        -->
+        <service
+            android:name="androidx.work.impl.foreground.SystemForegroundService"
+            android:foregroundServiceType="dataSync"
+            tools:replace="android:foregroundServiceType" />
+    </application>
+</manifest>

@@ -1,0 +1,196 @@
+package com.plcoding.foldio.upload.data
+
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
+import androidx.work.CoroutineWorker
+import androidx.work.ForegroundInfo
+import androidx.work.WorkerParameters
+import androidx.work.workDataOf
+import com.plcoding.foldio.core.domain.util.Result as DomainResult
+import com.plcoding.foldio.upload.domain.UploadError
+import com.plcoding.foldio.upload.domain.UploadProgress
+import com.plcoding.foldio.upload.domain.UploadRepository
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.launch
+import org.koin.core.component.KoinComponent
+import org.koin.core.component.inject
+
+/**
+ * Background runner for chunked uploads. Constructed by WorkManager via
+ * reflection — Koin dependencies are resolved with `KoinComponent.by inject()`
+ * because [CoroutineWorker] requires a `(Context, WorkerParameters)`
+ * constructor.
+ *
+ * Reads the master key from [WorkerMasterKeyProvider] (R5.2b Worker slot —
+ * see ADR-011). A `null` key is a permanent failure: the user is logged out
+ * or the device has not yet unlocked since boot, and retrying without a key
+ * would spin forever.
+ *
+ * Maps [UploadError] to WorkManager's three-state result:
+ *  - [UploadError.Network] → [Result.retry] (transient transport)
+ *  - everything else (auth, ciphertext mismatch, malformed session) → [Result.failure]
+ */
+internal class UploadWorker(
+    appContext: Context,
+    params: WorkerParameters,
+) : CoroutineWorker(appContext, params), KoinComponent {
+
+    private val workerMasterKeyProvider: WorkerMasterKeyProvider by inject()
+    private val uploadRepository: UploadRepository by inject()
+
+    override suspend fun doWork(): Result = coroutineScope {
+        val uploadId = inputData.getString(KEY_UPLOAD_ID)?.takeIf { it.isNotBlank() }
+            ?: return@coroutineScope Result.failure()
+
+        val masterKey = workerMasterKeyProvider.unwrapWorkerKey()
+            ?: return@coroutineScope Result.failure()
+
+        trySetForeground(progress = 0, total = 0)
+
+        // Mirror UploadRepository progress emissions into WorkManager's
+        // setProgress so UI observers (getWorkInfosByTagFlow("upload")) and
+        // the foreground notification both reflect live chunk progress.
+        val progressJob = launch {
+            uploadRepository.observeProgress(uploadId)
+                .onEach { snapshot -> publishProgress(snapshot) }
+                .collect()
+        }
+
+        try {
+            when (val r = uploadRepository.resumeUpload(uploadId, masterKey)) {
+                is DomainResult.Success -> Result.success()
+                is DomainResult.Failure -> when (r.error) {
+                    is UploadError.Network -> Result.retry()
+                    else -> Result.failure()
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } finally {
+            progressJob.cancel()
+        }
+    }
+
+    private suspend fun publishProgress(snapshot: UploadProgress) {
+        setProgress(
+            workDataOf(
+                KEY_PROGRESS_COMPLETED to snapshot.completedChunks,
+                KEY_PROGRESS_TOTAL to snapshot.totalChunks,
+            )
+        )
+        trySetForeground(snapshot.completedChunks, snapshot.totalChunks)
+    }
+
+    /**
+     * ERR-007 + post-merge hardening: `setForeground` can throw across the
+     * full notification + FGS lifecycle, especially on API 33+ and 34+:
+     *
+     *  - `SecurityException` — POST_NOTIFICATIONS denied (API 33+).
+     *  - `IllegalStateException` — `ForegroundServiceStartNotAllowedException`
+     *    on API 34+, or OEM ROMs blocking foreground-service starts.
+     *  - `IllegalArgumentException` — `InvalidForegroundServiceTypeException`
+     *    on API 34+ (targetSdk 36) when the FGS type doesn't match the
+     *    manifest. Should never happen in production (the manifest is
+     *    correct), but uncaught it crashes the whole app process — far
+     *    worse than the upload silently failing.
+     *
+     * Plan §"Manual sad paths": notification-permission denial degrades to
+     * a silent upload, not a failed one. The UI still sees the terminal
+     * snackbar via the WorkInfo observer.
+     */
+    private suspend fun trySetForeground(progress: Int, total: Int) {
+        try {
+            setForeground(createForegroundInfo(progress = progress, total = total))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: SecurityException) {
+            // POST_NOTIFICATIONS denied — continue silently.
+        } catch (_: IllegalStateException) {
+            // API 34+ ForegroundServiceStartNotAllowedException / OEM
+            // foreground-service block — continue silently.
+        } catch (_: IllegalArgumentException) {
+            // API 34+ InvalidForegroundServiceTypeException (targetSdk 36
+            // enforces manifest declaration) — continue silently rather
+            // than crashing the host process.
+        }
+    }
+
+    private fun createForegroundInfo(progress: Int, total: Int): ForegroundInfo {
+        ensureChannel()
+
+        val tapIntent = applicationContext.packageManager
+            .getLaunchIntentForPackage(applicationContext.packageName)
+            ?.apply { addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP) }
+        val contentIntent = tapIntent?.let {
+            PendingIntent.getActivity(
+                applicationContext,
+                0,
+                it,
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
+        }
+
+        val builder = NotificationCompat.Builder(applicationContext, CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.stat_sys_upload)
+            .setContentTitle("Uploading…")
+            .setContentText(progressLabel(progress, total))
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .apply {
+                if (contentIntent != null) setContentIntent(contentIntent)
+                if (total > 0) {
+                    setProgress(total, progress, false)
+                } else {
+                    setProgress(0, 0, true)
+                }
+            }
+
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            ForegroundInfo(
+                NOTIFICATION_ID,
+                builder.build(),
+                android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
+            )
+        } else {
+            ForegroundInfo(NOTIFICATION_ID, builder.build())
+        }
+    }
+
+    private fun progressLabel(progress: Int, total: Int): String =
+        if (total > 0) "Chunk $progress of $total" else "Preparing…"
+
+    private fun ensureChannel() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val nm = ContextCompat.getSystemService(applicationContext, NotificationManager::class.java)
+            ?: return
+        if (nm.getNotificationChannel(CHANNEL_ID) != null) return
+        val channel = NotificationChannel(
+            CHANNEL_ID,
+            "Uploads",
+            NotificationManager.IMPORTANCE_LOW,
+        ).apply {
+            description = "Progress for background file uploads"
+            setShowBadge(false)
+        }
+        nm.createNotificationChannel(channel)
+    }
+
+    companion object {
+        internal const val KEY_UPLOAD_ID = "uploadId"
+        internal const val KEY_PROGRESS_COMPLETED = "completedChunks"
+        internal const val KEY_PROGRESS_TOTAL = "totalChunks"
+        internal const val TAG = "upload"
+        internal const val CHANNEL_ID = "upload_progress"
+        private const val NOTIFICATION_ID = 0xF01D10
+    }
+}

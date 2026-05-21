@@ -58,7 +58,7 @@ kotlin {
         summary = "Shared KMP code for Foldio"
         homepage = "https://github.com/PL-Coding-GmbH/Foldio"
         version = "1.0.0"
-        ios.deploymentTarget = "18.2"
+        ios.deploymentTarget = "26.0"
         podfile = project.file("../iosApp/Podfile")
         framework {
             baseName = "ComposeApp"
@@ -179,6 +179,12 @@ kotlin {
             // (e.g. FoldioFab) so the test runs on every KMP target including
             // iosSimulatorArm64Test.
             implementation(libs.compose.ui.test)
+
+            // PR #105 review (juandgaines) — Turbine for Flow assertions in
+            // new VM tests. Existing kotlin.test + mutableListOf assertions
+            // stay (cost > benefit to bulk-migrate), but new tests adopt
+            // Turbine for cleaner sequential-event assertions.
+            implementation(libs.turbine)
         }
         // Instrumented-test deps. Source set is named `androidDeviceTest` —
         // it doesn't appear as a typesafe accessor on `sourceSets` because the
@@ -190,6 +196,7 @@ kotlin {
             implementation(libs.kotlin.testJunit)
             implementation(libs.androidx.test.runner)
             implementation(libs.androidx.test.core.ktx)
+            implementation(libs.androidx.test.rules)
             implementation(libs.androidx.testExt.junit.ktx)
             implementation(libs.androidx.work.testing)
             implementation(libs.kotlinx.coroutines.test)

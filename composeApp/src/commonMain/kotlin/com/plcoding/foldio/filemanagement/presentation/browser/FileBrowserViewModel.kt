@@ -22,6 +22,8 @@ import com.plcoding.foldio.filemanagement.presentation.util.toDispatchedUiText
 import com.plcoding.foldio.sync.domain.SyncEvent
 import com.plcoding.foldio.sync.domain.SyncRepository
 import com.plcoding.foldio.sync.domain.SyncStatus
+import com.plcoding.foldio.upload.data.UploadProgressObserver
+import com.plcoding.foldio.upload.data.UploadTerminalEvent
 import com.plcoding.foldio.upload.domain.SourceFileFactory
 import com.plcoding.foldio.upload.domain.UploadError
 import com.plcoding.foldio.upload.domain.UploadProgress
@@ -29,6 +31,7 @@ import com.plcoding.foldio.upload.domain.UploadRepository
 import com.plcoding.foldio.upload.presentation.toUploadUiText
 import foldio.composeapp.generated.resources.Res
 import foldio.composeapp.generated.resources.files_batch_failed
+import foldio.composeapp.generated.resources.snackbar_upload_failed_unknown
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
@@ -58,6 +61,7 @@ class FileBrowserViewModel(
     private val syncRepository: SyncRepository,
     private val uploadRepository: UploadRepository,
     private val sourceFileFactory: SourceFileFactory,
+    private val uploadProgressObserver: UploadProgressObserver,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(FileBrowserState())
@@ -84,6 +88,12 @@ class FileBrowserViewModel(
             // delegated to the content pane's paging RemoteMediator — the
             // rail is a Room observer, not a network client.
             observeRailFolders()
+            // R5.2c — terminal-state observer for Worker-driven uploads.
+            // The chunk PUT loop runs out-of-process; the VM's `startUpload`
+            // returns the moment the Worker is enqueued. This observer
+            // surfaces the matching terminal snackbars (UploadCompleted /
+            // UploadFailed) once the Worker finishes — AC-R5-2c-037.
+            observeUploadTerminalEvents()
         }
         .stateIn(
             scope = viewModelScope,
@@ -1278,21 +1288,41 @@ class FileBrowserViewModel(
     }
 
     /**
-     * R5.2a: build a [SourceFile] from the picked reference and start the
-     * upload. Snapshots the attempt into [FileBrowserState.lastUploadAttempt]
-     * so the error-snackbar Retry can re-fire without re-prompting the OS
-     * picker (R5.2a UX — multi-pick / drag-and-drop arrives later).
+     * R5.2c — enqueue-and-return upload kickoff. The pipeline is now:
      *
-     * Progress observation runs in [viewModelScope] — appropriate for R5.2a's
-     * foreground-only happy path. R5.2c moves this to a Worker and observes
-     * progress from WorkManager / BGTaskScheduler.
+     *  1. Build a [com.plcoding.foldio.upload.domain.SourceFile] from the
+     *     picked reference.
+     *  2. Call [UploadRepository.upload] — which encrypts to a temp cipher
+     *     blob, opens the session via `/uploads/initiate`, persists a
+     *     `PendingUploadEntity`, enqueues the platform Worker / BGTask, and
+     *     returns the server-issued `uploadId` IMMEDIATELY (per the
+     *     enqueue-and-return contract documented on
+     *     [UploadRepository.upload]).
+     *  3. Fire `UploadStarted` for the in-foreground snackbar IMMEDIATELY
+     *     after the source opens — before [UploadRepository.upload]'s
+     *     inline encryption pass + `/uploads/initiate` round-trip, which
+     *     together take 1-3s for a 10-50MB file. Synchronous failures
+     *     (VaultLocked, initiate 4xx) fire UploadFailed which dismisses
+     *     and replaces the Started snackbar in HomeNavGraph.
+     *  4. Close the source — the Worker re-opens ciphertext from
+     *     `PendingUploadEntity.temporaryCipherFilePath`; the SourceFile
+     *     handle is not needed across the Worker run.
+     *  5. The matching terminal snackbar (`UploadCompleted` /
+     *     `UploadFailed`) fires from [observeUploadTerminalEvents] when the
+     *     Worker reaches a terminal state (Android only — iOS is a stub
+     *     until the BGTask progress bridge ships).
+     *
+     * Snapshots the attempt into [FileBrowserState.lastUploadAttempt] so
+     * the error-snackbar Retry can re-fire without re-prompting the OS
+     * picker. The snapshot is cleared on terminal `Completed` (see
+     * [observeUploadTerminalEvents]) so a successful upload doesn't leave
+     * stale retry state behind.
      */
     private fun startUpload(picked: PickedFile, parentId: String?) {
         _state.update {
             it.copy(lastUploadAttempt = UploadAttempt(picked = picked, parentId = parentId))
         }
         viewModelScope.launch {
-            uploadEventChannel.send(FileBrowserUploadEvent.UploadStarted(picked.displayName))
             sourceFileFactory.create(picked)
                 .onFailure { error ->
                     error.toUploadUiText()?.let { reason ->
@@ -1305,6 +1335,24 @@ class FileBrowserViewModel(
                     }
                 }
                 .onSuccess { source ->
+                    // Fire `UploadStarted` BEFORE calling upload() so the
+                    // "Uploading…" snackbar appears the moment the file is
+                    // picked, not 1-3s later after the inline encryption
+                    // pass + /uploads/initiate round-trip finishes. The
+                    // user is otherwise staring at a quiet screen for the
+                    // duration of the encrypt-to-temp-file work even
+                    // though nothing is wrong.
+                    //
+                    // If upload() then fails synchronously (VaultLocked,
+                    // SourceUnreadable on stream-open, initiate 4xx/5xx),
+                    // the UploadFailed snackbar dismisses + replaces the
+                    // Started one in HomeNavGraph's ObserveAsEvents
+                    // handler — same net UX as the prior "wait then
+                    // succeed/fail" order, but immediate feedback on the
+                    // happy path.
+                    uploadEventChannel.send(
+                        FileBrowserUploadEvent.UploadStarted(picked.displayName),
+                    )
                     try {
                         uploadRepository.upload(
                             source = source,
@@ -1312,14 +1360,15 @@ class FileBrowserViewModel(
                             baseVersionId = null,
                             keepBothToken = null,
                         )
-                            .onSuccess {
-                                _state.update { it.copy(lastUploadAttempt = null) }
-                                uploadEventChannel.send(
-                                    FileBrowserUploadEvent.UploadCompleted(picked.displayName),
-                                )
-                                _refreshSignal.emit(Unit)
-                            }
                             .onFailure { error ->
+                                // Synchronous enqueue-time failure
+                                // (VaultLocked, SourceUnreadable, initiate
+                                // 4xx/5xx). The Worker never started, so no
+                                // terminal event will arrive — surface
+                                // UploadFailed directly here. This will
+                                // replace the optimistic Started snackbar
+                                // (HomeNavGraph dismisses the current one
+                                // before showing the new visual).
                                 error.toUploadUiText()?.let { reason ->
                                     uploadEventChannel.send(
                                         FileBrowserUploadEvent.UploadFailed(
@@ -1334,6 +1383,52 @@ class FileBrowserViewModel(
                     }
                 }
         }
+    }
+
+    /**
+     * R5.2c — collect Worker / BGTask terminal events and dispatch the
+     * matching snackbar.
+     *
+     * [UploadProgressObserver] is backed by
+     * `WorkManager.getWorkInfosByTagFlow` on Android and is an inert stub
+     * on iOS (`emptyFlow()`) — see `UploadProgressObserver.ios.kt`. On a
+     * successful Worker completion we also clear [UploadAttempt] so a
+     * follow-up failure on a NEW upload doesn't replay a stale Retry
+     * against the previously-completed file, and poke [_refreshSignal] so
+     * any storage-usage / list-cache refresh tied to upload completion
+     * runs.
+     *
+     * On failure, the observer's [UploadTerminalEvent.Failed.error] may be
+     * `null` if the Worker died abnormally (CANCELLED state, or pre-R5.2d
+     * Worker that didn't publish an errorKey on `Result.failure`
+     * outputData). In that case we fall back to a generic snackbar copy
+     * — the R5.2d / W8 progress sheet will wire structured failure
+     * reasons.
+     */
+    private fun observeUploadTerminalEvents() {
+        uploadProgressObserver.observe()
+            .onEach { event ->
+                when (event) {
+                    is UploadTerminalEvent.Completed -> {
+                        _state.update { it.copy(lastUploadAttempt = null) }
+                        uploadEventChannel.send(
+                            FileBrowserUploadEvent.UploadCompleted(event.displayName),
+                        )
+                        _refreshSignal.emit(Unit)
+                    }
+                    is UploadTerminalEvent.Failed -> {
+                        val reason = event.error?.toUploadUiText()
+                            ?: UiText.Resource(Res.string.snackbar_upload_failed_unknown)
+                        uploadEventChannel.send(
+                            FileBrowserUploadEvent.UploadFailed(
+                                displayName = event.displayName,
+                                reason = reason,
+                            ),
+                        )
+                    }
+                }
+            }
+            .launchIn(viewModelScope)
     }
 
     private companion object {

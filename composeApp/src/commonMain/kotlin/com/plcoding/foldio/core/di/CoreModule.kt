@@ -16,6 +16,7 @@ import com.plcoding.foldio.core.database.FoldioDatabase
 import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
 import com.plcoding.foldio.core.logging.FoldioLogger
 import com.plcoding.foldio.core.logging.KermitFoldioLogger
+import com.plcoding.foldio.upload.domain.UploadRepository
 import io.ktor.client.HttpClient
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
@@ -53,6 +54,11 @@ val coreModule = module {
             sessionEventBus = get<SessionEventBus>(),
             masterKeyStore = get<MasterKeyStore>(),
             authApiServiceProvider = { get<AuthApiService>() },
+            // Lazy lookup breaks the TokenRefresher ↔ HttpClient ↔
+            // UploadApiService ↔ UploadRepository cycle. Only invoked from
+            // clear-paths (TokenReuse / InactivityExpired / etc.), so the
+            // resolution cost is amortised across rare events.
+            uploadRepositoryProvider = { get<UploadRepository>() },
         )
     }
 

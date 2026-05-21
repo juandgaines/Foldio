@@ -8,6 +8,8 @@ import com.plcoding.foldio.auth.domain.SessionEventBus
 import com.plcoding.foldio.auth.domain.SessionManager
 import com.plcoding.foldio.core.domain.crypto.MasterKeyStore
 import com.plcoding.foldio.core.domain.util.Result
+import com.plcoding.foldio.upload.domain.UploadRepository
+import kotlinx.coroutines.CancellationException
 import io.ktor.client.plugins.auth.providers.BearerTokens
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -38,6 +40,12 @@ internal open class TokenRefresher(
     private val sessionEventBus: SessionEventBus,
     private val masterKeyStore: MasterKeyStore,
     private val authApiServiceProvider: () -> AuthApiService,
+    // R5.2c / ADR-011 — lazy provider so the
+    // TokenRefresher ↔ HttpClient ↔ UploadApiService ↔ UploadRepository cycle
+    // breaks at construction time. Same pattern as [authApiServiceProvider].
+    // Called at clear-time only (not in the hot path), so the lookup cost is
+    // amortised over user-facing rare events (TokenReuse, etc.).
+    private val uploadRepositoryProvider: () -> UploadRepository,
 ) {
 
     /**
@@ -97,6 +105,10 @@ internal open class TokenRefresher(
 
             if (currentRefreshToken.isNullOrBlank()) {
                 masterKeyStore.clear()
+                // R5.2c / ADR-011 — cancel in-flight upload Workers BEFORE
+                // wiping the Worker slot so they terminate cooperatively
+                // rather than hitting a missing key on the next chunk read.
+                cancelAllUploadsBestEffort()
                 // R5.2b / ADR-011 — Worker slot wiped in lockstep with the
                 // foreground enrolment so background uploads cannot continue
                 // under a now-orphaned key.
@@ -134,6 +146,10 @@ internal open class TokenRefresher(
                         else -> SessionEvent.TokenInvalid
                     }
                     masterKeyStore.clear()
+                    // R5.2c / ADR-011 — cancel in-flight upload Workers BEFORE
+                    // wiping the Worker slot so they terminate cooperatively
+                    // rather than hitting a missing key on the next chunk read.
+                    cancelAllUploadsBestEffort()
                     // R5.2b / ADR-011 — Worker slot must be wiped on
                     // AUTH_TOKEN_REUSE / InactivityExpired / TokenExpired etc.
                     // alongside the foreground enrolment.
@@ -144,6 +160,22 @@ internal open class TokenRefresher(
                 }
             }
         }
+
+    /**
+     * Lazily resolves [UploadRepository] and best-effort cancels every
+     * in-flight Worker. Never throws — token-refresh failure paths cannot
+     * be blocked on the upload subsystem; the worst case is a Worker
+     * surfacing a benign failure on its next chunk read.
+     */
+    private suspend fun cancelAllUploadsBestEffort() {
+        try {
+            uploadRepositoryProvider().cancelAllUploads()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            // Swallowed — see KDoc.
+        }
+    }
 
     private companion object {
         /**

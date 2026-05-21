@@ -412,7 +412,39 @@ class AuthRepositoryImplBodyShapeTest {
         httpClient = HttpClient(MockEngine { _ ->
             respond(content = "", status = HttpStatusCode.OK, headers = headersOf())
         }),
+        uploadRepository = NoopUploadRepository,
     )
+
+    /**
+     * Inert [com.plcoding.foldio.upload.domain.UploadRepository] for body-shape
+     * tests. These tests never exercise logout / token-clear paths that call
+     * `cancelAllUploads()`, so the simplest no-op implementation is sufficient.
+     */
+    private object NoopUploadRepository : com.plcoding.foldio.upload.domain.UploadRepository {
+        override suspend fun upload(
+            source: com.plcoding.foldio.upload.domain.SourceFile,
+            parentId: String?,
+            baseVersionId: String?,
+            keepBothToken: String?,
+        ) = com.plcoding.foldio.core.domain.util.Result.Failure(
+            com.plcoding.foldio.upload.domain.UploadError.SessionExpired,
+        )
+        override suspend fun resume(uploadId: String) =
+            com.plcoding.foldio.core.domain.util.Result.Failure(
+                com.plcoding.foldio.upload.domain.UploadError.SessionExpired,
+            )
+        override suspend fun resumeUpload(
+            uploadId: String,
+            masterKey: com.plcoding.foldio.core.domain.crypto.MasterKey,
+        ) = com.plcoding.foldio.core.domain.util.Result.Failure(
+            com.plcoding.foldio.upload.domain.UploadError.SessionExpired,
+        )
+        override suspend fun cancel(uploadId: String) =
+            com.plcoding.foldio.core.domain.util.Result.Success(Unit)
+        override suspend fun cancelAllUploads() {}
+        override fun observeProgress(correlationId: String) =
+            kotlinx.coroutines.flow.flow<com.plcoding.foldio.upload.domain.UploadProgress> { }
+    }
 
     private fun canonicalAuthParamsDto(saltSeed: Int = 0): AuthParamsResponseDto =
         AuthParamsResponseDto(

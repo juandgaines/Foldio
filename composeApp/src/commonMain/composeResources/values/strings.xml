@@ -475,6 +475,10 @@
     <string name="snackbar_upload_started_template">Uploading %1$s…</string>
     <string name="snackbar_upload_success">File uploaded</string>
     <string name="snackbar_upload_failed_template">Upload failed — %1$s</string>
+    <!-- R5.2c: Worker-driven terminal failure where Worker.outputData carried no
+         structured errorKey (e.g. CANCELLED state, abnormal Worker death).
+         R5.2d / W8 progress sheet will wire structured failure reasons. -->
+    <string name="snackbar_upload_failed_unknown">Upload failed</string>
 
     <!-- R5.2a: UploadError → UiText mappings. Every named UploadError variant
          that can surface in the R5.2a foreground path has a dedicated string

@@ -1,42 +1,65 @@
 package com.plcoding.foldio.upload.domain
 
+import com.plcoding.foldio.core.domain.crypto.MasterKey
 import com.plcoding.foldio.core.domain.util.Result
 import com.plcoding.foldio.filemanagement.domain.Item
 import kotlinx.coroutines.flow.Flow
 
 /**
- * R5.1 entry point into the encrypted upload pipeline.
+ * R5.1 / R5.2c entry point into the encrypted upload pipeline.
  *
  * Lifecycle:
  *
  * 1. `upload(...)` is called by the file-picker UI (R5.2). The implementation
- *    encrypts the entire file to a temp ciphertext file, computes
- *    `expectedCiphertextSha256`, then initiates the session and streams
- *    chunks. On a clean run it returns the resulting `Item` (mapped from
- *    `CompleteUploadDto`).
+ *    encrypts the entire file to a temp ciphertext file, persists a
+ *    `PendingUploadEntity`, enqueues a Worker / BGTask via
+ *    [com.plcoding.foldio.upload.data.BackgroundUploadScheduler], and returns
+ *    the freshly minted `uploadId` IMMEDIATELY — it does NOT block on the
+ *    Worker-driven chunk upload finishing. The ViewModel observes terminal
+ *    state via `WorkManager.getWorkInfosByTagFlow("upload")` on Android (or
+ *    the iOS-equivalent progress bridge) keyed by the returned id.
  *
- * 2. `resume(uploadId)` is invoked after process death / network loss. The
- *    implementation calls `GET /uploads/{id}/status`, jumps to chunk
- *    `lastSuccessfulChunk + 1`, and re-derives nonce + AAD per chunk from
- *    the persisted `pending_uploads` row (which carries the stable
- *    `(fileId, versionId, chunkSize, chunkCount)`).
+ * 2. [resume] is the legacy foreground resume path. Reads the master key from
+ *    `MasterKeyVault`, jumps to `lastSuccessfulChunk + 1`, and streams the
+ *    remainder. Used by R5.1-style foreground retry; preserved unchanged.
  *
- * 3. `cancel(uploadId)` calls `DELETE /uploads/{id}` and clears the
- *    `pending_uploads` row.
+ * 3. [resumeUpload] is the Worker-driven resume entry point added in R5.2c.
+ *    Accepts the master key as a parameter (read by the Worker from
+ *    [com.plcoding.foldio.upload.data.WorkerMasterKeyProvider]) so the
+ *    Worker NEVER touches the in-memory foreground vault — see ADR-011.
  *
- * 4. `observeProgress(uploadId)` emits [UploadProgress] snapshots while
- *    the upload is in flight; closes when the upload reaches a terminal
- *    state.
+ * 4. [cancel] calls `DELETE /uploads/{id}` and clears the `pending_uploads`
+ *    row for a single in-flight session.
+ *
+ * 5. [cancelAllUploads] is the R5.2c session-loss cleanup hook. Cancels every
+ *    in-flight Worker / BGTask before the master-key Worker slot is wiped at
+ *    logout / token-reuse / password-change so a Worker cannot read a
+ *    half-erased key mid-chunk. See ADR-011 §Consequences.
+ *
+ * 6. [observeProgress] emits [UploadProgress] snapshots while a foreground
+ *    upload is in flight. Worker-driven uploads do NOT emit on this flow —
+ *    observers should use WorkInfo / the iOS progress bridge instead.
  *
  * @see UploadError for the failure surface
  */
 interface UploadRepository {
 
     /**
-     * Encrypt and upload [source] to the backend.
+     * Encrypt [source] to a temp ciphertext blob, persist a
+     * `PendingUploadEntity`, enqueue a background Worker / BGTask, and
+     * return the started-upload's id.
      *
-     * @param source The plaintext file to upload (one read pass into a temp
-     *               ciphertext file, then streamed off the temp file).
+     * **Enqueue-and-return contract (R5.2c).** This method does NOT await
+     * the Worker; the chunk PUT loop runs entirely inside the
+     * Worker / BGTask. Callers (the ViewModel) observe terminal state via
+     * `WorkManager.getWorkInfosByTagFlow("upload")` (Android) or the
+     * iOS-equivalent bridge keyed on the returned `uploadId`. The
+     * `PendingUploadEntity` row is the canonical source of truth for "this
+     * upload should be running".
+     *
+     * @param source The plaintext file to upload (encrypted to a temp
+     *               ciphertext file by this method; the Worker streams off
+     *               the temp file).
      * @param parentId Optional parent folder UUID. `null` ⇒ root.
      * @param baseVersionId If updating an existing file, the version id the
      *                      client last saw. Initiate-time OCC check.
@@ -44,26 +67,61 @@ interface UploadRepository {
      *                      flow (R5.3 consumer). R5.1 forwards this value
      *                      to `/uploads/initiate` verbatim — no client-side
      *                      business logic is required.
-     * @return The newly created / updated [Item] on success; an [UploadError]
-     *         describing the failure on the unhappy path.
+     * @return The server-issued `uploadId` once the session has been
+     *         initiated and the Worker has been enqueued; an [UploadError]
+     *         describing the failure on the encryption / `/uploads/initiate`
+     *         path. Worker-side failures are NOT returned here — the VM
+     *         picks them up via WorkInfo.
      */
     suspend fun upload(
         source: SourceFile,
         parentId: String?,
         baseVersionId: String? = null,
         keepBothToken: String? = null,
-    ): Result<Item, UploadError>
+    ): Result<String, UploadError>
 
     /**
-     * Resume a previously-initiated upload session. The associated
-     * `pending_uploads` row supplies `(fileId, versionId, plaintextSize,
-     * chunkSize, chunkCount, sourceRef)`; the implementation re-opens the
-     * source, skips to `lastSuccessfulChunk + 1`, and streams the remainder.
+     * Legacy foreground resume. The associated `pending_uploads` row supplies
+     * `(fileId, versionId, plaintextSize, chunkSize, chunkCount, sourceRef)`;
+     * the implementation re-opens the source from the temp cipher store, skips
+     * to `lastSuccessfulChunk + 1`, and streams the remainder. Reads the
+     * master key from `MasterKeyVault`. Used by foreground retry; Worker
+     * code paths MUST use [resumeUpload] instead.
      */
     suspend fun resume(uploadId: String): Result<Item, UploadError>
 
+    /**
+     * R5.2c Worker-driven chunk loop. Accepts an externally-provided
+     * [masterKey] (sourced from
+     * [com.plcoding.foldio.upload.data.WorkerMasterKeyProvider]) so the
+     * Worker NEVER reads `MasterKeyVault` — the in-memory vault is empty
+     * after process death, which is exactly when the Worker is running.
+     *
+     * Resume semantics mirror [resume]: `GET /uploads/{id}/status` first,
+     * then re-stream `lastSuccessfulChunk + 1..chunkCount-1` from the temp
+     * cipher blob recorded on `PendingUploadEntity.temporaryCipherFilePath`.
+     * Re-encryption is explicitly prohibited — the temp blob is the
+     * canonical record of "what the server is expecting" (per
+     * [com.plcoding.foldio.upload.data.UploadRepositoryImpl] §Resume semantics).
+     */
+    suspend fun resumeUpload(
+        uploadId: String,
+        masterKey: MasterKey,
+    ): Result<Item, UploadError>
+
     /** Cancel an in-progress session (server-side) and clear local state. */
     suspend fun cancel(uploadId: String): Result<Unit, UploadError>
+
+    /**
+     * Cancel every in-flight upload Worker / BGTask. Called by session-loss
+     * sites ([com.plcoding.foldio.auth.data.AuthRepositoryImpl.logout],
+     * `confirmPasswordChange`, and the
+     * [com.plcoding.foldio.auth.data.token.TokenRefresher] clear paths)
+     * BEFORE `MasterKeyStore.clearWorkerKey()` so any Worker mid-chunk-read
+     * terminates cooperatively before the key vanishes. Best-effort — does
+     * NOT block the calling logout flow on failure.
+     */
+    suspend fun cancelAllUploads()
 
     /**
      * Emits progress snapshots for an upload while it is in flight. Closes
@@ -86,16 +144,12 @@ interface UploadRepository {
      *   [UploadProgress.Phase.FINALIZING], [UploadProgress.Phase.DONE]): keyed
      *   on the **server-issued `uploadId`** returned by `/uploads/initiate`.
      *
-     * To render a stuck-free progress bar across the whole lifecycle, R5.2
-     * ViewModels should subscribe to `observeProgress(fileId)` immediately
-     * after kicking off `upload(...)` (the call returns `fileId` synchronously
-     * via the [SourceFile] / call site — see R5.2 wiring), then re-subscribe
-     * to `observeProgress(uploadId)` once they have the server id. The
-     * implementation emits the SAME total/completed counts via both keys
-     * during ENCRYPTING so a swap is seamless.
-     *
-     * The `resume(uploadId)` path uses only the server id — no fileId-keyed
-     * events are emitted because encryption is skipped.
+     * R5.2c note: Worker-driven uploads (which is now the only path on
+     * Android / iOS post-R5.2c) do NOT emit on this flow because the chunk
+     * loop runs in a different process scope. Observers should use
+     * `WorkManager.getWorkInfosByTagFlow` (Android) or the iOS-equivalent
+     * progress bridge for chunk-by-chunk progress. This flow is kept for
+     * R5.1-style foreground uploads and legacy callers.
      */
     fun observeProgress(correlationId: String): Flow<UploadProgress>
 }

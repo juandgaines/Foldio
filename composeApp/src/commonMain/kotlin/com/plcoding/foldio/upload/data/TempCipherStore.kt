@@ -1,25 +1,30 @@
 package com.plcoding.foldio.upload.data
 
 /**
- * Storage abstraction for the temp ciphertext file produced by the
- * encrypted-upload pipeline's first pass.
+ * Storage abstraction for the temp ciphertext buffer produced by R5.1's
+ * two-pass encrypted-upload pipeline.
  *
- * The pipeline writes `chunkCount` wire-format chunks
- * (`nonce ‖ ciphertext ‖ tag`) to the store sequentially, then reads them
- * back in order during the upload phase. The store does NOT need to know
- * about chunk boundaries — it is an append-then-random-read buffer keyed
- * by an upload-scoped identifier.
+ * Pass 1 writes `chunkCount` wire-format chunks (`nonce ‖ ciphertext ‖ tag`)
+ * to the store sequentially, then Pass 2 reads them back in order during
+ * the `PUT /uploads/{id}/chunks/{idx}` loop. The store does NOT need to
+ * know about chunk boundaries — it is an append-then-random-read buffer
+ * keyed by an upload-scoped identifier.
  *
- * Platform actuals (R5.2):
+ * Production wiring (R5.2c):
  *
- * - Android — writes under `Context.cacheDir/uploads/<uploadId>.bin`. Cleared
- *   on app uninstall; manually deleted via [delete] on success / cancel.
- * - iOS — writes under `NSTemporaryDirectory()/uploads/<uploadId>.bin`. Same
- *   lifecycle.
+ * - Android — `AndroidFileTempCipherStore` under
+ *   `Context.filesDir/upload_temp_cipher/<uploadId>.bin`. Manually deleted
+ *   via [delete] on success / cancel.
+ * - iOS — `IosFileTempCipherStore` under
+ *   `NSDocumentDirectory/upload_temp_cipher/<uploadId>.bin`. Same lifecycle.
  *
- * R5.1 ships only the interface + [InMemoryTempCipherStore]. Tests inject
- * the in-memory variant; production wiring lands in R5.2 alongside the
- * Worker.
+ * `filesDir` / `NSDocumentDirectory` (not `cacheDir` / `NSTemporaryDirectory`)
+ * because the OS can reclaim cache content under storage pressure mid-flight,
+ * which would invalidate an in-progress upload's persisted chunks.
+ *
+ * For test seams, `commonTest` provides `InMemoryTempCipherStore` — see
+ * `composeApp/src/commonTest/kotlin/com/plcoding/foldio/upload/data/InMemoryTempCipherStore.kt`.
+ * It is NOT bound in production DI as of R5.2c per ADR-013.
  */
 interface TempCipherStore {
 
@@ -41,50 +46,4 @@ interface TempCipherStore {
 
     /** Deletes the slot. Idempotent. */
     suspend fun delete(handle: String)
-}
-
-/**
- * **R5.2 STUB — not for end-user uploads.**
- *
- * Transitional in-memory implementation bound by [UploadModule] until R5.2
- * lands the platform-backed stores (Android `cacheDir/uploads/<id>.bin`,
- * iOS `NSTemporaryDirectory()/uploads/<id>.bin`). With this binding active,
- * uploads larger than a few MB will OOM and resume-after-process-death is
- * impossible — the bytes only live in process memory.
- *
- * R5.2 swaps the Koin `single<TempCipherStore>` binding to the platform impl
- * in `androidMain` / `iosMain`. Until then, this exists so repository tests
- * + the in-app pipeline scaffolding can exercise the full code path with
- * small synthetic payloads.
- */
-class InMemoryTempCipherStore : TempCipherStore {
-
-    private val store = mutableMapOf<String, ByteArray>()
-
-    override suspend fun allocate(uploadId: String): String {
-        val handle = "mem://$uploadId"
-        store[handle] = ByteArray(0)
-        return handle
-    }
-
-    override suspend fun append(handle: String, bytes: ByteArray) {
-        val current = store[handle] ?: error("unknown handle: $handle")
-        store[handle] = current + bytes
-    }
-
-    override suspend fun read(handle: String, offset: Long, length: Int): ByteArray {
-        val current = store[handle] ?: error("unknown handle: $handle")
-        val start = offset.toInt()
-        require(start >= 0 && start + length <= current.size) {
-            "read [$offset, ${offset + length}) out of range [0, ${current.size})"
-        }
-        return current.copyOfRange(start, start + length)
-    }
-
-    override suspend fun size(handle: String): Long =
-        (store[handle] ?: error("unknown handle: $handle")).size.toLong()
-
-    override suspend fun delete(handle: String) {
-        store.remove(handle)
-    }
 }

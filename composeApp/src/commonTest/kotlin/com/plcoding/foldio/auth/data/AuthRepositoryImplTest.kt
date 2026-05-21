@@ -339,6 +339,74 @@ class AuthRepositoryImplTest {
         assertEquals(1, store.clearWorkerKeyCallCount)
     }
 
+    @Test
+    fun `logout cancels in-flight uploads BEFORE clearing the Worker key slot per AC-R5-2c-044`() = runTest {
+        // Order-of-operations check: a Worker mid-chunk-read must terminate
+        // cooperatively before the key vanishes. Reverse order risks a
+        // Worker on its next read finding a missing key and surfacing as a
+        // real-looking failure (per ADR-011 §Consequences).
+        val orderLog = mutableListOf<String>()
+        val sessionManager = FakeSessionManager(
+            initialAccessToken = "access-1",
+            initialRefreshToken = "refresh-1",
+            initialUserId = "user-1",
+        )
+        val vault = FakeMasterKeyVault()
+        val store = RecordingMasterKeyStore { event -> orderLog += event }
+        val uploadRepository = FakeUploadRepositoryForAuthTests().apply {
+            cancelAllUploadsObserver = { orderLog += "cancelAllUploads" }
+        }
+        val api = FakeAuthApiService().apply {
+            nextLogoutResult = Result.Success(Unit)
+        }
+        val repo = repository(api, sessionManager, vault, store, uploadRepository = uploadRepository)
+
+        repo.logout()
+
+        // Must contain BOTH and the cancel must precede the clearWorkerKey.
+        val cancelIndex = orderLog.indexOf("cancelAllUploads")
+        val clearIndex = orderLog.indexOf("clearWorkerKey")
+        assertTrue(cancelIndex >= 0, "cancelAllUploads was not invoked during logout")
+        assertTrue(clearIndex >= 0, "clearWorkerKey was not invoked during logout")
+        assertTrue(
+            cancelIndex < clearIndex,
+            "cancelAllUploads must run BEFORE clearWorkerKey; observed order=$orderLog",
+        )
+    }
+
+    @Test
+    fun `confirmPasswordChange cancels in-flight uploads BEFORE clearing the Worker key slot`() = runTest {
+        val orderLog = mutableListOf<String>()
+        val sessionManager = FakeSessionManager(
+            initialAccessToken = "access-1",
+            initialRefreshToken = "refresh-1",
+            initialUserId = "user-1",
+            initialEmail = "user@example.com",
+        )
+        val vault = FakeMasterKeyVault().apply {
+            set(MasterKey(ByteArray(MasterKey.BYTES) { it.toByte() }))
+        }
+        val store = RecordingMasterKeyStore { event -> orderLog += event }
+        val uploadRepository = FakeUploadRepositoryForAuthTests().apply {
+            cancelAllUploadsObserver = { orderLog += "cancelAllUploads" }
+        }
+        val api = FakeAuthApiService().apply {
+            nextConfirmPasswordChangeResult = Result.Success(Unit)
+        }
+        val repo = repository(api, sessionManager, vault, store, uploadRepository = uploadRepository)
+
+        repo.confirmPasswordChange(token = "tok")
+
+        val cancelIndex = orderLog.indexOf("cancelAllUploads")
+        val clearIndex = orderLog.indexOf("clearWorkerKey")
+        assertTrue(cancelIndex >= 0, "cancelAllUploads was not invoked during confirmPasswordChange")
+        assertTrue(clearIndex >= 0, "clearWorkerKey was not invoked during confirmPasswordChange")
+        assertTrue(
+            cancelIndex < clearIndex,
+            "cancelAllUploads must run BEFORE clearWorkerKey; observed order=$orderLog",
+        )
+    }
+
     // endregion logout
 
     // region refreshToken
@@ -389,8 +457,9 @@ class AuthRepositoryImplTest {
         api: FakeAuthApiService,
         sessionManager: FakeSessionManager = FakeSessionManager(),
         vault: FakeMasterKeyVault = FakeMasterKeyVault(),
-        store: FakeMasterKeyStore = FakeMasterKeyStore(),
+        store: com.plcoding.foldio.core.domain.crypto.MasterKeyStore = FakeMasterKeyStore(),
         kdfParamsCache: KdfParamsCache = InMemoryKdfParamsCache(),
+        uploadRepository: FakeUploadRepositoryForAuthTests = FakeUploadRepositoryForAuthTests(),
     ): AuthRepositoryImpl {
         return AuthRepositoryImpl(
             authApiService = api,
@@ -409,6 +478,7 @@ class AuthRepositoryImplTest {
             httpClient = HttpClient(MockEngine { _ ->
                 respond(content = "", status = HttpStatusCode.OK, headers = headersOf())
             }),
+            uploadRepository = uploadRepository,
         )
     }
 
@@ -587,6 +657,100 @@ class AuthRepositoryImplTest {
 
         override fun generateMasterKey(): MasterKey =
             MasterKey(ByteArray(MasterKey.BYTES) { it.toByte() })
+    }
+
+    /**
+     * Minimal [com.plcoding.foldio.upload.domain.UploadRepository] fake for
+     * AuthRepositoryImpl tests. Records `cancelAllUploads()` calls so the
+     * "cancel BEFORE clear" ordering check (AC-R5-2c-044) can be asserted.
+     * The other methods are unused on the logout / confirmPasswordChange
+     * paths under test and return inert values.
+     */
+    internal class FakeUploadRepositoryForAuthTests :
+        com.plcoding.foldio.upload.domain.UploadRepository {
+
+        val cancelAllUploadsTimestamps = mutableListOf<Long>()
+        var nowProvider: () -> Long = { kotlin.time.Clock.System.now().toEpochMilliseconds() }
+        /** Side-channel for the order-of-operations tests. */
+        var cancelAllUploadsObserver: () -> Unit = { /* no-op */ }
+
+        override suspend fun upload(
+            source: com.plcoding.foldio.upload.domain.SourceFile,
+            parentId: String?,
+            baseVersionId: String?,
+            keepBothToken: String?,
+        ): com.plcoding.foldio.core.domain.util.Result<String, com.plcoding.foldio.upload.domain.UploadError> =
+            com.plcoding.foldio.core.domain.util.Result.Failure(
+                com.plcoding.foldio.upload.domain.UploadError.SessionExpired,
+            )
+
+        override suspend fun resume(uploadId: String) =
+            com.plcoding.foldio.core.domain.util.Result.Failure(
+                com.plcoding.foldio.upload.domain.UploadError.SessionExpired,
+            )
+
+        override suspend fun resumeUpload(
+            uploadId: String,
+            masterKey: com.plcoding.foldio.core.domain.crypto.MasterKey,
+        ) = com.plcoding.foldio.core.domain.util.Result.Failure(
+            com.plcoding.foldio.upload.domain.UploadError.SessionExpired,
+        )
+
+        override suspend fun cancel(uploadId: String) =
+            com.plcoding.foldio.core.domain.util.Result.Success(Unit)
+
+        override suspend fun cancelAllUploads() {
+            cancelAllUploadsTimestamps += nowProvider()
+            cancelAllUploadsObserver()
+        }
+
+        override fun observeProgress(correlationId: String) =
+            kotlinx.coroutines.flow.flow<com.plcoding.foldio.upload.domain.UploadProgress> { }
+    }
+
+    /**
+     * MasterKeyStore fake that emits an event string to [recorder] on each
+     * lifecycle method call. Used by the cancel-BEFORE-clear ordering tests
+     * to capture interleaving between Worker cancel and Worker-slot wipe.
+     */
+    internal class RecordingMasterKeyStore(
+        private val recorder: (String) -> Unit,
+    ) : com.plcoding.foldio.core.domain.crypto.MasterKeyStore {
+        private var enrolled: MasterKey? = null
+        private var enrolledKind = com.plcoding.foldio.core.domain.crypto.EnrolmentKind.BIOMETRIC
+        private var workerSlot: MasterKey? = null
+        var clearCallCount: Int = 0
+            private set
+        var clearWorkerKeyCallCount: Int = 0
+            private set
+        override suspend fun isBiometricAvailable(): Boolean = true
+        override suspend fun enrolledKind() =
+            if (enrolled != null) enrolledKind else null
+        override suspend fun enroll(
+            masterKey: MasterKey,
+            kind: com.plcoding.foldio.core.domain.crypto.EnrolmentKind,
+        ) {
+            enrolled = masterKey
+            enrolledKind = kind
+        }
+        override suspend fun unwrap(): MasterKey =
+            enrolled ?: throw com.plcoding.foldio.core.domain.crypto.BiometricUnwrapException(
+                com.plcoding.foldio.core.domain.crypto.BiometricUnwrapFailure.KEY_INVALIDATED,
+            )
+        override suspend fun clear() {
+            clearCallCount++
+            enrolled = null
+            recorder("clear")
+        }
+        override suspend fun enrollWorkerKey(masterKey: MasterKey) {
+            workerSlot = masterKey
+        }
+        override suspend fun unwrapWorkerKey(): MasterKey? = workerSlot
+        override suspend fun clearWorkerKey() {
+            clearWorkerKeyCallCount++
+            workerSlot = null
+            recorder("clearWorkerKey")
+        }
     }
 
     // endregion helpers

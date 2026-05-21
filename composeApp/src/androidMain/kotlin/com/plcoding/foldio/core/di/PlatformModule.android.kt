@@ -22,7 +22,14 @@ import com.plcoding.foldio.core.domain.crypto.AndroidMasterKeyStore
 import com.plcoding.foldio.core.domain.crypto.MasterKeyStore
 import com.plcoding.foldio.core.preferences.OnboardingPreferences
 import com.plcoding.foldio.core.preferences.OnboardingPreferencesImpl
+import com.plcoding.foldio.upload.data.AndroidBackgroundUploadScheduler
+import com.plcoding.foldio.upload.data.AndroidFileTempCipherStore
 import com.plcoding.foldio.upload.data.AndroidSourceFileFactory
+import com.plcoding.foldio.upload.data.BackgroundUploadScheduler
+import com.plcoding.foldio.upload.data.TempCipherStore
+import com.plcoding.foldio.upload.data.UploadProgressObserver
+import com.plcoding.foldio.upload.data.UploadProgressSource
+import com.plcoding.foldio.upload.data.WorkManagerUploadProgressSource
 import com.plcoding.foldio.upload.domain.SourceFileFactory
 import okio.Path.Companion.toPath
 import org.koin.android.ext.koin.androidContext
@@ -113,4 +120,24 @@ actual val platformModule: Module = module {
     // NotificationsRationaleScreen — no platform binding needed here.
 
     single<SourceFileFactory> { AndroidSourceFileFactory(androidContext().contentResolver, get()) }
+
+    // R5.2c — BackgroundUploadScheduler Android binding. Bound here (not in
+    // uploadModule) because the actual takes the Android Context.
+    single<BackgroundUploadScheduler> { AndroidBackgroundUploadScheduler(androidContext(), get()) }
+
+    // R5.2c — TempCipherStore Android binding. File-backed, replaces R5.1's
+    // InMemoryTempCipherStore. Required for resume-after-process-death per
+    // ADR-011: in-memory chunks vanish on `am force-stop`, surfacing as
+    // `unknown handle: mem://...` and `Result.failure()` on Worker resume
+    // (observed in PR #105 user testing).
+    single<TempCipherStore> { AndroidFileTempCipherStore(androidContext(), get()) }
+
+    // R5.2c — Worker terminal-state observer. ViewModel collects this in
+    // onStart() to fire the post-Worker terminal snackbars
+    // (UploadCompleted / UploadFailed) per AC-R5-2c-037. The Android
+    // source wraps WorkManager.getWorkInfosByTagFlow; the observer wrapper
+    // lives in commonMain so the ViewModel binding doesn't need to know
+    // about platform actuals.
+    single<UploadProgressSource> { WorkManagerUploadProgressSource(androidContext(), get()) }
+    single { UploadProgressObserver(get()) }
 }
