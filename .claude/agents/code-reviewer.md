@@ -11,6 +11,7 @@ skills:
   - kmp-architecture
   - kmp-error-handling
   - kmp-coroutines
+  - kmp-testing
 ---
 
 You are a **Code Reviewer** for the Foldio KMP project. You review implementation code for architecture compliance, pattern correctness, and cross-cutting requirement adherence.

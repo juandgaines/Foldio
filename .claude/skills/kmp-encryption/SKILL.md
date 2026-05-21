@@ -72,6 +72,50 @@ core/
 - **kmp-token-management** — Secure token storage pattern (DataStore + CryptoProvider)
 - **kmp-data-encryption** — Encrypting Room DB records per-field or per-entity
 - **kmp-platform-specific** — expect/actual patterns for platform code
+- **kmp-background-task** — Background Workers that need secret material (encrypted uploads, decrypt-on-download). See "Secret material in a Worker" section below + `kmp-background-task/examples/worker-with-key.md` for the end-to-end Flavor B pattern.
+
+## Secret material in a Worker
+
+If you need to use a master key, derived secret, or any cryptographic material from inside an Android `CoroutineWorker` or iOS `BGTask` handler — that runs AFTER the foreground process has died — the foreground-only `MasterKeyVault` (in-memory) is empty. The Worker MUST read from a separate hardware-backed secure-storage slot that survives process death.
+
+### The pattern
+
+1. **Worker-accessible key slot** in `MasterKeyStore`:
+   - Android: Keystore alias with `setUserAuthenticationRequired(false)`.
+   - iOS: Keychain item with `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly` (NOT `WhenUnlockedThisDeviceOnly` — Worker reads while screen locked).
+2. **`WorkerKeyProvider`** single-injection-point class so the Worker resolves it via `KoinComponent.by inject()` — never touches `MasterKeyVault`.
+3. **Foreground populates the slot** after every key derivation (login, biometric unwrap, cold-start unwrap, password change).
+4. **Cancel-before-clear** at every logout / token-reuse site: `uploadRepository.cancelAllUploads()` BEFORE `masterKeyStore.clearWorkerKey()`. Reverse order lets a Worker mid-chunk-read find a missing key and fail noisily.
+
+### Reference impl
+
+- ADR-011 — Worker-accessible master key (the why)
+- `composeApp/src/commonMain/kotlin/com/plcoding/foldio/upload/data/WorkerMasterKeyProvider.kt`
+- `MasterKeyStore.android.kt` — `foldio_worker_master_key` Keystore alias + `enrollWorkerKey` / `unwrapWorkerKey` / `clearWorkerKey`
+- `MasterKeyStore.ios.kt` — Keychain item with `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`
+- `kmp-background-task` skill → Flavor B section → `examples/worker-with-key.md` for the full end-to-end walkthrough
+
+### Anti-pattern: don't reach into MasterKeyVault from a Worker
+
+```kotlin
+// ❌ WRONG — vault is empty after process death; Worker fails on first read
+class UploadWorker(...) : CoroutineWorker(...), KoinComponent {
+    private val masterKeyVault: MasterKeyVault by inject()
+    override suspend fun doWork(): Result {
+        val key = masterKeyVault.get() ?: return Result.failure()  // always null after process kill
+        // ...
+    }
+}
+
+// ✅ RIGHT — read from the Worker-accessible slot
+class UploadWorker(...) : CoroutineWorker(...), KoinComponent {
+    private val workerMasterKeyProvider: WorkerMasterKeyProvider by inject()
+    override suspend fun doWork(): Result {
+        val key = workerMasterKeyProvider.get() ?: return Result.failure()  // user logged out
+        // ...
+    }
+}
+```
 
 ## Important Notes
 

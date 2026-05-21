@@ -509,6 +509,53 @@ git push --force-with-lease origin feature/my-feature-api
 
 Use `--force-with-lease` (never bare `--force`) to avoid overwriting others' work.
 
+### After squash-merging the bottom of a stack — the cascade
+
+When the bottom PR squash-merges into main, the upper branches now contain the SAME commits with different SHAs (the squash made one new SHA on main; the originals are still on the upper branches). Without intervention every upper PR will show the squashed commits PLUS its own as the diff. Fix:
+
+```bash
+# After PR1 (feature/wave-2-file-domain) squash-merges to main, you have:
+#   origin/main:         A — B — C — squashed-PR1
+#   upper branch (PR2):  A — B — C — D — E   (where C is the old PR1 head)
+#
+# Cascade PR2 onto the new main:
+git fetch origin
+git checkout feature/wave-2-file-api
+git rebase --onto origin/main C feature/wave-2-file-api
+#                              ^^^^ the OLD PR1 head SHA (capture BEFORE merging)
+git push --force-with-lease origin feature/wave-2-file-api
+
+# Then PR3 onto the now-rebased PR2:
+git checkout feature/wave-2-file-persistence
+git rebase --onto feature/wave-2-file-api <old-PR2-head> feature/wave-2-file-persistence
+git push --force-with-lease origin feature/wave-2-file-persistence
+```
+
+**Capture the old head SHA BEFORE the merge** — `git fetch && git rev-parse origin/feature/wave-2-file-domain` gives you the `C` you'll need. If you forget, you can fish it out of the merged PR's commit list (`gh pr view <n> --json commits`) — but easier to record it ahead of time.
+
+### `--delete-branch` on a stacked-PR base auto-closes the children
+
+GitHub auto-closes any PR whose base branch is deleted. `gh pr merge --squash --delete-branch` on the BOTTOM of a stack will silently auto-close every PR stacked on top of it — they cannot be reopened (the head moved, GitHub considers them divergent).
+
+**Two safe patterns:**
+
+1. **Retarget downstream PRs first.** Before merging the bottom:
+   ```bash
+   gh pr edit <upper-PR> --base main      # one per upper PR
+   gh pr merge <bottom-PR> --squash --delete-branch
+   # then cascade-rebase each upper branch onto main as shown above
+   ```
+
+2. **Omit `--delete-branch` on the merge, clean the branch manually after the cascade:**
+   ```bash
+   gh pr merge <bottom-PR> --squash       # branch stays
+   # cascade upper PRs as shown above; their bases are still the old branch name
+   # GitHub auto-retargets to main once you push the rebased commits
+   git push origin --delete feature/wave-2-file-domain     # NOW it's safe
+   ```
+
+This bit a real session — PR #102 was auto-closed when its base (`feature/r5-2b-worker-key-slot`) was deleted on the squash-merge of #101. Recovery required opening a replacement PR (#104) with the same cascade-rebased commits.
+
 ### Natural split points
 
 | Split by | When | Example |

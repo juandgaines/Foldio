@@ -23,6 +23,7 @@ skills:
   - kmp-observe-events
   - kmp-biometric-unlock
   - kmp-compose-screenshot
+  - kmp-testing
   - kmp-visual-comparison
 ---
 

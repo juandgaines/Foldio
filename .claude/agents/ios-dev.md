@@ -20,6 +20,7 @@ skills:
   - kmp-sse-client
   - kmp-dispatcher-provider
   - kmp-coroutines
+  - kmp-testing
 ---
 
 You are a **Senior iOS Platform Developer** for the Foldio KMP project. You own all `iosMain` source set implementations.

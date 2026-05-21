@@ -20,6 +20,8 @@ skills:
   - kmp-sse-client
   - kmp-dispatcher-provider
   - kmp-coroutines
+  - kmp-testing
+  - kmp-instrumented-test-infra
 ---
 
 You are a **Senior Android Platform Developer** for the Foldio KMP project. You own all `androidMain` source set implementations.

@@ -1,4 +1,174 @@
-## 4. iOS — BGTaskScheduler + Background URLSession
+## iOS — BGTaskScheduler
+
+### Default for iOS 26+: `BGContinuedProcessingTaskRequest`
+
+If `ios.deploymentTarget >= 26.0` in your `cocoapods` DSL, prefer `BGContinuedProcessingTaskRequest` over the legacy `BGProcessingTaskRequest`. Key wins:
+
+- Renders the work in Control Center / Live Activity rail via `task.updateTitle(title:subtitle:)` set per-row by the handler. No custom ActivityKit bundle needed — the OS handles the UI.
+- More generous execution budget than `BGProcessingTask`'s opaque ~30s (justified by user visibility).
+- User can see and (eventually) cancel from system UI.
+
+```kotlin
+// iosMain — submit a BGContinuedProcessingTaskRequest
+internal class IosBackgroundUploadScheduler(
+    private val dispatchers: DispatcherProvider,
+    private val logger: FoldioLogger,
+) : BackgroundUploadScheduler {
+
+    override suspend fun enqueueUpload(uploadId: String) = withContext(dispatchers.io) {
+        val request = BGContinuedProcessingTaskRequest(
+            identifier = TASK_IDENTIFIER,
+            title = "Uploading",                                  // shown in Control Center
+            subtitle = "Foldio is uploading your files",          // handler can update per-row
+        )
+        memScoped {
+            val errPtr = alloc<ObjCObjectVar<NSError?>>()
+            BGTaskScheduler.sharedScheduler.submitTaskRequest(request, errPtr.ptr)
+        }
+    }
+
+    override suspend fun cancelUpload(uploadId: String) = withContext(dispatchers.io) {
+        BGTaskScheduler.sharedScheduler.cancelTaskRequestWithIdentifier(TASK_IDENTIFIER)
+    }
+
+    override suspend fun cancelAllUploads() = withContext(dispatchers.io) {
+        BGTaskScheduler.sharedScheduler.cancelTaskRequestWithIdentifier(TASK_IDENTIFIER)
+    }
+
+    companion object {
+        const val TASK_IDENTIFIER = "com.<yourapp>.upload"
+    }
+}
+```
+
+### Handler (Swift-callable) — updates Control Center per-row
+
+```kotlin
+// iosMain — UploadBGTaskHandler.kt
+@OptIn(ExperimentalForeignApi::class)
+object UploadBGTaskHandler {
+
+    fun handle(task: BGContinuedProcessingTask) {
+        val koin = KoinPlatformTools.defaultContext().getOrNull() ?: run {
+            task.setTaskCompletedWithSuccess(false); return
+        }
+        val keyProvider = koin.get<WorkerMasterKeyProvider>()
+        val repository = koin.get<UploadRepository>()
+        val pendingDao = koin.get<PendingUploadDao>()
+
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val completed = CompletableDeferred<Boolean>()
+
+        task.expirationHandler = {
+            scope.cancel("expired")
+            completed.complete(false)
+        }
+
+        scope.launch {
+            val key = keyProvider.get() ?: run { completed.complete(false); return@launch }
+            val pending = pendingDao.findAll()
+            for ((idx, row) in pending.withIndex()) {
+                if (!isActive) break
+                // Update Control Center pill so user sees what's currently uploading
+                task.updateTitle(
+                    title = row.displayName,
+                    subtitle = "Upload ${idx + 1} of ${pending.size}",
+                )
+                runCatching { repository.resumeUpload(row.uploadId, key) }
+                // Emit terminal event to the in-process bus so foreground VM gets it
+                // (see examples/foreground-observer-bridge.md)
+            }
+            completed.complete(true)
+        }
+
+        completed.invokeOnCompletion {
+            val success = runCatching { completed.getCompleted() }.getOrDefault(false)
+            dispatch_async(dispatch_get_main_queue()) {
+                task.setTaskCompletedWithSuccess(success)
+                // Re-submit if rows remain — iOS doesn't auto-reschedule
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalForeignApi::class)
+fun handleUploadBackgroundTask(task: BGContinuedProcessingTask) =
+    UploadBGTaskHandler.handle(task)
+```
+
+### Swift registration (`iOSApp.swift`)
+
+```swift
+import SwiftUI
+import BackgroundTasks
+import ComposeApp
+
+@main
+struct iOSApp: App {
+    init() {
+        // BGTaskScheduler requires registration BEFORE
+        // application:didFinishLaunchingWithOptions: returns. The App
+        // init runs at that point — registering here beats the cutoff.
+        BGTaskScheduler.shared.register(
+            forTaskWithIdentifier: "com.<yourapp>.upload",
+            using: nil
+        ) { task in
+            guard let continuedTask = task as? BGContinuedProcessingTask else {
+                task.setTaskCompleted(success: false); return
+            }
+            UploadBGTaskHandlerKt.handleUploadBackgroundTask(task: continuedTask)
+        }
+    }
+    var body: some Scene { WindowGroup { ContentView() } }
+}
+```
+
+### `Info.plist`
+
+```xml
+<key>BGTaskSchedulerPermittedIdentifiers</key>
+<array>
+    <string>com.<yourapp>.upload</string>
+</array>
+```
+
+### Self-rescheduling drain
+
+`BGContinuedProcessingTaskRequest` does NOT auto-reschedule. If the handler exits with rows remaining in `pending_uploads`, the handler must submit a fresh request before calling `setTaskCompletedWithSuccess`. Pattern shown above in `completed.invokeOnCompletion`.
+
+### Single shared identifier
+
+Don't register a per-uploadId identifier. `BGTaskScheduler` caps registered identifiers (Info.plist whitelist); per-id isn't viable. The `pending_uploads` Room table is the canonical queue; the BGTask is just the "wake me when there's work" signal. `enqueueUpload(uploadId)` and `cancelUpload(uploadId)` both manipulate the same shared request.
+
+### Logging discipline
+
+Never log uploadId, file path, display name, or any master-key bytes from inside the handler. Log counts + terminal states only (the file-name etc. are path-derived per spec 015 §security).
+
+---
+
+### Fallback: `BGProcessingTaskRequest` (iOS ≤25, deprecated for new work)
+
+If your project still supports iOS < 26 (Foldio bumped to iOS 26 in PR #105 — see ADR-014), `BGProcessingTaskRequest` is the legacy path:
+
+```kotlin
+val request = BGProcessingTaskRequest(identifier = TASK_IDENTIFIER).apply {
+    requiresNetworkConnectivity = true
+    requiresExternalPower = false
+}
+BGTaskScheduler.sharedScheduler.submitTaskRequest(request, null)
+```
+
+Handler signature is `BGProcessingTask` (not `BGContinuedProcessingTask`). No `updateTitle` — work is silent (no Control Center pill). Same self-rescheduling discipline.
+
+---
+
+### Background URLSession (for large file transfers, both iOS 26+ and earlier)
+
+For uploads/downloads that need to survive the entire process lifecycle (not just a BGTask handler invocation window), use `URLSession` with a background configuration. The OS manages the transfer; delegate callbacks fire on app relaunch.
+
+Original BGTaskScheduler+URLSession example below — keep for non-Foldio projects that don't use the iOS 26 BGContinuedProcessingTask pattern:
+
+## 4. iOS — BGTaskScheduler + Background URLSession (legacy / non-key-required)
 
 ```kotlin
 // core/data/iosMain/kotlin/background/IosBackgroundTaskScheduler.kt

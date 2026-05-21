@@ -21,6 +21,7 @@ skills:
   - kmp-dispatcher-provider
   - kmp-coroutines
   - kmp-file-sync
+  - kmp-testing
   - kmp-token-management
   - kmp-pagination
   - kmp-data-encryption
