@@ -436,14 +436,12 @@ fun FileBrowserScreen(
         // FileBrowserTopBar). Removing the bottom bar de-duplicates the
         // affordance and reclaims the space the FoldioFab used to cover.
 
-        // UPG-002-029: in-flight async batch progress card.
-        state.activeBatchOperation?.let { progress ->
-            BatchProgressCard(
-                progress = progress,
-                onDismiss = { onAction(FileBrowserAction.DismissBatchProgress) },
-                modifier = Modifier.align(Alignment.BottomCenter),
-            )
-        }
+        // BatchProgressCard removed: batch delete/move now use an optimistic
+        // FoldioSnackbar fired the moment the async endpoint accepts the
+        // request. The card's progress bar was misleading (SSE
+        // OperationProgress arrived inconsistently through ngrok / on
+        // congested networks, leaving the bar stuck mid-flight). The list
+        // visibly emptying via SSE ITEM_DELETED is the completion signal.
 
         // UPG-010-020 / 035: floating drag overlay chip. Rendered above the
         // list whenever a drag is in flight. Position is `dragChipOffset`
@@ -881,74 +879,6 @@ private fun BatchActionBar(
                 } else {
                     MaterialTheme.colorScheme.error
                 },
-            )
-        }
-    }
-}
-
-/**
- * In-flight async batch progress card (UPG-002-029). Renders progress
- * percent + status label, plus a dismiss affordance once the operation
- * completes. Updates flow in from `observeBatchSyncEvents` in the VM.
- */
-@Composable
-private fun BatchProgressCard(
-    progress: BatchProgress,
-    onDismiss: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val statusLabel = when {
-        progress.isComplete -> when (progress.kind) {
-            BatchKind.DELETE -> stringResource(
-                Res.string.files_batch_completed_delete,
-                progress.totalItems,
-            )
-            BatchKind.MOVE -> stringResource(
-                Res.string.files_batch_completed_move,
-                progress.totalItems,
-            )
-        }
-        else -> when (progress.kind) {
-            BatchKind.DELETE -> stringResource(
-                Res.string.files_batch_progress_delete,
-                progress.totalItems,
-            )
-            BatchKind.MOVE -> stringResource(
-                Res.string.files_batch_progress_move,
-                progress.totalItems,
-            )
-        }
-    }
-
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.surfaceVariant)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                text = statusLabel,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.weight(1f),
-            )
-            if (progress.isComplete) {
-                IconButton(onClick = onDismiss) {
-                    Icon(
-                        imageVector = Icons.Default.Delete,
-                        contentDescription = stringResource(Res.string.files_batch_dismiss),
-                        tint = MaterialTheme.colorScheme.onSurface,
-                    )
-                }
-            }
-        }
-        if (!progress.isComplete) {
-            androidx.compose.material3.LinearProgressIndicator(
-                progress = { progress.progress / 100f },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 8.dp),
             )
         }
     }

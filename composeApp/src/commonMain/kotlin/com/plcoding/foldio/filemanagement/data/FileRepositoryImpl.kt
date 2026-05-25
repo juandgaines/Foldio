@@ -338,14 +338,55 @@ internal class FileRepositoryImpl(
     override suspend fun batchDeleteAsync(
         itemIds: List<String>,
     ): Result<BatchOperationHandle, DataError> {
-        return filesApiService.batchDeleteAsync(itemIds).map { it.toDomain() }
+        return filesApiService.batchDeleteAsync(itemIds)
+            // Optimistic UI for the initiating device: as soon as the
+            // server has *accepted* the async batch (HTTP 202), drop
+            // the rows from Room so the source folder's PagingSource
+            // refreshes immediately. Waiting for the server's SSE
+            // `ITEM_DELETED` round-trip means the user stares at rows
+            // they just tapped "delete" on — confusing UX even on
+            // sub-second networks. The eventual SSE event is
+            // idempotent: re-deleting an already-gone row is a no-op.
+            // Same parallel-DAO pattern as `batchDelete` above.
+            .onSuccess {
+                coroutineScope {
+                    itemIds.map { id ->
+                        async {
+                            itemDao.deleteById(id)
+                            remoteKeysDao.deleteById(id)
+                        }
+                    }.awaitAll()
+                }
+            }
+            .map { it.toDomain() }
     }
 
     override suspend fun batchMoveAsync(
         itemIds: List<String>,
         targetParentId: String?,
     ): Result<BatchOperationHandle, DataError> {
-        return filesApiService.batchMoveAsync(itemIds, targetParentId).map { it.toDomain() }
+        return filesApiService.batchMoveAsync(itemIds, targetParentId)
+            // Optimistic UI mirror of `batchDeleteAsync` above. On
+            // accept we eagerly relocate every moved row to the new
+            // parent so it disappears from the source folder's
+            // PagingSource (and would appear in the destination if
+            // the user navigates there before SSE catches up). We
+            // also clear remote-keys to prevent the old parent's
+            // cursor history bleeding into the new parent's paging
+            // (same hazard as `moveItem` / sync `batchMove` above).
+            // SSE `ITEM_UPDATED` arriving later is idempotent — the
+            // upsert will refresh the row with the same parentId.
+            .onSuccess {
+                coroutineScope {
+                    itemIds.map { id ->
+                        async {
+                            itemDao.updateParentId(id, targetParentId)
+                            remoteKeysDao.deleteById(id)
+                        }
+                    }.awaitAll()
+                }
+            }
+            .map { it.toDomain() }
     }
 
     override suspend fun pollBatchDeleteStatus(

@@ -68,7 +68,7 @@ data: {"eventId":12345,"eventType":"ITEM_CREATED","itemId":"uuid","operationId":
 | Field | Type | Description |
 |------|------|-------------|
 | `eventId` | Long | Sequential per user. Persistent until retention expires. |
-| `eventType` | `SyncEventType` | One of the 12 enum values below. |
+| `eventType` | `SyncEventType` | One of the 13 enum values below. |
 | `itemId` | UUID? | The affected file/folder, when applicable. |
 | `operationId` | UUID? | The async batch operation, when applicable. |
 | `payload` | String? | **Legacy** wire field. JSON-encoded string for events introduced before spec 015. |
@@ -92,7 +92,7 @@ Most SSE clients silently discard comments. If you've written your own parser, i
 
 ---
 
-## Event types (12)
+## Event types (13)
 
 ### ITEM_CREATED
 
@@ -280,6 +280,40 @@ A conflict was detected — either at upload-initiate, upload-complete, or while
 
 `mine.versionId` is `null` for initiate-time conflicts (no `FileVersion` was allocated yet). The same payload is **also** embedded in the 409 response body's `details.conflictDetected` for the request that triggered it.
 
+### UPLOAD_CANCELLED
+
+The server cancelled an in-flight upload session because its destination folder was deleted. Without this event the uploader would only see a generic 404 on their next `POST /uploads/{id}/complete` and have no way to tell apart "session expired" from "your destination is gone."
+
+- `itemId` — the cancelled upload session's `uploadId` (NOT a `content_items` id).
+- `operationId` — `null`.
+- `typedPayload` — `UploadCancelledPayload`:
+
+```json
+{
+  "_type": "UploadCancelled",
+  "uploadId": "uuid",
+  "parentId": "uuid",
+  "fileName": "report.pdf",
+  "reason": "PARENT_DELETED"
+}
+```
+
+`reason` is currently always `PARENT_DELETED`. The field is an enum, so additional causes (e.g. `SESSION_EXPIRED`) can be added later without breaking the wire contract.
+
+**Triggered by:**
+
+- `DELETE /files/{id}` where `{id}` is the destination folder of an active upload.
+- `POST /files/batch-delete` / `batch-delete-async` where the batch contains such a folder.
+- Recursive case: deleting an ancestor folder also fires the event for each in-flight session in the subtree.
+
+**Server-side guarantees:**
+
+- The associated S3 multipart upload is aborted post-commit (best-effort) — if the surrounding delete transaction rolls back, the upload is left intact.
+- The `upload_sessions` row is removed via the existing `parent_id` FK CASCADE; no extra cleanup is needed.
+- One `UPLOAD_CANCELLED` event is emitted per session, in addition to the `ITEM_DELETED` event for the folder itself.
+
+**Client action:** clear the local upload UI for `uploadId`, surface a "destination removed" error, and (optionally) prompt the user to retarget the upload to a different folder via a fresh `/uploads/initiate`.
+
 ### FILE_VERSION_CONFLICT_RESOLVED *(spec 016)*
 
 A conflict-resolution endpoint succeeded. Cross-device fan-out so other devices clear their conflict UI.
@@ -343,10 +377,10 @@ Both `latestEventTimestamp` and `latestEventId` are `null` if there are no event
 | Complete upload (conflict) | `FILE_VERSION_CONFLICT_DETECTED` |
 | Initiate upload (`baseVersionId` mismatch) | `FILE_VERSION_CONFLICT_DETECTED` |
 | Rename / move single item | `ITEM_UPDATED` |
-| Delete single item | `ITEM_DELETED` |
-| `POST /files/batch-delete` (sync) | `ITEM_DELETED` per item |
+| Delete single item | `ITEM_DELETED` (+ `UPLOAD_CANCELLED` per in-flight upload in the deleted subtree) |
+| `POST /files/batch-delete` (sync) | `ITEM_DELETED` per item (+ `UPLOAD_CANCELLED` per in-flight upload in the deleted subtree) |
 | `POST /files/batch-move` (sync) | `ITEM_UPDATED` per item |
-| `POST /files/batch-delete-async` | `OPERATION_PROGRESS`, `ITEM_DELETED` per success, `ITEM_OPERATION_FAILED` per failure, terminal `OPERATION_COMPLETED` or `OPERATION_FAILED` |
+| `POST /files/batch-delete-async` | `OPERATION_PROGRESS`, `ITEM_DELETED` per success (+ `UPLOAD_CANCELLED` per in-flight upload), `ITEM_OPERATION_FAILED` per failure, terminal `OPERATION_COMPLETED` or `OPERATION_FAILED` |
 | `POST /files/batch-move-async` | same with `ITEM_UPDATED` per success |
 | `POST /resolve/keep-mine` (success) | `FILE_VERSION_CONFLICT_RESOLVED` (`kind=KEEP_MINE`) |
 | `POST /resolve/keep-mine` (stale base) | `FILE_VERSION_CONFLICT_DETECTED` (and 409) |

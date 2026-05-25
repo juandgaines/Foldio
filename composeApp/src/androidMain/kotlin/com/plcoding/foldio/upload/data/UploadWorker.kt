@@ -46,6 +46,9 @@ internal class UploadWorker(
 
     private val workerMasterKeyProvider: WorkerMasterKeyProvider by inject()
     private val uploadRepository: UploadRepository by inject()
+    private val pendingUploadDao: com.plcoding.foldio.upload.data.database.PendingUploadDao by inject()
+
+    private var displayName: String = ""
 
     override suspend fun doWork(): Result = coroutineScope {
         val uploadId = inputData.getString(KEY_UPLOAD_ID)?.takeIf { it.isNotBlank() }
@@ -53,6 +56,14 @@ internal class UploadWorker(
 
         val masterKey = workerMasterKeyProvider.unwrapWorkerKey()
             ?: return@coroutineScope Result.failure()
+
+        // R5.2d fix-loop — resolve displayName at Worker start so the
+        // notification can show the filename + percentage. Held in a
+        // member so both publishProgress and createForegroundInfo can
+        // read it without re-querying. The DAO row exists here because
+        // the Worker hasn't yet called complete (which deletes the row
+        // on success).
+        displayName = pendingUploadDao.findById(uploadId)?.displayName.orEmpty()
 
         trySetForeground(progress = 0, total = 0)
 
@@ -70,6 +81,16 @@ internal class UploadWorker(
                 is DomainResult.Success -> Result.success()
                 is DomainResult.Failure -> when (r.error) {
                     is UploadError.Network -> Result.retry()
+                    // ChunkRetryExhausted means the chunk-loop's bounded
+                    // retry (3 attempts) burned out — typical cause is a
+                    // bandwidth-constrained tunnel (ngrok / mobile) where
+                    // each PUT exceeds the per-request timeout. Hand back
+                    // to WorkManager's exponential backoff (default 30s,
+                    // doubling) — by the next attempt the network may
+                    // have recovered, and the chunk loop will resume from
+                    // pending_uploads.lastSuccessfulChunk (no wasted
+                    // re-uploads of already-PUT chunks).
+                    is UploadError.ChunkRetryExhausted -> Result.retry()
                     else -> Result.failure()
                 }
             }
@@ -139,9 +160,14 @@ internal class UploadWorker(
             )
         }
 
+        val title = if (displayName.isNotEmpty()) {
+            "Uploading $displayName"
+        } else {
+            "Uploading…"
+        }
         val builder = NotificationCompat.Builder(applicationContext, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.stat_sys_upload)
-            .setContentTitle("Uploading…")
+            .setContentTitle(title)
             .setContentText(progressLabel(progress, total))
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setOngoing(true)
@@ -167,7 +193,12 @@ internal class UploadWorker(
     }
 
     private fun progressLabel(progress: Int, total: Int): String =
-        if (total > 0) "Chunk $progress of $total" else "Preparing…"
+        if (total > 0) {
+            val pct = ((progress.toFloat() / total.toFloat()) * 100f).toInt().coerceIn(0, 100)
+            "$pct%"
+        } else {
+            "Preparing…"
+        }
 
     private fun ensureChannel() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
@@ -190,6 +221,18 @@ internal class UploadWorker(
         internal const val KEY_PROGRESS_COMPLETED = "completedChunks"
         internal const val KEY_PROGRESS_TOTAL = "totalChunks"
         internal const val TAG = "upload"
+
+        // Prefix-tagged uploadId. WorkManager auto-adds the Worker class's
+        // fully-qualified name as a tag (e.g. "com.plcoding.foldio.upload.
+        // data.UploadWorker"), so filtering WorkInfo.tags with
+        // "anything that isn't TAG" non-deterministically picked the FQN
+        // tag whenever HashSet iteration landed on it first (R5.2d device
+        // bug: one of four uploads silently failed to wire its row).
+        // Recovering the uploadId via this explicit prefix is the only
+        // shape that survives WorkManager auto-tagging and any future tag
+        // that anyone adds.
+        internal const val UPLOAD_ID_TAG_PREFIX = "uploadId:"
+
         internal const val CHANNEL_ID = "upload_progress"
         private const val NOTIFICATION_ID = 0xF01D10
     }

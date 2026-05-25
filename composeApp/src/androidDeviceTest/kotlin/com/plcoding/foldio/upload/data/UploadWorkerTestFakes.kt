@@ -6,6 +6,7 @@ import com.plcoding.foldio.core.domain.crypto.MasterKeyStore
 import com.plcoding.foldio.core.domain.util.Result as DomainResult
 import com.plcoding.foldio.filemanagement.domain.FileType
 import com.plcoding.foldio.filemanagement.domain.Item
+import com.plcoding.foldio.upload.domain.BatchUploadEntry
 import com.plcoding.foldio.upload.domain.SourceFile
 import com.plcoding.foldio.upload.domain.UploadError
 import com.plcoding.foldio.upload.domain.UploadProgress
@@ -40,6 +41,12 @@ internal class FakeUploadRepository : UploadRepository {
         baseVersionId: String?,
         keepBothToken: String?,
     ): DomainResult<String, UploadError> =
+        DomainResult.Failure(UploadError.SourceUnreadable())
+
+    override suspend fun uploadBatch(
+        sources: List<SourceFile>,
+        parentId: String?,
+    ): DomainResult<List<BatchUploadEntry>, UploadError> =
         DomainResult.Failure(UploadError.SourceUnreadable())
 
     override suspend fun resume(uploadId: String): DomainResult<Item, UploadError> =

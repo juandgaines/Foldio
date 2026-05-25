@@ -6,7 +6,31 @@ import androidx.work.WorkManager
 import com.plcoding.foldio.upload.data.database.PendingUploadDao
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.transform
+
+/**
+ * Recovers the per-upload `uploadId` from a [WorkInfo]'s tag set.
+ *
+ * Tags are the only stable identity channel on `WorkInfo` — `inputData` is
+ * not exposed and `outputData` is empty unless the Worker explicitly
+ * returns `Result.success(workDataOf(...))`. The scheduler adds the
+ * uploadId as a prefix-namespaced tag (`uploadId:<uuid>`) so this lookup
+ * is deterministic regardless of:
+ *
+ *  - `Set<String>` iteration order (the R5.2d bug — one of four uploads'
+ *    `firstOrNull { it != TAG }` landed on the auto-added FQN tag
+ *    `com.plcoding.foldio.upload.data.UploadWorker` instead of the uuid),
+ *  - WorkManager auto-adding the Worker class's FQN as a sibling tag, or
+ *  - anyone adding additional tags in the future.
+ *
+ * Returns `null` when no prefixed tag is present (foreign Worker, or one
+ * enqueued by an older build before this prefix was introduced).
+ */
+internal fun recoverUploadIdFromTags(tags: Set<String>): String? =
+    tags.firstOrNull { it.startsWith(UploadWorker.UPLOAD_ID_TAG_PREFIX) }
+        ?.removePrefix(UploadWorker.UPLOAD_ID_TAG_PREFIX)
+        ?.takeIf { it.isNotEmpty() }
 
 /**
  * Android [UploadProgressSource]: wraps
@@ -15,12 +39,10 @@ import kotlinx.coroutines.flow.transform
  *
  * ## How `uploadId` is recovered from a WorkInfo
  *
- * The Worker is enqueued with both `UploadWorker.TAG` and the per-upload
- * `uploadId` as tags by [AndroidBackgroundUploadScheduler.enqueueUpload].
- * `WorkInfo.tags` is the only stable channel — `inputData` is not exposed
- * on `WorkInfo`, and `outputData` is empty unless the Worker explicitly
- * returns `Result.success(workDataOf(...))`. We pick the first tag that is
- * not the global `TAG` constant as the `uploadId`.
+ * See [recoverUploadIdFromTags] — the scheduler stamps the uploadId as a
+ * prefixed tag (`uploadId:<uuid>`) and this observer reads it back via
+ * the same prefix. Anything looser than a prefix is fragile against the
+ * Worker-class FQN that WorkManager auto-tags onto every WorkRequest.
  *
  * ## Why we de-duplicate by `WorkInfo.id`
  *
@@ -78,11 +100,23 @@ internal class WorkManagerUploadProgressSource(
                     // (relaunch after process death).
                     if (isHistoricalFlush) continue
 
-                    val uploadId = info.tags.firstOrNull { it != UploadWorker.TAG }
-                        ?: continue
+                    val uploadId = recoverUploadIdFromTags(info.tags) ?: continue
 
+                    // R5.2d fix-loop — on SUCCEEDED, the Worker has already
+                    // called `pendingUploadDao.delete(uploadId)` as part of
+                    // its complete handler, so `findById` returns null. We
+                    // MUST NOT drop the terminal event here — the
+                    // `BatchUploadAggregator` keys updates by `uploadId`
+                    // and uses the displayName it already stored at
+                    // `startBatch` time, so emitting with an empty
+                    // displayName is correct for the sheet. The snackbar
+                    // copy degrades to a generic "Upload complete" string
+                    // when displayName is empty, which is an acceptable
+                    // trade-off given the alternative is the row staying
+                    // stuck on `Uploading` forever with Cancel visible
+                    // (user-reported device-test bug).
                     val displayName = pendingUploadDao.findById(uploadId)?.displayName
-                        ?: continue
+                        .orEmpty()
 
                     val event = when (info.state) {
                         WorkInfo.State.SUCCEEDED -> UploadTerminalEvent.Completed(
@@ -104,5 +138,54 @@ internal class WorkManagerUploadProgressSource(
                     if (event != null) emit(event)
                 }
             }
+    }
+
+    /**
+     * R5.2d — running-progress flow. Reads `WorkInfo.progress` for every
+     * RUNNING Worker tagged with [UploadWorker.TAG] and emits a
+     * [UploadRunningProgress] per (uploadId, sample) so the
+     * [BatchUploadAggregator] can advance the row from `Queued` to
+     * `Uploading` with a live fraction.
+     *
+     * Why we map per-WorkInfo (not per-batch): a batch of N Workers
+     * progresses independently and may interleave; the aggregator keys on
+     * uploadId so a flat per-Worker stream is the correct shape.
+     *
+     * Why we read `progress` (not `outputData`): `outputData` is only set
+     * on terminal `Result.success(...)`. Live progress lives in
+     * `WorkInfo.progress`, which `getWorkInfosByTagFlow` updates each time
+     * the Worker calls `setProgress(...)`.
+     *
+     * No first-emission flush is needed: only RUNNING workers are
+     * interesting, and a Worker that was RUNNING in a prior process is
+     * either still running now (and will re-emit its current progress on
+     * the first emission — that's fine) or has terminated (filtered out
+     * by the `state == RUNNING` predicate).
+     */
+    override fun observeRunning(): Flow<UploadRunningProgress> {
+        return WorkManager.getInstance(context)
+            .getWorkInfosByTagFlow(UploadWorker.TAG)
+            .map { workInfos ->
+                workInfos.mapNotNull { info ->
+                    if (info.state != WorkInfo.State.RUNNING) return@mapNotNull null
+                    val completed = info.progress.getInt(
+                        UploadWorker.KEY_PROGRESS_COMPLETED, 0,
+                    )
+                    val total = info.progress.getInt(
+                        UploadWorker.KEY_PROGRESS_TOTAL, 0,
+                    )
+                    if (total <= 0) return@mapNotNull null
+                    val uploadId = recoverUploadIdFromTags(info.tags)
+                        ?: return@mapNotNull null
+                    val displayName = pendingUploadDao.findById(uploadId)?.displayName
+                        ?: return@mapNotNull null
+                    UploadRunningProgress(
+                        uploadId = uploadId,
+                        displayName = displayName,
+                        fraction = (completed.toFloat() / total.toFloat()).coerceIn(0f, 1f),
+                    )
+                }
+            }
+            .transform { samples -> samples.forEach { emit(it) } }
     }
 }

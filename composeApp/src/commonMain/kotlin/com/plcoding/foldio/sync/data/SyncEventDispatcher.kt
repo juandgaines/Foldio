@@ -21,6 +21,8 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /**
@@ -74,10 +76,22 @@ internal class SyncEventDispatcher(
     )
     override val dispatcherEvents: Flow<SyncDispatcherEvent> = _dispatcherEvents.receiveAsFlow()
 
+    /**
+     * Per-event-type receipt counter. Logged on every event so the user can
+     * `adb logcat -s SyncDispatcher:I` and correlate the running totals
+     * against the backend's `Sync event persisted: id=N type=…` log lines.
+     * Helps triage multi-device sync drift (issue #111) where it's currently
+     * impossible to tell whether the client missed an event or applied it
+     * silently.
+     */
+    private val receivedCounts: MutableMap<String, Long> = mutableMapOf()
+    private val countMutex = Mutex()
+
     init {
         applicationScope.launch {
             syncRepository.events.collect { event ->
                 try {
+                    logReceipt(event)
                     handle(event)
                 } catch (e: CancellationException) {
                     throw e
@@ -87,6 +101,42 @@ internal class SyncEventDispatcher(
                 }
             }
         }
+    }
+
+    /**
+     * Single-line per-event log with stable fields. Matches the backend's
+     * `id=…` + `itemId=…` shorthand so a grep on either side lines up. The
+     * `totals=` running map makes "did we miss any?" diagnosable at a glance.
+     */
+    private suspend fun logReceipt(event: SyncEvent) {
+        val type = event::class.simpleName ?: "Unknown"
+        val id = event.eventId
+        val (itemId, parentId, operationId) = when (event) {
+            is SyncEvent.ItemCreated -> Triple(event.itemId, event.parentId, null)
+            is SyncEvent.ItemUpdated -> Triple(event.itemId, event.parentId, null)
+            is SyncEvent.ItemDeleted -> Triple(event.itemId, null, null)
+            is SyncEvent.ItemOperationFailed -> Triple(event.itemId, null, event.operationId)
+            is SyncEvent.OperationProgress -> Triple(null, null, event.operationId)
+            is SyncEvent.OperationCompleted -> Triple(null, null, event.operationId)
+            is SyncEvent.OperationFailed -> Triple(null, null, event.operationId)
+            else -> Triple(null, null, null)
+        }
+        countMutex.withLock {
+            receivedCounts[type] = (receivedCounts[type] ?: 0L) + 1L
+        }
+        val totalsSnapshot = countMutex.withLock { receivedCounts.toMap() }
+        logger.info(
+            tag = TAG,
+            message = buildString {
+                append("RX ")
+                append(type)
+                append(" id=").append(id)
+                append(" itemId=").append(itemId?.take(8) ?: "-")
+                append(" parent=").append(parentId?.take(8) ?: "-")
+                if (operationId != null) append(" op=").append(operationId.take(8))
+                append(" totals=").append(totalsSnapshot)
+            },
+        )
     }
 
     private suspend fun handle(event: SyncEvent) {

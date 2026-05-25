@@ -41,7 +41,34 @@ import kotlinx.coroutines.flow.Flow
  */
 interface UploadProgressSource {
     fun observe(): Flow<UploadTerminalEvent>
+
+    /**
+     * R5.2d — running-progress flow. Emits a [UploadRunningProgress] each time
+     * a Worker / BGTask publishes a chunk-progress update. Surfaced to
+     * [BatchUploadAggregator.onProgress] so the
+     * [BatchUploadProgressSheet] rows advance from `Queued` to `Uploading`
+     * with a live fraction (instead of staying stuck on `Queued` until the
+     * terminal event arrives, which used to be R5.2d's most visible bug
+     * on a real device).
+     *
+     * Implementations MUST NOT re-emit historical RUNNING WorkInfo on the
+     * first emission — only Workers actively running in this app session
+     * are interesting. The aggregator no-ops for uploadIds it doesn't know,
+     * so a stale RUNNING emission would be harmless but noisy.
+     */
+    fun observeRunning(): Flow<UploadRunningProgress>
 }
+
+/**
+ * R5.2d — per-row running progress sample emitted by [UploadProgressSource]
+ * during a Worker / BGTask chunk loop. Surfaced to the VM as
+ * `aggregator.onProgress(uploadId, fraction)`.
+ */
+data class UploadRunningProgress(
+    val uploadId: String,
+    val displayName: String,
+    val fraction: Float,
+)
 
 /**
  * ViewModel-facing wrapper around the platform [UploadProgressSource].
@@ -60,6 +87,9 @@ class UploadProgressObserver(private val source: UploadProgressSource) {
      * SUCCEEDED / FAILED transition does).
      */
     fun observe(): Flow<UploadTerminalEvent> = source.observe()
+
+    /** R5.2d — running per-row progress. See [UploadProgressSource.observeRunning]. */
+    fun observeRunning(): Flow<UploadRunningProgress> = source.observeRunning()
 }
 
 /**

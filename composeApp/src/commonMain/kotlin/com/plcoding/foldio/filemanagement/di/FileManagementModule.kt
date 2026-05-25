@@ -1,6 +1,7 @@
 package com.plcoding.foldio.filemanagement.di
 
 import com.plcoding.foldio.core.database.FoldioDatabase
+import com.plcoding.foldio.core.presentation.batch.GlobalBatchUploadSheetViewModel
 import com.plcoding.foldio.filemanagement.data.FileRepositoryImpl
 import com.plcoding.foldio.filemanagement.data.FilesApiService
 import com.plcoding.foldio.filemanagement.data.ItemPathResolverImpl
@@ -9,6 +10,7 @@ import com.plcoding.foldio.filemanagement.data.StorageApiService
 import com.plcoding.foldio.filemanagement.domain.FileRepository
 import com.plcoding.foldio.filemanagement.domain.ItemPathResolver
 import com.plcoding.foldio.filemanagement.domain.RecentSearchesRepository
+import com.plcoding.foldio.filemanagement.presentation.browser.BatchUploadAggregator
 import com.plcoding.foldio.filemanagement.presentation.browser.FileBrowserViewModel
 import com.plcoding.foldio.filemanagement.presentation.move.MovePickerViewModel
 import com.plcoding.foldio.filemanagement.presentation.picker.BatchMovePickerViewModel
@@ -35,7 +37,24 @@ val fileManagementModule = module {
     // R5.2a: FileBrowserViewModel now consumes UploadRepository + SourceFileFactory
     // for the FAB-driven upload path. Both are bound in the upload module
     // (shared-dev owns the SourceFileFactory actuals).
+    //
+    // R5.2d: BatchUploadAggregator is `single`-scoped so batch upload state
+    // survives navigation across the bottom-nav graph — the user can leave
+    // Files mid-upload, browse Home / Recents / Sync / Settings, and still
+    // see the in-progress sheet via the App-level global mount. A factory
+    // scope would have produced a fresh aggregator on every screen
+    // re-entry and lost the in-flight rows.
+    single { BatchUploadAggregator() }
     viewModelOf(::FileBrowserViewModel)
+    // R5.2d review follow-up — the app-global batch-upload sheet host
+    // delegates to this ViewModel, which owns BOTH the action surface
+    // (cancel / retry / dismiss — no UploadRepository in the composable)
+    // AND the UploadProgressObserver feed that drives the shared
+    // BatchUploadAggregator. The aggregator stays a `single` injected only
+    // into the ViewModels that need it (here + FileBrowserViewModel), never
+    // into a composable or a standalone non-VM class. Collection starts in
+    // the VM's `init {}` — see its KDoc for why not `onStart`.
+    viewModelOf(::GlobalBatchUploadSheetViewModel)
     viewModel { params -> MovePickerViewModel(itemId = params.get(), fileRepository = get()) }
     // UPG-013-015: batch picker takes a typed `List<String>` from the
     // nav route. Koin's `parametersOf(route.itemIds)` injects it here.

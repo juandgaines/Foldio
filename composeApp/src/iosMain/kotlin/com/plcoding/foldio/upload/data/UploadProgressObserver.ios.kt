@@ -25,4 +25,14 @@ import kotlinx.coroutines.flow.Flow
  */
 internal class IosUploadProgressSource : UploadProgressSource {
     override fun observe(): Flow<UploadTerminalEvent> = IosUploadTerminalEventBus.events
+
+    /**
+     * R5.2d — running progress samples published by [UploadBGTaskHandler]
+     * via [IosUploadRunningProgressBus]. Same `replay = 0` contract as
+     * the terminal bus: if the BGTask publishes while no foreground
+     * observer is subscribed, the sample drops (the next sample will
+     * supersede; the aggregator clamps to monotonic fractions).
+     */
+    override fun observeRunning(): Flow<UploadRunningProgress> =
+        IosUploadRunningProgressBus.samples
 }

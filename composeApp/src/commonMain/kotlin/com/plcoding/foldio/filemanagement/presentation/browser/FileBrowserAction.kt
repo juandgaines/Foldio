@@ -60,6 +60,38 @@ sealed interface FileBrowserAction {
      */
     data object RetryUpload : FileBrowserAction
 
+    // -----------------------------------------------------------------
+    // R5.2d — batch-upload sheet actions
+    // -----------------------------------------------------------------
+
+    /**
+     * R5.2d: Cancel All button in `BatchUploadProgressSheet`. Cancels every
+     * in-flight Worker in the current batch and hides the sheet
+     * (AC-R5-2d-048).
+     */
+    data object CancelAllBatchUploads : FileBrowserAction
+
+    /**
+     * R5.2d: per-row Cancel in `BatchUploadProgressSheet`. Cancels ONLY the
+     * targeted upload; sibling rows continue (AC-R5-2d-047).
+     */
+    data class CancelBatchUploadRow(val uploadId: String) : FileBrowserAction
+
+    /**
+     * R5.2d: per-row Retry in `BatchUploadProgressSheet`. Re-enqueues ONLY
+     * the failed upload's Worker (AC-R5-2d-046). Re-encryption is avoided —
+     * the `PendingUploadEntity` row + temp cipher blob from the original
+     * attempt are reused.
+     */
+    data class RetryBatchUploadRow(val uploadId: String) : FileBrowserAction
+
+    /**
+     * R5.2d: user tapped "Dismiss" in `BatchUploadProgressSheet` (or swiped
+     * the sheet down). UI-only — does NOT cancel any Worker. Underlying
+     * rows continue to update (AC-R5-2d-028, AC-R5-2d-035).
+     */
+    data object DismissBatchUploadSheet : FileBrowserAction
+
     // Dialog actions
     data class CreateFolder(val name: String) : FileBrowserAction
     data class RenameItem(val newName: String) : FileBrowserAction

@@ -81,6 +81,54 @@ interface UploadRepository {
     ): Result<String, UploadError>
 
     /**
+     * R5.2d multi-file batch entry point. For each [sources] element:
+     *
+     *  1. Encrypt the plaintext to its own temp cipher blob.
+     *  2. `POST /uploads/initiate` to mint a server `uploadId`.
+     *  3. Persist a separate `PendingUploadEntity` row.
+     *  4. Enqueue a separate Worker / BGTask via
+     *     [BackgroundUploadScheduler.enqueueUpload] keyed on `uploadId`.
+     *
+     * Sources are processed **sequentially** in pick order: encryption is
+     * CPU-bound (chunked AES-GCM) and per-file temp cipher disk writes
+     * compete for the same I/O bus, so a serial loop avoids N-times burst
+     * pressure (PERF-001). The chunk PUT loops themselves run inside the
+     * platform Workers and can interleave per WorkManager / BGTask policy.
+     *
+     * ## One-failure-doesn't-affect-siblings
+     *
+     * If encryption or `/uploads/initiate` fails for source N, sources
+     * 0..N-1 that have already been persisted and enqueued continue
+     * uploading unaffected; sources N+1..end-1 are STILL attempted. The
+     * returned list contains only the `uploadId`s for sources that
+     * successfully enqueued. The first failure is captured and returned
+     * inside `Result.Failure` ONLY if every source failed; otherwise the
+     * method returns `Result.Success(uploadIds)` and per-row failures are
+     * surfaced via `WorkInfo` / `IosUploadTerminalEventBus` for the
+     * sources that succeeded enqueue but failed mid-Worker.
+     *
+     * Each returned [BatchUploadEntry] pairs an `uploadId` with the
+     * originating source's `displayName`, so the ViewModel can render
+     * per-row state without re-aligning by positional index (positional
+     * pairing would misalign every row after the first failure since the
+     * returned list is shorter than the source list).
+     *
+     * @param sources files to upload, in pick order. Must be `<= MAX_BATCH_FILES`
+     *                — the picker enforces this; the repository does not
+     *                re-check.
+     * @param parentId Optional parent folder UUID. `null` ⇒ root. Applied
+     *                 to every source in the batch.
+     * @return `Result.Success(entries)` when at least one source enqueued,
+     *         where each entry carries the `(uploadId, displayName)` pair;
+     *         `Result.Failure(firstError)` only when every source failed.
+     */
+    suspend fun uploadBatch(
+        sources: List<SourceFile>,
+        parentId: String?,
+        onEachEnqueued: suspend (BatchUploadEntry) -> Unit = {},
+    ): Result<List<BatchUploadEntry>, UploadError>
+
+    /**
      * Legacy foreground resume. The associated `pending_uploads` row supplies
      * `(fileId, versionId, plaintextSize, chunkSize, chunkCount, sourceRef)`;
      * the implementation re-opens the source from the temp cipher store, skips

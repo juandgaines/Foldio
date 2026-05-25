@@ -429,6 +429,13 @@ class AuthRepositoryImplBodyShapeTest {
         ) = com.plcoding.foldio.core.domain.util.Result.Failure(
             com.plcoding.foldio.upload.domain.UploadError.SessionExpired,
         )
+        override suspend fun uploadBatch(
+            sources: List<com.plcoding.foldio.upload.domain.SourceFile>,
+            parentId: String?,
+            onEachEnqueued: suspend (com.plcoding.foldio.upload.domain.BatchUploadEntry) -> Unit,
+        ) = com.plcoding.foldio.core.domain.util.Result.Failure(
+            com.plcoding.foldio.upload.domain.UploadError.SessionExpired,
+        )
         override suspend fun resume(uploadId: String) =
             com.plcoding.foldio.core.domain.util.Result.Failure(
                 com.plcoding.foldio.upload.domain.UploadError.SessionExpired,

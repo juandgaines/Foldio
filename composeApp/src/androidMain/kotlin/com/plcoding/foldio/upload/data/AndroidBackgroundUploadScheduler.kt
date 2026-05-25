@@ -39,11 +39,15 @@ internal class AndroidBackgroundUploadScheduler(
         val request = OneTimeWorkRequestBuilder<UploadWorker>()
             .setInputData(workDataOf(UploadWorker.KEY_UPLOAD_ID to uploadId))
             .addTag(UploadWorker.TAG)
-            // Per-upload tag so UploadProgressObserver can recover the
-            // uploadId from WorkInfo.tags — inputData is not exposed on
-            // WorkInfo, and the unique-work-name lookup requires knowing
-            // the id up front (wrong shape for a "watch all uploads" flow).
-            .addTag(uploadId)
+            // Per-upload tag, prefix-namespaced so UploadProgressObserver
+            // can recover the uploadId from WorkInfo.tags deterministically.
+            // inputData is not exposed on WorkInfo, and the unique-work-name
+            // lookup requires knowing the id up front (wrong shape for a
+            // "watch all uploads" flow). The bare-uuid variant used in
+            // R5.2c–R5.2d was non-deterministic because WorkManager
+            // auto-adds the Worker class FQN as a sibling tag — see
+            // [UploadWorker.UPLOAD_ID_TAG_PREFIX] for the full story.
+            .addTag("${UploadWorker.UPLOAD_ID_TAG_PREFIX}$uploadId")
             .setConstraints(constraints)
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, BACKOFF_INITIAL_SECONDS, TimeUnit.SECONDS)
             .build()

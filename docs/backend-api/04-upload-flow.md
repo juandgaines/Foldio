@@ -246,6 +246,17 @@ Finalize the upload. The server completes the S3 multipart upload, recomputes SH
 
 **SSE event:** `ITEM_CREATED` (new file) or `ITEM_UPDATED` (new version of existing file). On version conflict, `FILE_VERSION_CONFLICT_DETECTED` is emitted in addition to the 409.
 
+### Parent-deletion race
+
+If the destination folder (`parentId` at `/initiate`) is deleted while chunks are being uploaded, the server cancels the session before the client reaches `/complete`. The flow:
+
+1. The delete fires `UPLOAD_CANCELLED` over SSE with `{ uploadId, parentId, fileName, reason: "PARENT_DELETED" }` — see [SSE events](05-sse-events.md#upload_cancelled).
+2. The in-progress S3 multipart upload is aborted post-commit.
+3. The `upload_sessions` row is removed via FK CASCADE.
+4. The subsequent `POST /uploads/{id}/complete` returns `404 NOT_FOUND` (session no longer exists).
+
+**Client guidance:** treat `UPLOAD_CANCELLED` as authoritative when present — do not retry the upload to the same `parentId`. If you only see the 404 on `/complete` (e.g., SSE missed during reconnect), check `GET /sync/status` and consult retained `UPLOAD_CANCELLED` events to distinguish this case from a generic session-expired 404.
+
 ---
 
 ## Step 5: Cancel (optional)

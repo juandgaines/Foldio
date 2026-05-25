@@ -16,6 +16,7 @@ import com.plcoding.foldio.upload.data.database.PendingUploadEntity
 import com.plcoding.foldio.upload.data.dto.CompleteUploadRequest
 import com.plcoding.foldio.upload.data.dto.InitiateUploadRequest
 import com.plcoding.foldio.upload.data.dto.UploadSessionStatus
+import com.plcoding.foldio.upload.domain.BatchUploadEntry
 import com.plcoding.foldio.upload.domain.SourceFile
 import com.plcoding.foldio.upload.domain.UploadError
 import com.plcoding.foldio.upload.domain.UploadProgress
@@ -23,6 +24,8 @@ import com.plcoding.foldio.upload.domain.UploadProgress.Phase
 import com.plcoding.foldio.upload.domain.UploadRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
@@ -256,6 +259,56 @@ internal class UploadRepositoryImpl(
         Result.Success(uploadId)
     }
 
+    override suspend fun uploadBatch(
+        sources: List<SourceFile>,
+        parentId: String?,
+        onEachEnqueued: suspend (BatchUploadEntry) -> Unit,
+    ): Result<List<BatchUploadEntry>, UploadError> = withContext(dispatchers.default) {
+        // Sequential per PERF-001: encryption is CPU-bound and per-file temp
+        // cipher writes share the same I/O bus, so a serial loop avoids
+        // N-times burst pressure. The chunk PUT loops themselves run in
+        // separate Workers and can interleave per platform policy.
+        val entries = mutableListOf<BatchUploadEntry>()
+        var firstError: UploadError? = null
+        for (source in sources) {
+            // Capture displayName at the call site so the returned entry
+            // pairs uploadId with the originating source — positional
+            // pairing in the VM would misalign rows after the first failure
+            // because the returned list is shorter than the input list.
+            when (val r = upload(source, parentId)) {
+                is Result.Success -> {
+                    val entry = BatchUploadEntry(
+                        uploadId = r.data,
+                        displayName = source.displayName,
+                    )
+                    entries += entry
+                    // Stream the entry to the caller (typically the VM's
+                    // aggregator.addRow) so the sheet can render this row
+                    // immediately — without waiting for the rest of the
+                    // batch to finish encrypting + initiating. For 9 small
+                    // files the user previously saw "nothing happens" for
+                    // several seconds before the sheet appeared.
+                    onEachEnqueued(entry)
+                }
+                is Result.Failure -> {
+                    if (firstError == null) firstError = r.error
+                    // Continue with the next source so siblings 0..N-1 that
+                    // already enqueued are not aborted, and siblings
+                    // N+1..end-1 still get their chance.
+                }
+            }
+        }
+        if (entries.isNotEmpty()) {
+            Result.Success(entries)
+        } else {
+            // Every source failed — surface the first error so the VM can
+            // route to an actionable snackbar.
+            Result.Failure(
+                firstError ?: UploadError.SourceUnreadable(detail = "empty batch")
+            )
+        }
+    }
+
     override suspend fun resume(uploadId: String): Result<Item, UploadError> =
         withContext(dispatchers.default) {
             val masterKey = masterKeyVault.get()
@@ -384,6 +437,12 @@ internal class UploadRepositoryImpl(
         digest: CiphertextDigest,
     ) {
         for (index in 0 until chunkCount) {
+            // The chunk loop's suspension points (tempCipherStore.append,
+            // digest.update) are not guaranteed to be cooperative cancel
+            // points; ensureActive() lets a Cancel-All / logout cancellation
+            // be observed within one chunk rather than after the entire
+            // encryption pass completes (a 1 GB file is ~200 chunks).
+            currentCoroutineContext().ensureActive()
             val offset = index.toLong() * chunkSize
             val length = if (index == chunkCount - 1) {
                 (plaintextSize - offset).toInt()

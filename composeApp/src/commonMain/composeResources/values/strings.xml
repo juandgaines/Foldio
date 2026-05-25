@@ -367,6 +367,7 @@
     <string name="files_batch_delete">Delete</string>
     <string name="files_batch_move">Move</string>
     <string name="files_batch_too_many">Maximum 100 items per operation.</string>
+    <!-- TODO: drop with BatchProgressCard cleanup PR — kept for one cycle, dead-code as of optimistic-snackbar refactor -->
     <string name="files_batch_progress_delete">Deleting %1$d items…</string>
     <string name="files_batch_progress_move">Moving %1$d items…</string>
     <string name="files_batch_completed_delete">Deleted %1$d items.</string>
@@ -386,6 +387,17 @@
     <string name="files_batch_move_error_singular">Could not move %1$d item</string>
     <string name="files_batch_move_error_plural">Could not move %1$d items</string>
     <string name="files_batch_retry">Retry</string>
+    <!-- Optimistic in-flight snackbars (fired the moment the async batch endpoint accepts). -->
+    <string name="files_batch_delete_inflight_singular">Deleting 1 file…</string>
+    <string name="files_batch_delete_inflight_plural">Deleting %1$d files…</string>
+    <string name="files_batch_move_inflight_singular">Moving 1 file to %1$s…</string>
+    <string name="files_batch_move_inflight_plural">Moving %1$d files to %2$s…</string>
+    <string name="files_batch_move_target_root">root</string>
+    <string name="files_batch_move_target_fallback">destination</string>
+    <!-- Global batch-upload re-open chip (bottom-end FAB) accessibility copy. -->
+    <string name="batch_upload_reopen_chip_in_flight">Show %1$d in-flight uploads</string>
+    <string name="batch_upload_reopen_chip_recent">Show recent uploads</string>
+
     <string name="files_batch_move_dialog_title_singular">Move 1 item?</string>
     <string name="files_batch_move_dialog_title_plural">Move %1$d items?</string>
     <string name="files_batch_move_dialog_body">Move to "%1$s"?</string>
@@ -497,4 +509,17 @@
     <string name="upload_error_chunk_retry_exhausted">Upload failed after multiple retries. Please try again.</string>
     <string name="upload_error_network_no_internet">No internet connection. The upload will resume when you\'re back online.</string>
     <string name="upload_error_network_generic">Network error during upload. Please try again.</string>
+
+    <!-- R5.2d batch upload sheet (see docs/design-cache/r5-2d-batch-upload.md §7). -->
+    <string name="batch_upload_sheet_title">Uploading</string>
+    <string name="batch_upload_aggregate_template">%1$d of %2$d uploaded · %3$d in progress</string>
+    <string name="batch_upload_status_queued">Waiting…</string>
+    <string name="batch_upload_status_uploading_template">%1$d%</string>
+    <string name="batch_upload_status_done">Uploaded</string>
+    <string name="batch_upload_status_failed">Failed</string>
+    <string name="batch_upload_action_cancel_all">Cancel All</string>
+    <string name="batch_upload_action_dismiss">Dismiss</string>
+    <string name="batch_upload_action_cancel">Cancel</string>
+    <!-- AC-R5-2d-044 snackbar copy for over-cap selection. -->
+    <string name="batch_upload_too_large_template">You selected %1$d files — maximum is %2$d. Please select fewer files.</string>
 </resources>

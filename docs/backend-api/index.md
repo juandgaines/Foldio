@@ -13,7 +13,7 @@
 | 2 | [Account](02-account.md) | `02-account.md` | Get account; legacy update endpoint (2 endpoints) |
 | 3 | [Files & Folders](03-items.md) | `03-items.md` | List/create/get/update/delete, recents, sync + async batch ops, download (15 endpoints) |
 | 4 | [File Upload Flow](04-upload-flow.md) | `04-upload-flow.md` | Chunked encrypted upload walkthrough (5 endpoints) |
-| 5 | [SSE Events](05-sse-events.md) | `05-sse-events.md` | Real-time sync, all 12 event types, typed payloads, reconnection (2 endpoints) |
+| 5 | [SSE Events](05-sse-events.md) | `05-sse-events.md` | Real-time sync, all 13 event types, typed payloads, reconnection (2 endpoints) |
 | 6 | [Version Management](06-versions.md) | `06-versions.md` | Version history, restore, pin, cleanup (6 endpoints) |
 | 7 | [Search](07-search.md) | `07-search.md` | Full-text item search (1 endpoint) |
 | 8 | [Storage](08-storage.md) | `08-storage.md` | Storage quota usage with breakdown by FileKind (1 endpoint) |
@@ -78,4 +78,4 @@
 - **Storage breakdown (spec 012).** `GET /storage/usage` now returns a per-`FileKind` breakdown.
 - **Files filters & sort (spec 014).** `GET /files` now accepts `sort`, `order`, `kind`.
 - **Async operation discovery (spec 010).** New `GET /operations` endpoint. Async batch operations now expose durable `failedItemsDetail` and a typed `ITEM_OPERATION_FAILED` SSE event.
-- **`SyncEventType` grew from 9 to 12 values**, and event payloads gained a typed `typedPayload` field alongside the legacy `payload` string. See [SSE Events](05-sse-events.md).
+- **`SyncEventType` grew from 9 to 13 values**, and event payloads gained a typed `typedPayload` field alongside the legacy `payload` string. The latest addition is `UPLOAD_CANCELLED`, fired when an in-flight upload's destination folder is deleted. See [SSE Events](05-sse-events.md).

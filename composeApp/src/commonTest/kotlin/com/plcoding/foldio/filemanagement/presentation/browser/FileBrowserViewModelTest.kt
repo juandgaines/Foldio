@@ -79,6 +79,7 @@ class FileBrowserViewModelTest {
         uploadRepository = uploadRepository,
         sourceFileFactory = sourceFileFactory,
         uploadProgressObserver = uploadProgressObserver.asObserver(),
+        batchUploadAggregator = BatchUploadAggregator(),
     )
 
     // --- UPG-002-015 / UPG-002-016: Sort state transitions -------------------

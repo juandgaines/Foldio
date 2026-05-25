@@ -135,17 +135,17 @@ IN_PROGRESS | COMPLETED | FAILED
 
 > No `PENDING` value — async operations transition straight from creation into `IN_PROGRESS`.
 
-### SyncEventType (12 values)
+### SyncEventType (13 values)
 
 ```
 ITEM_CREATED                   ITEM_UPDATED                ITEM_DELETED
 ITEM_OPERATION_FAILED          UPLOAD_PROGRESS             OPERATION_PROGRESS
 OPERATION_COMPLETED            OPERATION_FAILED            FULL_SYNC_REQUIRED
 SESSION_REVOKED                FILE_VERSION_CONFLICT_DETECTED
-FILE_VERSION_CONFLICT_RESOLVED
+FILE_VERSION_CONFLICT_RESOLVED UPLOAD_CANCELLED
 ```
 
-The last three were added by specs 010 and 016. See [SSE Events](05-sse-events.md).
+`ITEM_OPERATION_FAILED` was added by spec 010, `FILE_VERSION_CONFLICT_*` by spec 016, and `UPLOAD_CANCELLED` by the parent-deletion race fix. See [SSE Events](05-sse-events.md).
 
 ### ConflictResolutionKind
 

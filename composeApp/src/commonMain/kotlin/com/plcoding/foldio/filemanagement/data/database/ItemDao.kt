@@ -128,6 +128,17 @@ interface ItemDao {
     suspend fun deleteById(id: String)
 
     /**
+     * Optimistic-UI helper for batch move on the initiating device. After
+     * the server accepts a `/files/batch-move-async` request the repository
+     * eagerly relocates each moved row to the target parent so the source
+     * folder's PagingSource invalidates immediately — the user shouldn't
+     * have to wait for the SSE `ITEM_UPDATED` round-trip just to see the
+     * row leave the screen. `parentId` is nullable to model "move to root".
+     */
+    @Query("UPDATE items SET parentId = :newParentId WHERE id = :id")
+    suspend fun updateParentId(id: String, newParentId: String?)
+
+    /**
      * Paging refresh helper — clears all items at the given parent level so
      * `FilesRemoteMediator.load(REFRESH)` can repopulate atomically without
      * stale entries leaking through. Handles root (NULL parentId) via IS comparison;

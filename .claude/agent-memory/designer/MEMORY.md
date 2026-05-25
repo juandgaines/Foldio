@@ -1,3 +1,4 @@
+- [R5.2d Batch Upload Design](project_r5_2d_batch_upload.md) — 2026-05-21: single-tap FAB always opens multi-file picker; BatchUploadProgressSheet INVENTED atom (no Figma source — REDUCED CONFIDENCE for Phase 6); composed from ModalBottomSheet + FileTypeIcon + FoldioProgressBar
 - [R5.2a Upload Trigger Design](project_r5_2a_upload_trigger.md) — 2026-05-19: zero new DS atoms; FoldioFab + FoldioSnackbar already cover happy-path; keep `Icons.Default.Add` per Figma DS (NOT Upload from prompt)
 - [Design System Cache Status](project_design_system_cache.md) — VERIFIED cache at docs/design-cache/design-system.md; Figma tokens extracted, major deviations found
 - [Design System Deviations](project_deviations_found.md) — CRITICAL: entire color palette wrong, typography mismatched, button shape wrong; blocking feature work

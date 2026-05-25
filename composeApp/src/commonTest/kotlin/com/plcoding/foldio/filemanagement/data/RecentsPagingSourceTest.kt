@@ -244,6 +244,7 @@ private class RecordingItemDao : ItemDao {
     override suspend fun getRecents(limit: Int): List<ItemEntity> = emptyList()
     override suspend fun upsert(item: ItemEntity) = Unit
     override suspend fun deleteById(id: String) = Unit
+    override suspend fun updateParentId(id: String, newParentId: String?) = Unit
     override suspend fun clearByParent(parentId: String?) = Unit
     override suspend fun countByParent(parentId: String?): Int = 0
     override suspend fun clearAll() = Unit

@@ -16,6 +16,7 @@ import com.plcoding.foldio.upload.data.dto.InitiateUploadResponse
 import com.plcoding.foldio.upload.data.dto.UploadStatusDto
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
+import io.ktor.client.plugins.timeout
 import io.ktor.client.request.headers
 import io.ktor.client.request.post
 import io.ktor.client.request.put
@@ -128,6 +129,18 @@ internal open class UploadApiService(
                         append("X-Chunk-Checksum", "sha256:$chunkChecksumHex")
                     }
                     setBody(encryptedBytes)
+                    // Override the global 30s requestTimeoutMillis from
+                    // HttpClientFactory — a 5 MiB chunk through a
+                    // bandwidth-constrained tunnel (ngrok free tier ≈ 1
+                    // MB/s) plus a serverside S3 round-trip can easily
+                    // exceed 30s, especially when N Workers run in
+                    // parallel and contend for upstream bandwidth.
+                    // 5 minutes is the per-chunk ceiling. Transient
+                    // failures inside this window still get retried by
+                    // the chunk-loop (3 attempts) + Worker backoff.
+                    timeout {
+                        requestTimeoutMillis = CHUNK_PUT_TIMEOUT_MS
+                    }
                 }
             },
             handleResponse = { response ->
@@ -259,6 +272,20 @@ internal open class UploadApiService(
         } catch (_: IllegalArgumentException) {
             Result.Failure(DataError.Remote.CONFLICT)
         }
+    }
+
+    companion object {
+        /**
+         * Per-request timeout override for [putChunk]. The global
+         * `requestTimeoutMillis = 30s` from `HttpClientFactory` applies to
+         * fast REST calls; chunk PUTs stream multi-MB payloads through the
+         * user's network — through ngrok / mobile data this can exceed 30s
+         * easily, especially when N Workers run in parallel and contend for
+         * upstream bandwidth. 5 min ceiling is generous but bounded; the
+         * chunk-loop and Worker backoff still apply for transient errors
+         * inside this window.
+         */
+        internal const val CHUNK_PUT_TIMEOUT_MS: Long = 5 * 60 * 1000L
     }
 }
 

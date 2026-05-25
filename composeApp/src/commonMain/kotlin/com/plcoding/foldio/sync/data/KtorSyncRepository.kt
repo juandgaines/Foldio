@@ -37,6 +37,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.flatMapLatest
@@ -146,6 +147,18 @@ internal class KtorSyncRepository(
             wifiOk = wifiOk,
         )
     }
+        // CRITICAL: dedup identical gate decisions. Without this, every
+        // emission from any combine input (e.g., networkObserver.isConnected
+        // re-emitting `true` on Android's periodic ConnectivityManager
+        // callbacks) re-fires combine, and the flatMapLatest below cancels
+        // the active SSE stream + opens a new one — even though the gate
+        // state didn't actually change. Backend session-flapping logs
+        // (`Broadcast failed eventId=N sid=X: Broken pipe` every ~3s)
+        // surfaced this — the client was killing every SSE socket
+        // ~3s after open. Combined with the at-most-once `Last-Event-ID`
+        // replay semantics, ~70% of broadcast events were lost (issue #111
+        // root cause).
+        .distinctUntilChanged()
         .onEach { decision -> _status.value = decision.idleStatus() }
         .flatMapLatest { decision ->
             if (!decision.shouldConnect) {
@@ -177,6 +190,14 @@ internal class KtorSyncRepository(
     private fun openSseFlow(): Flow<SyncEvent> = callbackFlow {
         _status.value = SyncStatus.CONNECTING
         val resumeFromId = syncPreferences.lastEventId.firstOrNull()
+
+        // Diagnostic log for #111 triage. Each line = one SSE socket open.
+        // Before the distinctUntilChanged fix this fired every ~3s under
+        // load on Android (network-callback re-emissions cascading through
+        // the combine + flatMapLatest). After the fix it should fire only
+        // on real gate transitions: login, logout, network on/off, wifi
+        // policy change, manual retry, explicit revocation.
+        logger.info(TAG, "SSE openSseFlow resumeFromId=${resumeFromId ?: "-"}")
 
         httpClient.sse(
             urlString = constructRoute(SYNC_EVENTS_ROUTE),

@@ -69,6 +69,7 @@ private const val SOCKET_TIMEOUT_MS: Long = 30_000L
 fun createHttpClient(
     isDebug: Boolean,
     foldioLogger: FoldioLogger,
+    deviceIdProvider: DeviceIdProvider,
     extraConfig: HttpClientConfig<*>.() -> Unit = {},
 ): HttpClient {
     return HttpClient(createPlatformEngine()) {
@@ -123,6 +124,17 @@ fun createHttpClient(
         defaultRequest {
             url("$BASE_URL_HTTP/")
             contentType(ContentType.Application.Json)
+            // Backend-spec-017 device identity headers — emitted on every
+            // request (REST + SSE registration) so multi-device log
+            // correlation works. The server logs these as
+            // `initiator=<platform>/<deviceId-prefix>` and uses them to
+            // distinguish which physical device of a given user did what.
+            // Tolerated as missing by the server (legacy client builds);
+            // present on every request from this build forward.
+            headers {
+                set("X-Device-Id", deviceIdProvider.deviceId())
+                set("X-App-Platform", deviceIdProvider.platform.wireValue)
+            }
         }
         extraConfig()
     }

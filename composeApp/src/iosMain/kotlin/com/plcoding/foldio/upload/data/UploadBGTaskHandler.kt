@@ -12,6 +12,8 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import org.koin.mp.KoinPlatformTools
@@ -133,22 +135,60 @@ object UploadBGTaskHandler {
                 if (!isActive) break
 
                 // Per-row progress in Control Center / Live Activity rail.
-                // Title shows the current file; subtitle shows queue
-                // position so the user has a sense of how far along the
-                // batch is.
+                // Title shows the current file; subtitle shows the live
+                // percentage (updated from the progress collector below).
+                // Queue position is folded into subtitle when batch size > 1
+                // so the user knows both "what file" and "where in batch".
                 val displayName = row.displayName
                 val position = pending.indexOf(row) + 1
                 val total = pending.size
+                fun subtitleFor(pct: Int): String = if (total > 1) {
+                    "$position of $total · $pct%"
+                } else {
+                    "$pct%"
+                }
                 runCatching {
                     task.updateTitle(
                         title = displayName,
-                        subtitle = "Upload $position of $total",
+                        subtitle = subtitleFor(pct = 0),
                     )
                 }
 
+                // R5.2d — sibling collector forwards per-chunk progress
+                // emissions from the repository into the in-process running
+                // bus so the foreground BatchUploadAggregator advances rows
+                // from Queued to Uploading with a live fraction. ALSO
+                // refreshes the BGContinuedProcessingTask title/subtitle so
+                // the Control Center pill shows live "$displayName — N%"
+                // instead of a static queue-position string. Cancelled
+                // immediately after resumeUpload returns so the next row's
+                // resumeUpload doesn't double-up subscriptions.
+                val progressJob = scope.launch {
+                    uploadRepository.observeProgress(row.uploadId)
+                        .onEach { snapshot ->
+                            if (snapshot.totalChunks <= 0) return@onEach
+                            val fraction = (snapshot.completedChunks.toFloat() /
+                                snapshot.totalChunks.toFloat()).coerceIn(0f, 1f)
+                            IosUploadRunningProgressBus.emit(
+                                UploadRunningProgress(
+                                    uploadId = row.uploadId,
+                                    displayName = displayName,
+                                    fraction = fraction,
+                                ),
+                            )
+                            runCatching {
+                                task.updateTitle(
+                                    title = displayName,
+                                    subtitle = subtitleFor(pct = (fraction * 100f).toInt()),
+                                )
+                            }
+                        }
+                        .collect {}
+                }
                 val outcome = runCatching {
                     uploadRepository.resumeUpload(row.uploadId, masterKey)
                 }
+                progressJob.cancelAndJoin()
                 when {
                     outcome.isFailure -> {
                         allOk = false

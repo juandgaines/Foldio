@@ -1,7 +1,10 @@
 package com.plcoding.foldio.upload.data
 
 import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
+import com.plcoding.foldio.core.domain.util.Result as DomainResult
 import com.plcoding.foldio.core.logging.FoldioLogger
+import com.plcoding.foldio.upload.data.database.PendingUploadDao
+import com.plcoding.foldio.upload.domain.UploadRepository
 import kotlinx.cinterop.BetaInteropApi
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.ObjCObjectVar
@@ -10,7 +13,12 @@ import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.ptr
 import kotlinx.cinterop.value
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.koin.core.component.KoinComponent
+import org.koin.core.component.inject
 import platform.BackgroundTasks.BGContinuedProcessingTaskRequest
 import platform.BackgroundTasks.BGTaskScheduler
 import platform.Foundation.NSError
@@ -69,10 +77,30 @@ import platform.Foundation.NSError
 internal class IosBackgroundUploadScheduler(
     private val dispatchers: DispatcherProvider,
     private val logger: FoldioLogger,
-) : BackgroundUploadScheduler {
+) : BackgroundUploadScheduler, KoinComponent {
+
+    // Lazy-injected to avoid the Scheduler ⇄ Repository constructor cycle
+    // (UploadRepositoryImpl depends on BackgroundUploadScheduler).
+    private val uploadRepository: UploadRepository by inject()
+    private val pendingUploadDao: PendingUploadDao by inject()
+
+    // Process-wide scope for the foreground-fallback drain. Survives
+    // ViewModel clears (the global sheet host's LaunchedEffect would lose
+    // its drain on screen leave). Uses a SupervisorJob so one failed
+    // upload doesn't tear down sibling drains.
+    private val fallbackScope = CoroutineScope(SupervisorJob() + dispatchers.io)
 
     override suspend fun enqueueUpload(uploadId: String) = withContext(dispatchers.io) {
-        submitRequest()
+        val submitted = submitRequest()
+        if (!submitted) {
+            // BGTaskScheduler rejected the submission (typical on iOS
+            // simulator where BGContinuedProcessingTask is unsupported,
+            // or on real devices with Background App Refresh disabled).
+            // Without this fallback the upload session lives on the
+            // server but no chunks ever PUT — sheet rows stay stuck
+            // forever and the file is invisible to the user.
+            launchForegroundDrain(uploadId)
+        }
     }
 
     override suspend fun cancelUpload(uploadId: String) = withContext(dispatchers.io) {
@@ -83,21 +111,96 @@ internal class IosBackgroundUploadScheduler(
         cancelRequest()
     }
 
-    private fun submitRequest() {
+    /**
+     * Returns `true` when the BGTask request was successfully scheduled,
+     * `false` when iOS rejected the submission (caller falls back to a
+     * foreground drain).
+     */
+    private fun submitRequest(): Boolean {
         val request = BGContinuedProcessingTaskRequest(
             identifier = TASK_IDENTIFIER,
             title = REQUEST_TITLE,
             subtitle = REQUEST_SUBTITLE,
         )
-        memScoped {
+        return memScoped {
             val errPtr = alloc<ObjCObjectVar<NSError?>>()
             val ok = BGTaskScheduler.sharedScheduler.submitTaskRequest(request, errPtr.ptr)
             if (!ok) {
+                val err = errPtr.value
                 logger.warn(
                     tag = TAG,
-                    message = "submitTaskRequest rejected: " +
-                        (errPtr.value?.localizedDescription ?: "unknown"),
+                    message = "submitTaskRequest rejected (code=${err?.code ?: -1}): " +
+                        (err?.localizedDescription ?: "unknown") +
+                        " — falling back to foreground drain",
                 )
+            }
+            ok
+        }
+    }
+
+    /**
+     * Foreground fallback when BGTask is unavailable. Runs the chunk PUT
+     * loop in-process via [UploadRepository.resume] (which reads the master
+     * key from the foreground `MasterKeyVault`). If the user backgrounds
+     * the app mid-drain the coroutine continues until iOS suspends the
+     * process — typical foreground-grace gives ~30s, after which the
+     * upload pauses and the next app launch resumes from
+     * `pending_uploads.lastSuccessfulChunk`.
+     *
+     * Critical: this MUST emit the matching terminal event to
+     * [IosUploadTerminalEventBus] after resume() settles, exactly as
+     * [UploadBGTaskHandler] does on the BGTask-driven path. Without this
+     * emit, the foreground [UploadProgressObserver] (running in the
+     * global sheet host) never sees a terminal — sheet rows stay stuck on
+     * `Queued` forever even though the upload completed server-side
+     * (user-reported device-test bug: "Waiting…" row alongside two
+     * "Uploaded" siblings).
+     *
+     * displayName is captured from the DAO BEFORE resume() runs because
+     * the success path deletes the pending_uploads row.
+     */
+    private fun launchForegroundDrain(uploadId: String) {
+        fallbackScope.launch {
+            // Capture displayName before resume runs — on success the repo
+            // deletes the pending_uploads row, so a post-resume lookup
+            // would return null. Empty fallback is acceptable: aggregator
+            // updates by uploadId, snackbar copy degrades gracefully.
+            val displayName = runCatching {
+                pendingUploadDao.findById(uploadId)?.displayName
+            }.getOrNull().orEmpty()
+
+            val outcome = runCatching { uploadRepository.resume(uploadId) }
+            when {
+                outcome.isFailure -> {
+                    logger.warn(
+                        tag = TAG,
+                        message = "Foreground fallback drain threw — upload will retry on next launch",
+                        throwable = outcome.exceptionOrNull(),
+                    )
+                    IosUploadTerminalEventBus.emit(
+                        UploadTerminalEvent.Failed(
+                            uploadId = uploadId,
+                            displayName = displayName,
+                            error = null,
+                        ),
+                    )
+                }
+                else -> when (val r = outcome.getOrNull()) {
+                    is DomainResult.Success -> IosUploadTerminalEventBus.emit(
+                        UploadTerminalEvent.Completed(
+                            uploadId = uploadId,
+                            displayName = displayName,
+                        ),
+                    )
+                    is DomainResult.Failure -> IosUploadTerminalEventBus.emit(
+                        UploadTerminalEvent.Failed(
+                            uploadId = uploadId,
+                            displayName = displayName,
+                            error = r.error,
+                        ),
+                    )
+                    null -> Unit
+                }
             }
         }
     }

@@ -53,3 +53,52 @@ actual fun rememberFilePickerLauncher(
         FilePickerLauncher(onLaunch = { activityLauncher.launch(arrayOf("*/*")) })
     }
 }
+
+/**
+ * Android multi-file picker actual. Wraps
+ * `ActivityResultContracts.OpenMultipleDocuments` (NOT `PickVisualMedia`
+ * or `OpenDocument`) configured with the wildcard MIME array.
+ *
+ * Result delivery:
+ *  - Empty list (user dismissed) → [PickResult.Cancelled]
+ *    (AC-R5-2d-012).
+ *  - More than [MAX_BATCH_FILES] URIs → [PickResult.BatchTooLarge]
+ *    BEFORE any persistable URI grant or metadata read happens — no
+ *    partial side-effects on over-cap pick (AC-R5-2d-011).
+ *  - Otherwise per-URI: best-effort `takePersistableUriPermission` in
+ *    its OWN runCatching (Photo Picker URIs throw `SecurityException`
+ *    on persistable grants — must NOT abort the batch, per
+ *    feedback_saf_photo_picker_persistable_grants), followed by an
+ *    independent runCatching for metadata resolution. Files that fail
+ *    metadata are skipped from the resulting [PickResult.PickedBatch];
+ *    siblings continue unaffected.
+ *
+ * The per-URI policy lives in [mapMultiPickToResult] so it can be
+ * unit-tested without a real launcher.
+ */
+@Composable
+actual fun rememberMultiFilePickerLauncher(
+    onResult: (PickResult) -> Unit,
+): FilePickerLauncher {
+    val context = LocalContext.current
+    val activityLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments(),
+    ) { uris: List<Uri> ->
+        val resolver = context.contentResolver
+        val result = mapMultiPickToResult(
+            uris = uris,
+            maxBatch = MAX_BATCH_FILES,
+            takePersistGrant = { uri ->
+                resolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                )
+            },
+            resolveMetadata = { uri -> resolvePickedFile(resolver, uri) },
+        )
+        onResult(result)
+    }
+    return remember(activityLauncher) {
+        FilePickerLauncher(onLaunch = { activityLauncher.launch(arrayOf("*/*")) })
+    }
+}

@@ -80,6 +80,7 @@ class FileBrowserViewModelUpg010Test {
         uploadRepository = uploadRepository,
         sourceFileFactory = sourceFileFactory,
         uploadProgressObserver = uploadProgressObserver.asObserver(),
+        batchUploadAggregator = BatchUploadAggregator(),
     )
 
     // -------------------------------------------------------------------------

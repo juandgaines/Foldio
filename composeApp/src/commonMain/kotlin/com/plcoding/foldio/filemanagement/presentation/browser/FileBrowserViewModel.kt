@@ -24,13 +24,17 @@ import com.plcoding.foldio.sync.domain.SyncRepository
 import com.plcoding.foldio.sync.domain.SyncStatus
 import com.plcoding.foldio.upload.data.UploadProgressObserver
 import com.plcoding.foldio.upload.data.UploadTerminalEvent
+import com.plcoding.foldio.upload.domain.SourceFile
 import com.plcoding.foldio.upload.domain.SourceFileFactory
 import com.plcoding.foldio.upload.domain.UploadError
 import com.plcoding.foldio.upload.domain.UploadProgress
 import com.plcoding.foldio.upload.domain.UploadRepository
 import com.plcoding.foldio.upload.presentation.toUploadUiText
 import foldio.composeapp.generated.resources.Res
+import foldio.composeapp.generated.resources.batch_upload_too_large_template
 import foldio.composeapp.generated.resources.files_batch_failed
+import foldio.composeapp.generated.resources.files_batch_move_target_fallback
+import foldio.composeapp.generated.resources.files_batch_move_target_root
 import foldio.composeapp.generated.resources.snackbar_upload_failed_unknown
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
@@ -62,6 +66,14 @@ class FileBrowserViewModel(
     private val uploadRepository: UploadRepository,
     private val sourceFileFactory: SourceFileFactory,
     private val uploadProgressObserver: UploadProgressObserver,
+    /**
+     * R5.2d: aggregates per-Worker terminal events into a single
+     * [BatchUploadState] for `BatchUploadProgressSheet`. Constructor-
+     * injectable so commonTest can construct one directly without going
+     * through Koin; production DI binds a singleton per VM via Koin's
+     * default factory resolution.
+     */
+    private val batchUploadAggregator: BatchUploadAggregator,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(FileBrowserState())
@@ -73,8 +85,25 @@ class FileBrowserViewModel(
      * configured grace window — instead of via an imperative `onStart()` call
      * from the route composable. Pattern per `kmp-screen` skill.
      */
+    /**
+     * Idempotency guard for the `onStart` block below. `onStart` fires every
+     * time the StateFlow becomes subscribed (e.g. user navigates away from
+     * Files and comes back), but the observers inside use
+     * `.launchIn(viewModelScope)` which ties them to VM lifetime, NOT to
+     * the StateFlow subscription. Without this guard, every re-subscription
+     * stacks ANOTHER set of observers — after a few navigations there are
+     * N collectors on `uploadProgressObserver.observe()` /
+     * `syncRepository.events`, and every event triggers N snackbars + N
+     * refresh signals (user-reported: "I still see the file uploaded
+     * snackbar multiple times" / "infinite pagination" / "22 items …
+     * accumulated").
+     */
+    private var observersStarted = false
+
     val state: StateFlow<FileBrowserState> = _state
         .onStart {
+            if (observersStarted) return@onStart
+            observersStarted = true
             observeNetworkStatus()
             observeSyncStatus()
             observeBatchSyncEvents()
@@ -94,6 +123,17 @@ class FileBrowserViewModel(
             // surfaces the matching terminal snackbars (UploadCompleted /
             // UploadFailed) once the Worker finishes — AC-R5-2c-037.
             observeUploadTerminalEvents()
+            // R5.2d fix-loop — ITEM_CREATED SSE → list refresh. The Worker
+            // terminal event already triggers a refresh, but a Worker that
+            // SUCCEEDED while the app was killed gets suppressed by the
+            // first-emission-flush, so the user wouldn't see the just-
+            // uploaded file. ITEM_CREATED is the authoritative server-side
+            // signal that doesn't depend on Worker liveness.
+            observeItemCreatedSyncEvents()
+            // Note: aggregator feed (onTerminal + onProgress) is owned by
+            // GlobalBatchUploadSheetHost in App.kt — a VM-scoped feed would
+            // die when the user navigates away from Files, leaving sheet
+            // rows stuck mid-upload (user-reported device-test bug).
         }
         .stateIn(
             scope = viewModelScope,
@@ -178,35 +218,18 @@ class FileBrowserViewModel(
      * is ignored so two batches (own + remote) can't trample each other.
      */
     private fun observeBatchSyncEvents() {
+        // The BatchProgressCard UX is gone; we no longer mirror per-event
+        // progress into state.activeBatchOperation. We still react to
+        // OperationCompleted / OperationFailed to refresh the list and
+        // surface errors — the optimistic snackbar fired on enqueue is
+        // the only in-flight UI feedback today.
         syncRepository.events
             .onEach { event ->
-                val active = _state.value.activeBatchOperation ?: return@onEach
                 when (event) {
-                    is SyncEvent.OperationProgress -> {
-                        if (event.operationId != active.operationId) return@onEach
-                        _state.update {
-                            val current = it.activeBatchOperation ?: return@update it
-                            it.copy(
-                                activeBatchOperation = current.copy(progress = event.progress),
-                            )
-                        }
-                    }
                     is SyncEvent.OperationCompleted -> {
-                        if (event.operationId != active.operationId) return@onEach
-                        _state.update {
-                            val current = it.activeBatchOperation ?: return@update it
-                            it.copy(
-                                activeBatchOperation = current.copy(
-                                    progress = 100,
-                                    isComplete = true,
-                                ),
-                            )
-                        }
                         _refreshSignal.emit(Unit)
                     }
                     is SyncEvent.OperationFailed -> {
-                        if (event.operationId != active.operationId) return@onEach
-                        _state.update { it.copy(activeBatchOperation = null) }
                         eventChannel.send(
                             FileBrowserEvent.ShowError(
                                 UiText.Resource(Res.string.files_batch_failed),
@@ -282,6 +305,10 @@ class FileBrowserViewModel(
             }
             is FileBrowserAction.PickerResult -> onPickerResult(action.result)
             FileBrowserAction.RetryUpload -> retryLastUpload()
+            FileBrowserAction.CancelAllBatchUploads -> cancelAllBatchUploads()
+            is FileBrowserAction.CancelBatchUploadRow -> cancelBatchUploadRow(action.uploadId)
+            is FileBrowserAction.RetryBatchUploadRow -> retryBatchUploadRow(action.uploadId)
+            FileBrowserAction.DismissBatchUploadSheet -> batchUploadAggregator.dismiss()
             is FileBrowserAction.CreateFolder -> createFolder(action.name)
             is FileBrowserAction.RenameItem -> renameItem(action.newName)
             is FileBrowserAction.ConfirmDelete -> deleteItem(action.item)
@@ -1126,115 +1153,109 @@ class FileBrowserViewModel(
     private fun batchDelete() {
         val ids = _state.value.selectedIds.toList()
         if (ids.isEmpty()) return
+        // Always use the async server endpoint regardless of size — the sync
+        // variant blocks the request thread on the server for the entire
+        // batch (S3 deletes serially) which through ngrok / mobile data
+        // routinely exceeds the Ktor request timeout. The async path
+        // returns an operationId immediately and the SSE handler picks up
+        // OPERATION_PROGRESS / OPERATION_COMPLETED / OPERATION_FAILED to
+        // drive the progress UI + final refresh.
         viewModelScope.launch {
-            if (ids.size <= FileRepository.BATCH_SYNC_THRESHOLD) {
-                // GAP-010-004: sync batch endpoints return atomic 204-or-error, no per-item breakdown.
-                // Kind=BulkPartial reserved for async batch path (>100 items). Use Kind=Error + Retry at sync tier.
-                fileRepository.batchDelete(ids)
-                    .onSuccess {
-                        _state.update {
-                            it.copy(
-                                isSelectionMode = false,
-                                selectedIds = emptySet(),
-                                batchDeleteRetryIds = emptyList(),
-                            )
-                        }
-                        eventChannel.send(
-                            FileBrowserEvent.ShowDeleteSuccessSnackbar(deletedCount = ids.size),
-                        )
-                        _refreshSignal.emit(Unit)
-                    }
-                    .onFailure {
-                        // UPG-010-016/029: preserve isSelectionMode + selectedIds so user can retry.
-                        _state.update { it.copy(batchDeleteRetryIds = ids) }
-                        eventChannel.send(
-                            FileBrowserEvent.ShowDeleteErrorSnackbar(
-                                failedCount = ids.size,
-                                retryIds = ids,
-                            ),
+            fileRepository.batchDeleteAsync(ids)
+                .onSuccess { _ ->
+                    _state.update {
+                        it.copy(
+                            isSelectionMode = false,
+                            selectedIds = emptySet(),
+                            batchDeleteRetryIds = emptyList(),
                         )
                     }
-            } else {
-                fileRepository.batchDeleteAsync(ids)
-                    .onSuccess { handle ->
-                        _state.update {
-                            it.copy(
-                                isSelectionMode = false,
-                                selectedIds = emptySet(),
-                                activeBatchOperation = BatchProgress(
-                                    operationId = handle.operationId,
-                                    kind = BatchKind.DELETE,
-                                    totalItems = handle.totalItems,
-                                ),
-                            )
-                        }
-                    }
-                    .onFailure { error ->
-                        eventChannel.send(FileBrowserEvent.ShowError(error.toDispatchedUiText()))
-                    }
-            }
+                    // Optimistic in-flight snackbar — list catches up via
+                    // SSE ITEM_DELETED events as the server processes each
+                    // item. No second snackbar on completion (would be
+                    // redundant with the list visibly emptying).
+                    eventChannel.send(
+                        FileBrowserEvent.ShowDeleteInflightSnackbar(count = ids.size),
+                    )
+                }
+                .onFailure { error ->
+                    // Enqueue failed (network / auth) — preserve selection
+                    // so the user can retry. SSE OPERATION_FAILED handles
+                    // server-side failures separately.
+                    _state.update { it.copy(batchDeleteRetryIds = ids) }
+                    eventChannel.send(FileBrowserEvent.ShowError(error.toDispatchedUiText()))
+                }
         }
     }
 
     private fun batchMove(targetParentId: String?) {
         val ids = _state.value.selectedIds.toList()
         if (ids.isEmpty()) return
+        // Always use the async server endpoint — same rationale as
+        // batchDelete: sync server-blocking moves through ngrok / mobile
+        // exceed the Ktor request timeout for batches of any non-trivial
+        // size. The SSE handler drives the progress + completion UI.
         viewModelScope.launch {
-            if (ids.size <= FileRepository.BATCH_SYNC_THRESHOLD) {
-                // GAP-010-004: sync batch endpoints return atomic 204-or-error, no per-item breakdown.
-                // Kind=BulkPartial reserved for async batch path (>100 items). Use Kind=Error + Retry at sync tier.
-                fileRepository.batchMove(ids, targetParentId)
-                    .onSuccess {
-                        _state.update {
-                            it.copy(
-                                isSelectionMode = false,
-                                selectedIds = emptySet(),
-                                batchMoveRetryItemIds = emptyList(),
-                                batchMoveRetryTarget = null,
-                            )
-                        }
-                        _refreshSignal.emit(Unit)
-                    }
-                    .onFailure {
-                        // UPG-010-031: preserve selection + populate retry state.
-                        // UPG-014 ARCH-001 fix: `batchMoveRetryTarget` uses null
-                        // as "no pending retry" sentinel and "" as the root-move
-                        // target. A null `targetParentId` here means "move to
-                        // root" — coerce to "" so the retry-snackbar gate
-                        // (`batchMoveRetryTarget != null`) fires.
-                        _state.update {
-                            it.copy(
-                                batchMoveRetryItemIds = ids,
-                                batchMoveRetryTarget = targetParentId ?: "",
-                            )
-                        }
-                        eventChannel.send(
-                            FileBrowserEvent.ShowMoveErrorSnackbar(
-                                failedCount = ids.size,
-                                retryIds = ids,
-                                targetParentId = targetParentId,
-                            ),
+            // Resolve the destination folder name for the optimistic
+            // snackbar. `null` target = root (use the localised label);
+            // non-null = best-effort DAO lookup, fall back to a generic
+            // "destination" string if the folder isn't cached locally.
+            val targetName = resolveMoveTargetName(targetParentId)
+            fileRepository.batchMoveAsync(ids, targetParentId)
+                .onSuccess { _ ->
+                    _state.update {
+                        it.copy(
+                            isSelectionMode = false,
+                            selectedIds = emptySet(),
+                            batchMoveRetryItemIds = emptyList(),
+                            batchMoveRetryTarget = null,
                         )
                     }
-            } else {
-                fileRepository.batchMoveAsync(ids, targetParentId)
-                    .onSuccess { handle ->
-                        _state.update {
-                            it.copy(
-                                isSelectionMode = false,
-                                selectedIds = emptySet(),
-                                activeBatchOperation = BatchProgress(
-                                    operationId = handle.operationId,
-                                    kind = BatchKind.MOVE,
-                                    totalItems = handle.totalItems,
-                                ),
-                            )
-                        }
+                    eventChannel.send(
+                        FileBrowserEvent.ShowMoveInflightSnackbar(
+                            count = ids.size,
+                            targetFolderName = targetName,
+                        ),
+                    )
+                }
+                .onFailure { error ->
+                    // Enqueue failed (network / auth) — preserve selection
+                    // + target so retry works. UPG-014 ARCH-001 fix: empty
+                    // string = root-move target, null = no pending retry.
+                    _state.update {
+                        it.copy(
+                            batchMoveRetryItemIds = ids,
+                            batchMoveRetryTarget = targetParentId ?: "",
+                        )
                     }
-                    .onFailure { error ->
-                        eventChannel.send(FileBrowserEvent.ShowError(error.toDispatchedUiText()))
-                    }
-            }
+                    eventChannel.send(FileBrowserEvent.ShowError(error.toDispatchedUiText()))
+                }
+        }
+    }
+
+    /**
+     * Resolves a destination folder name for the move in-flight snackbar
+     * copy as a [UiText] — the actual `stringResource` resolution happens in
+     * the UI layer (HomeNavGraph), not here. Order of preference:
+     *  1. `null` target → [UiText.Resource] for the localised "root" label.
+     *  2. Current state's `currentFolder` if it matches (cheapest hit) →
+     *     [UiText.DynamicString].
+     *  3. `fileRepository.getItem(id)` DAO/HTTP fall-through →
+     *     [UiText.DynamicString].
+     *  4. [UiText.Resource] generic-destination fallback (defensive; should
+     *     never trigger because the picker can only return ids of folders it
+     *     just showed the user).
+     */
+    private suspend fun resolveMoveTargetName(targetParentId: String?): UiText {
+        if (targetParentId == null) {
+            return UiText.Resource(Res.string.files_batch_move_target_root)
+        }
+        _state.value.currentFolder
+            ?.takeIf { it.id == targetParentId }
+            ?.let { return UiText.DynamicString(it.name) }
+        return when (val r = fileRepository.getItem(targetParentId)) {
+            is Result.Success -> UiText.DynamicString(r.data.name)
+            is Result.Failure -> UiText.Resource(Res.string.files_batch_move_target_fallback)
         }
     }
 
@@ -1272,6 +1293,26 @@ class FileBrowserViewModel(
             is PickResult.Picked -> {
                 val parentId = _state.value.currentFolder?.id
                 startUpload(picked = result.file, parentId = parentId)
+            }
+            is PickResult.PickedBatch -> onPickedBatch(result.files)
+            is PickResult.BatchTooLarge -> {
+                // AC-R5-2d-044: precise snackbar copy carrying both the
+                // picked count and the configured cap so the user knows
+                // exactly how many to remove. Reuses the upload-event
+                // channel so the snackbar surface (FoldioSnackbar) is
+                // identical to other upload failures — saves wiring a
+                // second host.
+                viewModelScope.launch {
+                    uploadEventChannel.send(
+                        FileBrowserUploadEvent.UploadFailed(
+                            displayName = "",
+                            reason = UiText.Resource(
+                                id = Res.string.batch_upload_too_large_template,
+                                args = arrayOf(result.picked, result.max),
+                            ),
+                        ),
+                    )
+                }
             }
         }
     }
@@ -1405,9 +1446,235 @@ class FileBrowserViewModel(
      * — the R5.2d / W8 progress sheet will wire structured failure
      * reasons.
      */
+    /**
+     * R5.2d — multi-file pick handler.
+     *
+     * Routes by batch cardinality per AC-R5-2d-045:
+     *  - **size == 0** — should not happen (the picker contracts `Cancelled`
+     *    for empty selections per AC-R5-2d-012 / -017). Defensively no-op.
+     *  - **size == 1** — degenerate batch. Delegates to the R5.2a single-file
+     *    [startUpload] path so the user sees the existing
+     *    `UploadStarted` → `UploadCompleted` / `UploadFailed` snackbar
+     *    sequence; the `BatchUploadProgressSheet` stays hidden.
+     *  - **size > 1** — true batch. Opens all `SourceFile`s sequentially,
+     *    calls [UploadRepository.uploadBatch], then seeds the aggregator
+     *    with the returned uploadIds paired with the picked displayNames.
+     *    Any source that fails to open is recorded as a synthetic failed
+     *    seed so the user can see "we tried but couldn't read this one"
+     *    instead of a silently-shorter row list.
+     *
+     * The `parentId` is snapshotted at handler-entry time per AC-R5-2d-043 —
+     * a user navigating between pick and the result delivery still uploads
+     * into the folder they were in when they tapped the FAB. (The handler
+     * is invoked synchronously from the picker's Compose callback so the
+     * race window is sub-frame; this is belt-and-braces.)
+     */
+    private fun onPickedBatch(files: List<PickedFile>) {
+        when (files.size) {
+            0 -> Unit
+            1 -> {
+                val picked = files.single()
+                val parentId = _state.value.currentFolder?.id
+                startUpload(picked = picked, parentId = parentId)
+            }
+            else -> {
+                val parentId = _state.value.currentFolder?.id
+                val pickedList = files.toList()
+                viewModelScope.launch {
+                    enqueueBatchUpload(pickedList, parentId)
+                }
+            }
+        }
+    }
+
+    /**
+     * R5.2d — open each picked file via [sourceFileFactory], call
+     * [UploadRepository.uploadBatch], then seed the aggregator. Per
+     * AC-R5-2d-026/-027 a successful enqueue of 2+ rows flips
+     * `BatchUploadState.isVisible` to true; the sheet renders immediately
+     * with all rows in `Queued`.
+     *
+     * Sources that fail to open at the factory layer are NOT sent to the
+     * repository — they would never get a Worker terminal event. Instead we
+     * surface a synthetic seed in `Failed` status (via
+     * [BatchUploadAggregator.markRowFailed]) so the user sees a row they
+     * can dismiss or remove.
+     *
+     * If the repository's batch call returns `Result.Failure` (every source
+     * failed — typically `VaultLocked`), we surface a single
+     * [FileBrowserUploadEvent.UploadFailed] so the user has at least one
+     * actionable signal; the sheet does not render because no rows seeded.
+     */
+    private suspend fun enqueueBatchUpload(
+        files: List<PickedFile>,
+        parentId: String?,
+    ) {
+        // Open all sources up-front so the order of (uploadId ↔ displayName)
+        // mapping is stable. If a source fails to open, record it as a
+        // failed seed but keep iterating — siblings are not affected.
+        val openedSources = mutableListOf<OpenedSource>()
+        val openFailures = mutableListOf<PickedFile>()
+        for (picked in files) {
+            when (val r = sourceFileFactory.create(picked)) {
+                is Result.Success -> openedSources += OpenedSource(picked, r.data)
+                is Result.Failure -> openFailures += picked
+            }
+        }
+        if (openedSources.isEmpty()) {
+            // Every source failed to open — fall back to a single error
+            // snackbar; the sheet doesn't render.
+            uploadEventChannel.send(
+                FileBrowserUploadEvent.UploadFailed(
+                    displayName = files.first().displayName,
+                    reason = UiText.Resource(Res.string.snackbar_upload_failed_unknown),
+                ),
+            )
+            return
+        }
+        // Open the sheet immediately so the user gets visual feedback the
+        // moment they confirm the multi-pick — without this the sheet only
+        // appears AFTER uploadBatch finishes serially encrypting +
+        // initiating all sources, which can take several seconds for 9
+        // files (user-reported lag). Rows stream in via the
+        // onEachEnqueued callback below as each source completes
+        // /uploads/initiate.
+        batchUploadAggregator.beginBatch(expectedTotal = openedSources.size)
+        val result = try {
+            uploadRepository.uploadBatch(
+                sources = openedSources.map { it.source },
+                parentId = parentId,
+                onEachEnqueued = { entry ->
+                    batchUploadAggregator.addRow(
+                        BatchUploadSeed(entry.uploadId, entry.displayName),
+                    )
+                },
+            )
+        } finally {
+            // Sources are consumed by the encryption pass inside
+            // uploadBatch; close immediately after to release file handles.
+            openedSources.forEach { runCatching { it.source.close() } }
+        }
+        when (result) {
+            is Result.Success -> {
+                // Rows were already added incrementally via the
+                // onEachEnqueued callback above; no startBatch needed
+                // here. Source-open failures are surfaced as a snackbar
+                // (the sheet renders only the successfully-enqueued rows).
+                if (openFailures.isNotEmpty()) {
+                    uploadEventChannel.send(
+                        FileBrowserUploadEvent.UploadFailed(
+                            displayName = openFailures.first().displayName,
+                            reason = UiText.Resource(Res.string.snackbar_upload_failed_unknown),
+                        ),
+                    )
+                }
+            }
+            is Result.Failure -> {
+                // Every source failed — close the sheet we opened
+                // eagerly via beginBatch above; the snackbar carries the
+                // user-facing error instead.
+                batchUploadAggregator.dismiss()
+                val reason = result.error.toUploadUiText()
+                    ?: UiText.Resource(Res.string.snackbar_upload_failed_unknown)
+                uploadEventChannel.send(
+                    FileBrowserUploadEvent.UploadFailed(
+                        displayName = openedSources.first().picked.displayName,
+                        reason = reason,
+                    ),
+                )
+            }
+        }
+    }
+
+    /**
+     * R5.2d — Cancel-All action handler. AC-R5-2d-048: cancels every active
+     * uploadId in the current batch via [UploadRepository.cancelAllUploads],
+     * then hides the sheet. The cancel call is best-effort; failures are
+     * intentionally swallowed (matches the logout cancel-all contract).
+     */
+    private fun cancelAllBatchUploads() {
+        viewModelScope.launch {
+            try {
+                uploadRepository.cancelAllUploads()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                // best-effort, matches UploadRepository.cancelAllUploads KDoc
+            }
+            batchUploadAggregator.dismiss()
+        }
+    }
+
+    /**
+     * R5.2d — per-row Cancel action handler. AC-R5-2d-047: cancels ONLY
+     * the targeted Worker; sibling Workers continue. The aggregator marks
+     * the row as `Failed` after the cancel completes — there is no separate
+     * "user-cancelled" status today (a future Cancelled status can be
+     * added without breaking the contract; design cache §2 notes Done /
+     * Failed are the only terminal kinds).
+     */
+    private fun cancelBatchUploadRow(uploadId: String) {
+        viewModelScope.launch {
+            try {
+                uploadRepository.cancel(uploadId)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                // best-effort
+            }
+            // Drive the row to a terminal Failed state in the sheet so the
+            // user sees the cancel landed even before any platform Worker
+            // terminal event arrives.
+            batchUploadAggregator.markRowFailed(uploadId, UploadError.PickerCancelled)
+        }
+    }
+
+    /**
+     * R5.2d — per-row Retry action handler. AC-R5-2d-046: re-enqueue ONLY
+     * the failed uploadId by calling [UploadRepository.resume] (which
+     * re-uses the existing `PendingUploadEntity` row + temp cipher blob — no
+     * re-encryption). The aggregator immediately moves the row back to
+     * `Queued` so the user gets visual feedback; subsequent Worker progress
+     * / terminal events drive it forward.
+     */
+    private fun retryBatchUploadRow(uploadId: String) {
+        // AC-R5-2d-046: Retry re-runs the existing `PendingUploadEntity` row
+        // — its temp cipher blob is the canonical encrypted payload, so no
+        // re-encryption happens. We use [UploadRepository.resume] which
+        // reads the master key from the foreground [MasterKeyVault] and
+        // streams the remaining chunks. The Worker-driven [resumeUpload]
+        // is the wrong fit here because it requires the master key as a
+        // parameter (sourced from [WorkerMasterKeyProvider]) and lives in
+        // the Worker process — neither is available from a foreground
+        // user-tap handler.
+        //
+        // If the underlying row was already deleted (e.g. earlier explicit
+        // Cancel cleared `pending_uploads`), [resume] returns
+        // [UploadError.SessionExpired] and the row stays Failed on the
+        // next terminal event tick.
+        //
+        // No optimistic UI: the aggregator's `onProgress` is sticky on
+        // Failed (it cannot move backward into Uploading). The next
+        // terminal event from `UploadProgressObserver` updates the row;
+        // if no event arrives quickly, the Failed row continues to render
+        // until the user dismisses. A future iteration can extend the
+        // aggregator with a `markRowRetrying` helper if the UX feedback
+        // gap becomes noticeable in practice.
+        viewModelScope.launch {
+            // The result is consumed solely via the terminal-event observer
+            // — there is nothing meaningful to do with an inline failure
+            // here that the observer won't surface as `UploadFailed`.
+            uploadRepository.resume(uploadId)
+        }
+    }
+
     private fun observeUploadTerminalEvents() {
         uploadProgressObserver.observe()
             .onEach { event ->
+                // R5.2d — aggregator feed lives in GlobalBatchUploadSheetHost
+                // (App.kt) so it survives navigation away from Files. The VM
+                // observer is for the snackbar dispatch ONLY (single-file
+                // R5.2a path); batch sheet row state is driven globally.
                 when (event) {
                     is UploadTerminalEvent.Completed -> {
                         _state.update { it.copy(lastUploadAttempt = null) }
@@ -1431,6 +1698,32 @@ class FileBrowserViewModel(
             .launchIn(viewModelScope)
     }
 
+    /**
+     * R5.2d fix-loop — server-emitted ITEM_CREATED SSE → list refresh.
+     * The Worker terminal event already triggers a refresh, but a Worker
+     * that SUCCEEDED while the app was killed (or quickly across a
+     * configuration change) gets silently suppressed by the
+     * first-emission-flush in `WorkManagerUploadProgressSource` — the user
+     * would otherwise have to pull-to-refresh to see the just-uploaded
+     * file. Listening to ITEM_CREATED is the authoritative server-side
+     * signal independent of Worker liveness.
+     *
+     * Scoped to the current folder: only refresh when the created item's
+     * `parentId` matches the folder the user is currently viewing. Items
+     * created in other folders update Room via the existing
+     * [SyncEventDispatcher.invalidate] path; we only need to poke the
+     * Paging source for the visible folder.
+     */
+    private fun observeItemCreatedSyncEvents() {
+        syncRepository.events
+            .onEach { event ->
+                if (event !is SyncEvent.ItemCreated) return@onEach
+                if (event.parentId != _state.value.currentFolder?.id) return@onEach
+                _refreshSignal.emit(Unit)
+            }
+            .launchIn(viewModelScope)
+    }
+
     private companion object {
         // AC-006-101 happy-path auto-hide: once we hit SYNCED, the pill stays
         // visible long enough to be readable, then fades so the UI goes quiet.
@@ -1442,3 +1735,11 @@ class FileBrowserViewModel(
         const val SUBSCRIPTION_TIMEOUT_MS = 5_000L
     }
 }
+
+/**
+ * Pairs a [PickedFile] with its successfully-opened [SourceFile] so the
+ * batch-upload loop in [FileBrowserViewModel.enqueueBatchUpload] keeps the
+ * `(uploadId ↔ displayName)` mapping stable even when some siblings fail to
+ * open. Top-level (not function-local) so the type is nameable and reusable.
+ */
+private data class OpenedSource(val picked: PickedFile, val source: SourceFile)

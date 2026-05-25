@@ -7,6 +7,8 @@ import com.plcoding.foldio.auth.data.token.SecureTokenStorage
 import com.plcoding.foldio.auth.data.token.SecureTokenStore
 import com.plcoding.foldio.auth.platform.AuthDeepLinkRouter
 import com.plcoding.foldio.core.data.encryption.CryptoProvider
+import com.plcoding.foldio.core.data.network.DeviceIdProvider
+import com.plcoding.foldio.core.data.network.IosDeviceIdProvider
 import com.plcoding.foldio.core.data.network.NetworkObserver
 import com.plcoding.foldio.core.data.network.NetworkObserverImpl
 import com.plcoding.foldio.core.database.DatabaseFactory
@@ -67,6 +69,7 @@ actual val platformModule: Module = module {
     single { DatabasePassphraseProvider(get()) }
     single { DatabaseFactory(get()) }
     single { NetworkObserverImpl() } bind NetworkObserver::class
+    single<DeviceIdProvider> { IosDeviceIdProvider() }
 
     single { AuthDeepLinkRouter() }
     // PasswordKdf is bound once in authModule (commonMain) — its no-arg `expect`

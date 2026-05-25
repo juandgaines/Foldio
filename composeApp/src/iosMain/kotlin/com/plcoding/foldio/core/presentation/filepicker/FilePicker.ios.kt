@@ -67,6 +67,101 @@ private fun topMostController(): UIViewController? {
     return vc
 }
 
+/**
+ * R5.2d iOS multi-file picker (AC-R5-2d-013..017).
+ *
+ * Wraps `UIDocumentPickerViewController` with `allowsMultipleSelection = true`
+ * and `UTType.item` (all file types). The delegate routes the returned
+ * `NSURL` list through the shared common-side [mapMultiPickToResult] mapper
+ * after wrapping each per-URL metadata resolution in
+ * [resolvePickedFileFromUrl] — that function owns the security-scoped
+ * resource start/stop discipline (each lease paired with its own
+ * `try/finally` so a partial failure cannot leak `NSFileHandle`s,
+ * AC-R5-2d-015) and the path / attribute / mime resolution.
+ *
+ * iOS does NOT have a persistable URI grant analog — security-scoped
+ * resources are session-scoped, not persistable — so the `takePersistGrant`
+ * lambda passed to the shared mapper is a no-op. The Worker re-opens the
+ * file via the recorded `path` reference after the foreground encryption
+ * pass (consistent with R5.2a iOS behaviour).
+ *
+ * Over-cap (>`MAX_BATCH_FILES`) handling: the shared mapper short-circuits
+ * to [PickResult.BatchTooLarge] BEFORE invoking either lambda, so no
+ * security-scoped resource is ever leased for over-cap picks
+ * (AC-R5-2d-016).
+ */
+@OptIn(ExperimentalForeignApi::class)
+@Composable
+actual fun rememberMultiFilePickerLauncher(
+    onResult: (PickResult) -> Unit,
+): FilePickerLauncher {
+    val delegateHolder = remember { MultiDelegateHolder() }
+    DisposableEffect(onResult) {
+        delegateHolder.delegate = MultiDocumentPickerDelegate(onResult)
+        onDispose { delegateHolder.delegate = null }
+    }
+    return remember(delegateHolder) {
+        FilePickerLauncher(launchAction = {
+            val delegate = delegateHolder.delegate ?: return@FilePickerLauncher
+            val picker = UIDocumentPickerViewController(
+                forOpeningContentTypes = listOf(UTTypeItem),
+            )
+            picker.allowsMultipleSelection = true
+            picker.delegate = delegate
+            topMostController()?.presentViewController(
+                picker,
+                animated = true,
+                completion = null,
+            )
+        })
+    }
+}
+
+private class MultiDelegateHolder {
+    var delegate: MultiDocumentPickerDelegate? = null
+}
+
+@OptIn(ExperimentalForeignApi::class)
+private class MultiDocumentPickerDelegate(
+    private val onResult: (PickResult) -> Unit,
+) : NSObject(), UIDocumentPickerDelegateProtocol {
+
+    override fun documentPicker(
+        controller: UIDocumentPickerViewController,
+        didPickDocumentsAtURLs: List<*>,
+    ) {
+        val urls = didPickDocumentsAtURLs.filterIsInstance<NSURL>()
+        val result = mapMultiPickToResult(
+            uris = urls,
+            // iOS security-scoped resources cannot be persisted across
+            // process boundaries (unlike Android's `takePersistableUriPermission`);
+            // foreground encryption holds the lease for the duration of the
+            // read, and the Worker re-opens via the recorded `path`. No-op.
+            takePersistGrant = { /* no iOS analog */ },
+            resolveMetadata = { url ->
+                resolvePickedFileFromUrl(
+                    url = url,
+                    startAccess = { it.startAccessingSecurityScopedResource() },
+                    stopAccess = { it.stopAccessingSecurityScopedResource() },
+                    resolvePath = { it.path },
+                    resolveAttrs = { path ->
+                        NSFileManager.defaultManager.attributesOfItemAtPath(path, null)
+                    },
+                    resolveDisplayName = { it.lastPathComponent },
+                    resolveMime = { ext -> inferMimeFromExtension(ext) },
+                )
+            },
+        )
+        onResult(result)
+    }
+
+    override fun documentPickerWasCancelled(
+        controller: UIDocumentPickerViewController,
+    ) {
+        onResult(PickResult.Cancelled)
+    }
+}
+
 @OptIn(ExperimentalForeignApi::class)
 private class DocumentPickerDelegate(
     private val onResult: (PickResult) -> Unit,
@@ -140,3 +235,80 @@ private fun inferMimeFromExtension(ext: String?): String? {
 }
 
 private const val FALLBACK_MIME = "application/octet-stream"
+
+// ---------------------------------------------------------------------------
+// Pure, testable per-URL metadata resolver. Extracted from the multi-file
+// delegate so iosTest can:
+//
+//  1. Verify scoped-resource discipline: every `startAccess` returning `true`
+//     is paired with a matching `stopAccess` even when path / attrs resolution
+//     fails mid-way. The fake passed by the test records start/stop calls and
+//     asserts the pair count for each URL.
+//  2. Verify the metadata-failure-mid-list path: when [resolveAttrs] returns
+//     null for a single URL, [resolvePickedFileFromUrl] returns null for that
+//     URL only (caller — `mapMultiPickToResult` — skips it and continues
+//     with the siblings). The scoped-resource lease for the failing URL is
+//     stopped before this function returns.
+//
+// We deliberately do NOT fake `UIDocumentPickerViewController` itself —
+// driving a real `UIDocumentPickerDelegateProtocol` from a unit test is
+// out of scope and provides no extra coverage beyond what these lambda
+// seams expose.
+// ---------------------------------------------------------------------------
+
+/**
+ * Resolve a single picked URL to a [PickedFile] under iOS security-scoped
+ * resource discipline.
+ *
+ * Contract:
+ *  - [startAccess] is called exactly once. If it returns `false`, the
+ *    function returns `null` and [stopAccess] is NOT called (nothing was
+ *    leased).
+ *  - If [startAccess] returns `true`, [stopAccess] is called exactly once
+ *    in a `finally` block — including the paths where [resolvePath] /
+ *    [resolveAttrs] / [resolveDisplayName] return null or [resolveAttrs]
+ *    throws. This is the property the tests assert against (AC-R5-2d-015
+ *    "no NSFileHandle leak even on partial failure").
+ *  - Returns `null` (signalling the caller should skip this URL but
+ *    continue the batch) when path is empty / attrs are unreadable /
+ *    display name is missing. Returns a [PickedFile] on the happy path.
+ *
+ * The size lookup uses the same `NSFileSize` key the production accessor
+ * keys against, so a test-only fake `attrs` map populated with `NSFileSize`
+ * stays round-trip compatible with what the real `NSFileManager` returns.
+ *
+ * Mime resolution defaults to `application/octet-stream` (the existing
+ * R5.2a fallback) when [resolveMime] returns null.
+ */
+internal fun <T : Any> resolvePickedFileFromUrl(
+    url: T,
+    startAccess: (T) -> Boolean,
+    stopAccess: (T) -> Unit,
+    resolvePath: (T) -> String?,
+    resolveAttrs: (String) -> Map<Any?, *>?,
+    resolveDisplayName: (T) -> String?,
+    resolveMime: (String?) -> String?,
+): PickedFile? {
+    val accessing = startAccess(url)
+    if (!accessing) return null
+    try {
+        val path = resolvePath(url)
+        if (path.isNullOrEmpty()) return null
+        val attrs = resolveAttrs(path) ?: return null
+        val size = (attrs[NSFileSize] as? Number)?.toLong() ?: 0L
+        val displayName = resolveDisplayName(url)
+        if (displayName.isNullOrEmpty()) return null
+        // displayName may not include an extension (e.g. an extensionless file
+        // from iCloud Drive); fall back to FALLBACK_MIME in that case.
+        val ext = displayName.substringAfterLast('.', missingDelimiterValue = "")
+        val mime = resolveMime(ext.ifEmpty { null }) ?: FALLBACK_MIME
+        return PickedFile(
+            reference = path,
+            mimeType = mime,
+            plaintextSize = size,
+            displayName = displayName,
+        )
+    } finally {
+        stopAccess(url)
+    }
+}

@@ -7,3 +7,4 @@
 - [UPG-001 Auth ZK/Argon2id Delta](upg001_auth_zk_argon2id.md) — 70 new ACs, 18 HIGH-risk regressions, 4 GAPs (2 Phase-3 blockers), closes DEV-001+DEV-002; output at docs/improvements/UPG-001-auth-zk-argon2id.md
 - [AC-R5-2b Worker Key Slot](ac_r5_2b_worker_key_slot.md) — 53 AC items (FUNC=23, ARCH=12, SEC=7, LIFECYCLE=4, OOS=7); 7 out-of-scope guards for R5.2c; output at docs/acceptance/r5-2b-worker-key-slot.md
 - [AC-R5-2c Upload Worker](ac_r5_2c_upload_worker.md) — 47 AC items across 10 sections; 2 ambiguous items flagged; 7 OOS guards; output at docs/acceptance/r5-2c-upload-worker.md
+- [AC-R5-2d Multi-file Batch](ac_r5_2d_multi_file_batch.md) — 55 ACs (VISUAL=14, FUNC=30, INFRA=11); 3 ambiguous items; 6 OOS guards; output at docs/acceptance/r5-2d-multi-file-batch.md

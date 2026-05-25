@@ -316,6 +316,52 @@ WorkManager adds `FOREGROUND_SERVICE` permission via its own manifest, but that 
 
 ---
 
+## R5.2d Multi-File Batch Upload Review (2026-05-21) — confirmed patterns and issues
+
+### `uploadBatch` missing `withContext(dispatchers.default)`
+
+`UploadRepositoryImpl.uploadBatch` (line 259) calls `upload()` which internally wraps in `withContext(dispatchers.default)`, so the nested call is fine for main-safety. However `uploadBatch` itself has no outer `withContext` wrapper, unlike every other suspend method on the class. For a batch of 50 files this creates N sequential context-switches rather than one. The fix is to wrap `uploadBatch` in `withContext(dispatchers.default)` at the entry point.
+
+### `rememberModalBottomSheetState` as default parameter in DS component
+
+`BatchUploadProgressSheet` correctly hoists `sheetState: SheetState = rememberModalBottomSheetState(...)` as a parameter rather than creating it inside the body. This is the approved pattern (per `feedback_no_remember_in_ds_components`): state is hoisted via parameters with sensible defaults, callers can override. The pattern passes review.
+
+### Seed-index alignment bug in `enqueueBatchUpload`
+
+`FileBrowserViewModel.enqueueBatchUpload` (line 1557-1560) pairs `result.data[index]` with `openedSources[index]`. But `result.data` contains only the IDs for SUCCESSFULLY enqueued sources (it omits mid-batch failures), while `openedSources` includes ALL successfully-opened sources. When source N fails `/uploads/initiate`, the returned list is shorter than `openedSources`, and subsequent pairing `result.data[k] ↔ openedSources[k]` maps IDs to wrong displayNames for all k > N. Fix: track `(uploadId, displayName)` pairs inside `uploadBatch` rather than re-pairing by index in the VM.
+
+### `encryptAllChunks` long loop missing `ensureActive()`
+
+The chunk encryption loop in `UploadRepositoryImpl.encryptAllChunks` (line 427) does not call `ensureActive()` or `yield()`. For a large file (e.g., 1 GB = ~200 chunks), cancellation of the parent coroutine is only observed at the end of the loop. The loop body calls only pure CPU operations — no suspend points. Fix: add `ensureActive()` at the top of the loop body.
+
+### Cancel-before-clear ordering for batch uploads — CONFIRMED CORRECT
+
+`AuthRepositoryImpl` always calls `cancelAllUploads()` BEFORE `clearWorkerKey()` on all three session-clearing code paths (password confirm, logout, and account-switch). The ordering is verified at lines 361-365 and 388-393. Batch uploads (which use the same `cancelAllUploads()` hook) inherit this guarantee.
+
+---
+
+## R5.2d Manual-Review Follow-ups (2026-05-25) — conventions to enforce going forward
+
+These came out of the maintainer's line-by-line review of PR #110. Add them to the standing checklist:
+
+**No long inline fully-qualified names in DI / boot code.** Flag any `com.plcoding.foldio….ClassName(...)` written inline instead of `import`ed + short name. Seen in `PlatformModule.android.kt` / `PlatformModule.ios.kt` (`single<…DeviceIdProvider> { …AndroidDeviceIdProvider(...) }`), `InitKoin.kt` (`koin.get<…DeviceIdProvider>()`), and `App.kt` (`com.plcoding….GlobalBatchUploadSheetHost()`). Rule: a FQN belongs in an `import`; inline FQNs are only acceptable to disambiguate a genuine name collision.
+
+**No data-layer dependency injected straight into a composable.** A `@Composable` must not `koinInject()` a repository / API service / data collaborator and run side-effecting coroutines in `rememberCoroutineScope()`. Hoist to a ViewModel (`koinViewModel()`) exposing an action surface. Seen in `GlobalBatchUploadSheetHost` (was injecting `UploadRepository` + running cancel/retry directly) → extracted `GlobalBatchUploadSheetViewModel`.
+
+**String resolution stays out of the ViewModel.** A VM resolving copy via `getString(...)` or returning a hardcoded user-facing fallback `String` ("destination") is a layering violation — return `UiText` (`Resource` / `DynamicString`) and let the UI layer resolve it. Seen in `FileBrowserViewModel.resolveMoveTargetName`.
+
+**Prefer `Result.onSuccess`/`map` over `when (result) { Success/Failure }` ladders** when the failure arm just passes the failure through. Reads better and the maintainer asks for it by name.
+
+**Content descriptions belong in `strings.xml`, never hardcoded.** Accessibility copy (`contentDescription = "Show N uploads"`) must be a `stringResource`. Test tags MAY stay as hardcoded constants (test-only identifiers, never surfaced to users) — that distinction is accepted.
+
+**Long-lived collectors should run on the injected `applicationScope` (`ApplicationScopeQualifier`)**, not a freshly-constructed `CoroutineScope(SupervisorJob()+io)` — so tests can substitute a controlled scope. Seen in `BatchUploadAggregatorFeed`.
+
+**Top-level types, not function-local.** A `data class` declared inside a function (e.g. `OpenedSource` in `enqueueBatchUpload`) should be hoisted to file scope so it's nameable/reusable.
+
+**Platform labels: enum, not stringly-typed.** `DeviceIdProvider.platform` moved from `String` to `enum class DevicePlatform(val wireValue)`. Prefer enums for closed value sets headed for the wire.
+
+---
+
 ## UPG-R4 SSE Typed Payloads Review (2026-05-12) — confirmed patterns
 
 ### Koin binding: concrete class alongside interface when using `createdAtStart`

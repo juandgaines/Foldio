@@ -32,6 +32,7 @@ import com.plcoding.foldio.auth.platform.AuthDeepLink
 import com.plcoding.foldio.auth.platform.AuthDeepLinkRouter
 import com.plcoding.foldio.auth.presentation.biometric.BiometricEnrolmentDialog
 import com.plcoding.foldio.core.designsystem.components.FoldioLoadingIndicator
+import com.plcoding.foldio.core.presentation.batch.GlobalBatchUploadSheetHost
 import com.plcoding.foldio.core.designsystem.theme.FoldioTheme
 import com.plcoding.foldio.core.designsystem.util.DeviceConfiguration
 import com.plcoding.foldio.core.designsystem.util.currentDeviceConfiguration
@@ -409,6 +410,16 @@ fun App() {
                             onDismiss = { biometricEnrolmentSignal.dismiss() },
                         )
                     }
+
+                    // R5.2d fix-loop — global mount for the batch-upload
+                    // progress sheet. Sits above NavHost so the user can
+                    // see in-flight batch progress (and per-row Retry /
+                    // Cancel-All) from Home / Files / Recents / Sync /
+                    // Settings — not just the Files screen where the batch
+                    // was kicked off. The [BatchUploadAggregator] is a
+                    // Koin singleton so state survives navigation. Renders
+                    // nothing when `state.isVisible` is false.
+                    GlobalBatchUploadSheetHost()
                 }
             }
         }

@@ -21,10 +21,14 @@ import com.plcoding.foldio.core.presentation.util.ObserveAsEvents
 import foldio.composeapp.generated.resources.Res
 import foldio.composeapp.generated.resources.files_batch_delete_error_plural
 import foldio.composeapp.generated.resources.files_batch_delete_error_singular
+import foldio.composeapp.generated.resources.files_batch_delete_inflight_plural
+import foldio.composeapp.generated.resources.files_batch_delete_inflight_singular
 import foldio.composeapp.generated.resources.files_batch_delete_success_plural
 import foldio.composeapp.generated.resources.files_batch_delete_success_singular
 import foldio.composeapp.generated.resources.files_batch_move_error_plural
 import foldio.composeapp.generated.resources.files_batch_move_error_singular
+import foldio.composeapp.generated.resources.files_batch_move_inflight_plural
+import foldio.composeapp.generated.resources.files_batch_move_inflight_singular
 import foldio.composeapp.generated.resources.files_batch_move_success
 import foldio.composeapp.generated.resources.action_retry
 import foldio.composeapp.generated.resources.files_batch_retry
@@ -34,7 +38,8 @@ import foldio.composeapp.generated.resources.snackbar_upload_success
 import org.jetbrains.compose.resources.getString
 import com.plcoding.foldio.core.designsystem.components.FoldioSnackbarKind
 import com.plcoding.foldio.core.designsystem.components.FoldioSnackbarVisuals
-import com.plcoding.foldio.core.presentation.filepicker.rememberFilePickerLauncher
+import com.plcoding.foldio.core.designsystem.components.BatchUploadProgressSheet
+import com.plcoding.foldio.core.presentation.filepicker.rememberMultiFilePickerLauncher
 import com.plcoding.foldio.upload.presentation.rememberPostNotificationsPermissionRequester
 import com.plcoding.foldio.filemanagement.presentation.browser.FileBrowserAction
 import com.plcoding.foldio.filemanagement.presentation.browser.FileBrowserEvent
@@ -233,15 +238,55 @@ fun NavGraphBuilder.homeNavGraph(navController: NavController) {
                             viewModel.onAction(FileBrowserAction.DismissErrorSnackbar)
                         }
                     }
+                    is FileBrowserEvent.ShowDeleteInflightSnackbar -> {
+                        // Optimistic in-flight snackbar; auto-dismisses. The
+                        // list emptying via SSE ITEM_DELETED is the
+                        // completion signal — no second snackbar.
+                        snackbarHostState.currentSnackbarData?.dismiss()
+                        val resId = if (event.count == 1) {
+                            Res.string.files_batch_delete_inflight_singular
+                        } else {
+                            Res.string.files_batch_delete_inflight_plural
+                        }
+                        snackbarHostState.showSnackbar(
+                            message = if (event.count == 1) {
+                                getString(resId)
+                            } else {
+                                getString(resId, event.count)
+                            },
+                            duration = SnackbarDuration.Short,
+                        )
+                    }
+                    is FileBrowserEvent.ShowMoveInflightSnackbar -> {
+                        snackbarHostState.currentSnackbarData?.dismiss()
+                        val resId = if (event.count == 1) {
+                            Res.string.files_batch_move_inflight_singular
+                        } else {
+                            Res.string.files_batch_move_inflight_plural
+                        }
+                        val targetName = event.targetFolderName.asStringAsync()
+                        snackbarHostState.showSnackbar(
+                            message = if (event.count == 1) {
+                                getString(resId, targetName)
+                            } else {
+                                getString(resId, event.count, targetName)
+                            },
+                            duration = SnackbarDuration.Short,
+                        )
+                    }
                 }
             }
 
-            // R5.2a: file-picker launcher for the upload FAB. Registered
-            // here (next to the VM) because `rememberFilePickerLauncher`
-            // hooks into the activity-result / view-controller lifecycle
-            // — composition-scoped state owned by the route entry, not the
-            // (stateless) FileBrowserScreen.
-            val pickerLauncher = rememberFilePickerLauncher { result ->
+            // R5.2d: file-picker launcher for the upload FAB. Always
+            // multi-file per design cache §1 "FAB Decision" — a single-file
+            // selection lands as `PickResult.PickedBatch(listOf(file))` and
+            // the VM degenerates it to the R5.2a snackbar path
+            // (AC-R5-2d-045). Registered here (next to the VM) because
+            // `rememberMultiFilePickerLauncher` hooks into the activity-
+            // result / view-controller lifecycle — composition-scoped state
+            // owned by the route entry, not the (stateless)
+            // FileBrowserScreen.
+            val pickerLauncher = rememberMultiFilePickerLauncher { result ->
                 viewModel.onAction(FileBrowserAction.PickerResult(result))
             }
 
@@ -344,6 +389,12 @@ fun NavGraphBuilder.homeNavGraph(navController: NavController) {
                     onAction = viewModel::onAction,
                 )
             }
+
+            // R5.2d batch-upload sheet moved to a global mount in `App.kt`
+            // via `GlobalBatchUploadSheetHost` so the user can see batch
+            // progress from any bottom-nav screen, not just Files. The
+            // `BatchUploadAggregator` is a Koin `single` so its state
+            // survives navigation across the bottom-nav graph.
         }
 
         composable<RecentsRoute> {

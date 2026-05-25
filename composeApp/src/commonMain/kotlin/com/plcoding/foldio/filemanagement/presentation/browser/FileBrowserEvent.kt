@@ -57,4 +57,26 @@ sealed interface FileBrowserEvent {
         val retryIds: List<String>,
         val targetParentId: String?,
     ) : FileBrowserEvent
+
+    /**
+     * Optimistic in-flight snackbar fired the moment the async batch-delete
+     * endpoint accepts the request. Replaces the deprecated BatchProgressCard
+     * UX — server-side completion is signalled implicitly by the items
+     * disappearing from the list as ITEM_DELETED SSE events arrive.
+     * `Kind=Info`, short duration.
+     */
+    data class ShowDeleteInflightSnackbar(val count: Int) : FileBrowserEvent
+
+    /**
+     * Optimistic in-flight snackbar fired the moment the async batch-move
+     * endpoint accepts the request. [targetFolderName] is the destination
+     * folder's display name as a [UiText] — a [UiText.DynamicString] for a
+     * resolved folder name, or a [UiText.Resource] for the localised "root"
+     * / generic-destination fallbacks. String resolution stays in the UI
+     * layer (HomeNavGraph), not the ViewModel. `Kind=Move`, short duration.
+     */
+    data class ShowMoveInflightSnackbar(
+        val count: Int,
+        val targetFolderName: UiText,
+    ) : FileBrowserEvent
 }

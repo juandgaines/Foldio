@@ -8,6 +8,7 @@ import com.plcoding.foldio.filemanagement.domain.Item
 import com.plcoding.foldio.upload.data.UploadProgressObserver
 import com.plcoding.foldio.upload.data.UploadProgressSource
 import com.plcoding.foldio.upload.data.UploadTerminalEvent
+import com.plcoding.foldio.upload.domain.BatchUploadEntry
 import com.plcoding.foldio.upload.domain.SourceFile
 import com.plcoding.foldio.upload.domain.SourceFileFactory
 import com.plcoding.foldio.upload.domain.UploadError
@@ -48,6 +49,34 @@ internal class FakeUploadRepository : UploadRepository {
             keepBothToken = keepBothToken,
         )
         return nextUploadResult
+    }
+
+    /**
+     * R5.2d test seam — defers to `upload()` per source so that the existing
+     * `uploadCalls` ledger and `nextUploadResult` knob keep working for
+     * batch-aware tests. Aborts on the first failure rather than continuing
+     * (siblings-continue) because today no VM test exercises that path.
+     */
+    override suspend fun uploadBatch(
+        sources: List<SourceFile>,
+        parentId: String?,
+        onEachEnqueued: suspend (BatchUploadEntry) -> Unit,
+    ): Result<List<BatchUploadEntry>, UploadError> {
+        val entries = mutableListOf<BatchUploadEntry>()
+        for (source in sources) {
+            when (val r = upload(source, parentId)) {
+                is Result.Success -> {
+                    val entry = BatchUploadEntry(
+                        uploadId = r.data,
+                        displayName = source.displayName,
+                    )
+                    entries += entry
+                    onEachEnqueued(entry)
+                }
+                is Result.Failure -> return r
+            }
+        }
+        return Result.Success(entries)
     }
 
     override suspend fun resume(uploadId: String): Result<Item, UploadError> =
@@ -122,9 +151,15 @@ internal class FakeUploadProgressObserver {
         replay = 0,
         extraBufferCapacity = 16,
     )
+    private val runningSamples = MutableSharedFlow<com.plcoding.foldio.upload.data.UploadRunningProgress>(
+        replay = 0,
+        extraBufferCapacity = 64,
+    )
 
     private val source = object : UploadProgressSource {
         override fun observe(): Flow<UploadTerminalEvent> = events.asSharedFlow()
+        override fun observeRunning(): Flow<com.plcoding.foldio.upload.data.UploadRunningProgress> =
+            runningSamples.asSharedFlow()
     }
 
     fun asObserver(): UploadProgressObserver = UploadProgressObserver(source)

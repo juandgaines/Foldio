@@ -70,6 +70,7 @@ val coreModule = module {
         createHttpClient(
             isDebug = get(IsDebugBuildQualifier),
             foldioLogger = get(),
+            deviceIdProvider = get(),
         ) {
             installTokenInterceptor(
                 sessionManager = get<SessionManager>(),

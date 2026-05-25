@@ -2,6 +2,8 @@ package com.plcoding.foldio.core.di
 
 import com.plcoding.foldio.auth.di.authModule
 import com.plcoding.foldio.conflicts.di.conflictsModule
+import com.plcoding.foldio.core.data.network.DeviceIdProvider
+import com.plcoding.foldio.core.logging.FoldioLogger
 import com.plcoding.foldio.deviceinfo.di.deviceInfoModule
 import com.plcoding.foldio.filemanagement.di.fileManagementModule
 import com.plcoding.foldio.home.di.homeModule
@@ -64,4 +66,19 @@ fun initKoin(
     // flag on the Koin definition (see `syncModule`) ensures the dispatcher is
     // constructed during module loading — before any UI appears — so events are
     // never dropped between navigations (AC-006-030..053).
+
+    // Boot log for multi-device test correlation. Mirrors the same
+    // device identity the backend will receive on every request via the
+    // X-Device-Id / X-App-Platform headers. With this one line in the
+    // client log, the developer can read off the deviceId once at boot
+    // and grep both client + backend logs for the same prefix.
+    runCatching {
+        val koin = KoinPlatformTools.defaultContext().get()
+        val provider = koin.get<DeviceIdProvider>()
+        val logger = koin.get<FoldioLogger>()
+        logger.info(
+            tag = "Foldio",
+            message = "boot deviceId=${provider.deviceId().take(8)} platform=${provider.platform.wireValue} isDebug=$isDebug",
+        )
+    }
 }

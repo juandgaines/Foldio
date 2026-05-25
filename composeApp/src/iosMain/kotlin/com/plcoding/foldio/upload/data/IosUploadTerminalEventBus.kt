@@ -28,15 +28,20 @@ import kotlinx.coroutines.flow.asSharedFlow
  * actionable; ghost-snackbar storms on cold-start (which Android had)
  * are worse than missing one.
  *
- * `extraBufferCapacity = 16` covers a handler invocation draining a
- * batch of pending uploads while the observer is briefly resubscribing
- * across a configuration change.
+ * `extraBufferCapacity = 64` covers a handler invocation draining a
+ * full R5.2d batch (`MAX_BATCH_FILES = 50`) while the observer is briefly
+ * resubscribing across a configuration change — sized above the cap with
+ * headroom so a 50-completion burst against a transient slow subscriber
+ * cannot silently drop terminal events and strand rows as `Queued` in
+ * `BatchUploadProgressSheet`. `tryEmit` still returns false on overflow
+ * but the buffer is now large enough that overflow requires pathological
+ * back-pressure, not a normal full-batch completion burst.
  */
 internal object IosUploadTerminalEventBus {
 
     private val _events = MutableSharedFlow<UploadTerminalEvent>(
         replay = 0,
-        extraBufferCapacity = 16,
+        extraBufferCapacity = 64,
     )
 
     /** Read side — consumed by [IosUploadProgressSource]. */
