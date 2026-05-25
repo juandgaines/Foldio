@@ -10,3 +10,4 @@
 - [AC-R5-2d Multi-file Batch](ac_r5_2d_multi_file_batch.md) — 55 ACs (VISUAL=14, FUNC=30, INFRA=11); 3 ambiguous items; 6 OOS guards; output at docs/acceptance/r5-2d-multi-file-batch.md
 - [AC-W5a-1 Sync Shell](ac_w5a_1_sync_shell.md) — 43 ACs (shell+nav=4, status=7, chips=5, empty=3, xcut=7, platform=3, edge=4, DS=4); 3 ambiguous; 10 OOS guards; output at docs/acceptance-criteria/AC-W5a-1-sync-shell.md
 - [AC-W5a-2 Transfers Feed](ac_w5a_2_transfers_feed.md) — 47 ACs; 1 domain-model GAP (SyncEvent.UploadProgress missing fileName — BLOCKER for labeled other-device rows); 4 ambiguous; 7 OOS guards; output at docs/acceptance-criteria/AC-W5a-2-transfers-feed.md
+- [AC-W5a-3 Failed + Recent](ac_w5a_3_failed_recent.md) — 42 ACs + 4 SyncAction entries; 2 data-source GAPs (Recent source + session-expired retry); 6 ambiguous; 7 OOS guards; output at docs/acceptance-criteria/AC-W5a-3-failed-recent.md
