@@ -5,10 +5,12 @@ import com.plcoding.foldio.sync.domain.SyncEvent
 import com.plcoding.foldio.sync.domain.SyncPreferences
 import com.plcoding.foldio.sync.domain.SyncRepository
 import com.plcoding.foldio.sync.domain.SyncStatus
+import com.plcoding.foldio.upload.data.BackgroundUploadScheduler
 import com.plcoding.foldio.upload.data.UploadProgressObserver
 import com.plcoding.foldio.upload.data.UploadProgressSource
 import com.plcoding.foldio.upload.data.UploadRunningProgress
 import com.plcoding.foldio.upload.data.UploadTerminalEvent
+import com.plcoding.foldio.upload.domain.UploadError
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -70,7 +72,8 @@ class SyncViewModelTest {
         preferences: FakeSyncPreferences = FakeSyncPreferences(),
         observer: UploadProgressObserver = UploadProgressObserver(FakeUploadProgressSource()),
         aggregator: SyncActivityAggregator = SyncActivityAggregator(),
-    ) = SyncViewModel(repository, preferences, observer, aggregator)
+        scheduler: FakeBackgroundUploadScheduler = FakeBackgroundUploadScheduler(),
+    ) = SyncViewModel(repository, preferences, observer, aggregator, scheduler)
 
     // region AC-006-100..104 / AC-W5a-1-005 — status → state mapping
 
@@ -471,6 +474,146 @@ class SyncViewModelTest {
     }
 
     // endregion
+
+    // region W5a-3 — Failed section retry / clear wiring
+
+    @Test
+    fun `local terminal failed surfaces a failed row retained in state`() = runTest {
+        // AC-W5a-3-001/005 — Failed rows are retained (not evicted) and mirrored
+        // into SyncState.failed; they are NOT in the Transferring list.
+        val source = FakeUploadProgressSource()
+        val vm = viewModel(observer = UploadProgressObserver(source))
+
+        vm.state.test {
+            awaitItem()
+            source.emitRunning(
+                UploadRunningProgress(uploadId = "u1", displayName = "a.png", fraction = 0.5f),
+            )
+            source.emitTerminal(
+                UploadTerminalEvent.Failed("u1", "a.png", UploadError.FileTooLarge),
+            )
+            val latest = expectMostRecentItem()
+            assertEquals(1, latest.failed.size)
+            assertEquals("a.png", latest.failed.first().displayName)
+            assertEquals(UploadError.FileTooLarge, latest.failed.first().error)
+            assertEquals(1, latest.failedCount)
+            assertEquals(0, latest.transferringCount)
+            assertTrue(latest.transfers.isEmpty())
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `OnRetryFailed re-enqueues the upload and removes the failed row`() = runTest {
+        // AC-W5a-3-014/018 — retry calls enqueueUpload and optimistically drops
+        // the row from the Failed section.
+        val source = FakeUploadProgressSource()
+        val scheduler = FakeBackgroundUploadScheduler()
+        val vm = viewModel(observer = UploadProgressObserver(source), scheduler = scheduler)
+
+        vm.state.test {
+            awaitItem()
+            source.emitTerminal(
+                UploadTerminalEvent.Failed("u1", "a.png", UploadError.ChecksumMismatch),
+            )
+            assertEquals(1, expectMostRecentItem().failedCount)
+
+            vm.onAction(SyncAction.OnRetryFailed("u1"))
+
+            assertEquals(listOf("u1"), scheduler.enqueuedIds)
+            assertEquals(0, expectMostRecentItem().failedCount)
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `OnClearFailed removes the row without re-enqueueing`() = runTest {
+        // AC-W5a-3-011 / DUR-W5a-3-002 — clear is view-only; no scheduler call.
+        val source = FakeUploadProgressSource()
+        val scheduler = FakeBackgroundUploadScheduler()
+        val vm = viewModel(observer = UploadProgressObserver(source), scheduler = scheduler)
+
+        vm.state.test {
+            awaitItem()
+            source.emitTerminal(UploadTerminalEvent.Failed("u1", "a.png", null))
+            assertEquals(1, expectMostRecentItem().failedCount)
+
+            vm.onAction(SyncAction.OnClearFailed("u1"))
+
+            assertEquals(0, expectMostRecentItem().failedCount)
+            assertTrue(scheduler.enqueuedIds.isEmpty())
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `OnRetryAllFailed re-enqueues every failed upload`() = runTest {
+        // AC-W5a-3-014 — Retry all re-enqueues each failed id.
+        val source = FakeUploadProgressSource()
+        val scheduler = FakeBackgroundUploadScheduler()
+        val vm = viewModel(observer = UploadProgressObserver(source), scheduler = scheduler)
+
+        vm.state.test {
+            awaitItem()
+            source.emitTerminal(UploadTerminalEvent.Failed("u1", "a.png", UploadError.FileTooLarge))
+            source.emitTerminal(UploadTerminalEvent.Failed("u2", "b.png", UploadError.SessionExpired))
+            assertEquals(2, expectMostRecentItem().failedCount)
+
+            vm.onAction(SyncAction.OnRetryAllFailed)
+
+            assertEquals(listOf("u1", "u2"), scheduler.enqueuedIds)
+            assertEquals(0, expectMostRecentItem().failedCount)
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `OnRetryAllFailed continues after a single enqueue failure`() = runTest {
+        // AC-W5a-3-016 / REL-W5a-3-004 — one bad enqueue must not abort the rest;
+        // the failing row stays in Failed, the others are removed.
+        val source = FakeUploadProgressSource()
+        val scheduler = FakeBackgroundUploadScheduler().apply { throwForId = "u1" }
+        val vm = viewModel(observer = UploadProgressObserver(source), scheduler = scheduler)
+
+        vm.state.test {
+            awaitItem()
+            source.emitTerminal(UploadTerminalEvent.Failed("u1", "a.png", UploadError.FileTooLarge))
+            source.emitTerminal(UploadTerminalEvent.Failed("u2", "b.png", UploadError.SessionExpired))
+            assertEquals(2, expectMostRecentItem().failedCount)
+
+            vm.onAction(SyncAction.OnRetryAllFailed)
+
+            // Both enqueue attempts were made; u1 threw (row retained), u2 removed.
+            assertEquals(listOf("u1", "u2"), scheduler.enqueuedIds)
+            val latest = expectMostRecentItem()
+            assertEquals(1, latest.failedCount)
+            assertEquals("u1", latest.failed.first().uploadId)
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `OnClearAllFailed removes all rows without re-enqueueing`() = runTest {
+        // AC-W5a-3-015 / DUR-W5a-3-001 — Clear all is view-only.
+        val source = FakeUploadProgressSource()
+        val scheduler = FakeBackgroundUploadScheduler()
+        val vm = viewModel(observer = UploadProgressObserver(source), scheduler = scheduler)
+
+        vm.state.test {
+            awaitItem()
+            source.emitTerminal(UploadTerminalEvent.Failed("u1", "a.png", UploadError.FileTooLarge))
+            source.emitTerminal(UploadTerminalEvent.Failed("u2", "b.png", null))
+            assertEquals(2, expectMostRecentItem().failedCount)
+
+            vm.onAction(SyncAction.OnClearAllFailed)
+
+            assertEquals(0, expectMostRecentItem().failedCount)
+            assertTrue(scheduler.enqueuedIds.isEmpty())
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    // endregion
 }
 
 /**
@@ -531,6 +674,26 @@ private class FakeUploadProgressSource : UploadProgressSource {
 
     suspend fun emitRunning(progress: UploadRunningProgress) = running.emit(progress)
     suspend fun emitTerminal(event: UploadTerminalEvent) = terminal.emit(event)
+}
+
+/**
+ * Driveable [BackgroundUploadScheduler] fake for the W5a-3 retry tests. Records
+ * each [enqueueUpload] call so a test can assert which ids were re-enqueued, and
+ * can be set to throw on a specific id to exercise the "one bad enqueue does not
+ * abort Retry all" path (AC-W5a-3-016 / REL-W5a-3-004).
+ */
+private class FakeBackgroundUploadScheduler : BackgroundUploadScheduler {
+
+    val enqueuedIds = mutableListOf<String>()
+    var throwForId: String? = null
+
+    override suspend fun enqueueUpload(uploadId: String) {
+        enqueuedIds += uploadId
+        if (uploadId == throwForId) error("simulated enqueue failure for $uploadId")
+    }
+
+    override suspend fun cancelUpload(uploadId: String) = Unit
+    override suspend fun cancelAllUploads() = Unit
 }
 
 /**

@@ -5,8 +5,12 @@ import androidx.lifecycle.viewModelScope
 import com.plcoding.foldio.sync.domain.SyncPreferences
 import com.plcoding.foldio.sync.domain.SyncRepository
 import com.plcoding.foldio.sync.domain.SyncStatus
+import com.plcoding.foldio.upload.data.BackgroundUploadScheduler
 import com.plcoding.foldio.upload.data.UploadProgressObserver
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
+import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -66,6 +70,7 @@ class SyncViewModel(
     private val syncPreferences: SyncPreferences,
     private val uploadProgressObserver: UploadProgressObserver,
     private val aggregator: SyncActivityAggregator,
+    private val uploadScheduler: BackgroundUploadScheduler,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(
@@ -108,6 +113,40 @@ class SyncViewModel(
             SyncAction.OnRetryClick -> syncRepository.retry()
             is SyncAction.OnChipSelected -> {
                 _state.update { it.copy(selectedChip = action.chip) }
+            }
+            is SyncAction.OnRetryFailed -> retryFailed(listOf(action.uploadId))
+            is SyncAction.OnClearFailed -> aggregator.clear(action.uploadId)
+            SyncAction.OnRetryAllFailed ->
+                retryFailed(_state.value.failed.map { it.uploadId })
+            SyncAction.OnClearAllFailed -> aggregator.clearAll()
+        }
+    }
+
+    /**
+     * Re-enqueue the given failed [uploadIds] via [BackgroundUploadScheduler]
+     * and optimistically drop their rows from the Failed section (AC-W5a-3-014/018).
+     *
+     * The master key is NOT touched here — the Worker reads it independently via
+     * `WorkerMasterKeyProvider` (ADR-011 / SEC-W5a-3-003). Each enqueue is wrapped
+     * so one failed scheduling call does not abort the rest of a "Retry all"
+     * (AC-W5a-3-016 / REL-W5a-3-004); `CancellationException` is rethrown so VM
+     * teardown cancels in-flight retries cleanly (ERR-W5a-3-008). The aggregator
+     * removal is optimistic: the Worker repopulates a fresh Transferring row via
+     * `observeRunning()` once it starts (AC-W5a-3-019).
+     */
+    private fun retryFailed(uploadIds: List<String>) {
+        if (uploadIds.isEmpty()) return
+        viewModelScope.launch {
+            for (uploadId in uploadIds) {
+                try {
+                    uploadScheduler.enqueueUpload(uploadId)
+                    aggregator.retry(uploadId)
+                } catch (e: Throwable) {
+                    coroutineContext.ensureActive()
+                    // REL-W5a-3-004 / AC-W5a-3-016: one bad enqueue must not abort
+                    // the rest of "Retry all"; leave the row in Failed so the user
+                    // can retry again. Swallow-and-continue (no crash).
+                }
             }
         }
     }
@@ -168,6 +207,7 @@ class SyncViewModel(
                 _state.update {
                     it.copy(
                         transfers = activity.transfers,
+                        failed = activity.failed,
                         transferringCount = activity.activeCount,
                         transfersDoneCount = activity.doneCount,
                         transfersFailedCount = activity.failedCount,

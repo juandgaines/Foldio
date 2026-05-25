@@ -75,15 +75,114 @@ class SyncActivityAggregatorTest {
     }
 
     @Test
-    fun `failed local upload is evicted immediately`() {
-        // AC-W5a-2-008 — failed rows are W5a-3's surface, not Transferring.
+    fun `failed local upload is retained in the failed list not the transferring list`() {
+        // AC-W5a-3-001 — Failed rows are retained (W5a-3 surface) and split out
+        // of the Transferring list (AC-W5a-2-008 preserved).
         aggregator.onLocalProgress(running("u1", fraction = 0.5f))
         aggregator.onLocalTerminal(
-            UploadTerminalEvent.Failed("u1", "u1.png", UploadError.PickerCancelled),
+            UploadTerminalEvent.Failed("u1", "u1.png", UploadError.FileTooLarge),
         )
 
+        // Not in the Transferring list…
+        assertEquals(0, current.transfers.size)
+        assertEquals(0, current.activeCount)
+        // …but retained in the Failed list with its mapped error.
+        assertEquals(1, current.failed.size)
+        assertEquals("u1", current.failed.first().uploadId)
+        assertEquals("u1.png", current.failed.first().displayName)
+        assertEquals(UploadError.FileTooLarge, current.failed.first().error)
+        assertEquals(1, current.failedCount)
+    }
+
+    @Test
+    fun `failed upload without a prior progress row still seeds a failed row`() {
+        // ERR-W5a-3-001 — a failure for an id never seen as a Transferring row.
+        aggregator.onLocalTerminal(
+            UploadTerminalEvent.Failed("u9", "u9.png", error = null),
+        )
+
+        assertEquals(1, current.failed.size)
+        assertEquals("u9", current.failed.first().uploadId)
+        assertNull(current.failed.first().error)
+    }
+
+    @Test
+    fun `second terminal failure replaces the existing failed row`() {
+        // AC-W5a-3-020 / ERR-W5a-3-002 — keyed on uploadId, no duplicate.
+        aggregator.onLocalTerminal(
+            UploadTerminalEvent.Failed("u1", "u1.png", UploadError.SessionExpired),
+        )
+        aggregator.onLocalTerminal(
+            UploadTerminalEvent.Failed("u1", "u1.png", UploadError.FileTooLarge),
+        )
+
+        assertEquals(1, current.failed.size)
+        assertEquals(UploadError.FileTooLarge, current.failed.first().error)
+    }
+
+    @Test
+    fun `failed rows do not linger-evict on later mutations`() {
+        // AC-W5a-3-001 — unlike Done rows, Failed rows persist past the linger
+        // window (only retry / clear remove them).
+        aggregator.onLocalTerminal(
+            UploadTerminalEvent.Failed("u1", "u1.png", UploadError.FileTooLarge),
+        )
+        clock.advanceTo(10_000L)
+        aggregator.onLocalProgress(running("u2", fraction = 0.1f))
+
+        assertEquals(1, current.failed.size)
+        assertEquals(1, current.transfers.size)
+    }
+
+    @Test
+    fun `retry removes the failed row optimistically`() {
+        aggregator.onLocalTerminal(
+            UploadTerminalEvent.Failed("u1", "u1.png", UploadError.FileTooLarge),
+        )
+        aggregator.retry("u1")
+
+        assertEquals(0, current.failed.size)
         assertNull(current.rows["u1"])
-        assertEquals(0, current.totalCount)
+    }
+
+    @Test
+    fun `clear removes only the targeted failed row`() {
+        aggregator.onLocalTerminal(UploadTerminalEvent.Failed("u1", "u1.png", null))
+        aggregator.onLocalTerminal(UploadTerminalEvent.Failed("u2", "u2.png", null))
+        aggregator.clear("u1")
+
+        assertEquals(listOf("u2"), current.failed.map { it.uploadId })
+    }
+
+    @Test
+    fun `retryAll removes every failed row`() {
+        aggregator.onLocalTerminal(UploadTerminalEvent.Failed("u1", "u1.png", null))
+        aggregator.onLocalTerminal(UploadTerminalEvent.Failed("u2", "u2.png", null))
+        aggregator.retryAll()
+
+        assertEquals(0, current.failed.size)
+    }
+
+    @Test
+    fun `clearAll removes every failed row but leaves transferring rows`() {
+        aggregator.onLocalProgress(running("u1", fraction = 0.3f))
+        aggregator.onLocalTerminal(UploadTerminalEvent.Failed("u2", "u2.png", null))
+        aggregator.onLocalTerminal(UploadTerminalEvent.Failed("u3", "u3.png", null))
+        aggregator.clearAll()
+
+        assertEquals(0, current.failed.size)
+        assertEquals(1, current.transfers.size)
+        assertEquals("u1", current.transfers.first().uploadId)
+    }
+
+    @Test
+    fun `clear on a non-failed id never evicts an active transferring row`() {
+        aggregator.onLocalProgress(running("u1", fraction = 0.3f))
+        aggregator.clear("u1")
+
+        // u1 is Uploading, not Failed — clear is a no-op for it.
+        assertEquals(1, current.transfers.size)
+        assertEquals(SyncTransferStatus.Uploading, current.rows.getValue("u1").status)
     }
 
     @Test

@@ -10,8 +10,10 @@ import com.plcoding.foldio.sync.presentation.SyncScopeChip
 import com.plcoding.foldio.sync.presentation.SyncScreen
 import com.plcoding.foldio.sync.presentation.SyncState
 import com.plcoding.foldio.sync.presentation.SyncActivityState
+import com.plcoding.foldio.sync.presentation.SyncFailedRow
 import com.plcoding.foldio.sync.presentation.SyncTransferRow
 import com.plcoding.foldio.sync.presentation.SyncTransferStatus
+import com.plcoding.foldio.upload.domain.UploadError
 
 /**
  * Screenshot coverage for the W5a-1 Sync tab shell. Captures the key
@@ -172,6 +174,89 @@ fun SyncActiveTransfersDarkPreview() {
                 transfersDoneCount = activity.doneCount,
                 transfersFailedCount = activity.failedCount,
                 transfersTotalCount = activity.totalCount,
+            ),
+            onAction = {},
+        )
+    }
+}
+
+/**
+ * W5a-3 — Failed transfers section (phone-D "Failures · needs action"). A
+ * "Failed" section header with the item count, "Retry all" / "Clear all" action
+ * chips, and two failed rows each with an error message, an ERROR sync badge,
+ * and a per-row "Retry" button. ALL chip so it stacks below Transferring.
+ */
+@PreviewTest
+@Preview(
+    name = "Sync - Failed - Dark",
+    showBackground = true,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+)
+@Composable
+fun SyncFailedDarkPreview() {
+    FoldioTheme(darkTheme = true) {
+        SyncScreen(
+            state = SyncState(
+                status = SyncStatus.SYNCED,
+                hasSyncedAtLeastOnce = true,
+                selectedChip = SyncScopeChip.ALL,
+                failed = listOf(
+                    SyncFailedRow(
+                        uploadId = "f1",
+                        displayName = "quarterly_report.pdf",
+                        error = UploadError.FileTooLarge,
+                    ),
+                    SyncFailedRow(
+                        uploadId = "f2",
+                        displayName = "demo_clip.mov",
+                        error = UploadError.Network(
+                            cause = com.plcoding.foldio.core.domain.util.DataError.Remote.NO_INTERNET,
+                        ),
+                    ),
+                ),
+            ),
+            onAction = {},
+        )
+    }
+}
+
+/**
+ * W5a-3 — combined Transferring + Failed under the ALL chip: an active upload
+ * row above the retained Failed section. Proves the two sections stack in one
+ * scrollable body.
+ */
+@PreviewTest
+@Preview(
+    name = "Sync - Transferring and Failed - Dark",
+    showBackground = true,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+)
+@Composable
+fun SyncTransferringAndFailedDarkPreview() {
+    val transfers = listOf(
+        SyncTransferRow(
+            uploadId = "u1",
+            displayName = "vacation_album.zip",
+            progressFraction = 0.63f,
+            status = SyncTransferStatus.Uploading,
+        ),
+    )
+    val activity = SyncActivityState.fromRows(transfers.associateBy { it.uploadId })
+    FoldioTheme(darkTheme = true) {
+        SyncScreen(
+            state = SyncState(
+                status = SyncStatus.CONNECTING,
+                selectedChip = SyncScopeChip.ALL,
+                transfers = activity.transfers,
+                transferringCount = activity.activeCount,
+                transfersTotalCount = activity.totalCount,
+                failed = listOf(
+                    SyncFailedRow(
+                        uploadId = "f1",
+                        displayName = "quarterly_report.pdf",
+                        error = UploadError.ChecksumMismatch,
+                    ),
+                ),
             ),
             onAction = {},
         )

@@ -1,18 +1,21 @@
 package com.plcoding.foldio.sync.presentation
 
 /**
- * The four scope chips of the Sync tab (AC-W5a-1-006). Order matches the
- * design-cache sub-header strip: All → Transferring → Queued → Conflicts.
+ * The scope chips of the Sync tab (AC-W5a-1-006 / AC-W5a-3-021). Order matches
+ * the design-cache sub-header strip: All → Transferring → Queued → Conflicts →
+ * Failed ([FAILED] was added after [CONFLICTS] in W5a-3).
  *
- * Selecting a chip filters the (future) section body. In W5a-1 every section
- * is empty — the chips render with zero counts and the selection only drives
- * which empty-state copy is shown ([CONFLICTS] → "No conflicts", others →
- * "All synced" / "No syncs yet"). The transferring / queued / conflict feeds
- * arrive in W5a-2 / W5a-4.
+ * Selecting a chip filters the section body. [TRANSFERRING] shows only the
+ * Transferring section, [FAILED] shows only the Failed section, [ALL] stacks
+ * Transferring then Failed; [QUEUED] / [CONFLICTS] have no content yet and the
+ * selection drives which empty-state copy is shown ([CONFLICTS] → "No
+ * conflicts", others → "All synced" / "No syncs yet"). The queued / conflict
+ * feeds arrive in later waves.
  */
 enum class SyncScopeChip {
     ALL,
     TRANSFERRING,
     QUEUED,
     CONFLICTS,
+    FAILED,
 }

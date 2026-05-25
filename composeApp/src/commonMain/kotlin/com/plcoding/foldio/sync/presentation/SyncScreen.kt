@@ -26,8 +26,10 @@ import com.plcoding.foldio.core.designsystem.components.BrowseTopBarVariant
 import com.plcoding.foldio.core.designsystem.components.ConnectionPinState
 import com.plcoding.foldio.core.designsystem.components.FileTypeIcon
 import com.plcoding.foldio.core.designsystem.components.FoldioBrowseTopBar
+import com.plcoding.foldio.core.designsystem.components.FoldioButtonSize
 import com.plcoding.foldio.core.designsystem.components.FoldioConnectionPin
 import com.plcoding.foldio.core.designsystem.components.FoldioEmptyState
+import com.plcoding.foldio.core.designsystem.components.FoldioGhostButton
 import com.plcoding.foldio.core.designsystem.components.FoldioInlineCard
 import com.plcoding.foldio.core.designsystem.components.FoldioListSectionHeader
 import com.plcoding.foldio.core.designsystem.components.FoldioOperationsPill
@@ -37,19 +39,30 @@ import com.plcoding.foldio.core.designsystem.components.FoldioSortChipsRow
 import com.plcoding.foldio.core.designsystem.components.FoldioSyncErrorBanner
 import com.plcoding.foldio.core.designsystem.components.HorizontalSpacer
 import com.plcoding.foldio.core.designsystem.components.InlineCardKind
+import com.plcoding.foldio.core.designsystem.components.ItemSyncStatus
 import com.plcoding.foldio.core.designsystem.components.OperationsPillState
+import com.plcoding.foldio.core.designsystem.components.SyncStatusIndicator
 import com.plcoding.foldio.core.designsystem.components.VerticalSpacer
 import com.plcoding.foldio.core.designsystem.theme.extended
 import com.plcoding.foldio.sync.domain.SyncStatus
+import com.plcoding.foldio.upload.presentation.toUploadUiText
 import foldio.composeapp.generated.resources.Res
 import foldio.composeapp.generated.resources.sync_banner_offline
 import foldio.composeapp.generated.resources.sync_banner_paused
 import foldio.composeapp.generated.resources.sync_banner_wifi_only
 import foldio.composeapp.generated.resources.sync_chip_all
 import foldio.composeapp.generated.resources.sync_chip_conflicts
+import foldio.composeapp.generated.resources.sync_chip_failed
 import foldio.composeapp.generated.resources.sync_chip_queued
 import foldio.composeapp.generated.resources.sync_chip_transferring
 import foldio.composeapp.generated.resources.sync_chip_with_count
+import foldio.composeapp.generated.resources.sync_failed_clear_all
+import foldio.composeapp.generated.resources.sync_failed_generic_error
+import foldio.composeapp.generated.resources.sync_failed_retry
+import foldio.composeapp.generated.resources.sync_failed_retry_all
+import foldio.composeapp.generated.resources.sync_failed_row_a11y
+import foldio.composeapp.generated.resources.sync_failed_section
+import foldio.composeapp.generated.resources.sync_failed_section_count
 import foldio.composeapp.generated.resources.sync_empty_no_conflicts_subtitle
 import foldio.composeapp.generated.resources.sync_empty_no_conflicts_title
 import foldio.composeapp.generated.resources.sync_empty_nothing_subtitle
@@ -101,10 +114,14 @@ fun SyncScreen(
     modifier: Modifier = Modifier,
 ) {
     // AC-W5a-2-024: the TRANSFERRING chip filters the body to the Transferring
-    // section only. The ALL chip shows it alongside (future) sections. Any
+    // section only. The ALL chip shows it alongside the Failed section. Any
     // other chip hides it.
     val showTransferring = state.transfers.isNotEmpty() &&
         (state.selectedChip == SyncScopeChip.ALL || state.selectedChip == SyncScopeChip.TRANSFERRING)
+    // AC-W5a-3-023: the FAILED chip filters the body to the Failed section only.
+    // ALL stacks it below Transferring. Any other chip hides it.
+    val showFailed = state.failed.isNotEmpty() &&
+        (state.selectedChip == SyncScopeChip.ALL || state.selectedChip == SyncScopeChip.FAILED)
 
     FoldioScaffold(
         modifier = modifier,
@@ -137,9 +154,15 @@ fun SyncScreen(
                 onChipSelected = { onAction(SyncAction.OnChipSelected(it)) },
             )
 
-            if (showTransferring) {
-                SyncTransferringSection(
-                    transfers = state.transfers,
+            if (showTransferring || showFailed) {
+                // A single scrollable body so Transferring + Failed stack under
+                // ALL (AC-W5a-3, body composition) without nested scroll
+                // containers. Each section is keyed so a per-row change
+                // recomposes only the affected row (PERF-W5a-3-001).
+                SyncActivityBody(
+                    transfers = if (showTransferring) state.transfers else emptyList(),
+                    failed = if (showFailed) state.failed else emptyList(),
+                    onAction = onAction,
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth(),
@@ -172,34 +195,145 @@ fun SyncScreen(
 }
 
 /**
- * The "Transferring" section: a [FoldioListSectionHeader] with the active item
- * count followed by one [SyncTransferItem] per in-flight upload. Uses a
- * [LazyColumn] keyed on `uploadId` so a fraction change recomposes only the
- * row that moved (PERF-001) and 10+ rows scroll jank-free.
+ * The activity body: a single [LazyColumn] stacking the "Transferring" section
+ * (one [SyncTransferItem] per in-flight upload) above the "Failed" section (one
+ * [SyncFailedItem] per terminally-failed upload). Either list may be empty —
+ * the caller passes empty lists to apply the chip filter (TRANSFERRING → only
+ * transfers; FAILED → only failed; ALL → both). Keyed on `uploadId` so a
+ * per-row change recomposes only the affected row (PERF-W5a-3-001) and 10+ rows
+ * scroll jank-free.
  */
 @Composable
-private fun SyncTransferringSection(
+private fun SyncActivityBody(
     transfers: List<SyncTransferRow>,
+    failed: List<SyncFailedRow>,
+    onAction: (SyncAction) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     LazyColumn(modifier = modifier) {
-        item(key = "transferring-header") {
-            FoldioListSectionHeader(
-                label = stringResource(Res.string.sync_transferring_section),
-                trailing = {
-                    Text(
-                        text = stringResource(
-                            Res.string.sync_transferring_section_count,
-                            transfers.size,
-                        ),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                },
-            )
+        if (transfers.isNotEmpty()) {
+            item(key = "transferring-header") {
+                FoldioListSectionHeader(
+                    label = stringResource(Res.string.sync_transferring_section),
+                    trailing = {
+                        Text(
+                            text = stringResource(
+                                Res.string.sync_transferring_section_count,
+                                transfers.size,
+                            ),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    },
+                )
+            }
+            items(items = transfers, key = { "transfer-${it.uploadId}" }) { row ->
+                SyncTransferItem(row = row)
+            }
         }
-        items(items = transfers, key = { it.uploadId }) { row ->
-            SyncTransferItem(row = row)
+
+        // AC-W5a-3-017: the entire Failed section (header + action chips + rows)
+        // is present only when there is at least one failed row.
+        if (failed.isNotEmpty()) {
+            item(key = "failed-header") {
+                FoldioListSectionHeader(
+                    label = stringResource(Res.string.sync_failed_section),
+                    trailing = {
+                        Text(
+                            text = stringResource(
+                                Res.string.sync_failed_section_count,
+                                failed.size,
+                            ),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    },
+                )
+            }
+            // AC-W5a-3-013: "Retry all" + "Clear all" action chips below the header.
+            item(key = "failed-actions") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp),
+                ) {
+                    FoldioGhostButton(
+                        text = stringResource(Res.string.sync_failed_retry_all),
+                        onClick = { onAction(SyncAction.OnRetryAllFailed) },
+                        size = FoldioButtonSize.XS,
+                    )
+                    HorizontalSpacer(width = 8.dp)
+                    FoldioGhostButton(
+                        text = stringResource(Res.string.sync_failed_clear_all),
+                        onClick = { onAction(SyncAction.OnClearAllFailed) },
+                        size = FoldioButtonSize.XS,
+                    )
+                }
+            }
+            items(items = failed, key = { "failed-${it.uploadId}" }) { row ->
+                SyncFailedItem(row = row, onAction = onAction)
+            }
+        }
+    }
+}
+
+/**
+ * A single Failed row: file-type icon, name, a clear error message (mapped from
+ * [SyncFailedRow.error] via `UploadError.toUploadUiText()` — never crypto /
+ * server-internal detail, SEC-W5a-3-002), an [ItemSyncStatus.ERROR] badge, and a
+ * per-row "Retry" [FoldioGhostButton]. The "Clear" (×) affordance dispatches
+ * [SyncAction.OnClearFailed]. Purpose-built (not [FileItemRow]) because failed
+ * rows carry a secondary error line + a Retry button the file row does not
+ * model. Every row is one of this device's failed uploads.
+ */
+@Composable
+private fun SyncFailedItem(
+    row: SyncFailedRow,
+    onAction: (SyncAction) -> Unit,
+) {
+    // AC-W5a-3-003/008: map the optional error to a stable user-facing string;
+    // null (or an unmappable variant) falls back to the generic "Upload failed".
+    val errorMessage = row.error?.toUploadUiText()?.asString()
+        ?: stringResource(Res.string.sync_failed_generic_error)
+    val rowDescription =
+        stringResource(Res.string.sync_failed_row_a11y, row.displayName, errorMessage)
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 12.dp)
+            .semantics { contentDescription = rowDescription },
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            FileTypeIcon(
+                isFolder = false,
+                extension = row.displayName.substringAfterLast('.', missingDelimiterValue = ""),
+            )
+            HorizontalSpacer(width = 12.dp)
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = row.displayName,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = errorMessage,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.error,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            HorizontalSpacer(width = 8.dp)
+            SyncStatusIndicator(syncStatus = ItemSyncStatus.ERROR)
+            HorizontalSpacer(width = 4.dp)
+            FoldioGhostButton(
+                text = stringResource(Res.string.sync_failed_retry),
+                onClick = { onAction(SyncAction.OnRetryFailed(row.uploadId)) },
+                size = FoldioButtonSize.XS,
+            )
         }
     }
 }
@@ -418,6 +552,10 @@ private fun SyncScopeChipsRow(
         SyncScopeChip.CONFLICTS to chipLabelWithCount(
             base = stringResource(Res.string.sync_chip_conflicts),
             count = state.conflictsCount,
+        ),
+        SyncScopeChip.FAILED to chipLabelWithCount(
+            base = stringResource(Res.string.sync_chip_failed),
+            count = state.failedCount,
         ),
     )
 
