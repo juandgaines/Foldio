@@ -5,11 +5,13 @@ import androidx.lifecycle.viewModelScope
 import com.plcoding.foldio.sync.domain.SyncPreferences
 import com.plcoding.foldio.sync.domain.SyncRepository
 import com.plcoding.foldio.sync.domain.SyncStatus
+import com.plcoding.foldio.upload.data.UploadProgressObserver
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.onStart
@@ -18,35 +20,52 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 
 /**
- * ViewModel for the Sync tab shell (W5a-1).
+ * ViewModel for the Sync tab (W5a-1 shell + W5a-2 active-transfers feed).
  *
  * Scope contract (AC-W5a-1-003): this VM does NOT own the SSE lifecycle. The
  * connection is opened by the long-lived `SyncEventDispatcher` (a Koin
  * `single` started at app launch), so subscribing to [SyncRepository.status]
- * here is a pure read — it never opens or closes the socket. The VM only:
+ * here is a pure read — it never opens or closes the socket. The VM:
  *  - mirrors `status` + `syncWifiOnly` into [SyncState] for the header/banners,
  *  - tracks whether at least one [SyncStatus.SYNCED] has been seen (to pick
  *    the empty-state copy — AC-W5a-1-011/012),
  *  - owns the selected scope chip (AC-W5a-1-009),
- *  - forwards the Retry action to [SyncRepository.retry] (AC-006-105).
+ *  - forwards the Retry action to [SyncRepository.retry] (AC-006-105),
+ *  - feeds [SyncActivityAggregator] from this device's upload signals only and
+ *    mirrors its aggregate into [SyncState] (W5a-2): running progress
+ *    (`observeRunning()` → `onLocalProgress`) and terminal events
+ *    (`observe()` → `onLocalTerminal`). In-flight progress is a LOCAL concern
+ *    (see ADR-016 + DEV-W5a-2-003): other devices' in-flight uploads are NOT
+ *    surfaced here — they appear only once committed (the existing Wave-3
+ *    `ItemCreated` → file-list refresh) or via the conflict surface. The SSE
+ *    `SyncEvent.UploadProgress` mirror is intentionally not consumed.
  *
  * Observation bootstraps on the FIRST collection of [state] via the `.onStart{}`
  * operator (AC-W5a-1-004), guarded by [hasLoadedInitialData]. The
  * `SharingStarted.WhileSubscribed(SUBSCRIPTION_TIMEOUT_MS)` grace window keeps
- * the single collector pair alive across short configuration changes; the flag
- * prevents a SECOND pair from being launched on >5s re-entry (the collectors
- * are rooted in `viewModelScope`, not in the `stateIn` upstream, so they
- * outlive the upstream's cancellation — re-running `.onStart{}` unguarded would
- * accumulate duplicate collectors per re-entry, ERR-W5a-002). The `initialValue`
- * is seeded from the hot status StateFlow's current value so the header is
- * correct on the very first frame, even before the collectors emit (ERR-W5a-004).
+ * the single collector set alive across short configuration changes (REL-001);
+ * the flag prevents a SECOND set from being launched on >5s re-entry (the
+ * collectors are rooted in `viewModelScope`, not in the `stateIn` upstream, so
+ * they outlive the upstream's cancellation — re-running `.onStart{}` unguarded
+ * would accumulate duplicate collectors per re-entry, ERR-W5a-002). The
+ * `initialValue` is seeded from the hot status StateFlow's current value so the
+ * header is correct on the very first frame (ERR-W5a-004).
  *
- * SEC-W5a-001: the VM reads only the [SyncStatus] enum and the Wi-Fi-only
- * boolean — never event payloads, file names, or auth tokens.
+ * The [aggregator] is a DI `single` (not owned here): the Sync screen is
+ * recreated on tab re-entry but the transfer feed must keep accruing across
+ * those recreations, and a fast upload may complete while the screen is gone
+ * (REL-004). The VM merely feeds it and mirrors its [SyncActivityState] into
+ * [SyncState].
+ *
+ * SEC-001/002: the VM reads only `uploadId`, `displayName`, and `fraction` —
+ * never file content, keys, or `PendingUploadEntity` plumbing fields, and
+ * never logs them.
  */
 class SyncViewModel(
     private val syncRepository: SyncRepository,
     private val syncPreferences: SyncPreferences,
+    private val uploadProgressObserver: UploadProgressObserver,
+    private val aggregator: SyncActivityAggregator,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(
@@ -70,6 +89,8 @@ class SyncViewModel(
             if (!hasLoadedInitialData) {
                 observeStatus()
                 observeWifiOnly()
+                observeLocalTransfers()
+                observeAggregate()
                 hasLoadedInitialData = true
             }
         }
@@ -114,6 +135,46 @@ class SyncViewModel(
         syncPreferences.syncWifiOnly
             .onEach { wifiOnly ->
                 _state.update { it.copy(wifiOnly = wifiOnly) }
+            }
+            .launchIn(viewModelScope)
+
+    /**
+     * Feeds this device's Worker / BGTask signals into the [aggregator]
+     * (AC-W5a-2-004/007/008). `observeRunning()` drives the live fraction;
+     * `observe()` drives the terminal transitions. If `observeRunning()` errors
+     * the section is simply absent — the empty body still renders (REL-002), so
+     * the collector swallows upstream failures rather than crashing the screen.
+     */
+    private fun observeLocalTransfers(): Job {
+        uploadProgressObserver.observe()
+            .catch { /* REL-002 — terminal feed failure must not blank the screen. */ }
+            .onEach { event -> aggregator.onLocalTerminal(event) }
+            .launchIn(viewModelScope)
+        return uploadProgressObserver.observeRunning()
+            .catch { /* REL-002 — running feed failure must not blank the screen. */ }
+            .onEach { progress -> aggregator.onLocalProgress(progress) }
+            .launchIn(viewModelScope)
+    }
+
+    /**
+     * Mirrors the [aggregator]'s [SyncActivityState] into [SyncState] (the
+     * transfer rows + the derived counts that drive the chip badge and footer
+     * pill). Kept as a one-way projection so the aggregate fraction can never
+     * drift from the row map (PERF-003).
+     */
+    private fun observeAggregate(): Job =
+        aggregator.state
+            .onEach { activity ->
+                _state.update {
+                    it.copy(
+                        transfers = activity.transfers,
+                        transferringCount = activity.activeCount,
+                        transfersDoneCount = activity.doneCount,
+                        transfersFailedCount = activity.failedCount,
+                        transfersTotalCount = activity.totalCount,
+                        transfersAggregateFraction = activity.aggregateFraction,
+                    )
+                }
             }
             .launchIn(viewModelScope)
 

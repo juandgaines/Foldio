@@ -8,6 +8,7 @@ import com.plcoding.foldio.sync.data.SyncEventDispatcher
 import com.plcoding.foldio.sync.domain.SyncDispatcher
 import com.plcoding.foldio.sync.domain.SyncPreferences
 import com.plcoding.foldio.sync.domain.SyncRepository
+import com.plcoding.foldio.sync.presentation.SyncActivityAggregator
 import com.plcoding.foldio.sync.presentation.SyncViewModel
 import org.koin.core.module.dsl.singleOf
 import org.koin.core.module.dsl.viewModelOf
@@ -73,10 +74,19 @@ val syncModule = module {
         )
     }
 
-    // W5a-1: Sync tab ViewModel. Pure consumer of SyncRepository.status +
-    // SyncPreferences.syncWifiOnly — it does NOT own the SSE lifecycle (that
-    // belongs to the SyncDispatcher single above). Scoped to the Sync nav
-    // back-stack entry; recreated on tab re-entry, re-reads the hot status
-    // StateFlow immediately (ERR-W5a-004).
+    // W5a-2: active-transfers aggregator. `single`-scoped (mirrors
+    // BatchUploadAggregator) so the transfer feed survives Sync-tab re-entry
+    // and keeps accruing while the screen is gone — a fast local upload can
+    // complete during the WhileSubscribed grace window (REL-004). A factory
+    // scope would drop the in-flight rows on every tab switch. Injected only
+    // into the SyncViewModel, never into a composable.
+    single { SyncActivityAggregator() }
+
+    // W5a-1 shell + W5a-2 transfers feed: Sync tab ViewModel. Pure consumer of
+    // SyncRepository.status/events + SyncPreferences.syncWifiOnly +
+    // UploadProgressObserver — it does NOT own the SSE lifecycle (that belongs
+    // to the SyncDispatcher single above). Recreated on tab re-entry; re-reads
+    // the hot status StateFlow immediately (ERR-W5a-004) and re-attaches to the
+    // shared aggregator's live state.
     viewModelOf(::SyncViewModel)
 }

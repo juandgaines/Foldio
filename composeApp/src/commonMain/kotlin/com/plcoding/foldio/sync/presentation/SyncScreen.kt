@@ -5,7 +5,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudQueue
@@ -17,18 +20,25 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.plcoding.foldio.core.designsystem.components.BrowseTopBarVariant
 import com.plcoding.foldio.core.designsystem.components.ConnectionPinState
+import com.plcoding.foldio.core.designsystem.components.FileTypeIcon
 import com.plcoding.foldio.core.designsystem.components.FoldioBrowseTopBar
 import com.plcoding.foldio.core.designsystem.components.FoldioConnectionPin
 import com.plcoding.foldio.core.designsystem.components.FoldioEmptyState
 import com.plcoding.foldio.core.designsystem.components.FoldioInlineCard
+import com.plcoding.foldio.core.designsystem.components.FoldioListSectionHeader
+import com.plcoding.foldio.core.designsystem.components.FoldioOperationsPill
+import com.plcoding.foldio.core.designsystem.components.FoldioProgressBarFullWidth
 import com.plcoding.foldio.core.designsystem.components.FoldioScaffold
 import com.plcoding.foldio.core.designsystem.components.FoldioSortChipsRow
 import com.plcoding.foldio.core.designsystem.components.FoldioSyncErrorBanner
 import com.plcoding.foldio.core.designsystem.components.HorizontalSpacer
 import com.plcoding.foldio.core.designsystem.components.InlineCardKind
+import com.plcoding.foldio.core.designsystem.components.OperationsPillState
+import com.plcoding.foldio.core.designsystem.components.VerticalSpacer
 import com.plcoding.foldio.core.designsystem.theme.extended
 import com.plcoding.foldio.sync.domain.SyncStatus
 import foldio.composeapp.generated.resources.Res
@@ -44,6 +54,8 @@ import foldio.composeapp.generated.resources.sync_empty_no_conflicts_subtitle
 import foldio.composeapp.generated.resources.sync_empty_no_conflicts_title
 import foldio.composeapp.generated.resources.sync_empty_nothing_subtitle
 import foldio.composeapp.generated.resources.sync_empty_nothing_title
+import foldio.composeapp.generated.resources.sync_empty_nothing_to_sync_subtitle
+import foldio.composeapp.generated.resources.sync_empty_nothing_to_sync_title
 import foldio.composeapp.generated.resources.sync_empty_synced_subtitle
 import foldio.composeapp.generated.resources.sync_empty_synced_title
 import foldio.composeapp.generated.resources.sync_header_connecting
@@ -55,7 +67,12 @@ import foldio.composeapp.generated.resources.sync_header_synced
 import foldio.composeapp.generated.resources.sync_scope_chips_a11y
 import foldio.composeapp.generated.resources.sync_status_indicator_a11y
 import foldio.composeapp.generated.resources.sync_tab_title
+import foldio.composeapp.generated.resources.sync_transfer_row_a11y
+import foldio.composeapp.generated.resources.sync_transfer_row_metadata
+import foldio.composeapp.generated.resources.sync_transferring_section
+import foldio.composeapp.generated.resources.sync_transferring_section_count
 import org.jetbrains.compose.resources.stringResource
+import kotlin.math.roundToInt
 
 /**
  * Stateless Sync tab body (W5a-1). Fully previewable — receives [state] and
@@ -71,7 +88,11 @@ import org.jetbrains.compose.resources.stringResource
  *  2. Connectivity banner: PAUSED → Warning, OFFLINE → Error, ERROR → error
  *     banner with Retry (mutually exclusive — OFF-W5a-002).
  *  3. Scope chips (All / Transferring / Queued / Conflicts) with count badges.
- *  4. Body: empty-state (sections are empty in W5a-1).
+ *  4. Body: the "Transferring" section (W5a-2) when there are active transfers
+ *     and the chip allows it; otherwise the connectivity-aware empty body.
+ *  5. A docked [FoldioOperationsPill] footer above the nav whenever there are
+ *     transfers (AC-W5a-2-017..022). The root `Column` in `App.kt` owns the
+ *     bottom nav — this screen owns only its own [FoldioScaffold] (ADR-003).
  */
 @Composable
 fun SyncScreen(
@@ -79,6 +100,12 @@ fun SyncScreen(
     onAction: (SyncAction) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    // AC-W5a-2-024: the TRANSFERRING chip filters the body to the Transferring
+    // section only. The ALL chip shows it alongside (future) sections. Any
+    // other chip hides it.
+    val showTransferring = state.transfers.isNotEmpty() &&
+        (state.selectedChip == SyncScopeChip.ALL || state.selectedChip == SyncScopeChip.TRANSFERRING)
+
     FoldioScaffold(
         modifier = modifier,
         topBar = {
@@ -110,16 +137,158 @@ fun SyncScreen(
                 onChipSelected = { onAction(SyncAction.OnChipSelected(it)) },
             )
 
-            // The empty body's own title/subtitle Text nodes carry the
-            // semantics — no extra anchor needed on the container.
-            Box(
-                modifier = Modifier.fillMaxSize(),
-                contentAlignment = Alignment.Center,
-            ) {
-                SyncEmptyBody(state = state)
+            if (showTransferring) {
+                SyncTransferringSection(
+                    transfers = state.transfers,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                )
+            } else {
+                // The empty body's own title/subtitle Text nodes carry the
+                // semantics — no extra anchor needed on the container.
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxSize(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    SyncEmptyBody(state = state)
+                }
+            }
+
+            // AC-W5a-2-021: the pill is absent when there are no transfers.
+            // onClick is a no-op placeholder this PR — tap-to-detail is W5a-5.
+            if (state.transfers.isNotEmpty()) {
+                SyncTransfersPill(
+                    state = state,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                )
             }
         }
     }
+}
+
+/**
+ * The "Transferring" section: a [FoldioListSectionHeader] with the active item
+ * count followed by one [SyncTransferItem] per in-flight upload. Uses a
+ * [LazyColumn] keyed on `uploadId` so a fraction change recomposes only the
+ * row that moved (PERF-001) and 10+ rows scroll jank-free.
+ */
+@Composable
+private fun SyncTransferringSection(
+    transfers: List<SyncTransferRow>,
+    modifier: Modifier = Modifier,
+) {
+    LazyColumn(modifier = modifier) {
+        item(key = "transferring-header") {
+            FoldioListSectionHeader(
+                label = stringResource(Res.string.sync_transferring_section),
+                trailing = {
+                    Text(
+                        text = stringResource(
+                            Res.string.sync_transferring_section_count,
+                            transfers.size,
+                        ),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                },
+            )
+        }
+        items(items = transfers, key = { it.uploadId }) { row ->
+            SyncTransferItem(row = row)
+        }
+    }
+}
+
+/**
+ * A single read-only transfer row: file-type icon, name, a percent metadata
+ * line, and a determinate [FoldioProgressBarFullWidth] beneath. Built as a
+ * purpose-made row (not [com.plcoding.foldio.core.designsystem.components.FileItemRow])
+ * because transfer rows carry no overflow/long-press/cancel affordances in
+ * W5a-2 (OOS-005) and add a progress bar the file row does not model. The
+ * percent is folded into a single a11y description on the row. Every row is one
+ * of this device's in-flight uploads (in-flight progress is local-only —
+ * DEV-W5a-2-003), so there is no device-origin label.
+ */
+@Composable
+private fun SyncTransferItem(row: SyncTransferRow) {
+    val percent = (row.progressFraction * 100).roundToInt().coerceIn(0, 100)
+    val metadata = stringResource(Res.string.sync_transfer_row_metadata, percent)
+    val rowDescription = stringResource(Res.string.sync_transfer_row_a11y, row.displayName, percent)
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 12.dp)
+            .semantics { contentDescription = rowDescription },
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            FileTypeIcon(
+                isFolder = false,
+                extension = row.displayName.substringAfterLast('.', missingDelimiterValue = ""),
+            )
+            HorizontalSpacer(width = 12.dp)
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = row.displayName,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = metadata,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        VerticalSpacer(height = 8.dp)
+        FoldioProgressBarFullWidth(progress = row.progressFraction)
+    }
+}
+
+/**
+ * Docked footer pill summarising the batch (AC-W5a-2-017..021). State is
+ * derived from the live counts: failures flip it to the failure / partial
+ * variant, otherwise ACTIVE shows the in-progress count. The pill's own
+ * `bodyMedium` label carries its semantics, so no contentDescription override.
+ * `onClick` is a no-op placeholder (tap-to-detail is W5a-5 — OOS-004).
+ *
+ * DEVIATION (flag for Phase 6 audit): Figma Row 1.3 reads "Syncing N of M
+ * items"; the shared [FoldioOperationsPill] ACTIVE variant renders "N in
+ * progress" instead. `ongoing-operations-pill` is flagged drift `yes` in
+ * `design-cache/sync.md`. We consume the DS component as-is rather than forking
+ * its copy — reconciling the label belongs in a DS update, not this screen.
+ * The done/total counts ARE passed through so the PARTIAL_FAILURE variant shows
+ * "N of M done · K failed" once W5a-3 surfaces failures.
+ */
+@Composable
+private fun SyncTransfersPill(
+    state: SyncState,
+    modifier: Modifier = Modifier,
+) {
+    val pillState = when {
+        state.transfersFailedCount > 0 && state.transferringCount == 0 ->
+            OperationsPillState.HAS_FAILURES
+        state.transfersFailedCount > 0 -> OperationsPillState.PARTIAL_FAILURE
+        else -> OperationsPillState.ACTIVE
+    }
+    FoldioOperationsPill(
+        state = pillState,
+        activeCount = state.transferringCount,
+        onClick = {},
+        doneCount = state.transfersDoneCount,
+        totalCount = state.transfersTotalCount,
+        failedCount = state.transfersFailedCount,
+        modifier = modifier,
+    )
 }
 
 /**
@@ -273,11 +442,14 @@ private fun chipLabelWithCount(base: String, count: Int): String =
     }
 
 /**
- * The empty body shown while every section feed is empty (W5a-1). Selection
- * picks the copy:
+ * The empty body shown while the Transferring section is empty. Selection +
+ * connectivity pick the copy:
  *  - CONFLICTS chip → "No conflicts · All edits resolved." (AC-W5a-1-010)
- *  - any other chip, after at least one SYNCED → "Everything's synced" (AC-W5a-1-011)
- *  - any other chip, before the first SYNCED → "No syncs yet" (AC-W5a-1-012)
+ *  - OFFLINE / ERROR / PAUSED (any non-conflicts chip) → neutral "Nothing to
+ *    sync right now" (AC-W5a-2-026..028) — we cannot claim "Everything's
+ *    synced" while the connection is degraded.
+ *  - SYNCED/CONNECTING, after at least one SYNCED → "Everything's synced" (AC-W5a-1-011)
+ *  - SYNCED/CONNECTING, before the first SYNCED → "No syncs yet" (AC-W5a-1-012)
  *
  * Always renders content — never a blank surface (AC-W5a-1-013 / REL-W5a-001).
  */
@@ -285,11 +457,20 @@ private fun chipLabelWithCount(base: String, count: Int): String =
 private fun SyncEmptyBody(state: SyncState) {
     data class EmptyCopy(val title: String, val subtitle: String, val icon: ImageVector)
 
+    val degraded = state.status == SyncStatus.OFFLINE ||
+        state.status == SyncStatus.ERROR ||
+        state.status == SyncStatus.PAUSED
+
     val copy = when {
         state.selectedChip == SyncScopeChip.CONFLICTS -> EmptyCopy(
             title = stringResource(Res.string.sync_empty_no_conflicts_title),
             subtitle = stringResource(Res.string.sync_empty_no_conflicts_subtitle),
             icon = Icons.Default.CheckCircle,
+        )
+        degraded -> EmptyCopy(
+            title = stringResource(Res.string.sync_empty_nothing_to_sync_title),
+            subtitle = stringResource(Res.string.sync_empty_nothing_to_sync_subtitle),
+            icon = Icons.Default.CloudQueue,
         )
         state.hasSyncedAtLeastOnce -> EmptyCopy(
             title = stringResource(Res.string.sync_empty_synced_title),

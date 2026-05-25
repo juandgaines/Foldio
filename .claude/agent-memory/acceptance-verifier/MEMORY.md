@@ -3,3 +3,4 @@
 - [UPG-001 ZK/Argon2id Acceptance](upg001_acceptance_verification.md) — UPGRADED 2026-05-07: 61+5 PASS, 4 DEFERRED, 0 FAIL; DEV-001+DEV-002 RESOLVED; cleared for merge at HEAD c3c3734
 - [R5.2b Worker Key Slot Acceptance](r5_2b_acceptance_verification.md) — PASS-WITH-NOTES at HEAD f26147d: 43 PASS, 3 FAIL (non-blocking infra), 7 SKIP; all SECURITY+LIFECYCLE pass; cleared for merge
 - [W5a-1 Sync Shell Acceptance](w5a1_sync_shell_verification.md) — 38 PASS, 1 PARTIAL (synced-empty copy divergence), 0 FAIL; cleared for merge pending deviation record
+- [W5a-2 Transfers Feed Acceptance](w5a2_transfers_feed_verification.md) — 53 PASS, 0 FAIL, 1 PARTIAL (TAB-001 tablet layout deferred to W6); cleared for merge with 2 deviation records

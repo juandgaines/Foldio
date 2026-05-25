@@ -267,6 +267,17 @@
     <string name="sync_empty_nothing_subtitle">Files you upload will sync across your devices here.</string>
     <string name="sync_empty_no_conflicts_title">No conflicts</string>
     <string name="sync_empty_no_conflicts_subtitle">All edits resolved.</string>
+    <!-- Connectivity-aware empty body (AC-W5a-2-026..030): neutral copy when
+         the transfer queue is empty AND status is OFFLINE / ERROR / PAUSED. -->
+    <string name="sync_empty_nothing_to_sync_title">Nothing to sync right now</string>
+    <string name="sync_empty_nothing_to_sync_subtitle">Sync will resume when your connection is back.</string>
+
+    <!-- W5a-2 active-transfers feed (AC-W5a-2-001..023). -->
+    <string name="sync_transferring_section">Transferring</string>
+    <string name="sync_transferring_section_count">%1$d items</string>
+    <!-- Row metadata: "<percent>%" (in-flight progress is local-only, no device-origin label — DEV-W5a-2-003). -->
+    <string name="sync_transfer_row_metadata">%1$d%</string>
+    <string name="sync_transfer_row_a11y">%1$s, %2$d percent uploaded</string>
 
     <!-- Storage indicator (AC-002-070/071) -->
     <string name="storage_label">Storage</string>

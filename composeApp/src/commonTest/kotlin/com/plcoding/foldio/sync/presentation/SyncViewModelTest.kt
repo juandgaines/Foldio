@@ -5,9 +5,14 @@ import com.plcoding.foldio.sync.domain.SyncEvent
 import com.plcoding.foldio.sync.domain.SyncPreferences
 import com.plcoding.foldio.sync.domain.SyncRepository
 import com.plcoding.foldio.sync.domain.SyncStatus
+import com.plcoding.foldio.upload.data.UploadProgressObserver
+import com.plcoding.foldio.upload.data.UploadProgressSource
+import com.plcoding.foldio.upload.data.UploadRunningProgress
+import com.plcoding.foldio.upload.data.UploadTerminalEvent
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.emptyFlow
@@ -63,7 +68,9 @@ class SyncViewModelTest {
     private fun viewModel(
         repository: FakeSyncRepository = FakeSyncRepository(),
         preferences: FakeSyncPreferences = FakeSyncPreferences(),
-    ) = SyncViewModel(repository, preferences)
+        observer: UploadProgressObserver = UploadProgressObserver(FakeUploadProgressSource()),
+        aggregator: SyncActivityAggregator = SyncActivityAggregator(),
+    ) = SyncViewModel(repository, preferences, observer, aggregator)
 
     // region AC-006-100..104 / AC-W5a-1-005 — status → state mapping
 
@@ -396,6 +403,74 @@ class SyncViewModelTest {
     }
 
     // endregion
+
+    // region W5a-2 — transfer feed wiring
+
+    @Test
+    fun `local running progress surfaces a transfer row and live count`() = runTest {
+        // AC-W5a-2-001/004/023 — observeRunning() feeds the aggregator; the row
+        // and the live transferringCount mirror into state.
+        val source = FakeUploadProgressSource()
+        val vm = viewModel(observer = UploadProgressObserver(source))
+
+        vm.state.test {
+            awaitItem() // initial seed
+            source.emitRunning(
+                UploadRunningProgress(uploadId = "u1", displayName = "a.png", fraction = 0.4f),
+            )
+            val latest = expectMostRecentItem()
+            assertEquals(1, latest.transfers.size)
+            assertEquals("a.png", latest.transfers.first().displayName)
+            assertEquals(1, latest.transferringCount)
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `local terminal completed removes the row from transferring`() = runTest {
+        // AC-W5a-2-007 — Completed evicts after the linger; here we assert it
+        // leaves the active set (doneCount=1, transferringCount=0).
+        val source = FakeUploadProgressSource()
+        val vm = viewModel(observer = UploadProgressObserver(source))
+
+        vm.state.test {
+            awaitItem()
+            source.emitRunning(
+                UploadRunningProgress(uploadId = "u1", displayName = "a.png", fraction = 0.9f),
+            )
+            source.emitTerminal(UploadTerminalEvent.Completed("u1", "a.png"))
+            val latest = expectMostRecentItem()
+            assertEquals(0, latest.transferringCount)
+            assertEquals(1, latest.transfersDoneCount)
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `sse events do not feed the transfer section`() = runTest {
+        // DEV-W5a-2-003 — in-flight progress is local-only; the VM does NOT
+        // consume SyncRepository.events for the transfer feed, so neither a
+        // remote UploadProgress nor an ItemCreated mutates transfer state. The
+        // sole row here comes from the local feed and is untouched by SSE.
+        val repository = FakeSyncRepository()
+        val source = FakeUploadProgressSource()
+        val vm = viewModel(repository = repository, observer = UploadProgressObserver(source))
+
+        vm.state.test {
+            awaitItem()
+            source.emitRunning(
+                UploadRunningProgress(uploadId = "u1", displayName = "a.png", fraction = 0.3f),
+            )
+            repository.emitEvent(SyncEvent.UploadProgress(uploadId = "u2", progress = 50, eventId = "e1"))
+            repository.emitEvent(SyncEvent.ItemCreated(itemId = "u1", parentId = null, eventId = "e2"))
+            val latest = expectMostRecentItem()
+            assertEquals(1, latest.transfers.size)
+            assertEquals("u1", latest.transfers.first().uploadId)
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    // endregion
 }
 
 /**
@@ -421,7 +496,8 @@ private class FakeSyncRepository(
     val statusSubscriberCount: Int
         get() = _status.subscriptionCount.value
 
-    override val events: Flow<SyncEvent> = emptyFlow()
+    private val _events = MutableSharedFlow<SyncEvent>(extraBufferCapacity = 16)
+    override val events: Flow<SyncEvent> = _events
     override val lastEventId: Flow<String?> = emptyFlow()
 
     var retryCallCount: Int = 0
@@ -431,9 +507,30 @@ private class FakeSyncRepository(
         _status.value = status
     }
 
+    suspend fun emitEvent(event: SyncEvent) {
+        _events.emit(event)
+    }
+
     override fun retry() {
         retryCallCount++
     }
+}
+
+/**
+ * Driveable [UploadProgressSource] fake for the W5a-2 transfer-feed tests.
+ * Backs both feeds with replay-0 [MutableSharedFlow]s so a test can push
+ * running-progress samples and terminal events into the aggregator via the VM.
+ */
+private class FakeUploadProgressSource : UploadProgressSource {
+
+    private val running = MutableSharedFlow<UploadRunningProgress>(extraBufferCapacity = 16)
+    private val terminal = MutableSharedFlow<UploadTerminalEvent>(extraBufferCapacity = 16)
+
+    override fun observe(): Flow<UploadTerminalEvent> = terminal
+    override fun observeRunning(): Flow<UploadRunningProgress> = running
+
+    suspend fun emitRunning(progress: UploadRunningProgress) = running.emit(progress)
+    suspend fun emitTerminal(event: UploadTerminalEvent) = terminal.emit(event)
 }
 
 /**

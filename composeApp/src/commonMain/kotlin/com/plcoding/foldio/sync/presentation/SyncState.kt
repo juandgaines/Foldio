@@ -21,15 +21,32 @@ import com.plcoding.foldio.sync.domain.SyncStatus
  * @param hasSyncedAtLeastOnce flips true on the first [SyncStatus.SYNCED] emission.
  *   Picks between the "Everything's synced" empty state (after a sync) and the
  *   "No syncs yet" empty state (fresh, before the first sync) — AC-W5a-1-011/012.
- * @param transferringCount / queuedCount / conflictsCount section feed sizes.
- *   Always 0 in W5a-1.
+ * @param transfers live "Transferring" section rows from [SyncActivityAggregator]
+ *   (W5a-2). This device's in-flight uploads only, ordered by first-seen time
+ *   (AC-W5a-2-014) — in-flight progress is local-only (DEV-W5a-2-003).
+ * @param transferringCount live count of active (non-terminal) transfer rows,
+ *   wired to the "Transferring" chip badge (AC-W5a-2-023). Was hard-zero in W5a-1.
+ * @param transfersDoneCount / transfersTotalCount / transfersFailedCount footer
+ *   pill aggregates for "N of M done" (AC-W5a-2-018). Derived from [transfers].
+ * @param queuedCount / conflictsCount section feed sizes. Still 0 (W5a-3 / W5a-4).
  */
 data class SyncState(
     val status: SyncStatus = SyncStatus.CONNECTING,
     val wifiOnly: Boolean = false,
     val selectedChip: SyncScopeChip = SyncScopeChip.ALL,
     val hasSyncedAtLeastOnce: Boolean = false,
+    val transfers: List<SyncTransferRow> = emptyList(),
     val transferringCount: Int = 0,
+    val transfersDoneCount: Int = 0,
+    val transfersFailedCount: Int = 0,
+    val transfersTotalCount: Int = 0,
     val queuedCount: Int = 0,
     val conflictsCount: Int = 0,
+    /**
+     * Aggregate fill for the footer pill — mean of every row's fraction
+     * (PERF-003). Threaded straight from [SyncActivityState.aggregateFraction]
+     * (the aggregator is the single source of truth) rather than re-derived
+     * here, so the two can never drift (WARN-002).
+     */
+    val transfersAggregateFraction: Float = 0f,
 )

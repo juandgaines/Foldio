@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.Icon
@@ -35,6 +36,11 @@ import org.jetbrains.compose.resources.stringResource
  *
  * Title vs count is provided via [title]; the variant just signals layout
  * intent so callers can adjust their action set.
+ *
+ * Consumes the top system-bar inset via [statusBarsPadding] (like Material3
+ * `TopAppBar` does), so when placed in a `FoldioScaffold` `topBar` slot the bar
+ * sits below the status bar rather than under it. Intended as a top-of-screen
+ * bar; do not nest it under another inset-consuming bar (padding would double).
  */
 enum class BrowseTopBarVariant {
     DEFAULT_GRID,
@@ -54,6 +60,7 @@ fun FoldioBrowseTopBar(
     Row(
         modifier = modifier
             .fillMaxWidth()
+            .statusBarsPadding()
             .height(56.dp)
             .padding(horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,

@@ -46,8 +46,14 @@ sealed interface SyncEvent {
      * R5.1 introduces the encrypted upload pipeline in `upload/data/UploadRepositoryImpl`,
      * which emits its own local [com.plcoding.foldio.upload.domain.UploadProgress] flow
      * for the device performing the upload. This SSE event is the multi-device
-     * mirror so a second logged-in device can show a "syncing… {progress}%"
-     * indicator. The consumer lives in W5a (Sync tab), not R5.1.
+     * mirror.
+     *
+     * Currently parsed but NOT consumed: in-flight upload progress is a local
+     * concern (ADR-016 + DEV-W5a-2-003), so the Sync tab does not surface other
+     * devices' in-flight uploads. Other-device uploads appear only once
+     * committed (via `ItemCreated`). The wire `payload` still carries a
+     * `fileName`, but there is no consumer that needs it, so it is not modelled
+     * here.
      */
     data class UploadProgress(
         val uploadId: String,

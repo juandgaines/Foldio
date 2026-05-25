@@ -1,0 +1,162 @@
+package com.plcoding.foldio.sync.presentation
+
+import com.plcoding.foldio.upload.data.UploadRunningProgress
+import com.plcoding.foldio.upload.data.UploadTerminalEvent
+import com.plcoding.foldio.upload.domain.UploadError
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+import kotlin.time.Clock
+import kotlin.time.ExperimentalTime
+import kotlin.time.Instant
+
+/**
+ * Unit tests for [SyncActivityAggregator] (W5a-2). The aggregator folds THIS
+ * device's upload feed only — in-flight progress is local-only (ADR-016 +
+ * DEV-W5a-2-003), so there is no remote-echo / other-device path to test.
+ * Covers the pure aggregation rules:
+ *  - monotonic progress (never moves backwards) — AC-W5a-2-006
+ *  - terminal handling (Done lingers then evicts, Failed evicts now) — AC-W5a-2-007/008
+ *  - progress-after-terminal is ignored (sticky terminal)
+ *  - ordering by first-seen — AC-W5a-2-014
+ *  - derived counts for the chip badge + pill — AC-W5a-2-018/023, PERF-003
+ *
+ * Time is driven by an injected [MutableClock] so the Done-linger timeout is
+ * deterministic (the aggregator prunes lazily on each mutation).
+ */
+@OptIn(ExperimentalTime::class)
+class SyncActivityAggregatorTest {
+
+    private val clock = MutableClock(0L)
+    private val aggregator = SyncActivityAggregator(clock)
+
+    private fun running(id: String, name: String = "$id.png", fraction: Float) =
+        UploadRunningProgress(uploadId = id, displayName = name, fraction = fraction)
+
+    private val current get() = aggregator.state.value
+
+    // region monotonic (AC-W5a-2-006)
+
+    @Test
+    fun `local progress never moves backwards`() {
+        aggregator.onLocalProgress(running("u1", fraction = 0.7f))
+        aggregator.onLocalProgress(running("u1", fraction = 0.2f))
+
+        assertEquals(0.7f, current.rows.getValue("u1").progressFraction)
+    }
+
+    @Test
+    fun `local progress is clamped to 0_1`() {
+        aggregator.onLocalProgress(running("u1", fraction = 2.5f))
+        assertEquals(1f, current.rows.getValue("u1").progressFraction)
+
+        aggregator.onLocalProgress(running("u2", fraction = -1f))
+        assertEquals(0f, current.rows.getValue("u2").progressFraction)
+    }
+
+    // endregion
+
+    // region terminal handling (AC-W5a-2-007/008)
+
+    @Test
+    fun `completed local upload lingers then evicts after the linger window`() {
+        aggregator.onLocalProgress(running("u1", fraction = 0.9f))
+        aggregator.onLocalTerminal(UploadTerminalEvent.Completed("u1", "u1.png"))
+
+        // Lingers at 100% so the user sees the tick.
+        val done = current.rows.getValue("u1")
+        assertEquals(SyncTransferStatus.Done, done.status)
+        assertEquals(1f, done.progressFraction)
+
+        // After the linger window, the next mutation prunes it.
+        clock.advanceTo(2_000L)
+        aggregator.onLocalProgress(running("u2", fraction = 0.1f))
+        assertNull(current.rows["u1"])
+    }
+
+    @Test
+    fun `failed local upload is evicted immediately`() {
+        // AC-W5a-2-008 — failed rows are W5a-3's surface, not Transferring.
+        aggregator.onLocalProgress(running("u1", fraction = 0.5f))
+        aggregator.onLocalTerminal(
+            UploadTerminalEvent.Failed("u1", "u1.png", UploadError.PickerCancelled),
+        )
+
+        assertNull(current.rows["u1"])
+        assertEquals(0, current.totalCount)
+    }
+
+    @Test
+    fun `progress after terminal is ignored`() {
+        aggregator.onLocalProgress(running("u1", fraction = 0.5f))
+        aggregator.onLocalTerminal(UploadTerminalEvent.Completed("u1", "u1.png"))
+        aggregator.onLocalProgress(running("u1", fraction = 0.6f))
+
+        assertEquals(SyncTransferStatus.Done, current.rows.getValue("u1").status)
+        assertEquals(1f, current.rows.getValue("u1").progressFraction)
+    }
+
+    @Test
+    fun `completed upload without a prior progress row still seeds a Done row`() {
+        // A fast Worker can fire Completed before any running sample landed.
+        aggregator.onLocalTerminal(UploadTerminalEvent.Completed("u1", "u1.png"))
+
+        val row = current.rows.getValue("u1")
+        assertEquals(SyncTransferStatus.Done, row.status)
+        assertEquals(1f, row.progressFraction)
+    }
+
+    // endregion
+
+    // region ordering (AC-W5a-2-014)
+
+    @Test
+    fun `rows are ordered by first-seen time`() {
+        clock.advanceTo(1L)
+        aggregator.onLocalProgress(running("u1", fraction = 0.1f))
+        clock.advanceTo(2L)
+        aggregator.onLocalProgress(running("u2", fraction = 0.1f))
+        clock.advanceTo(3L)
+        aggregator.onLocalProgress(running("u3", fraction = 0.1f))
+        // A later progress sample for u1 must NOT move it to the end.
+        clock.advanceTo(4L)
+        aggregator.onLocalProgress(running("u1", fraction = 0.5f))
+
+        assertEquals(
+            listOf("u1", "u2", "u3"),
+            current.transfers.map { it.uploadId },
+        )
+    }
+
+    // endregion
+
+    // region derived counts (AC-W5a-2-018/023, PERF-003)
+
+    @Test
+    fun `active count excludes terminal rows`() {
+        aggregator.onLocalProgress(running("u1", fraction = 0.5f))
+        aggregator.onLocalProgress(running("u2", fraction = 0.2f))
+        aggregator.onLocalTerminal(UploadTerminalEvent.Completed("u2", "u2.png"))
+
+        assertEquals(1, current.activeCount)
+        assertEquals(1, current.doneCount)
+        assertEquals(2, current.totalCount)
+    }
+
+    @Test
+    fun `aggregate fraction is the mean of row fractions`() {
+        aggregator.onLocalProgress(running("u1", fraction = 0.2f))
+        aggregator.onLocalProgress(running("u2", fraction = 0.8f))
+
+        assertEquals(0.5f, current.aggregateFraction)
+    }
+
+    // endregion
+}
+
+@OptIn(ExperimentalTime::class)
+private class MutableClock(initialMs: Long) : Clock {
+    private var nowMs: Long = initialMs
+    fun advanceTo(ms: Long) { nowMs = ms }
+    override fun now(): Instant = Instant.fromEpochMilliseconds(nowMs)
+}

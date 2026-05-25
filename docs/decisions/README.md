@@ -13,6 +13,9 @@ Numbered records of significant technical decisions. Read when you need to under
 | [005](005-master-key-not-data-class.md) | `MasterKey` is intentionally not a data class | Accepted | 015 |
 | [006](006-master-key-vault-vs-store.md) | `MasterKeyVault` (in-memory) and `MasterKeyStore` (Keystore/Keychain) are both required | Accepted | 015 |
 | [007](007-session-storage-encryption-asymmetry.md) | Session blob: Android wraps in `CryptoProvider`, iOS writes straight to Keychain | Accepted | 015 |
+| [016](016-upload-progress-aggregators.md) | Two upload-progress aggregators (batch vs sync); in-flight progress is local-only | Accepted | 003, 006 |
+
+> Note: this table is not exhaustive — ADRs 008–015 exist as files but predate a maintained index. See the `docs/decisions/` directory listing for the full set.
 
 ## Spec Coverage
 
@@ -23,7 +26,7 @@ Numbered records of significant technical decisions. Read when you need to under
 | 003 | Upload & Download | — | Not yet addressed |
 | 004 | File Preview | — | Not yet addressed |
 | 005 | File Versioning | — | Not yet addressed |
-| 006 | Multi-Device Sync | — | Not yet addressed |
+| 006 | Multi-Device Sync | 016 | Upload aggregators; in-flight progress local-only |
 | 007 | Conflict Resolution | — | Not yet addressed |
 | 008 | Offline Access | — | Not yet addressed |
 | 009 | Storage Management | — | Not yet addressed |
