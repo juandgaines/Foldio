@@ -81,10 +81,15 @@ data class SyncActivityState(
          * row (the aggregator carries it per entry; [rows] only models the visual
          * status). Absent ids map to a `null` error → generic "Upload failed"
          * copy in the UI (AC-W5a-3-003).
+         *
+         * [failedAtByUploadId] supplies the failure timestamp per failed id. The
+         * [failed] list is sorted by it ascending (oldest failure first —
+         * AC-W5a-3-004 / WARN-1); absent ids fall back to `0L` (sorts first).
          */
         fun fromRows(
             rows: Map<String, SyncTransferRow>,
             errorByUploadId: Map<String, UploadError?> = emptyMap(),
+            failedAtByUploadId: Map<String, Long> = emptyMap(),
         ): SyncActivityState {
             var active = 0
             var done = 0
@@ -100,13 +105,15 @@ data class SyncActivityState(
                             uploadId = row.uploadId,
                             displayName = row.displayName,
                             error = errorByUploadId[row.uploadId],
+                            failedAtMillis = failedAtByUploadId[row.uploadId] ?: 0L,
                         )
                     }
                 }
             }
             return SyncActivityState(
                 rows = rows,
-                failed = failedRows,
+                // WARN-1: oldest failure first so failures read in occurrence order.
+                failed = failedRows.sortedBy { it.failedAtMillis },
                 activeCount = active,
                 doneCount = done,
                 failedCount = failed,
@@ -133,6 +140,14 @@ data class SyncFailedRow(
     val uploadId: String,
     val displayName: String,
     val error: UploadError?,
+    /**
+     * Epoch-millis at which the `UploadTerminalEvent.Failed` was received
+     * (W5a-3 review WARN-1). The Failed section is ordered by this ascending
+     * (oldest failure first) so failures read in the order they occurred. A
+     * retry → second-failure restamps this so the row re-sorts to the end
+     * (AC-W5a-3-004 / AC-W5a-3-020).
+     */
+    val failedAtMillis: Long,
 )
 
 /**

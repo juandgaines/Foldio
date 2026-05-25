@@ -13,6 +13,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudQueue
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -35,6 +36,9 @@ import com.plcoding.foldio.core.designsystem.components.FoldioListSectionHeader
 import com.plcoding.foldio.core.designsystem.components.FoldioOperationsPill
 import com.plcoding.foldio.core.designsystem.components.FoldioProgressBarFullWidth
 import com.plcoding.foldio.core.designsystem.components.FoldioScaffold
+import com.plcoding.foldio.core.designsystem.components.FoldioSnackbar
+import com.plcoding.foldio.core.designsystem.components.FoldioSnackbarKind
+import com.plcoding.foldio.core.designsystem.components.FoldioSnackbarVisuals
 import com.plcoding.foldio.core.designsystem.components.FoldioSortChipsRow
 import com.plcoding.foldio.core.designsystem.components.FoldioSyncErrorBanner
 import com.plcoding.foldio.core.designsystem.components.HorizontalSpacer
@@ -112,6 +116,7 @@ fun SyncScreen(
     state: SyncState,
     onAction: (SyncAction) -> Unit,
     modifier: Modifier = Modifier,
+    snackbarHostState: SnackbarHostState? = null,
 ) {
     // AC-W5a-2-024: the TRANSFERRING chip filters the body to the Transferring
     // section only. The ALL chip shows it alongside the Failed section. Any
@@ -125,6 +130,17 @@ fun SyncScreen(
 
     FoldioScaffold(
         modifier = modifier,
+        snackbarHostState = snackbarHostState,
+        // WARN-2: retry-enqueue failures surface via SyncEvent.ShowError →
+        // showSnackbar(FoldioSnackbarVisuals(kind = ERROR)). Route through the DS
+        // FoldioSnackbar so the error chrome matches the rest of the app.
+        snackbarContent = { data ->
+            val kind = (data.visuals as? FoldioSnackbarVisuals)?.kind ?: FoldioSnackbarKind.INFO
+            FoldioSnackbar(
+                message = data.visuals.message,
+                kind = kind,
+            )
+        },
         topBar = {
             FoldioBrowseTopBar(
                 title = stringResource(Res.string.sync_tab_title),
@@ -263,10 +279,13 @@ private fun SyncActivityBody(
                         size = FoldioButtonSize.XS,
                     )
                     HorizontalSpacer(width = 8.dp)
+                    // Designer polish: "Clear all" is destructive-intent — render
+                    // its ghost label in colorScheme.error (red), not neutral.
                     FoldioGhostButton(
                         text = stringResource(Res.string.sync_failed_clear_all),
                         onClick = { onAction(SyncAction.OnClearAllFailed) },
                         size = FoldioButtonSize.XS,
+                        contentColor = MaterialTheme.colorScheme.error,
                     )
                 }
             }

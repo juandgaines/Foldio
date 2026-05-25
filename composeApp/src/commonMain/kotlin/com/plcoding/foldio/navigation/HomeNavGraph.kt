@@ -57,6 +57,7 @@ import com.plcoding.foldio.filemanagement.presentation.search.SearchViewModel
 import com.plcoding.foldio.home.presentation.HomeEvent
 import com.plcoding.foldio.home.presentation.HomeScreen
 import com.plcoding.foldio.home.presentation.HomeViewModel
+import com.plcoding.foldio.sync.presentation.SyncEvent
 import com.plcoding.foldio.sync.presentation.SyncScreen
 import com.plcoding.foldio.sync.presentation.SyncViewModel
 import org.koin.compose.viewmodel.koinViewModel
@@ -447,17 +448,27 @@ fun NavGraphBuilder.homeNavGraph(navController: NavController) {
             // `state` via the VM's `.onStart {}` operator; WhileSubscribed
             // handles teardown/re-subscribe — no imperative onStart() call.
             val state by viewModel.state.collectAsStateWithLifecycle()
+            val snackbarHostState = remember { SnackbarHostState() }
 
-            // ARCH-001: consume the SyncEvent channel. No variants fire in
-            // W5a-1, but wiring the collector now prevents silent drops when
-            // W5a-2/3/4 add transfer-cancel / conflict-navigation events.
-            ObserveAsEvents(viewModel.events) { _ ->
-                // SyncEvent has no variants yet; later PRs add a `when (event)`.
+            // W5a-3 (WARN-2): surface retry-enqueue failures as an error snackbar.
+            ObserveAsEvents(viewModel.events) { event ->
+                when (event) {
+                    is SyncEvent.ShowError -> {
+                        snackbarHostState.currentSnackbarData?.dismiss()
+                        snackbarHostState.showSnackbar(
+                            FoldioSnackbarVisuals(
+                                message = event.message.asStringAsync(),
+                                kind = FoldioSnackbarKind.ERROR,
+                            ),
+                        )
+                    }
+                }
             }
 
             SyncScreen(
                 state = state,
                 onAction = viewModel::onAction,
+                snackbarHostState = snackbarHostState,
             )
         }
 

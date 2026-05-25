@@ -286,14 +286,22 @@ class SyncActivityAggregator(
         val orderedEntries = LinkedHashMap<String, Entry>(ordered.size)
         val rows = LinkedHashMap<String, SyncTransferRow>(ordered.size)
         val errors = LinkedHashMap<String, UploadError?>(ordered.size)
+        val failedAt = LinkedHashMap<String, Long>(ordered.size)
         for (entry in ordered) {
             orderedEntries[entry.row.uploadId] = entry
             rows[entry.row.uploadId] = entry.row
             errors[entry.row.uploadId] = entry.error
+            // For Failed rows, terminalAtMillis is the failure time — feed it
+            // through so SyncActivityState can order the Failed list oldest-first
+            // (WARN-1). A second failure restamps terminalAtMillis (Failed branch
+            // sets it to `now`), so the row re-sorts to the end.
+            if (entry.row.status == SyncTransferStatus.Failed) {
+                failedAt[entry.row.uploadId] = entry.terminalAtMillis ?: 0L
+            }
         }
         return Internal(
             entries = orderedEntries,
-            activityState = SyncActivityState.fromRows(rows, errors),
+            activityState = SyncActivityState.fromRows(rows, errors, failedAt),
         )
     }
 

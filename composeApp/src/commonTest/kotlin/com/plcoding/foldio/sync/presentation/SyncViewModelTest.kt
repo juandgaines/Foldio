@@ -593,6 +593,34 @@ class SyncViewModelTest {
     }
 
     @Test
+    fun `retry enqueue failure keeps the failed row and emits ShowError`() = runTest {
+        // WARN-2 / REL-W5a-3-004 — when enqueueUpload throws, the row is NOT
+        // dropped (kept so the user can retry again) AND a one-time ShowError is
+        // emitted so the failure is visible rather than silently swallowed.
+        val source = FakeUploadProgressSource()
+        val scheduler = FakeBackgroundUploadScheduler().apply { throwForId = "u1" }
+        val vm = viewModel(observer = UploadProgressObserver(source), scheduler = scheduler)
+
+        // Collect state so the VM's onStart collectors bootstrap, then seed a failure.
+        vm.state.test {
+            awaitItem()
+            source.emitTerminal(UploadTerminalEvent.Failed("u1", "a.png", UploadError.FileTooLarge))
+            assertEquals(1, expectMostRecentItem().failedCount)
+
+            vm.events.test {
+                vm.onAction(SyncAction.OnRetryFailed("u1"))
+
+                // The enqueue was attempted, threw, and the row was KEPT.
+                assertEquals(listOf("u1"), scheduler.enqueuedIds)
+                assertTrue(awaitItem() is SyncEvent.ShowError)
+                cancelAndIgnoreRemainingEvents()
+            }
+            assertEquals(1, expectMostRecentItem().failedCount)
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
     fun `OnClearAllFailed removes all rows without re-enqueueing`() = runTest {
         // AC-W5a-3-015 / DUR-W5a-3-001 — Clear all is view-only.
         val source = FakeUploadProgressSource()

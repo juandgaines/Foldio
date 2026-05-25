@@ -289,6 +289,8 @@
     <!-- Fallback when UploadTerminalEvent.Failed carried no UploadError (AC-W5a-3-003). -->
     <string name="sync_failed_generic_error">Upload failed</string>
     <string name="sync_failed_row_a11y">%1$s failed: %2$s</string>
+    <!-- WARN-2: shown when a retry re-enqueue throws; the failed row is kept. -->
+    <string name="sync_retry_enqueue_failed">Couldn't restart the upload. Please try again.</string>
 
     <!-- Storage indicator (AC-002-070/071) -->
     <string name="storage_label">Storage</string>

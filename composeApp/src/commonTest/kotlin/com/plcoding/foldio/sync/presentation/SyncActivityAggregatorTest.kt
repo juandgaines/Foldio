@@ -121,6 +121,51 @@ class SyncActivityAggregatorTest {
     }
 
     @Test
+    fun `failed rows are ordered oldest-failure-first by failedAtMillis`() {
+        // WARN-1 / AC-W5a-3-004 — order by FAILURE time, not first-seen time. u3
+        // is seen (progress) first but fails last, so it must sort to the end.
+        clock.advanceTo(1L)
+        aggregator.onLocalProgress(running("u3", fraction = 0.1f))
+        clock.advanceTo(2L)
+        aggregator.onLocalProgress(running("u1", fraction = 0.1f))
+        clock.advanceTo(3L)
+        aggregator.onLocalProgress(running("u2", fraction = 0.1f))
+
+        // Fail in the order u1 (t=10), u2 (t=20), u3 (t=30).
+        clock.advanceTo(10L)
+        aggregator.onLocalTerminal(UploadTerminalEvent.Failed("u1", "u1.png", null))
+        clock.advanceTo(20L)
+        aggregator.onLocalTerminal(UploadTerminalEvent.Failed("u2", "u2.png", null))
+        clock.advanceTo(30L)
+        aggregator.onLocalTerminal(UploadTerminalEvent.Failed("u3", "u3.png", null))
+
+        assertEquals(
+            listOf("u1", "u2", "u3"),
+            current.failed.map { it.uploadId },
+        )
+        assertEquals(listOf(10L, 20L, 30L), current.failed.map { it.failedAtMillis })
+    }
+
+    @Test
+    fun `a second failure restamps failedAtMillis and re-sorts to the end`() {
+        // WARN-1 / AC-W5a-3-020 — retry → re-fail moves the row to the end.
+        clock.advanceTo(10L)
+        aggregator.onLocalTerminal(UploadTerminalEvent.Failed("u1", "u1.png", null))
+        clock.advanceTo(20L)
+        aggregator.onLocalTerminal(UploadTerminalEvent.Failed("u2", "u2.png", null))
+
+        // u1 was oldest; it re-fails at t=30 → now newest.
+        clock.advanceTo(30L)
+        aggregator.onLocalTerminal(UploadTerminalEvent.Failed("u1", "u1.png", null))
+
+        assertEquals(
+            listOf("u2", "u1"),
+            current.failed.map { it.uploadId },
+        )
+        assertEquals(30L, current.failed.last().failedAtMillis)
+    }
+
+    @Test
     fun `failed rows do not linger-evict on later mutations`() {
         // AC-W5a-3-001 — unlike Done rows, Failed rows persist past the linger
         // window (only retry / clear remove them).

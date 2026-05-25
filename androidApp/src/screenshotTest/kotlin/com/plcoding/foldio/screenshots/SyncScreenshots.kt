@@ -205,6 +205,7 @@ fun SyncFailedDarkPreview() {
                         uploadId = "f1",
                         displayName = "quarterly_report.pdf",
                         error = UploadError.FileTooLarge,
+                        failedAtMillis = 1_000L,
                     ),
                     SyncFailedRow(
                         uploadId = "f2",
@@ -212,6 +213,7 @@ fun SyncFailedDarkPreview() {
                         error = UploadError.Network(
                             cause = com.plcoding.foldio.core.domain.util.DataError.Remote.NO_INTERNET,
                         ),
+                        failedAtMillis = 2_000L,
                     ),
                 ),
             ),
@@ -255,6 +257,7 @@ fun SyncTransferringAndFailedDarkPreview() {
                         uploadId = "f1",
                         displayName = "quarterly_report.pdf",
                         error = UploadError.ChecksumMismatch,
+                        failedAtMillis = 1_000L,
                     ),
                 ),
             ),
