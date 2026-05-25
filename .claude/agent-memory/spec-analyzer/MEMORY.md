@@ -8,3 +8,4 @@
 - [AC-R5-2b Worker Key Slot](ac_r5_2b_worker_key_slot.md) — 53 AC items (FUNC=23, ARCH=12, SEC=7, LIFECYCLE=4, OOS=7); 7 out-of-scope guards for R5.2c; output at docs/acceptance/r5-2b-worker-key-slot.md
 - [AC-R5-2c Upload Worker](ac_r5_2c_upload_worker.md) — 47 AC items across 10 sections; 2 ambiguous items flagged; 7 OOS guards; output at docs/acceptance/r5-2c-upload-worker.md
 - [AC-R5-2d Multi-file Batch](ac_r5_2d_multi_file_batch.md) — 55 ACs (VISUAL=14, FUNC=30, INFRA=11); 3 ambiguous items; 6 OOS guards; output at docs/acceptance/r5-2d-multi-file-batch.md
+- [AC-W5a-1 Sync Shell](ac_w5a_1_sync_shell.md) — 43 ACs (shell+nav=4, status=7, chips=5, empty=3, xcut=7, platform=3, edge=4, DS=4); 3 ambiguous; 10 OOS guards; output at docs/acceptance-criteria/AC-W5a-1-sync-shell.md

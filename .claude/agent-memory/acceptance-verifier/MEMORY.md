@@ -2,3 +2,4 @@
 - [Wave 2 File Management Verification](wave2_file_management_verification.md) — UPDATED 2026-04-14: 73 PASS, 3 FAIL, 10 PARTIAL, 15 DEFERRED; 3 FAILs remain (rename inline, encryption, storage); NOT cleared for merge
 - [UPG-001 ZK/Argon2id Acceptance](upg001_acceptance_verification.md) — UPGRADED 2026-05-07: 61+5 PASS, 4 DEFERRED, 0 FAIL; DEV-001+DEV-002 RESOLVED; cleared for merge at HEAD c3c3734
 - [R5.2b Worker Key Slot Acceptance](r5_2b_acceptance_verification.md) — PASS-WITH-NOTES at HEAD f26147d: 43 PASS, 3 FAIL (non-blocking infra), 7 SKIP; all SECURITY+LIFECYCLE pass; cleared for merge
+- [W5a-1 Sync Shell Acceptance](w5a1_sync_shell_verification.md) — 38 PASS, 1 PARTIAL (synced-empty copy divergence), 0 FAIL; cleared for merge pending deviation record

@@ -8,7 +8,9 @@ import com.plcoding.foldio.sync.data.SyncEventDispatcher
 import com.plcoding.foldio.sync.domain.SyncDispatcher
 import com.plcoding.foldio.sync.domain.SyncPreferences
 import com.plcoding.foldio.sync.domain.SyncRepository
+import com.plcoding.foldio.sync.presentation.SyncViewModel
 import org.koin.core.module.dsl.singleOf
+import org.koin.core.module.dsl.viewModelOf
 import org.koin.dsl.bind
 import org.koin.dsl.module
 
@@ -70,4 +72,11 @@ val syncModule = module {
             logger = get(),
         )
     }
+
+    // W5a-1: Sync tab ViewModel. Pure consumer of SyncRepository.status +
+    // SyncPreferences.syncWifiOnly — it does NOT own the SSE lifecycle (that
+    // belongs to the SyncDispatcher single above). Scoped to the Sync nav
+    // back-stack entry; recreated on tab re-entry, re-reads the hot status
+    // StateFlow immediately (ERR-W5a-004).
+    viewModelOf(::SyncViewModel)
 }

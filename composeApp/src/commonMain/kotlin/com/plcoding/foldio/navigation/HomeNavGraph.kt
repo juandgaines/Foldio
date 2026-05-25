@@ -57,7 +57,8 @@ import com.plcoding.foldio.filemanagement.presentation.search.SearchViewModel
 import com.plcoding.foldio.home.presentation.HomeEvent
 import com.plcoding.foldio.home.presentation.HomeScreen
 import com.plcoding.foldio.home.presentation.HomeViewModel
-import com.plcoding.foldio.sync.presentation.SyncPlaceholderScreen
+import com.plcoding.foldio.sync.presentation.SyncScreen
+import com.plcoding.foldio.sync.presentation.SyncViewModel
 import org.koin.compose.viewmodel.koinViewModel
 import org.koin.core.parameter.parametersOf
 
@@ -436,11 +437,28 @@ fun NavGraphBuilder.homeNavGraph(navController: NavController) {
             }
         }
 
-        // PR #63 fix-loop-2 — Sync placeholder. Real Sync feature
-        // (conflict queue, retry controls, peer-device list) is a
-        // follow-up wave.
+        // W5a-1 — Sync tab shell: status header + connectivity banners +
+        // scope chips + empty states. The VM is a pure consumer of
+        // SyncRepository.status; it does not own the SSE lifecycle. Active
+        // transfers / failed lists / conflict resolution land in W5a-2/3/4.
         composable<SyncRoute> {
-            SyncPlaceholderScreen()
+            val viewModel = koinViewModel<SyncViewModel>()
+            // Status + Wi-Fi-only observation bootstraps on first collection of
+            // `state` via the VM's `.onStart {}` operator; WhileSubscribed
+            // handles teardown/re-subscribe — no imperative onStart() call.
+            val state by viewModel.state.collectAsStateWithLifecycle()
+
+            // ARCH-001: consume the SyncEvent channel. No variants fire in
+            // W5a-1, but wiring the collector now prevents silent drops when
+            // W5a-2/3/4 add transfer-cancel / conflict-navigation events.
+            ObserveAsEvents(viewModel.events) { _ ->
+                // SyncEvent has no variants yet; later PRs add a `when (event)`.
+            }
+
+            SyncScreen(
+                state = state,
+                onAction = viewModel::onAction,
+            )
         }
 
         // FIX-LOOP-5 — "Stay in the loop" rationale screen (Figma 1:1387).

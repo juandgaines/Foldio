@@ -238,6 +238,36 @@
     <!-- AC-006-080: shown when the client receives FULL_SYNC_REQUIRED and must rebuild the cache. -->
     <string name="sync_full_sync_required">Catching up…</string>
 
+    <!-- W5a-1: Sync tab screen shell (AC-W5a-1-*). -->
+    <string name="sync_tab_title">Sync</string>
+    <!-- a11y content descriptions for non-text anchors (EXT-003). -->
+    <string name="sync_status_indicator_a11y">Sync status: %1$s</string>
+    <string name="sync_scope_chips_a11y">Filter syncs by scope</string>
+    <!-- Header status labels driven by SyncRepository.status. -->
+    <string name="sync_header_connecting">Connecting…</string>
+    <string name="sync_header_synced">Up to date</string>
+    <string name="sync_header_paused">Sync paused</string>
+    <string name="sync_header_paused_wifi">Waiting for Wi-Fi</string>
+    <string name="sync_header_error">Sync failed</string>
+    <string name="sync_header_offline">Offline</string>
+    <!-- Connectivity banners (FoldioInlineCard). -->
+    <string name="sync_banner_wifi_only">Waiting for Wi-Fi · Sync paused while on mobile data</string>
+    <string name="sync_banner_paused">Sync paused · will resume when connectivity returns</string>
+    <string name="sync_banner_offline">You're offline. Sync will resume when you reconnect.</string>
+    <!-- Scope chips (AC-W5a-1-006..010). Counts appended when > 0. -->
+    <string name="sync_chip_all">All</string>
+    <string name="sync_chip_transferring">Transferring</string>
+    <string name="sync_chip_queued">Queued</string>
+    <string name="sync_chip_conflicts">Conflicts</string>
+    <string name="sync_chip_with_count">%1$s (%2$d)</string>
+    <!-- Empty states (AC-W5a-1-011..013). -->
+    <string name="sync_empty_synced_title">Everything is up to date</string>
+    <string name="sync_empty_synced_subtitle">Your files are synced across all your devices.</string>
+    <string name="sync_empty_nothing_title">No syncs yet</string>
+    <string name="sync_empty_nothing_subtitle">Files you upload will sync across your devices here.</string>
+    <string name="sync_empty_no_conflicts_title">No conflicts</string>
+    <string name="sync_empty_no_conflicts_subtitle">All edits resolved.</string>
+
     <!-- Storage indicator (AC-002-070/071) -->
     <string name="storage_label">Storage</string>
     <string name="storage_used_of">%1$s of %2$s</string>
@@ -468,9 +498,6 @@
     <string name="home_full_error_subtitle">Check your connection and try again. Your local files are still safe.</string>
     <string name="home_full_error_retry">Try again</string>
     <string name="home_full_error_offline_files">Go to Offline files</string>
-    <!-- W4.5 fix-loop-2 — Sync tab placeholder -->
-    <string name="sync_placeholder_title">Sync activity coming soon</string>
-    <string name="sync_placeholder_subtitle">Sync conflicts, retries, and peer-device status will land here.</string>
     <!-- W4.5 fix-loop-2 — 5-tab nav labels (Sync added) -->
     <string name="nav_tab_home">Home</string>
     <string name="nav_tab_files">Files</string>

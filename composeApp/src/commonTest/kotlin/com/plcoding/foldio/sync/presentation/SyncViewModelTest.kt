@@ -1,0 +1,460 @@
+package com.plcoding.foldio.sync.presentation
+
+import app.cash.turbine.test
+import com.plcoding.foldio.sync.domain.SyncEvent
+import com.plcoding.foldio.sync.domain.SyncPreferences
+import com.plcoding.foldio.sync.domain.SyncRepository
+import com.plcoding.foldio.sync.domain.SyncStatus
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import kotlin.test.AfterTest
+import kotlin.test.BeforeTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+/**
+ * Unit tests for [SyncViewModel] (W5a-1) covering the "unit-testable" ACs from
+ * `docs/acceptance-criteria/AC-W5a-1-sync-shell.md`:
+ *  - AC-006-100..104, AC-W5a-1-005 : SyncStatus → SyncState header/banner mapping
+ *  - AC-006-105                    : Retry forwards to SyncRepository.retry()
+ *  - AC-006-103                    : Wi-Fi-only-on-cellular PAUSED presentation
+ *  - AC-W5a-1-009                  : scope-chip selection updates state
+ *  - AC-W5a-1-011/012              : hasSyncedAtLeastOnce empty-state latch
+ *  - REL-W5a-001/002, OFF-W5a-001/002, ERR-W5a-001/002/004
+ *
+ * The VM exposes raw [SyncState] (status + wifiOnly + selectedChip +
+ * hasSyncedAtLeastOnce). The header pin/label, banner choice, and empty-state
+ * copy are pure functions of those fields in `SyncScreen.kt`, so asserting the
+ * state fields is equivalent to asserting the rendering. Each test names the
+ * concrete rendering it stands for.
+ *
+ * `UnconfinedTestDispatcher` + `Dispatchers.setMain` (per kmp-testing). The VM
+ * bootstraps its status/wifiOnly collectors via the `state` flow's `.onStart {}`
+ * operator under `SharingStarted.WhileSubscribed`, so observation only runs
+ * while `state` has a collector. Tests therefore drive the VM inside a
+ * `vm.state.test { … }` Turbine block — collecting fires `.onStart {}`, and
+ * status/pref emissions then land synchronously under the unconfined dispatcher.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+class SyncViewModelTest {
+
+    private val testDispatcher = UnconfinedTestDispatcher()
+
+    @BeforeTest
+    fun setUp() {
+        Dispatchers.setMain(testDispatcher)
+    }
+
+    @AfterTest
+    fun tearDown() {
+        Dispatchers.resetMain()
+    }
+
+    private fun viewModel(
+        repository: FakeSyncRepository = FakeSyncRepository(),
+        preferences: FakeSyncPreferences = FakeSyncPreferences(),
+    ) = SyncViewModel(repository, preferences)
+
+    // region AC-006-100..104 / AC-W5a-1-005 — status → state mapping
+
+    @Test
+    fun `initial state seeds status from repository value before collection`() = runTest {
+        // ERR-W5a-004: VM seeds _state from the hot StateFlow's current value so
+        // the header is correct immediately on (re)creation. stateIn exposes that
+        // seed as `initialValue`, readable before any collector subscribes.
+        val repository = FakeSyncRepository(initialStatus = SyncStatus.SYNCED)
+        val vm = viewModel(repository = repository)
+
+        // No collector yet — value comes from the stateIn seed, not the .onStart collector.
+        assertEquals(SyncStatus.SYNCED, vm.state.value.status)
+    }
+
+    @Test
+    fun `CONNECTING maps to connecting header`() = runTest {
+        // AC-006-100 — Connecting indicator (RECONNECTING pin + connecting label).
+        val repository = FakeSyncRepository(initialStatus = SyncStatus.CONNECTING)
+        val vm = viewModel(repository = repository)
+
+        vm.state.test {
+            assertEquals(SyncStatus.CONNECTING, awaitItem().status)
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `SYNCED maps to synced header`() = runTest {
+        // AC-006-101 — Synced/Online indicator without user action.
+        val repository = FakeSyncRepository()
+        val vm = viewModel(repository = repository)
+
+        vm.state.test {
+            awaitItem() // initial seed
+            repository.emitStatus(SyncStatus.SYNCED)
+            assertEquals(SyncStatus.SYNCED, awaitItem().status)
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `PAUSED maps to paused state`() = runTest {
+        // AC-006-102 — Warning inline-card "Sync paused" (wifiOnly defaults false).
+        val repository = FakeSyncRepository()
+        val vm = viewModel(repository = repository)
+
+        vm.state.test {
+            awaitItem() // initial seed
+            repository.emitStatus(SyncStatus.PAUSED)
+            val paused = awaitItem()
+            assertEquals(SyncStatus.PAUSED, paused.status)
+            assertFalse(paused.wifiOnly)
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `ERROR maps to error state and exposes retry`() = runTest {
+        // AC-006-104 / ERR-W5a-003 — FoldioSyncErrorBanner shown only when ERROR.
+        val repository = FakeSyncRepository()
+        val vm = viewModel(repository = repository)
+
+        vm.state.test {
+            awaitItem() // initial seed
+            repository.emitStatus(SyncStatus.ERROR)
+            assertEquals(SyncStatus.ERROR, awaitItem().status)
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `OFFLINE maps to offline state distinct from PAUSED`() = runTest {
+        // AC-W5a-1-005 / OFF-W5a-002 — OFFLINE renders the Error inline-card via
+        // its own branch, never the Wi-Fi-only PAUSED branch.
+        val repository = FakeSyncRepository()
+        val vm = viewModel(repository = repository)
+
+        vm.state.test {
+            awaitItem() // initial seed
+            repository.emitStatus(SyncStatus.OFFLINE)
+            assertEquals(SyncStatus.OFFLINE, awaitItem().status)
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    // endregion
+
+    // region AC-006-103 — Wi-Fi-only-on-cellular PAUSED presentation
+
+    @Test
+    fun `PAUSED with wifiOnly on maps to waiting-for-wifi presentation`() = runTest {
+        // AC-006-103 — PAUSED + syncWifiOnly=true → "Waiting for Wi-Fi" copy,
+        // distinct from the generic Paused message.
+        val repository = FakeSyncRepository()
+        val preferences = FakeSyncPreferences()
+        val vm = viewModel(repository = repository, preferences = preferences)
+
+        vm.state.test {
+            awaitItem() // initial seed
+            preferences.emitWifiOnly(true)
+            repository.emitStatus(SyncStatus.PAUSED)
+
+            // Collect the latest conflated value once both collectors have run.
+            val latest = expectMostRecentItem()
+            assertEquals(SyncStatus.PAUSED, latest.status)
+            assertTrue(latest.wifiOnly)
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `PAUSED with wifiOnly off does not map to waiting-for-wifi`() = runTest {
+        // AC-006-103 negative — wifiOnly stays false → generic Paused banner.
+        val repository = FakeSyncRepository()
+        val preferences = FakeSyncPreferences()
+        val vm = viewModel(repository = repository, preferences = preferences)
+
+        vm.state.test {
+            awaitItem() // initial seed
+            repository.emitStatus(SyncStatus.PAUSED)
+
+            val latest = expectMostRecentItem()
+            assertEquals(SyncStatus.PAUSED, latest.status)
+            assertFalse(latest.wifiOnly)
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    // endregion
+
+    // region AC-W5a-1-011/012 — empty-state latch
+
+    @Test
+    fun `hasSyncedAtLeastOnce is false before first SYNCED`() = runTest {
+        // AC-W5a-1-012 — fresh state before any SYNCED → "No syncs yet".
+        val repository = FakeSyncRepository(initialStatus = SyncStatus.CONNECTING)
+        val vm = viewModel(repository = repository)
+
+        vm.state.test {
+            assertFalse(awaitItem().hasSyncedAtLeastOnce)
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `hasSyncedAtLeastOnce latches true after first SYNCED`() = runTest {
+        // AC-W5a-1-011 — after at least one SYNCED → "Everything is up to date".
+        val repository = FakeSyncRepository()
+        val vm = viewModel(repository = repository)
+
+        vm.state.test {
+            awaitItem() // initial seed
+            repository.emitStatus(SyncStatus.SYNCED)
+            assertTrue(awaitItem().hasSyncedAtLeastOnce)
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `hasSyncedAtLeastOnce stays true after leaving SYNCED`() = runTest {
+        // AC-W5a-1-011/012 — the latch never flips back; once synced, the empty
+        // body keeps the "up to date" copy even when status degrades.
+        val repository = FakeSyncRepository()
+        val vm = viewModel(repository = repository)
+
+        vm.state.test {
+            awaitItem() // initial seed
+            repository.emitStatus(SyncStatus.SYNCED)
+            repository.emitStatus(SyncStatus.OFFLINE)
+
+            val latest = expectMostRecentItem()
+            assertTrue(latest.hasSyncedAtLeastOnce)
+            assertEquals(SyncStatus.OFFLINE, latest.status)
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    // endregion
+
+    // region AC-006-105 — retry forwards to repository
+
+    @Test
+    fun `OnRetryClick forwards to repository retry exactly once`() = runTest {
+        // AC-006-105 — Retry button calls SyncRepository.retry() once per tap.
+        // retry() is a direct repository call (not state-routed), so no collector
+        // is required to exercise it.
+        val repository = FakeSyncRepository()
+        val vm = viewModel(repository = repository)
+
+        vm.onAction(SyncAction.OnRetryClick)
+
+        assertEquals(1, repository.retryCallCount)
+    }
+
+    // endregion
+
+    // region AC-W5a-1-009 — scope-chip selection
+
+    @Test
+    fun `selected chip defaults to ALL`() = runTest {
+        // AC-W5a-1-007 — first open selects "All".
+        val vm = viewModel()
+
+        vm.state.test {
+            assertEquals(SyncScopeChip.ALL, awaitItem().selectedChip)
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `OnChipSelected updates the selected chip`() = runTest {
+        // AC-W5a-1-009 — selection persists in state, doesn't jump back to ALL.
+        val vm = viewModel()
+
+        vm.state.test {
+            awaitItem() // initial seed (ALL)
+            vm.onAction(SyncAction.OnChipSelected(SyncScopeChip.CONFLICTS))
+            assertEquals(SyncScopeChip.CONFLICTS, awaitItem().selectedChip)
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `OnChipSelected to CONFLICTS does not disturb status latch`() = runTest {
+        // AC-W5a-1-010 — selecting Conflicts only changes the chip; the synced
+        // latch and status are untouched (empty-state copy switches via chip).
+        val repository = FakeSyncRepository()
+        val vm = viewModel(repository = repository)
+
+        vm.state.test {
+            awaitItem() // initial seed
+            repository.emitStatus(SyncStatus.SYNCED)
+            vm.onAction(SyncAction.OnChipSelected(SyncScopeChip.CONFLICTS))
+
+            val latest = expectMostRecentItem()
+            assertEquals(SyncScopeChip.CONFLICTS, latest.selectedChip)
+            assertTrue(latest.hasSyncedAtLeastOnce)
+            assertEquals(SyncStatus.SYNCED, latest.status)
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    // endregion
+
+    // region ERR-W5a-001 — rapid status transitions reflect latest
+
+    @Test
+    fun `rapid status transitions reflect only the latest status`() = runTest {
+        // ERR-W5a-001 — CONNECTING → SYNCED → OFFLINE collapses to OFFLINE.
+        val repository = FakeSyncRepository(initialStatus = SyncStatus.CONNECTING)
+        val vm = viewModel(repository = repository)
+
+        vm.state.test {
+            // Initial emission (seed = CONNECTING).
+            assertEquals(SyncStatus.CONNECTING, awaitItem().status)
+
+            repository.emitStatus(SyncStatus.SYNCED)
+            assertEquals(SyncStatus.SYNCED, awaitItem().status)
+
+            repository.emitStatus(SyncStatus.OFFLINE)
+            val offline = awaitItem()
+            assertEquals(SyncStatus.OFFLINE, offline.status)
+            // SYNCED was seen on the way down, so the latch stays true.
+            assertTrue(offline.hasSyncedAtLeastOnce)
+
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    // endregion
+
+    // region ERR-W5a-002 — guarded single-collector under WhileSubscribed
+
+    @Test
+    fun `re-subscribing to state does not launch a second status collector`() = runTest {
+        // ERR-W5a-002 — the `hasLoadedInitialData` guard inside `.onStart {}`
+        // makes observeStatus() run its collector exactly once for the VM's
+        // lifetime. Re-entry (a fresh `state` collection after teardown) must
+        // NOT bootstrap a second collector — otherwise collectors accumulate
+        // one pair per re-entry. The status flow is collected once; the latest
+        // status still propagates; a single retry tap remains 1:1.
+        val repository = FakeSyncRepository()
+        val vm = viewModel(repository = repository)
+
+        // First subscription — observe PAUSED.
+        vm.state.test {
+            awaitItem() // initial seed
+            repository.emitStatus(SyncStatus.PAUSED)
+            assertEquals(SyncStatus.PAUSED, awaitItem().status)
+            cancelAndIgnoreRemainingEvents()
+        }
+
+        // Second subscription (re-entry). The guard suppresses a second
+        // observeStatus(); the original collector (rooted in viewModelScope)
+        // is still alive and keeps `_state` current.
+        vm.state.test {
+            repository.emitStatus(SyncStatus.ERROR)
+            assertEquals(SyncStatus.ERROR, expectMostRecentItem().status)
+
+            // The canonical idempotency assertion: still exactly ONE collector
+            // on the status flow — re-entry did not stack a second one.
+            assertEquals(1, repository.statusSubscriberCount)
+            cancelAndIgnoreRemainingEvents()
+        }
+
+        vm.onAction(SyncAction.OnRetryClick)
+        assertEquals(1, repository.retryCallCount)
+    }
+
+    @Test
+    fun `status emitted after re-subscription still updates state`() = runTest {
+        // ERR-W5a-002 follow-on — the single guarded collector survives the
+        // first subscription's teardown (it's rooted in viewModelScope), so
+        // emissions after re-entry still land in state.
+        val repository = FakeSyncRepository()
+        val vm = viewModel(repository = repository)
+
+        vm.state.test {
+            awaitItem()
+            cancelAndIgnoreRemainingEvents()
+        }
+
+        vm.state.test {
+            repository.emitStatus(SyncStatus.ERROR)
+            assertEquals(SyncStatus.ERROR, expectMostRecentItem().status)
+            assertEquals(1, repository.statusSubscriberCount)
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    // endregion
+}
+
+/**
+ * Driveable [SyncRepository] fake for VM tests. Backs [status] with a
+ * [MutableStateFlow] so tests can push status transitions, and counts
+ * [retry] calls. `events` / `lastEventId` are unused by the VM (SEC-W5a-001 —
+ * the VM reads only the status enum) so they stay inert.
+ */
+private class FakeSyncRepository(
+    initialStatus: SyncStatus = SyncStatus.CONNECTING,
+) : SyncRepository {
+
+    private val _status = MutableStateFlow(initialStatus)
+    override val status: StateFlow<SyncStatus> = _status
+
+    /**
+     * Live count of active collectors on the status flow. The VM's single
+     * guarded collector (observeStatus(), rooted in viewModelScope) subscribes
+     * once and never unsubscribes for the VM's lifetime — so this peaks at 1.
+     * If the `hasLoadedInitialData` guard were missing, a >5s re-entry would
+     * launch a SECOND collector and this would climb to 2 (ERR-W5a-002).
+     */
+    val statusSubscriberCount: Int
+        get() = _status.subscriptionCount.value
+
+    override val events: Flow<SyncEvent> = emptyFlow()
+    override val lastEventId: Flow<String?> = emptyFlow()
+
+    var retryCallCount: Int = 0
+        private set
+
+    fun emitStatus(status: SyncStatus) {
+        _status.value = status
+    }
+
+    override fun retry() {
+        retryCallCount++
+    }
+}
+
+/**
+ * Driveable [SyncPreferences] fake for VM tests. Backs [syncWifiOnly] with a
+ * [MutableStateFlow] so tests can toggle the Wi-Fi-only preference. The other
+ * members are inert — the VM reads only [syncWifiOnly].
+ */
+private class FakeSyncPreferences(
+    initialWifiOnly: Boolean = false,
+) : SyncPreferences {
+
+    private val _syncWifiOnly = MutableStateFlow(initialWifiOnly)
+    override val syncWifiOnly: Flow<Boolean> = _syncWifiOnly
+
+    override val lastEventId: Flow<String?> = emptyFlow()
+
+    fun emitWifiOnly(enabled: Boolean) {
+        _syncWifiOnly.value = enabled
+    }
+
+    override suspend fun setLastEventId(eventId: String) = Unit
+    override suspend fun clearLastEventId() = Unit
+    override suspend fun setSyncWifiOnly(enabled: Boolean) = Unit
+}
