@@ -65,7 +65,7 @@ import com.plcoding.foldio.core.designsystem.components.OperationsPillState
 import com.plcoding.foldio.core.domain.util.formatFileSize
 import com.plcoding.foldio.core.designsystem.theme.extended
 import com.plcoding.foldio.sync.domain.SyncStatus
-import com.plcoding.foldio.upload.presentation.toUploadUiText
+import com.plcoding.foldio.core.presentation.toUploadUiText
 import foldio.composeapp.generated.resources.Res
 import foldio.composeapp.generated.resources.sync_banner_offline
 import foldio.composeapp.generated.resources.sync_banner_paused

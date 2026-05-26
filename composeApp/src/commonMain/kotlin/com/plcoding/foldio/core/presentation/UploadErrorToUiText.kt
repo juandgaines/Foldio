@@ -1,4 +1,4 @@
-package com.plcoding.foldio.upload.presentation
+package com.plcoding.foldio.core.presentation
 
 import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.presentation.util.UiText
