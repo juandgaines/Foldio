@@ -1,5 +1,7 @@
 package com.plcoding.foldio.sync.presentation
 
+import com.plcoding.foldio.upload.domain.UploadProgressObserver
+
 import com.plcoding.foldio.upload.domain.UploadActivity
 import com.plcoding.foldio.upload.domain.UploadActivityStatus
 import com.plcoding.foldio.upload.domain.UploadError

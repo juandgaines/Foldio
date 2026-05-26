@@ -1,5 +1,7 @@
 package com.plcoding.foldio.upload.data.database
 
+import com.plcoding.foldio.upload.domain.UploadTerminalEvent
+
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey

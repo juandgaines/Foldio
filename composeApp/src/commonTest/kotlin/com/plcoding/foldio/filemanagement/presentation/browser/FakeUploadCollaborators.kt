@@ -1,5 +1,7 @@
 package com.plcoding.foldio.filemanagement.presentation.browser
 
+import com.plcoding.foldio.upload.domain.UploadActivity
+
 import com.plcoding.foldio.upload.domain.UploadRunningProgress
 
 import com.plcoding.foldio.core.domain.crypto.MasterKey
@@ -167,7 +169,7 @@ internal class FakeUploadProgressObserver {
         override fun observe(): Flow<UploadTerminalEvent> = events.asSharedFlow()
         override fun observeRunning(): Flow<com.plcoding.foldio.upload.domain.UploadRunningProgress> =
             runningSamples.asSharedFlow()
-        override fun observeActivity(): Flow<List<com.plcoding.foldio.upload.data.UploadActivity>> =
+        override fun observeActivity(): Flow<List<com.plcoding.foldio.upload.domain.UploadActivity>> =
             kotlinx.coroutines.flow.flowOf(emptyList())
     }
 

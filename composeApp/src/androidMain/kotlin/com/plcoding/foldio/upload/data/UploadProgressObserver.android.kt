@@ -1,5 +1,9 @@
 package com.plcoding.foldio.upload.data
 
+import com.plcoding.foldio.upload.domain.UploadActivityStatus
+
+import com.plcoding.foldio.upload.domain.UploadActivity
+
 import com.plcoding.foldio.upload.domain.UploadTerminalEvent
 
 import com.plcoding.foldio.upload.domain.UploadRunningProgress

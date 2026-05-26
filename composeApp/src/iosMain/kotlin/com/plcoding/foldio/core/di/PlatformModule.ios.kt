@@ -1,5 +1,7 @@
 package com.plcoding.foldio.core.di
 
+import com.plcoding.foldio.upload.domain.UploadRunningProgress
+
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
