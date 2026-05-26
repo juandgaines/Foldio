@@ -966,6 +966,8 @@ private class Upg010FakeFileRepository : FileRepository {
     override suspend fun getItem(id: String): Result<Item, DataError> =
         Result.Failure(DataError.Remote.NOT_FOUND)
 
+    override suspend fun getCachedItem(id: String): Item? = null
+
     override suspend fun getRecents(limit: Int): Result<List<Item>, DataError> =
         Result.Success(emptyList())
 

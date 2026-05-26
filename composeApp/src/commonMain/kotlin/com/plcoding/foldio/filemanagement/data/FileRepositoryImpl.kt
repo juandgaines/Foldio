@@ -188,6 +188,9 @@ internal class FileRepositoryImpl(
         }
     }
 
+    override suspend fun getCachedItem(id: String): Item? =
+        itemDao.getById(id)?.toDomain()
+
     override suspend fun getRecents(
         limit: Int,
     ): Result<List<Item>, DataError> {
