@@ -728,7 +728,16 @@ internal class UploadRepositoryImpl(
                 )
                 Result.Success(r.data.toDomain())
             }
-            is Result.Failure -> Result.Failure(r.error.toUploadError())
+            // A 404/410 on /complete is the session-gone case (expired or torn
+            // down server-side) — terminal, recover via re-initiate, NOT a
+            // transient Network retry (which would spin the Worker forever).
+            // The S3-object-gone 500 already arrives mapped as
+            // UploadErrorCode.SessionExpired (UploadApiService.complete) and
+            // flows through toUploadError() -> SessionExpired below.
+            is Result.Failure -> Result.Failure(
+                if (r.error == DataError.Remote.NOT_FOUND) UploadError.SessionExpired
+                else r.error.toUploadError(),
+            )
         }
     }
 

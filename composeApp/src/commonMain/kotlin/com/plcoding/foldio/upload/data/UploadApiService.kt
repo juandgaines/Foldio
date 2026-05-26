@@ -217,11 +217,55 @@ internal open class UploadApiService(
             },
         )
 
-        return if (result is Result.Failure && result.error == DataError.Remote.CONFLICT) {
-            capturedResponse?.let { parseUploadErrorBody(it) }
-                ?: Result.Failure(DataError.Remote.CONFLICT)
-        } else {
-            result
+        return when {
+            result is Result.Failure && result.error == DataError.Remote.CONFLICT ->
+                capturedResponse?.let { parseUploadErrorBody(it) }
+                    ?: Result.Failure(DataError.Remote.CONFLICT)
+            // A 500 `S3_ERROR` whose message says the multipart upload is gone
+            // ("Upload not found" / "does not exist" / "NoSuchUpload") is NOT a
+            // transient storage blip: the session row survives but its backing
+            // S3 object was aborted/expired, so `/status` keeps reporting
+            // IN_PROGRESS while `/complete` 500s forever — and `UploadError
+            // .Network` makes the Worker `Result.retry()` in an infinite loop
+            // (device bug, 2026-05-26). Reclassify it as the terminal
+            // UPLOAD_SESSION_EXPIRED so the row settles Failed and Retry
+            // re-initiates a fresh session (re-uploading the retained local
+            // blob). Generic 500s stay SERVER_ERROR (genuinely retryable).
+            result is Result.Failure && result.error == DataError.Remote.SERVER_ERROR ->
+                capturedResponse?.let { resolveCompleteServerError(it) } ?: result
+            else -> result
+        }
+    }
+
+    /**
+     * Disambiguates a `500` on `/complete`. The backend wraps a lost S3
+     * multipart upload as `S3_ERROR` with the AWS description in `message`
+     * (`docs/backend-api/09-errors.md`). When that description indicates the
+     * object no longer exists, the session is terminally dead — resuming it
+     * can never succeed — so we surface [UploadErrorCode.SessionExpired]
+     * (→ `UploadError.SessionExpired` → Retry re-initiates). Any other 500
+     * (transient storage error) keeps [DataError.Remote.SERVER_ERROR] so the
+     * Worker's retry/backoff still applies.
+     */
+    private suspend fun resolveCompleteServerError(
+        response: HttpResponse,
+    ): Result<CompleteUploadDto, DataError> {
+        return try {
+            val body = response.body<com.plcoding.foldio.filemanagement.data.dto.ErrorResponseDto>()
+            val msg = body.message.lowercase()
+            val objectGone = body.code == "S3_ERROR" &&
+                ("not found" in msg || "does not exist" in msg || "nosuchupload" in msg)
+            if (objectGone) {
+                Result.Failure(UploadErrorCode.SessionExpired)
+            } else {
+                Result.Failure(DataError.Remote.SERVER_ERROR)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: SerializationException) {
+            Result.Failure(DataError.Remote.SERVER_ERROR)
+        } catch (_: IllegalArgumentException) {
+            Result.Failure(DataError.Remote.SERVER_ERROR)
         }
     }
 
