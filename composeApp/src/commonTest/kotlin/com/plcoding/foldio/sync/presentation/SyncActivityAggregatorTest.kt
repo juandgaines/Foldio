@@ -187,16 +187,38 @@ class SyncActivityAggregatorTest {
     }
 
     @Test
-    fun `aggregate fraction is the mean of transferring rows`() {
-        // Queued rows (fraction 0) drag the mean down — they ARE transferring rows.
+    fun `aggregate fraction is the mean of uploading rows only`() {
+        // designer Ruling 2 — Queued is NOT "in progress". Its 0f fraction must NOT
+        // drag the active-progress mean down, so the aggregate is the mean over the
+        // UPLOADING subset alone: one 0.8 uploading row + a queued row -> 0.8, not 0.4.
         aggregator.setActivity(listOf(uploading("u1", fraction = 0.8f), queued("q1")))
-        assertEquals(0.4f, current.aggregateFraction)
+        assertEquals(0.8f, current.aggregateFraction)
     }
 
     @Test
-    fun `aggregate fraction is zero with no transferring rows`() {
-        aggregator.setActivity(listOf(failed("f1")))
+    fun `aggregate fraction is zero with no uploading rows`() {
+        // Neither failed nor queued rows are uploading, so the active-progress mean
+        // is 0f (the pill that reads it is hidden in this all-queued/failed state).
+        aggregator.setActivity(listOf(failed("f1"), queued("q1")))
         assertEquals(0f, current.aggregateFraction)
+    }
+
+    @Test
+    fun `all-queued snapshot reports zero active count so the pill stays hidden`() {
+        // designer Ruling 2 — the footer pill's visibility predicate is
+        // uploadingCount > 0 || failedCount > 0. An all-queued snapshot must report
+        // activeCount == 0 (and failedCount == 0) so the pill is hidden rather than
+        // announcing a nonsensical "Syncing 0 of N".
+        aggregator.setActivity(listOf(queued("q1"), queued("q2")))
+
+        assertEquals(0, current.activeCount)
+        assertEquals(2, current.queuedCount)
+        assertEquals(0, current.failedCount)
+        assertEquals(2, current.totalCount)
+        // The two per-bucket section lists that drive the headers: nothing under
+        // "Transferring", both rows under "Queued".
+        assertTrue(current.uploading.isEmpty())
+        assertEquals(2, current.queued.size)
     }
 
     // endregion

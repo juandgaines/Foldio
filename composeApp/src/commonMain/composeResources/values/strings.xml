@@ -219,7 +219,7 @@
     <string name="sync_status_unavailable">Not available offline</string>
     <string name="sync_status_uploading">Uploading</string>
     <string name="sync_status_upload_queued">Upload queued</string>
-    <string name="sync_status_queued">Queued</string>
+    <string name="sync_status_queued">Queued to upload</string>
     <string name="sync_status_item_error">Sync error</string>
     <string name="sync_status_downloading">Downloading</string>
     <string name="sync_status_download_failed">Download failed</string>
@@ -276,6 +276,11 @@
     <!-- W5a-2 active-transfers feed (AC-W5a-2-001..023). -->
     <string name="sync_transferring_section">Transferring</string>
     <string name="sync_transferring_section_count">%1$d items</string>
+    <!-- W5a durable-feed: Queued rows get their own section (per-bucket headers).
+         The header title must match the bucket beneath it — a "Transferring"
+         header over queued rows is a semantic lie (designer Ruling 1). -->
+    <string name="sync_queued_section">Queued</string>
+    <string name="sync_queued_section_count">%1$d items</string>
     <!-- Row metadata: "<percent>%" (in-flight progress is local-only, no device-origin label — DEV-W5a-2-003). -->
     <string name="sync_transfer_row_metadata">%1$d%</string>
     <string name="sync_transfer_row_a11y">%1$s, %2$d percent uploaded</string>

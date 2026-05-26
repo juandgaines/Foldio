@@ -41,28 +41,48 @@ data class SyncActivityState(
 ) {
 
     /**
-     * Ordered list of NON-FAILED rows for the "Transferring" section (Queued +
-     * Uploading). Failed rows are split out into [failed] so the Transferring
-     * section never shows a failed row — the two surfaces own disjoint sets.
-     * Preserves insertion order (`LinkedHashMap` semantics), which
-     * [fromActivities] maintains from the durable feed's order.
+     * Ordered list of NON-FAILED rows (Uploading + Queued). Failed rows are split
+     * out into [failed] so this set never shows a failed row — the two surfaces
+     * own disjoint sets. Preserves insertion order (`LinkedHashMap` semantics),
+     * which [fromActivities] maintains from the durable feed's order.
+     *
+     * Computed ONCE and cached as a `val` (not a getter) so grouping into the
+     * [uploading] / [queued] section buckets does not re-scan the row map per read
+     * (code-review note 2). The Compose body reads [uploading] and [queued]
+     * separately to render per-bucket section headers (designer Ruling 1).
      */
-    val transfers: List<SyncTransferRow>
-        get() = rows.values.filter { it.status != SyncTransferStatus.Failed }
+    val transfers: List<SyncTransferRow> =
+        rows.values.filter { it.status != SyncTransferStatus.Failed }
 
     /**
-     * Aggregate fill for the footer pill — the mean of every transferring row's
-     * fraction (PERF-003). Derived here so it can never drift from the row map.
-     * `0f` when there are no transferring rows (the pill is hidden then anyway).
+     * The Uploading subset of [transfers] — rows under the "Transferring" section
+     * header. Derived once from the single [transfers] scan above. Its size equals
+     * [activeCount] and drives the Transferring chip + the footer pill's active
+     * number.
      */
-    val aggregateFraction: Float
-        get() {
-            val transferring = transfers
-            return if (transferring.isEmpty()) {
-                0f
-            } else {
-                transferring.sumOf { it.progressFraction.toDouble() }.toFloat() / transferring.size
-            }
+    val uploading: List<SyncTransferRow> =
+        transfers.filter { it.status == SyncTransferStatus.Uploading }
+
+    /**
+     * The Queued subset of [transfers] — rows under the "Queued" section header.
+     * Derived once from the single [transfers] scan above. Its size equals
+     * [queuedCount]. Queued is NOT "in progress": it does not drive the pill's
+     * active number and does not make the pill visible (designer Ruling 2).
+     */
+    val queued: List<SyncTransferRow> =
+        transfers.filter { it.status == SyncTransferStatus.Queued }
+
+    /**
+     * Aggregate fill for the footer pill — the mean of every UPLOADING row's
+     * fraction (PERF-003). Derived from [uploading] (not [transfers]) so a queued
+     * row's `0f` fraction never drags the active-progress mean down. `0f` when
+     * nothing is uploading (the pill is hidden then anyway).
+     */
+    val aggregateFraction: Float =
+        if (uploading.isEmpty()) {
+            0f
+        } else {
+            uploading.sumOf { it.progressFraction.toDouble() }.toFloat() / uploading.size
         }
 
     companion object {

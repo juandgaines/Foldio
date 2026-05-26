@@ -105,6 +105,8 @@ import foldio.composeapp.generated.resources.sync_transfer_row_a11y
 import foldio.composeapp.generated.resources.sync_transfer_row_metadata
 import foldio.composeapp.generated.resources.sync_transferring_section
 import foldio.composeapp.generated.resources.sync_transferring_section_count
+import foldio.composeapp.generated.resources.sync_queued_section
+import foldio.composeapp.generated.resources.sync_queued_section_count
 import foldio.composeapp.generated.resources.sync_status_uploading
 import foldio.composeapp.generated.resources.sync_status_queued
 import foldio.composeapp.generated.resources.sync_status_item_error
@@ -139,21 +141,34 @@ fun SyncScreen(
     modifier: Modifier = Modifier,
     snackbarHostState: SnackbarHostState? = null,
 ) {
-    // The Transferring section holds Uploading + Queued rows (ADR-017: a Queued
-    // upload shows under the Transferring section AND the Queued chip). The
-    // TRANSFERRING and ALL chips show the full section; the QUEUED chip filters
-    // it to just the Queued rows. Any other chip hides it. Failed rows are split
-    // out into the Failed section below.
-    val transferRows = when (state.selectedChip) {
-        SyncScopeChip.ALL, SyncScopeChip.TRANSFERRING -> state.transfers
-        SyncScopeChip.QUEUED -> state.transfers.filter { it.status == SyncTransferStatus.Queued }
+    // Per-bucket section grouping (designer Ruling 1): each section's header must
+    // match the rows beneath it. Uploading rows sit under "Transferring", Queued
+    // rows under "Queued", Failed rows under "Failed". Compute each bucket once
+    // from the already-split state lists.
+    //  - ALL → stack each non-empty section (Transferring, then Queued, then Failed).
+    //  - TRANSFERRING → only the Uploading rows.
+    //  - QUEUED → only the Queued rows.
+    //  - FAILED → only the Failed rows.
+    val uploadingRows = when (state.selectedChip) {
+        SyncScopeChip.ALL, SyncScopeChip.TRANSFERRING ->
+            state.transfers.filter { it.status == SyncTransferStatus.Uploading }
         else -> emptyList()
     }
-    val showTransferring = transferRows.isNotEmpty()
+    val queuedRows = when (state.selectedChip) {
+        SyncScopeChip.ALL, SyncScopeChip.QUEUED ->
+            state.transfers.filter { it.status == SyncTransferStatus.Queued }
+        else -> emptyList()
+    }
     // AC-W5a-3-023: the FAILED chip filters the body to the Failed section only.
-    // ALL stacks it below Transferring. Any other chip hides it.
-    val showFailed = state.failed.isNotEmpty() &&
-        (state.selectedChip == SyncScopeChip.ALL || state.selectedChip == SyncScopeChip.FAILED)
+    // ALL stacks it below the other sections. Any other chip hides it.
+    val failedRows = if (
+        state.selectedChip == SyncScopeChip.ALL || state.selectedChip == SyncScopeChip.FAILED
+    ) {
+        state.failed
+    } else {
+        emptyList()
+    }
+    val showBody = uploadingRows.isNotEmpty() || queuedRows.isNotEmpty() || failedRows.isNotEmpty()
 
     FoldioScaffold(
         modifier = modifier,
@@ -197,14 +212,15 @@ fun SyncScreen(
                 onChipSelected = { onAction(SyncAction.OnChipSelected(it)) },
             )
 
-            if (showTransferring || showFailed) {
-                // A single scrollable body so Transferring + Failed stack under
-                // ALL (AC-W5a-3, body composition) without nested scroll
+            if (showBody) {
+                // A single scrollable body so Transferring + Queued + Failed stack
+                // under ALL (AC-W5a-3, body composition) without nested scroll
                 // containers. Each section is keyed so a per-row change
                 // recomposes only the affected row (PERF-W5a-3-001).
                 SyncActivityBody(
-                    transfers = transferRows,
-                    failed = if (showFailed) state.failed else emptyList(),
+                    uploading = uploadingRows,
+                    queued = queuedRows,
+                    failed = failedRows,
                     onAction = onAction,
                     modifier = Modifier
                         .weight(1f)
@@ -223,12 +239,13 @@ fun SyncScreen(
                 }
             }
 
-            // sync-rows-spec §9: the pill summarizes ongoing operations — shown
-            // while anything is in progress, queued, or failed, hidden only when
-            // the feed is fully idle/empty (ADR-017: completions leave the feed,
-            // so a non-empty feed always has actionable/in-progress work).
+            // sync-rows-spec §9 + designer Ruling 2: the pill summarizes work that
+            // is ACTIVELY in progress or has FAILED. Queued-but-not-started is NOT
+            // "in progress" — an all-queued state (active=0) must hide the pill
+            // rather than announce a nonsensical "Syncing 0 of N". Visibility
+            // predicate: uploading > 0 || failed > 0 (queued excluded).
             // onClick is a no-op placeholder this PR — tap-to-detail is W5a-5.
-            if (state.transfersTotalCount > 0) {
+            if (state.transferringCount > 0 || state.transfersFailedCount > 0) {
                 SyncTransfersPill(
                     state = state,
                     modifier = Modifier
@@ -241,17 +258,19 @@ fun SyncScreen(
 }
 
 /**
- * The activity body: a single [LazyColumn] stacking the "Transferring" section
- * (one [SyncTransferItem] per in-flight upload) above the "Failed" section (one
- * [SyncFailedItem] per terminally-failed upload). Either list may be empty —
- * the caller passes empty lists to apply the chip filter (TRANSFERRING → only
- * transfers; FAILED → only failed; ALL → both). Keyed on `uploadId` so a
+ * The activity body: a single [LazyColumn] stacking up to three sections, each
+ * with its OWN header bound to the bucket beneath it (designer Ruling 1):
+ * "Transferring" ([uploading] rows), "Queued" ([queued] rows), then "Failed"
+ * ([failed] rows). Any list may be empty — the caller passes empty lists to apply
+ * the chip filter (TRANSFERRING → only uploading; QUEUED → only queued; FAILED →
+ * only failed; ALL → all non-empty sections stacked). Keyed on `uploadId` so a
  * per-row change recomposes only the affected row (PERF-W5a-3-001) and 10+ rows
  * scroll jank-free.
  */
 @Composable
 private fun SyncActivityBody(
-    transfers: List<SyncTransferRow>,
+    uploading: List<SyncTransferRow>,
+    queued: List<SyncTransferRow>,
     failed: List<SyncFailedRow>,
     onAction: (SyncAction) -> Unit,
     modifier: Modifier = Modifier,
@@ -263,7 +282,8 @@ private fun SyncActivityBody(
         contentPadding = PaddingValues(top = 8.dp, bottom = 8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        if (transfers.isNotEmpty()) {
+        // Transferring section — header bound to the Uploading bucket.
+        if (uploading.isNotEmpty()) {
             item(key = "transferring-header") {
                 FoldioListSectionHeader(
                     label = stringResource(Res.string.sync_transferring_section),
@@ -271,7 +291,7 @@ private fun SyncActivityBody(
                         Text(
                             text = stringResource(
                                 Res.string.sync_transferring_section_count,
-                                transfers.size,
+                                uploading.size,
                             ),
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -279,7 +299,30 @@ private fun SyncActivityBody(
                     },
                 )
             }
-            items(items = transfers, key = { "transfer-${it.uploadId}" }) { row ->
+            items(items = uploading, key = { "transfer-${it.uploadId}" }) { row ->
+                SyncTransferItem(row = row, onAction = onAction)
+            }
+        }
+
+        // Queued section — header bound to the Queued bucket (NOT "Transferring";
+        // a "Transferring" header over queued rows is a semantic lie — Ruling 1).
+        if (queued.isNotEmpty()) {
+            item(key = "queued-header") {
+                FoldioListSectionHeader(
+                    label = stringResource(Res.string.sync_queued_section),
+                    trailing = {
+                        Text(
+                            text = stringResource(
+                                Res.string.sync_queued_section_count,
+                                queued.size,
+                            ),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    },
+                )
+            }
+            items(items = queued, key = { "queued-${it.uploadId}" }) { row ->
                 SyncTransferItem(row = row, onAction = onAction)
             }
         }

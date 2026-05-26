@@ -226,11 +226,19 @@ class SyncViewModel(
      * view-side removal: the durable feed is the single source of truth. We do
      * not surface a snackbar on cancel failure (the upload either already
      * terminated or the next feed tick reconciles). `CancellationException`
-     * propagates so VM teardown cancels cleanly.
+     * propagates (via [ensureActive]) so VM teardown cancels cleanly; any other
+     * throwable is swallowed — cancel is best-effort and must never crash the VM
+     * (code-review note 1). The durable feed re-emits to reflect the actual
+     * deletion regardless of whether this call threw.
      */
     private fun cancelTransfer(uploadId: String) {
         viewModelScope.launch {
-            uploadRepository.cancel(uploadId)
+            try {
+                uploadRepository.cancel(uploadId)
+            } catch (e: Throwable) {
+                coroutineContext.ensureActive()
+                // Best-effort — the durable feed reconciles on the next emission.
+            }
         }
     }
 
