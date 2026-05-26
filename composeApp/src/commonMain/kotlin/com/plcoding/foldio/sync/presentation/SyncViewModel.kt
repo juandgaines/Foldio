@@ -8,7 +8,9 @@ import com.plcoding.foldio.sync.domain.SyncRepository
 import com.plcoding.foldio.sync.domain.SyncStatus
 import com.plcoding.foldio.upload.data.BackgroundUploadScheduler
 import com.plcoding.foldio.upload.data.UploadProgressObserver
+import com.plcoding.foldio.upload.data.UploadTerminalEvent
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlin.coroutines.coroutineContext
@@ -203,7 +205,21 @@ class SyncViewModel(
     private fun observeLocalTransfers(): Job {
         uploadProgressObserver.observe()
             .catch { /* REL-002 — terminal feed failure must not blank the screen. */ }
-            .onEach { event -> aggregator.onLocalTerminal(event) }
+            .onEach { event ->
+                aggregator.onLocalTerminal(event)
+                // BUG-2: the aggregator's Done-linger eviction is LAZY (runs on
+                // the next mutation). When this is the LAST upload to complete and
+                // no further events arrive, the 100% row would linger forever.
+                // Schedule a one-shot prune just past the linger window so the row
+                // evicts on a quiescent feed. (Failed terminals are unaffected —
+                // pruneExpired only evicts expired Done rows.)
+                if (event is UploadTerminalEvent.Completed) {
+                    viewModelScope.launch {
+                        delay(SyncActivityAggregator.DONE_LINGER_MS + PRUNE_GRACE_MS)
+                        aggregator.pruneExpired()
+                    }
+                }
+            }
             .launchIn(viewModelScope)
         return uploadProgressObserver.observeRunning()
             .catch { /* REL-002 — running feed failure must not blank the screen. */ }
@@ -236,5 +252,8 @@ class SyncViewModel(
 
     companion object {
         const val SUBSCRIPTION_TIMEOUT_MS = 5_000L
+
+        /** Buffer past the aggregator's Done-linger before the scheduled prune fires. */
+        const val PRUNE_GRACE_MS = 150L
     }
 }

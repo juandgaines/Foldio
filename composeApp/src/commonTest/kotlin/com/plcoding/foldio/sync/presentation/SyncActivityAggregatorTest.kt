@@ -75,6 +75,27 @@ class SyncActivityAggregatorTest {
     }
 
     @Test
+    fun `pruneExpired evicts a lingering Done row with no further activity (BUG-2)`() {
+        // BUG-2: when the LAST upload completes and no further events arrive, the
+        // lazy eviction never fires on its own. pruneExpired() (scheduled by the
+        // VM ~linger later) must evict the stuck 100% row on a quiescent feed.
+        aggregator.onLocalProgress(running("u1", fraction = 0.95f))
+        aggregator.onLocalTerminal(UploadTerminalEvent.Completed("u1", "u1.png"))
+        assertEquals(SyncTransferStatus.Done, current.rows.getValue("u1").status)
+
+        // Before the linger elapses, prune is a no-op.
+        clock.advanceTo(1_000L)
+        aggregator.pruneExpired()
+        assertEquals(SyncTransferStatus.Done, current.rows.getValue("u1").status)
+
+        // Past the linger window, prune evicts it without any other event.
+        clock.advanceTo(2_200L)
+        aggregator.pruneExpired()
+        assertNull(current.rows["u1"])
+        assertEquals(0, current.transfers.size)
+    }
+
+    @Test
     fun `failed local upload is retained in the failed list not the transferring list`() {
         // AC-W5a-3-001 — Failed rows are retained (W5a-3 surface) and split out
         // of the Transferring list (AC-W5a-2-008 preserved).

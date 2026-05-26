@@ -196,9 +196,12 @@ fun SyncScreen(
                 }
             }
 
-            // AC-W5a-2-021: the pill is absent when there are no transfers.
+            // AC-W5a-2-021 + BUG-2: the pill summarizes ACTIVE work, so it shows
+            // only while something is actually in progress — never "0 in progress".
+            // (`transfers` can be briefly non-empty with a lingering 100% Done row,
+            // but transferringCount counts only Queued/Uploading.)
             // onClick is a no-op placeholder this PR — tap-to-detail is W5a-5.
-            if (state.transfers.isNotEmpty()) {
+            if (state.transferringCount > 0) {
                 SyncTransfersPill(
                     state = state,
                     modifier = Modifier

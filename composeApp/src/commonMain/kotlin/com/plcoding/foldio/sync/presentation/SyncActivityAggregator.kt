@@ -215,6 +215,20 @@ class SyncActivityAggregator(
     /** W5a-3 — Clear all: drop every failed row from the view only. */
     fun clearAll() = removeFailed(failedUploadIds())
 
+    /**
+     * BUG-2 — force the lazy [DONE_LINGER_MS] prune to run NOW. Eviction is
+     * otherwise lazy (re-evaluated only on the next mutation), so when the LAST
+     * upload completes and no further events arrive, its `Done` row would linger
+     * at 100% forever. The ViewModel schedules a call ~[DONE_LINGER_MS] after a
+     * terminal `Completed` so the row evicts even on a quiescent feed. No-op when
+     * nothing is expired.
+     */
+    fun pruneExpired() {
+        _internal.update { current ->
+            publish(LinkedHashMap(current.entries), clock.now().toEpochMilliseconds())
+        }
+    }
+
     private fun failedUploadIds(): Set<String> =
         _internal.value.entries.values
             .filter { it.row.status == SyncTransferStatus.Failed }
@@ -305,7 +319,7 @@ class SyncActivityAggregator(
         )
     }
 
-    private companion object {
+    companion object {
         /** How long a completed row stays visible so the 100% tick registers. */
         const val DONE_LINGER_MS = 2_000L
     }
