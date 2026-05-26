@@ -5,11 +5,9 @@ import com.plcoding.foldio.sync.domain.SyncStatus
 /**
  * Immutable UI state for the Sync tab (W5a-1).
  *
- * Derived entirely from `SyncRepository.status` + `SyncPreferences.syncWifiOnly`
- * plus the locally-tracked [hasSyncedAtLeastOnce] flag and the user's chip
- * selection. The transferring / queued / conflict counts are hard-zero in this
- * PR (the feeds ship in W5a-2 / W5a-4) — they live in state now so the chip
- * badges and section bodies have a stable shape to grow into.
+ * Derived from `SyncRepository.status` + `SyncPreferences.syncWifiOnly` plus the
+ * locally-tracked [hasSyncedAtLeastOnce] flag, the user's chip selection, and
+ * the durable upload-activity feed (ADR-017 — `observeActivity()`).
  *
  * @param status latest sync state from the repository. Starts [SyncStatus.CONNECTING]
  *   so the header is never blank on cold launch (REL-W5a-001).
@@ -21,14 +19,17 @@ import com.plcoding.foldio.sync.domain.SyncStatus
  * @param hasSyncedAtLeastOnce flips true on the first [SyncStatus.SYNCED] emission.
  *   Picks between the "Everything's synced" empty state (after a sync) and the
  *   "No syncs yet" empty state (fresh, before the first sync) — AC-W5a-1-011/012.
- * @param transfers live "Transferring" section rows from [SyncActivityAggregator]
- *   (W5a-2). This device's in-flight uploads only, ordered by first-seen time
- *   (AC-W5a-2-014) — in-flight progress is local-only (DEV-W5a-2-003).
- * @param transferringCount live count of active (non-terminal) transfer rows,
- *   wired to the "Transferring" chip badge (AC-W5a-2-023). Was hard-zero in W5a-1.
- * @param transfersDoneCount / transfersTotalCount / transfersFailedCount footer
- *   pill aggregates for "N of M done" (AC-W5a-2-018). Derived from [transfers].
- * @param queuedCount / conflictsCount section feed sizes. Still 0 (W5a-3 / W5a-4).
+ * @param transfers live "Transferring" section rows (Queued + Uploading) from the
+ *   durable feed (ADR-017). Survive process death; ordered by the feed.
+ * @param transferringCount live count of active (Queued + Uploading) transfer
+ *   rows, wired to the "Transferring" chip badge (AC-W5a-2-023).
+ * @param transfersFailedCount / transfersTotalCount footer pill aggregates,
+ *   derived from the durable feed. There is no "done" count anymore (ADR-017):
+ *   completions delete their durable row and disappear from the feed.
+ * @param queuedCount live count of Queued (ENQUEUED/BLOCKED) rows, wired to the
+ *   "Queued" chip badge (ADR-017 — the state the live-only feed could never
+ *   surface).
+ * @param conflictsCount conflict feed size. Still 0 (W5a-4).
  */
 data class SyncState(
     val status: SyncStatus = SyncStatus.CONNECTING,
@@ -37,15 +38,14 @@ data class SyncState(
     val hasSyncedAtLeastOnce: Boolean = false,
     val transfers: List<SyncTransferRow> = emptyList(),
     val transferringCount: Int = 0,
-    val transfersDoneCount: Int = 0,
     val transfersFailedCount: Int = 0,
     val transfersTotalCount: Int = 0,
     val queuedCount: Int = 0,
     val conflictsCount: Int = 0,
     /**
-     * Live "Failed" section rows from [SyncActivityAggregator] (W5a-3). This
-     * device's terminally-failed uploads, retained until the user retries or
-     * clears them (AC-W5a-3-005). Mirrored from [SyncActivityState.failed].
+     * Live "Failed" section rows from the durable feed (ADR-017). This device's
+     * terminally-failed uploads, retained across restarts until the user retries
+     * or clears them. Mirrored from [SyncActivityState.failed].
      */
     val failed: List<SyncFailedRow> = emptyList(),
     /**

@@ -65,7 +65,7 @@ import com.plcoding.foldio.core.designsystem.components.OperationsPillState
 import com.plcoding.foldio.core.domain.util.formatFileSize
 import com.plcoding.foldio.core.designsystem.theme.extended
 import com.plcoding.foldio.sync.domain.SyncStatus
-import com.plcoding.foldio.core.presentation.toUploadUiText
+import com.plcoding.foldio.core.presentation.uploadErrorCodeToUiText
 import foldio.composeapp.generated.resources.Res
 import foldio.composeapp.generated.resources.sync_banner_offline
 import foldio.composeapp.generated.resources.sync_banner_paused
@@ -76,7 +76,6 @@ import foldio.composeapp.generated.resources.sync_chip_failed
 import foldio.composeapp.generated.resources.sync_chip_queued
 import foldio.composeapp.generated.resources.sync_chip_transferring
 import foldio.composeapp.generated.resources.sync_failed_clear_all
-import foldio.composeapp.generated.resources.sync_failed_generic_error
 import foldio.composeapp.generated.resources.sync_failed_retry
 import foldio.composeapp.generated.resources.sync_failed_retry_all
 import foldio.composeapp.generated.resources.sync_failed_row_a11y
@@ -107,7 +106,9 @@ import foldio.composeapp.generated.resources.sync_transfer_row_metadata
 import foldio.composeapp.generated.resources.sync_transferring_section
 import foldio.composeapp.generated.resources.sync_transferring_section_count
 import foldio.composeapp.generated.resources.sync_status_uploading
+import foldio.composeapp.generated.resources.sync_status_queued
 import foldio.composeapp.generated.resources.sync_status_item_error
+import foldio.composeapp.generated.resources.sync_queued_row_a11y
 import org.jetbrains.compose.resources.stringResource
 import kotlin.math.roundToInt
 
@@ -138,11 +139,17 @@ fun SyncScreen(
     modifier: Modifier = Modifier,
     snackbarHostState: SnackbarHostState? = null,
 ) {
-    // AC-W5a-2-024: the TRANSFERRING chip filters the body to the Transferring
-    // section only. The ALL chip shows it alongside the Failed section. Any
-    // other chip hides it.
-    val showTransferring = state.transfers.isNotEmpty() &&
-        (state.selectedChip == SyncScopeChip.ALL || state.selectedChip == SyncScopeChip.TRANSFERRING)
+    // The Transferring section holds Uploading + Queued rows (ADR-017: a Queued
+    // upload shows under the Transferring section AND the Queued chip). The
+    // TRANSFERRING and ALL chips show the full section; the QUEUED chip filters
+    // it to just the Queued rows. Any other chip hides it. Failed rows are split
+    // out into the Failed section below.
+    val transferRows = when (state.selectedChip) {
+        SyncScopeChip.ALL, SyncScopeChip.TRANSFERRING -> state.transfers
+        SyncScopeChip.QUEUED -> state.transfers.filter { it.status == SyncTransferStatus.Queued }
+        else -> emptyList()
+    }
+    val showTransferring = transferRows.isNotEmpty()
     // AC-W5a-3-023: the FAILED chip filters the body to the Failed section only.
     // ALL stacks it below Transferring. Any other chip hides it.
     val showFailed = state.failed.isNotEmpty() &&
@@ -196,7 +203,7 @@ fun SyncScreen(
                 // containers. Each section is keyed so a per-row change
                 // recomposes only the affected row (PERF-W5a-3-001).
                 SyncActivityBody(
-                    transfers = if (showTransferring) state.transfers else emptyList(),
+                    transfers = transferRows,
                     failed = if (showFailed) state.failed else emptyList(),
                     onAction = onAction,
                     modifier = Modifier
@@ -216,12 +223,12 @@ fun SyncScreen(
                 }
             }
 
-            // AC-W5a-2-021 + BUG-2: the pill summarizes ACTIVE work, so it shows
-            // only while something is actually in progress — never "0 in progress".
-            // (`transfers` can be briefly non-empty with a lingering 100% Done row,
-            // but transferringCount counts only Queued/Uploading.)
+            // sync-rows-spec §9: the pill summarizes ongoing operations — shown
+            // while anything is in progress, queued, or failed, hidden only when
+            // the feed is fully idle/empty (ADR-017: completions leave the feed,
+            // so a non-empty feed always has actionable/in-progress work).
             // onClick is a no-op placeholder this PR — tap-to-detail is W5a-5.
-            if (state.transferringCount > 0) {
+            if (state.transfersTotalCount > 0) {
                 SyncTransfersPill(
                     state = state,
                     modifier = Modifier
@@ -335,21 +342,22 @@ private fun SyncActivityBody(
 /**
  * A single Failed card (sync-rows-spec §5b): a 12dp-radius `surfaceContainer`
  * card holding the 48dp file-type icon, the file name, a `{folder} · {size} ·
- * {reason}` metadata line (the reason mapped from [SyncFailedRow.error] via
- * `UploadError.toUploadUiText()` — never crypto / server-internal detail,
- * SEC-W5a-3-002), then an outlined `↻ Retry` chip and a red [SyncBadge]. Per
- * spec there is NO per-row × on Failed rows — clearing is the section-level
- * "Clear all". Every row is one of this device's failed uploads.
+ * {reason}` metadata line (the reason mapped from the persisted
+ * [SyncFailedRow.errorCode] via `uploadErrorCodeToUiText()` — never crypto /
+ * server-internal detail, SEC-W5a-3-002), then an outlined `↻ Retry` chip and a
+ * red [SyncBadge]. Per spec there is NO per-row × on Failed rows — clearing is
+ * the section-level "Clear all". Rows are restored from the durable feed, so a
+ * row that survived a restart shows its real persisted reason (ADR-017).
  */
 @Composable
 private fun SyncFailedItem(
     row: SyncFailedRow,
     onAction: (SyncAction) -> Unit,
 ) {
-    // AC-W5a-3-003/008: map the optional error to a stable user-facing string;
-    // null (or an unmappable variant) falls back to the generic "Upload failed".
-    val errorMessage = row.error?.toUploadUiText()?.asString()
-        ?: stringResource(Res.string.sync_failed_generic_error)
+    // AC-W5a-3-003/008: map the persisted error CODE to a stable user-facing
+    // string; null (or an unrecognized code) falls back to the generic
+    // "Upload failed" copy inside uploadErrorCodeToUiText.
+    val errorMessage = uploadErrorCodeToUiText(row.errorCode).asString()
     val metadata = syncRowMetadata(
         folderName = row.folderName,
         sizeBytes = row.sizeBytes,
@@ -386,32 +394,52 @@ private fun SyncFailedItem(
 }
 
 /**
- * A single Transferring card (sync-rows-spec §4): a 12dp-radius `surfaceContainer`
- * card with the 48dp file-type icon, the file name, a `{folder} · {size} ·
- * {percent}%` metadata line, a blue uploading [SyncBadge] (STATUS, not an action),
- * a × cancel [IconButton] ([SyncAction.OnCancelTransfer]), and a 3dp determinate
- * progress bar flush to the card's bottom edge. Every row is one of this device's
- * in-flight uploads (in-flight progress is local-only — DEV-W5a-2-003).
+ * A single Transferring card. Two variants by [SyncTransferRow.status] (ADR-017):
+ *
+ *  - **Uploading** (sync-rows-spec §4): a `{folder} · {size} · {percent}%`
+ *    metadata line, a blue upload [SyncBadge] (STATUS, not an action), the ×
+ *    cancel [IconButton], and a 3dp determinate progress bar flush to the card's
+ *    bottom edge.
+ *  - **Queued** (ENQUEUED/BLOCKED Worker — the durable state the live-only feed
+ *    could never surface): a `{folder} · {size} · Queued` metadata line, a
+ *    neutral cloud-queue badge, the × cancel, and NO progress bar (no active
+ *    fraction). sync-rows-spec does not draw a dedicated Queued card, so per the
+ *    lead's instruction we reuse the file-list-item card with a "Queued" tail and
+ *    no progress treatment.
+ *
+ * `Failed` never reaches here — it is split into the Failed section.
  */
 @Composable
 private fun SyncTransferItem(
     row: SyncTransferRow,
     onAction: (SyncAction) -> Unit,
 ) {
+    val isQueued = row.status == SyncTransferStatus.Queued
     val percent = (row.progressFraction * 100).roundToInt().coerceIn(0, 100)
+    val tail = if (isQueued) {
+        stringResource(Res.string.sync_status_queued)
+    } else {
+        stringResource(Res.string.sync_transfer_row_metadata, percent)
+    }
     val metadata = syncRowMetadata(
         folderName = row.folderName,
         sizeBytes = row.sizeBytes,
-        tail = stringResource(Res.string.sync_transfer_row_metadata, percent),
+        tail = tail,
     )
-    val rowDescription = stringResource(Res.string.sync_transfer_row_a11y, row.displayName, percent)
+    val rowDescription = if (isQueued) {
+        stringResource(Res.string.sync_queued_row_a11y, row.displayName)
+    } else {
+        stringResource(Res.string.sync_transfer_row_a11y, row.displayName, percent)
+    }
     val cancelDescription = stringResource(Res.string.sync_transfer_cancel_a11y, row.displayName)
 
     SyncRowCard(
-        // sync-rows-spec §6: the progress bar is pinned flush to the card's
-        // bottom edge, inside the card's clip region.
-        bottomBar = {
-            SyncRowProgressBar(fraction = row.progressFraction)
+        // sync-rows-spec §6: the progress bar is pinned flush to the card's bottom
+        // edge. A Queued row has no active fraction, so it gets no progress bar.
+        bottomBar = if (isQueued) {
+            null
+        } else {
+            { SyncRowProgressBar(fraction = row.progressFraction) }
         },
         modifier = Modifier.semantics { contentDescription = rowDescription },
     ) {
@@ -424,13 +452,22 @@ private fun SyncTransferItem(
             modifier = Modifier.weight(1f),
         )
         HorizontalSpacer(width = 8.dp)
-        // sync-rows-spec §4a: blue uploading badge — STATUS, no tap handler.
-        SyncBadge(
-            icon = Icons.Default.Upload,
-            background = MaterialTheme.colorScheme.primary,
-            contentDescription = stringResource(Res.string.sync_status_uploading),
-        )
-        // sync-rows-spec §4b: × cancel action.
+        if (isQueued) {
+            // Neutral queued badge — waiting, not actively uploading.
+            SyncBadge(
+                icon = Icons.Default.CloudQueue,
+                background = MaterialTheme.colorScheme.onSurfaceVariant,
+                contentDescription = stringResource(Res.string.sync_status_queued),
+            )
+        } else {
+            // sync-rows-spec §4a: blue uploading badge — STATUS, no tap handler.
+            SyncBadge(
+                icon = Icons.Default.Upload,
+                background = MaterialTheme.colorScheme.primary,
+                contentDescription = stringResource(Res.string.sync_status_uploading),
+            )
+        }
+        // sync-rows-spec §4b: × cancel action (cancels a queued OR uploading row).
         IconButton(
             onClick = { onAction(SyncAction.OnCancelTransfer(row.uploadId)) },
             modifier = Modifier.size(24.dp),
@@ -658,7 +695,13 @@ private fun SyncTransfersPill(
         state = pillState,
         activeCount = state.transferringCount,
         onClick = {},
-        doneCount = state.transfersDoneCount,
+        // ADR-017 retired the Done state: a completed upload deletes its durable
+        // row and leaves the feed, so there is no surviving "done" count to show.
+        // The failure-variant copy "{done} of {total} done · {failed} failed"
+        // therefore reads "0 of N done" — only the surviving (active + failed)
+        // rows are counted. (FLAG for team-lead: the §9 failure copy assumed a
+        // done count that the durable model no longer tracks.)
+        doneCount = 0,
         totalCount = state.transfersTotalCount,
         failedCount = state.transfersFailedCount,
         modifier = modifier,
@@ -874,10 +917,12 @@ private fun chipLabel(chip: SyncScopeChip): String = when (chip) {
 }
 
 private fun chipCount(chip: SyncScopeChip, state: SyncState): Int = when (chip) {
-    // "All" = every tracked item (active transfers + failures). Queued/Conflicts
-    // feeds arrive in later waves; their counts are 0 today but the badge still
-    // renders the zero per spec §7c.
-    SyncScopeChip.ALL -> state.transferringCount + state.failedCount
+    // "All" = every tracked item in the durable feed (uploading + queued +
+    // failed). transfersTotalCount is the row count straight off the feed, so it
+    // covers all three buckets without double-counting. The Conflicts feed
+    // arrives in a later wave; its count is 0 today but the badge still renders
+    // the zero per spec §7c.
+    SyncScopeChip.ALL -> state.transfersTotalCount
     SyncScopeChip.TRANSFERRING -> state.transferringCount
     SyncScopeChip.QUEUED -> state.queuedCount
     SyncScopeChip.CONFLICTS -> state.conflictsCount
