@@ -212,89 +212,6 @@ class FileBrowserViewModelTest {
         assertTrue(viewModel.state.value.showSortFilterSheet)
     }
 
-    // --- UPG-002-027 + fix-loop-1b: Batch routing by selection size ----------
-    //
-    // Per `FileRepository.BATCH_SYNC_THRESHOLD` (= 100): selections of ≤100 take the
-    // sync endpoint (server enforces `@Valid` cap at 100); selections of >100 take
-    // the async endpoint, which the backend intentionally does NOT cap (async is
-    // the cap-bypass route by design — see external-review finding #3 on PR #54).
-    // No client-side rejection above the threshold.
-
-    @Test
-    fun `batchDelete at threshold routes to sync batchDelete`() = runTest {
-        val repository = FakeFileRepository()
-        val viewModel = createViewModel(fileRepository = repository)
-        runCurrent()
-
-        val items = sampleItems(count = FileRepository.BATCH_SYNC_THRESHOLD)
-        enterSelectionWith(viewModel, items)
-        runCurrent()
-
-        viewModel.onAction(FileBrowserAction.ConfirmBatchDelete)
-        runCurrent()
-
-        assertEquals(1, repository.batchDeleteCalls.size, "must hit sync batchDelete at threshold")
-        assertEquals(items.map { it.id }, repository.batchDeleteCalls.single())
-        assertTrue(repository.batchDeleteAsyncCalls.isEmpty(), "must NOT hit async path at threshold")
-    }
-
-    @Test
-    fun `batchDelete well below threshold routes to sync batchDelete`() = runTest {
-        val repository = FakeFileRepository()
-        val viewModel = createViewModel(fileRepository = repository)
-        runCurrent()
-
-        val items = sampleItems(count = 3)
-        enterSelectionWith(viewModel, items)
-        runCurrent()
-
-        viewModel.onAction(FileBrowserAction.ConfirmBatchDelete)
-        runCurrent()
-
-        assertEquals(1, repository.batchDeleteCalls.size)
-        assertEquals(items.map { it.id }.toSet(), repository.batchDeleteCalls.single().toSet())
-        assertTrue(repository.batchDeleteAsyncCalls.isEmpty())
-    }
-
-    @Test
-    fun `batchMove at threshold routes to sync batchMove`() = runTest {
-        val repository = FakeFileRepository()
-        val viewModel = createViewModel(fileRepository = repository)
-        runCurrent()
-
-        val items = sampleItems(count = FileRepository.BATCH_SYNC_THRESHOLD)
-        enterSelectionWith(viewModel, items)
-        runCurrent()
-
-        viewModel.onAction(FileBrowserAction.ConfirmBatchMove(targetParentId = "target-folder"))
-        runCurrent()
-
-        assertEquals(1, repository.batchMoveCalls.size, "must hit sync batchMove at threshold")
-        val (ids, target) = repository.batchMoveCalls.single()
-        assertEquals(items.map { it.id }.toSet(), ids.toSet())
-        assertEquals("target-folder", target)
-        assertTrue(repository.batchMoveAsyncCalls.isEmpty(), "must NOT hit async path at threshold")
-    }
-
-    @Test
-    fun `batchMove well below threshold routes to sync batchMove with target null`() = runTest {
-        val repository = FakeFileRepository()
-        val viewModel = createViewModel(fileRepository = repository)
-        runCurrent()
-
-        val items = sampleItems(count = 5)
-        enterSelectionWith(viewModel, items)
-        runCurrent()
-
-        viewModel.onAction(FileBrowserAction.ConfirmBatchMove(targetParentId = null))
-        runCurrent()
-
-        assertEquals(1, repository.batchMoveCalls.size)
-        val (_, target) = repository.batchMoveCalls.single()
-        assertNull(target)
-        assertTrue(repository.batchMoveAsyncCalls.isEmpty())
-    }
-
     // --- fix-loop-1b: Above-threshold routing to async -----------------------
     //
     // Replaces the prior `over 100 emits error` tests (Rule-11 contract-change
@@ -484,19 +401,6 @@ internal class FakeFileRepository : FileRepository {
     ): Result<Item, DataError> = Result.Failure(DataError.Remote.UNKNOWN)
 
     override suspend fun deleteItem(id: String): EmptyResult<DataError> = Result.Success(Unit)
-
-    override suspend fun batchDelete(itemIds: List<String>): EmptyResult<DataError> {
-        batchDeleteCalls += itemIds
-        return nextBatchDeleteResult
-    }
-
-    override suspend fun batchMove(
-        itemIds: List<String>,
-        targetParentId: String?,
-    ): EmptyResult<DataError> {
-        batchMoveCalls += itemIds to targetParentId
-        return nextBatchMoveResult
-    }
 
     override suspend fun batchDeleteAsync(
         itemIds: List<String>,

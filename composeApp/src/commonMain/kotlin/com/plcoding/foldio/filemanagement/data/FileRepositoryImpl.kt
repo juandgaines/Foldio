@@ -19,7 +19,6 @@ import com.plcoding.foldio.filemanagement.domain.BatchOperationHandle
 import com.plcoding.foldio.filemanagement.domain.BatchOperationStatus
 import com.plcoding.foldio.filemanagement.domain.FileKind
 import com.plcoding.foldio.filemanagement.domain.FileRepository
-import com.plcoding.foldio.filemanagement.domain.FileRepository.Companion.BATCH_SYNC_THRESHOLD
 import com.plcoding.foldio.filemanagement.domain.Item
 import com.plcoding.foldio.filemanagement.domain.PaginatedItems
 import com.plcoding.foldio.filemanagement.domain.SortBy
@@ -275,68 +274,9 @@ internal class FileRepositoryImpl(
 
     // --- Batch operations (UPG-002 R3) ---
     //
-    // Per UPG-002-027 the selection-size threshold for sync-vs-async is
-    // BATCH_SYNC_THRESHOLD (100, mirroring the server cap). At-or-below
-    // the threshold callers see a blocking sync response; above it they
-    // get an operationId and follow the work via SSE / poll.
-    //
-    // The repository does NOT do client-side cap enforcement (UPG-002-031)
-    // — the ViewModel rejects > 100 selections before reaching here so
-    // the user gets a friendlier message than a 4xx.
-
-    override suspend fun batchDelete(itemIds: List<String>): EmptyResult<DataError> {
-        return when (val apiResult = filesApiService.batchDelete(itemIds)) {
-            is Result.Success -> {
-                // Drop every cached row + every remote-keys entry the batch
-                // touched. The repository can't know which parents the items
-                // belonged to without an extra fetch, but the per-id deletes
-                // are cheap and Room auto-invalidates the affected
-                // pagingSources so the browser re-queries.
-                //
-                // Run the per-id Room deletes in parallel via structured
-                // concurrency so a 100-item batch doesn't serialize 200 DAO
-                // hops on a single thread. `coroutineScope` (not
-                // `applicationScope`) suspends until all children finish so
-                // the caller's `Result.Success` semantics stay accurate.
-                // Room KMP suspend DAOs are main-safe per
-                // `feedback_data_layer_patterns`.
-                coroutineScope {
-                    itemIds.map { id ->
-                        async {
-                            itemDao.deleteById(id)
-                            remoteKeysDao.deleteById(id)
-                        }
-                    }.awaitAll()
-                }
-                Result.Success(Unit)
-            }
-            is Result.Failure -> apiResult
-        }
-    }
-
-    override suspend fun batchMove(
-        itemIds: List<String>,
-        targetParentId: String?,
-    ): EmptyResult<DataError> {
-        return when (val apiResult = filesApiService.batchMove(itemIds, targetParentId)) {
-            is Result.Success -> {
-                // After a move the RemoteKeysDao JOIN on parentId would let
-                // the old parent's cursor bleed into the new parent's paging
-                // (same hazard as single-item moveItem above). Clear the
-                // remote-keys rows for everything we moved; SSE
-                // ITEM_UPDATED events will refresh the item rows themselves
-                // with the new parentId. Parallelized via structured
-                // concurrency for the same reason as `batchDelete` above.
-                coroutineScope {
-                    itemIds.map { id ->
-                        async { remoteKeysDao.deleteById(id) }
-                    }.awaitAll()
-                }
-                Result.Success(Unit)
-            }
-            is Result.Failure -> apiResult
-        }
-    }
+    // The server exposes only the async batch endpoints; both return an
+    // operationId the UI follows via SSE / poll. The repository does NOT
+    // enforce the 100-item cap (the ViewModel keeps selections within it).
 
     override suspend fun batchDeleteAsync(
         itemIds: List<String>,

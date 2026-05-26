@@ -131,31 +131,20 @@ interface FileRepository {
 
     // --- Batch operations (UPG-002 R3) ---
     //
-    // Routing rule (UPG-002-027): selections of ≤ [BATCH_SYNC_THRESHOLD] items
-    // use the sync endpoints; larger selections fall through to async with an
-    // operationId the UI can track via SSE / polling.
+    // The server exposes ONLY the async batch endpoints (POST
+    // /files/batch-{move,delete}-async); there is no sync variant. Both batch
+    // ops return an operationId the UI tracks via SSE (OPERATION_* / ITEM_*) and
+    // can poll as an SSE fallback.
 
     /**
-     * Sync batch delete (≤ [BATCH_SYNC_THRESHOLD] items). Blocks until the
-     * server returns 204 No Content; cache cleanup happens on success.
-     */
-    suspend fun batchDelete(itemIds: List<String>): EmptyResult<DataError>
-
-    /**
-     * Sync batch move (≤ [BATCH_SYNC_THRESHOLD] items).
-     */
-    suspend fun batchMove(itemIds: List<String>, targetParentId: String?): EmptyResult<DataError>
-
-    /**
-     * Async batch delete (use for selections > [BATCH_SYNC_THRESHOLD]).
-     * Returns an operationId the caller subscribes to via SSE / polls via
-     * [pollBatchOperation]. Local cache is NOT invalidated here — the SSE
-     * `ITEM_DELETED` per-item events drive that as they arrive.
+     * Async batch delete. Returns an operationId the caller subscribes to via
+     * SSE / polls via [pollBatchDeleteStatus]. Local cache is NOT invalidated
+     * here — the SSE `ITEM_DELETED` per-item events drive that as they arrive.
      */
     suspend fun batchDeleteAsync(itemIds: List<String>): Result<BatchOperationHandle, DataError>
 
     /**
-     * Async batch move (use for selections > [BATCH_SYNC_THRESHOLD]).
+     * Async batch move. Same operationId / SSE contract as [batchDeleteAsync].
      */
     suspend fun batchMoveAsync(
         itemIds: List<String>,
@@ -174,14 +163,11 @@ interface FileRepository {
 
     companion object {
         /**
-         * The server caps both sync and async batch endpoints at 100 items
-         * per request (`docs/backend-api/03-items.md`). The client uses the
-         * same value as the sync-vs-async routing threshold per UPG-002-027:
-         * at-or-below the threshold = sync, anything larger must use async.
-         * Callers should reject selections > 100 client-side before calling
-         * the data layer (UPG-002-031).
+         * The server caps each async batch request at 100 items
+         * (`docs/backend-api/03-items.md`). Callers should keep selections at
+         * or below this per request.
          */
-        const val BATCH_SYNC_THRESHOLD: Int = 100
+        const val BATCH_MAX_ITEMS: Int = 100
     }
 
     /**
