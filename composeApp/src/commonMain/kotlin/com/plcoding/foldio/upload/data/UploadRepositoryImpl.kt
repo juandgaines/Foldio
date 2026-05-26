@@ -329,6 +329,70 @@ internal class UploadRepositoryImpl(
         streamResume(uploadId, masterKey)
     }
 
+    override suspend fun reinitiate(uploadId: String): Result<String, UploadError> =
+        withContext(dispatchers.default) {
+            // Re-open a FRESH server session reusing the dead row's encrypted
+            // blob + metadata. The temp cipher blob is keyed by fileId
+            // (tmp-$fileId), not by the server uploadId, so it survives the
+            // session expiry — re-initiate = re-run ONLY initiate → persist →
+            // enqueue, swapping in the new server uploadId. NO re-encryption
+            // (see UploadRepository.reinitiate KDoc + class-level §Resume
+            // semantics: re-deriving a nonce would produce different bytes).
+            val old = pendingUploadDao.findById(uploadId)
+                ?: return@withContext Result.Failure(
+                    UploadError.SourceUnreadable(detail = "no pending row for $uploadId"),
+                )
+
+            val request = InitiateUploadRequest.build(
+                fileName = old.displayName,
+                plaintextSize = old.plaintextSize,
+                mimeType = old.mimeType,
+                parentId = old.parentId,
+                chunkSize = old.chunkSize,
+                ciphertextSha256 = old.expectedCiphertextSha256,
+                baseVersionId = old.baseVersionId,
+                keepBothToken = old.keepBothToken,
+            )
+
+            val response = when (val r = apiService.initiate(request)) {
+                is Result.Success -> r.data
+                // Old row untouched on failure so the user can retry again.
+                is Result.Failure -> return@withContext Result.Failure(r.error.toUploadError())
+            }
+
+            val newId = response.uploadId
+            // New row reuses fileId / versionId / temp blob / metadata; reset
+            // the cursor + error and stamp the new expiry. createdAt is
+            // re-stamped with Clock.System to match how upload() stamps it.
+            pendingUploadDao.upsert(
+                old.copy(
+                    uploadId = newId,
+                    lastSuccessfulChunk = -1,
+                    expiresAt = response.expiresAt,
+                    lastErrorCode = null,
+                    createdAt = Clock.System.now().toEpochMilliseconds(),
+                ),
+            )
+            // Remove the dead (expired) row only after the new one is persisted
+            // so a crash in between never loses the resume record. Guard
+            // against the (unexpected) case where the server reissues the same
+            // id — deleting it would wipe the row we just upserted.
+            if (newId != uploadId) {
+                pendingUploadDao.delete(uploadId)
+            }
+
+            // Worker's streamResume re-uploads the existing blob from chunk 0
+            // and completes against the same expectedCiphertextSha256.
+            backgroundUploadScheduler.enqueueUpload(newId)
+            Result.Success(newId)
+        }
+
+    override suspend fun clearErrorCode(uploadId: String) {
+        // Single-column update; Room is main-safe so no dispatcher hop needed.
+        // No-ops cleanly if the row is already gone.
+        pendingUploadDao.setLastErrorCode(uploadId, null)
+    }
+
     override suspend fun cancel(uploadId: String): Result<Unit, UploadError> =
         // Ktor and Room are main-safe; cancel has no CPU-bound work. We use
         // `dispatchers.default` here to match the dispatcher used by
@@ -392,7 +456,19 @@ internal class UploadRepositoryImpl(
         // Authoritative cursor lives on the server.
         val status = when (val r = apiService.status(uploadId)) {
             is Result.Success -> r.data
-            is Result.Failure -> return Result.Failure(UploadError.Network(r.error))
+            // A 404 here means the server session is GONE (expired past its
+            // `expiresAt`, or never existed) — NOT a transient network blip.
+            // Mapping it to Network would make the Worker `Result.retry()`
+            // forever (WorkManager re-enqueues a dead session). Treat it as the
+            // terminal SessionExpired so the row settles to Failed + the user
+            // can re-upload. Other DataError.Remote stays Network (retryable).
+            is Result.Failure -> return Result.Failure(
+                if (r.error == DataError.Remote.NOT_FOUND) {
+                    UploadError.SessionExpired
+                } else {
+                    UploadError.Network(r.error)
+                },
+            )
         }
 
         when (UploadSessionStatus.parse(status.status)) {
@@ -658,7 +734,16 @@ internal class UploadRepositoryImpl(
                 )
                 Result.Success(r.data.toDomain())
             }
-            is Result.Failure -> Result.Failure(r.error.toUploadError())
+            // A 404/410 on /complete is the session-gone case (expired or torn
+            // down server-side) — terminal, recover via re-initiate, NOT a
+            // transient Network retry (which would spin the Worker forever).
+            // The S3-object-gone 500 already arrives mapped as
+            // UploadErrorCode.SessionExpired (UploadApiService.complete) and
+            // flows through toUploadError() -> SessionExpired below.
+            is Result.Failure -> Result.Failure(
+                if (r.error == DataError.Remote.NOT_FOUND) UploadError.SessionExpired
+                else r.error.toUploadError(),
+            )
         }
     }
 

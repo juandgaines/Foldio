@@ -7,7 +7,11 @@ import com.plcoding.foldio.upload.domain.UploadProgressSource
 import com.plcoding.foldio.upload.domain.UploadProgressObserver
 
 import app.cash.turbine.test
+import com.plcoding.foldio.upload.data.database.PendingUploadDao
+import com.plcoding.foldio.upload.data.database.PendingUploadEntity
 import com.plcoding.foldio.upload.domain.UploadError
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -34,7 +38,7 @@ class IosUploadProgressObserverTest {
 
     @Test
     fun observer_surfaces_completed_emitted_to_bus() = runTest {
-        val source = IosUploadProgressSource()
+        val source = IosUploadProgressSource(NoopPendingUploadDao())
         val observer = UploadProgressObserver(source)
 
         observer.observe().test {
@@ -56,7 +60,7 @@ class IosUploadProgressObserverTest {
 
     @Test
     fun observer_surfaces_failed_with_error_passthrough() = runTest {
-        val source = IosUploadProgressSource()
+        val source = IosUploadProgressSource(NoopPendingUploadDao())
         val observer = UploadProgressObserver(source)
 
         observer.observe().test {
@@ -85,7 +89,7 @@ class IosUploadProgressObserverTest {
         // domain reason — mirrors the Android observer's contract today
         // (R5.2c deviation DEV-R5-2c-003: structured failure reasons land
         // in R5.2d / W8 progress sheet).
-        val source = IosUploadProgressSource()
+        val source = IosUploadProgressSource(NoopPendingUploadDao())
         val observer = UploadProgressObserver(source)
 
         observer.observe().test {
@@ -111,7 +115,7 @@ class IosUploadProgressObserverTest {
         // event per `resumeUpload` settle in the order it processes rows
         // from PendingUploadDao.findAll(). Observer must surface them in
         // the same order so the snackbar fires for each file in turn.
-        val source = IosUploadProgressSource()
+        val source = IosUploadProgressSource(NoopPendingUploadDao())
         val observer = UploadProgressObserver(source)
 
         observer.observe().test {
@@ -153,7 +157,7 @@ class IosUploadProgressObserverTest {
         // pre-`2ef4fbe` fix) are worse than missing one. This test fixes
         // that contract so a future change to bump replay catches a unit
         // test regression first.
-        val source = IosUploadProgressSource()
+        val source = IosUploadProgressSource(NoopPendingUploadDao())
         val observer = UploadProgressObserver(source)
 
         // Emit BEFORE anyone subscribes — must be dropped.
@@ -181,4 +185,19 @@ class IosUploadProgressObserverTest {
             cancelAndIgnoreRemainingEvents()
         }
     }
+}
+
+/**
+ * No-op [PendingUploadDao] for these tests — they exercise only the terminal
+ * event bus (`observe()`), not `observeActivity()`, so the DAO the durable-feed
+ * source now requires can be inert.
+ */
+private class NoopPendingUploadDao : PendingUploadDao {
+    override suspend fun upsert(entity: PendingUploadEntity) = Unit
+    override suspend fun findById(uploadId: String): PendingUploadEntity? = null
+    override suspend fun findAll(): List<PendingUploadEntity> = emptyList()
+    override fun observeAll(): Flow<List<PendingUploadEntity>> = flowOf(emptyList())
+    override suspend fun setLastSuccessfulChunk(uploadId: String, index: Int) = Unit
+    override suspend fun setLastErrorCode(uploadId: String, code: String?) = Unit
+    override suspend fun delete(uploadId: String) = Unit
 }

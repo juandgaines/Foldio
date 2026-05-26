@@ -1,5 +1,7 @@
 package com.plcoding.foldio.filemanagement.presentation.browser
 
+import com.plcoding.foldio.upload.domain.UploadActivity
+
 import com.plcoding.foldio.upload.domain.UploadRunningProgress
 
 import com.plcoding.foldio.core.domain.crypto.MasterKey
@@ -89,6 +91,11 @@ internal class FakeUploadRepository : UploadRepository {
         masterKey: MasterKey,
     ): Result<Item, UploadError> = Result.Failure(UploadError.SessionExpired)
 
+    override suspend fun reinitiate(uploadId: String): Result<String, UploadError> =
+        Result.Success("reinitiated-upload-id")
+
+    override suspend fun clearErrorCode(uploadId: String) = Unit
+
     override suspend fun cancel(uploadId: String): Result<Unit, UploadError> =
         Result.Success(Unit)
 
@@ -162,6 +169,8 @@ internal class FakeUploadProgressObserver {
         override fun observe(): Flow<UploadTerminalEvent> = events.asSharedFlow()
         override fun observeRunning(): Flow<com.plcoding.foldio.upload.domain.UploadRunningProgress> =
             runningSamples.asSharedFlow()
+        override fun observeActivity(): Flow<List<com.plcoding.foldio.upload.domain.UploadActivity>> =
+            kotlinx.coroutines.flow.flowOf(emptyList())
     }
 
     fun asObserver(): UploadProgressObserver = UploadProgressObserver(source)

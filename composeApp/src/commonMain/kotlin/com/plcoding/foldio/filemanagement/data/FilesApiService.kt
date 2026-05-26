@@ -229,33 +229,6 @@ internal class FilesApiService(
     // --- Batch operations (sync + async per `docs/backend-api/03-items.md`) ---
 
     /**
-     * Synchronous batch delete (`POST /files/batch-delete`). Server blocks
-     * until all items are deleted and returns `204 No Content`. Capped at
-     * 100 entries — callers above this threshold must use [batchDeleteAsync].
-     */
-    suspend fun batchDelete(
-        itemIds: List<String>,
-    ): EmptyResult<DataError.Remote> =
-        httpClient.postEmpty(
-            route = "/files/batch-delete",
-            body = BatchDeleteRequestDto(itemIds = itemIds),
-        )
-
-    /**
-     * Synchronous batch move (`POST /files/batch-move`). Server blocks
-     * until all items are moved and returns `204 No Content`. Capped at
-     * 100 entries.
-     */
-    suspend fun batchMove(
-        itemIds: List<String>,
-        targetParentId: String?,
-    ): EmptyResult<DataError.Remote> =
-        httpClient.postEmpty(
-            route = "/files/batch-move",
-            body = BatchMoveRequestDto(itemIds = itemIds, targetParentId = targetParentId),
-        )
-
-    /**
      * Asynchronous batch delete (`POST /files/batch-delete-async`). Server
      * returns `202 Accepted` with an operationId; progress is delivered via
      * SSE (`OPERATION_PROGRESS` / `OPERATION_COMPLETED` / `OPERATION_FAILED`)

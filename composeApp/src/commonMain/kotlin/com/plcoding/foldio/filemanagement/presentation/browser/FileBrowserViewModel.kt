@@ -725,10 +725,14 @@ class FileBrowserViewModel(
     }
 
     /**
-     * UPG-010-024/026: drag-initiated move uses the sync batch endpoint (≤100
-     * items — the UI page size is below the threshold). On success emits a
-     * `Kind=Move` snackbar with the destination folder name; on failure emits
-     * a `Kind=Error` + Retry snackbar carrying the same ids + target.
+     * UPG-010-024/026: drag-initiated move uses the **async** batch endpoint —
+     * same rationale as selection-mode `batchMove` / `batchDelete`: the sync
+     * `/files/batch-move` blocks the server request thread for the whole batch
+     * (serial S3 work) and through ngrok / mobile routinely exceeds the Ktor
+     * request timeout. The async path returns immediately and the SSE handler
+     * drives progress + the final list refresh (OPERATION_* / ITEM_MOVED).
+     * On enqueue success emits an in-flight `Kind=Move` snackbar; on enqueue
+     * failure (network / auth) emits a `Kind=Error` + Retry snackbar.
      */
     private suspend fun executeDragMove(
         ids: List<String>,
@@ -736,20 +740,24 @@ class FileBrowserViewModel(
         targetFolderName: String,
     ) {
         if (ids.isEmpty()) return
-        // GAP-010-004: sync batch endpoints return atomic 204-or-error, no per-item breakdown.
-        // Kind=BulkPartial reserved for async batch path (>100 items). Use Kind=Error + Retry at sync tier.
-        fileRepository.batchMove(ids, targetFolderId)
-            .onSuccess {
+        val targetName = resolveMoveTargetName(targetFolderId)
+        fileRepository.batchMoveAsync(ids, targetFolderId)
+            .onSuccess { _ ->
                 _state.update {
                     it.copy(
                         batchMoveRetryItemIds = emptyList(),
                         batchMoveRetryTarget = null,
                     )
                 }
+                // Optimistic in-flight snackbar — the list catches up via SSE
+                // ITEM_MOVED events as the server processes the batch. No manual
+                // _refreshSignal: SSE OPERATION_COMPLETED drives the refresh.
                 eventChannel.send(
-                    FileBrowserEvent.ShowMoveSuccessSnackbar(folderName = targetFolderName),
+                    FileBrowserEvent.ShowMoveInflightSnackbar(
+                        count = ids.size,
+                        targetFolderName = targetName,
+                    ),
                 )
-                _refreshSignal.emit(Unit)
             }
             .onFailure {
                 _state.update {
@@ -769,17 +777,17 @@ class FileBrowserViewModel(
     }
 
     /**
-     * UPG-010-030: Retry from the delete-error snackbar. Re-runs the sync
-     * batch delete with the same IDs. Bypasses the confirmation dialog —
-     * the user already confirmed once before the failure.
+     * UPG-010-030: Retry from the delete-error snackbar. Re-runs the **async**
+     * batch delete with the same IDs (the sync `/files/batch-delete` endpoint
+     * does not exist server-side — only the async variant). Bypasses the
+     * confirmation dialog — the user already confirmed once before the failure.
+     * SSE drives progress + the final refresh.
      */
     private fun retryBatchDelete(itemIds: List<String>) {
         if (itemIds.isEmpty()) return
         viewModelScope.launch {
-            // GAP-010-004: sync batch endpoints return atomic 204-or-error, no per-item breakdown.
-            // Kind=BulkPartial reserved for async batch path (>100 items). Use Kind=Error + Retry at sync tier.
-            fileRepository.batchDelete(itemIds)
-                .onSuccess {
+            fileRepository.batchDeleteAsync(itemIds)
+                .onSuccess { _ ->
                     _state.update {
                         it.copy(
                             isSelectionMode = false,
@@ -788,9 +796,8 @@ class FileBrowserViewModel(
                         )
                     }
                     eventChannel.send(
-                        FileBrowserEvent.ShowDeleteSuccessSnackbar(deletedCount = itemIds.size),
+                        FileBrowserEvent.ShowDeleteInflightSnackbar(count = itemIds.size),
                     )
-                    _refreshSignal.emit(Unit)
                 }
                 .onFailure {
                     _state.update { it.copy(batchDeleteRetryIds = itemIds) }
@@ -805,23 +812,29 @@ class FileBrowserViewModel(
     }
 
     /**
-     * UPG-010-031: Retry from the move-error snackbar. Re-runs the sync batch
-     * move with the same IDs + target.
+     * UPG-010-031: Retry from the move-error snackbar. Re-runs the **async**
+     * batch move with the same IDs + target (the sync `/files/batch-move`
+     * endpoint does not exist server-side — only the async variant). SSE drives
+     * progress + the final refresh; we emit an in-flight snackbar on re-enqueue.
      */
     private fun retryBatchMove(itemIds: List<String>, targetParentId: String?) {
         if (itemIds.isEmpty()) return
         viewModelScope.launch {
-            // GAP-010-004: sync batch endpoints return atomic 204-or-error, no per-item breakdown.
-            // Kind=BulkPartial reserved for async batch path (>100 items). Use Kind=Error + Retry at sync tier.
-            fileRepository.batchMove(itemIds, targetParentId)
-                .onSuccess {
+            val targetName = resolveMoveTargetName(targetParentId)
+            fileRepository.batchMoveAsync(itemIds, targetParentId)
+                .onSuccess { _ ->
                     _state.update {
                         it.copy(
                             batchMoveRetryItemIds = emptyList(),
                             batchMoveRetryTarget = null,
                         )
                     }
-                    _refreshSignal.emit(Unit)
+                    eventChannel.send(
+                        FileBrowserEvent.ShowMoveInflightSnackbar(
+                            count = itemIds.size,
+                            targetFolderName = targetName,
+                        ),
+                    )
                 }
                 .onFailure {
                     // UPG-014 ARCH-001 fix: coerce null root-target to "" so

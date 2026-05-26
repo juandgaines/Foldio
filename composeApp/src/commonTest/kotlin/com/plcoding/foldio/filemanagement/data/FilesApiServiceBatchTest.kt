@@ -25,48 +25,6 @@ import kotlin.test.assertTrue
 class FilesApiServiceBatchTest {
 
     @Test
-    fun `batchDelete sync sends itemIds and parses 204 as Success`() = runTest {
-        var capturedBody: String? = null
-        var capturedPath: String? = null
-        val service = serviceCapturing(status = HttpStatusCode.NoContent, body = "") { request ->
-            capturedPath = request.url.encodedPath
-            capturedBody = request.body.toByteArray().decodeToString()
-        }
-
-        val result = service.batchDelete(listOf("a", "b", "c"))
-
-        assertTrue(result is Result.Success)
-        assertEquals(Unit, result.data)
-        assertTrue(
-            "\"itemIds\"" in (capturedBody ?: ""),
-            "expected itemIds field, got: $capturedBody",
-        )
-        assertTrue(
-            "\"fileIds\"" !in (capturedBody ?: ""),
-            "spec 002 originally said fileIds but R3 corrected to itemIds; got: $capturedBody",
-        )
-        assertTrue("/files/batch-delete" in (capturedPath ?: ""), "got: $capturedPath")
-    }
-
-    @Test
-    fun `batchMove sync sends itemIds and targetParentId and parses 204 as Success`() = runTest {
-        var capturedBody: String? = null
-        val service = serviceCapturing(status = HttpStatusCode.NoContent, body = "") { request ->
-            capturedBody = request.body.toByteArray().decodeToString()
-        }
-
-        val result = service.batchMove(itemIds = listOf("a"), targetParentId = "parent-1")
-
-        assertTrue(result is Result.Success)
-        val body = capturedBody ?: ""
-        assertTrue("\"itemIds\"" in body, "expected itemIds, got: $body")
-        assertTrue(
-            "\"targetParentId\":\"parent-1\"" in body,
-            "expected targetParentId in body, got: $body",
-        )
-    }
-
-    @Test
     fun `batchDeleteAsync parses 202 accepted envelope into operationId and totalItems`() = runTest {
         val responseBody = """
             {

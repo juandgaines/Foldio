@@ -23,6 +23,7 @@ import io.ktor.client.request.put
 import io.ktor.client.request.setBody
 import io.ktor.client.request.url
 import io.ktor.client.statement.HttpResponse
+import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.contentType
 import kotlinx.coroutines.CancellationException
@@ -217,11 +218,59 @@ internal open class UploadApiService(
             },
         )
 
-        return if (result is Result.Failure && result.error == DataError.Remote.CONFLICT) {
-            capturedResponse?.let { parseUploadErrorBody(it) }
-                ?: Result.Failure(DataError.Remote.CONFLICT)
+        return when {
+            result is Result.Failure && result.error == DataError.Remote.CONFLICT ->
+                capturedResponse?.let { parseUploadErrorBody(it) }
+                    ?: Result.Failure(DataError.Remote.CONFLICT)
+            // A 500 `S3_ERROR` whose message says the multipart upload is gone
+            // ("Upload not found" / "does not exist" / "NoSuchUpload") is NOT a
+            // transient storage blip: the session row survives but its backing
+            // S3 object was aborted/expired, so `/status` keeps reporting
+            // IN_PROGRESS while `/complete` 500s forever — and `UploadError
+            // .Network` makes the Worker `Result.retry()` in an infinite loop
+            // (device bug, 2026-05-26). Reclassify it as the terminal
+            // UPLOAD_SESSION_EXPIRED so the row settles Failed and Retry
+            // re-initiates a fresh session (re-uploading the retained local
+            // blob). Generic 500s stay SERVER_ERROR (genuinely retryable).
+            result is Result.Failure && result.error == DataError.Remote.SERVER_ERROR ->
+                capturedResponse?.let { resolveCompleteServerError(it) } ?: result
+            else -> result
+        }
+    }
+
+    /**
+     * Disambiguates a `500` on `/complete`. The backend wraps a lost S3
+     * multipart upload as `S3_ERROR` with the AWS description in `message`
+     * (`docs/backend-api/09-errors.md`). When that description indicates the
+     * object no longer exists, the session is terminally dead — resuming it
+     * can never succeed — so we surface [UploadErrorCode.SessionExpired]
+     * (→ `UploadError.SessionExpired` → Retry re-initiates). Any other 500
+     * (transient storage error) keeps [DataError.Remote.SERVER_ERROR] so the
+     * Worker's retry/backoff still applies.
+     */
+    private suspend fun resolveCompleteServerError(
+        response: HttpResponse,
+    ): Result<CompleteUploadDto, DataError> {
+        // Match on the RAW body text, NOT typed deserialization. The 500 body
+        // shape isn't guaranteed and `response.body<ErrorResponseDto>()` can
+        // throw `JsonConvertException` / `NoTransformationFoundException` (which
+        // are NOT `SerializationException`, so they'd escape uncaught) or a
+        // `SerializationException` (which would silently fall back to
+        // SERVER_ERROR) — either way masking the S3-gone signal and leaving the
+        // Worker in its retry loop. A substring scan is immune to all of that.
+        val raw = try {
+            response.bodyAsText().lowercase()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            return Result.Failure(DataError.Remote.SERVER_ERROR)
+        }
+        val objectGone = "s3_error" in raw &&
+            ("not found" in raw || "does not exist" in raw || "nosuchupload" in raw)
+        return if (objectGone) {
+            Result.Failure(UploadErrorCode.SessionExpired)
         } else {
-            result
+            Result.Failure(DataError.Remote.SERVER_ERROR)
         }
     }
 

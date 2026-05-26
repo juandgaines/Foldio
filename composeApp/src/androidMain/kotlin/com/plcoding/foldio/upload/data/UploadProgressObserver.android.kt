@@ -1,5 +1,9 @@
 package com.plcoding.foldio.upload.data
 
+import com.plcoding.foldio.upload.domain.UploadActivityStatus
+
+import com.plcoding.foldio.upload.domain.UploadActivity
+
 import com.plcoding.foldio.upload.domain.UploadTerminalEvent
 
 import com.plcoding.foldio.upload.domain.UploadRunningProgress
@@ -10,7 +14,9 @@ import android.content.Context
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import com.plcoding.foldio.upload.data.database.PendingUploadDao
+import com.plcoding.foldio.upload.data.database.PendingUploadEntity
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.transform
@@ -197,5 +203,87 @@ internal class WorkManagerUploadProgressSource(
                 }
             }
             .transform { samples -> samples.forEach { emit(it) } }
+    }
+
+    /**
+     * W5a (ADR-017) — durable activity feed. Joins the `pending_uploads`
+     * table (source of truth for "what uploads exist", survives process
+     * death) with the live `WorkInfo` state, classifying each surviving
+     * entity into a [UploadActivityStatus].
+     *
+     * Unlike [observe] / [observeRunning] there is NO first-emission flush:
+     * the whole point of the durable feed is to re-surface Queued / Failed /
+     * Uploading rows on cold start so they stay retryable. This flow
+     * populates the Sync LIST only and never fires a snackbar (the comment
+     * on the interface forbids it), so there is no ghost-snackbar risk.
+     *
+     * ## Classification (per ADR-017 §3)
+     *  - `RUNNING` → [UploadActivityStatus.Uploading] with the live fraction
+     *    from `WorkInfo.progress` (same math as [observeRunning]).
+     *  - `ENQUEUED` / `BLOCKED` → [UploadActivityStatus.Queued], fraction 0f.
+     *  - `FAILED` / `CANCELLED` → [UploadActivityStatus.Failed].
+     *  - **no WorkInfo (WorkManager pruned it after its ~24h retention) but
+     *    the entity is still present** → [UploadActivityStatus.Failed]. A
+     *    successful upload deletes its `pending_uploads` row, so any row that
+     *    outlived its WorkInfo necessarily ended WITHOUT success.
+     *  - `SUCCEEDED` is impossible here — the row is already gone.
+     *
+     * The entity is the single lookup per row (no extra DAO calls in the hot
+     * path): `displayName`, `sizeBytes` (`plaintextSize`), `parentId`, and the
+     * persisted `errorCode` (`lastErrorCode`) all come from it. We build a
+     * `WorkInfo`-by-uploadId map once per emission so the per-entity classify
+     * is an O(1) lookup rather than a scan.
+     */
+    override fun observeActivity(): Flow<List<UploadActivity>> =
+        combine(
+            pendingUploadDao.observeAll(),
+            WorkManager.getInstance(context).getWorkInfosByTagFlow(UploadWorker.TAG),
+        ) { entities, workInfos ->
+            val workInfoByUploadId: Map<String, WorkInfo> = workInfos
+                .mapNotNull { info ->
+                    recoverUploadIdFromTags(info.tags)?.let { id -> id to info }
+                }
+                .toMap()
+
+            entities.map { entity ->
+                entity.toUploadActivity(workInfoByUploadId[entity.uploadId])
+            }
+        }
+
+    /**
+     * Classifies one durable [PendingUploadEntity] against its live
+     * [WorkInfo] (or `null` when WorkManager has pruned it). See
+     * [observeActivity] for the state mapping rationale.
+     */
+    private fun PendingUploadEntity.toUploadActivity(
+        info: WorkInfo?,
+    ): UploadActivity {
+        val (status, fraction) = when (info?.state) {
+            WorkInfo.State.RUNNING -> {
+                val completed = info.progress.getInt(UploadWorker.KEY_PROGRESS_COMPLETED, 0)
+                val total = info.progress.getInt(UploadWorker.KEY_PROGRESS_TOTAL, 0)
+                val f = if (total > 0) {
+                    (completed.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+                } else {
+                    0f
+                }
+                UploadActivityStatus.Uploading to f
+            }
+            WorkInfo.State.ENQUEUED, WorkInfo.State.BLOCKED ->
+                UploadActivityStatus.Queued to 0f
+            // FAILED / CANCELLED, or no WorkInfo at all (pruned) — a
+            // surviving row that didn't succeed is a Failed row.
+            else -> UploadActivityStatus.Failed to 0f
+        }
+
+        return UploadActivity(
+            uploadId = uploadId,
+            displayName = displayName,
+            sizeBytes = plaintextSize,
+            parentId = parentId,
+            status = status,
+            fraction = fraction,
+            errorCode = lastErrorCode,
+        )
     }
 }

@@ -993,19 +993,6 @@ private class Upg010FakeFileRepository : FileRepository {
 
     override suspend fun deleteItem(id: String): EmptyResult<DataError> = Result.Success(Unit)
 
-    override suspend fun batchDelete(itemIds: List<String>): EmptyResult<DataError> {
-        batchDeleteCalls += itemIds
-        return nextBatchDeleteResult
-    }
-
-    override suspend fun batchMove(
-        itemIds: List<String>,
-        targetParentId: String?,
-    ): EmptyResult<DataError> {
-        batchMoveCalls += itemIds to targetParentId
-        return nextBatchMoveResult
-    }
-
     override suspend fun batchDeleteAsync(
         itemIds: List<String>,
     ): Result<BatchOperationHandle, DataError> {

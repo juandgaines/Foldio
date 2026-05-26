@@ -8,6 +8,7 @@ import com.plcoding.foldio.auth.domain.SessionManager
 import com.plcoding.foldio.conflicts.data.database.MIGRATION_1_2
 import com.plcoding.foldio.filemanagement.data.database.MIGRATION_2_3
 import com.plcoding.foldio.upload.data.database.MIGRATION_3_4
+import com.plcoding.foldio.upload.data.database.MIGRATION_4_5
 import com.plcoding.foldio.core.domain.crypto.MasterKeyStore
 import com.plcoding.foldio.core.data.coroutines.StandardDispatcherProvider
 import com.plcoding.foldio.core.data.network.createHttpClient
@@ -81,7 +82,7 @@ val coreModule = module {
 
     single<FoldioDatabase> {
         get<DatabaseFactory>().create()
-            .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+            .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
             // NB: do NOT add `.fallbackToDestructiveMigration(...)` here. With
             // `items` and `conflicts` populated post-Wave 2/3, `recent_searches`
             // holding user-typed history (W6), and the R5.1 `pending_uploads`

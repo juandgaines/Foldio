@@ -1,5 +1,7 @@
 package com.plcoding.foldio.core.di
 
+import com.plcoding.foldio.upload.domain.UploadRunningProgress
+
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
@@ -116,12 +118,12 @@ actual val platformModule: Module = module {
         )
     }
 
-    // R5.2c — Worker terminal-state observer. iOS source is a [FUTURE-PHASE]
-    // STUB (`emptyFlow()`); BGTask handler does not expose a
-    // foreground-observable terminal stream today. Bound here so the
-    // ViewModel can resolve it platform-neutrally. See
-    // UploadProgressObserver.ios.kt for the STUB rationale.
-    single<UploadProgressSource> { IosUploadProgressSource() }
+    // R5.2c — Worker terminal-state observer; W5a (ADR-017) adds the durable
+    // `observeActivity()` feed (combines `pendingUploadDao.observeAll()` with
+    // the single-active BGTask run-state from `IosUploadRunningProgressBus`),
+    // hence the DAO dependency. Bound here so the ViewModel can resolve it
+    // platform-neutrally.
+    single<UploadProgressSource> { IosUploadProgressSource(pendingUploadDao = get()) }
     single { UploadProgressObserver(get()) }
 
     // R5.2c — TempCipherStore iOS binding. File-backed under

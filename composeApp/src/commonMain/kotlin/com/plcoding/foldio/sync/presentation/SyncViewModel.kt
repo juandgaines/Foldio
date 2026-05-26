@@ -2,6 +2,7 @@ package com.plcoding.foldio.sync.presentation
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.plcoding.foldio.core.domain.util.Result
 import com.plcoding.foldio.core.presentation.util.UiText
 import com.plcoding.foldio.filemanagement.domain.FileRepository
 import com.plcoding.foldio.sync.domain.SyncPreferences
@@ -12,7 +13,6 @@ import com.plcoding.foldio.upload.domain.UploadProgressObserver
 import com.plcoding.foldio.upload.domain.UploadTerminalEvent
 import com.plcoding.foldio.upload.domain.UploadRepository
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlin.coroutines.coroutineContext
@@ -31,7 +31,7 @@ import foldio.composeapp.generated.resources.Res
 import foldio.composeapp.generated.resources.sync_retry_enqueue_failed
 
 /**
- * ViewModel for the Sync tab (W5a-1 shell + W5a-2 active-transfers feed).
+ * ViewModel for the Sync tab (W5a-1 shell + durable activity feed — ADR-017).
  *
  * Scope contract (AC-W5a-1-003): this VM does NOT own the SSE lifecycle. The
  * connection is opened by the long-lived `SyncEventDispatcher` (a Koin
@@ -42,14 +42,12 @@ import foldio.composeapp.generated.resources.sync_retry_enqueue_failed
  *    the empty-state copy — AC-W5a-1-011/012),
  *  - owns the selected scope chip (AC-W5a-1-009),
  *  - forwards the Retry action to [SyncRepository.retry] (AC-006-105),
- *  - feeds [SyncActivityAggregator] from this device's upload signals only and
- *    mirrors its aggregate into [SyncState] (W5a-2): running progress
- *    (`observeRunning()` → `onLocalProgress`) and terminal events
- *    (`observe()` → `onLocalTerminal`). In-flight progress is a LOCAL concern
- *    (see ADR-016 + DEV-W5a-2-003): other devices' in-flight uploads are NOT
- *    surfaced here — they appear only once committed (the existing Wave-3
- *    `ItemCreated` → file-list refresh) or via the conflict surface. The SSE
- *    `SyncEvent.UploadProgress` mirror is intentionally not consumed.
+ *  - projects the DURABLE upload-activity feed into [SyncState] (ADR-017): one
+ *    collector on `UploadProgressObserver.observeActivity()` →
+ *    [SyncActivityAggregator.setActivity]. The feed is derived from the
+ *    persisted `pending_uploads` table ⨝ live work-state, so Queued / Uploading
+ *    / Failed uploads survive process death and stay retryable. A completed
+ *    upload's row is deleted, so it disappears from the feed (no Done state).
  *
  * Observation bootstraps on the FIRST collection of [state] via the `.onStart{}`
  * operator (AC-W5a-1-004), guarded by [hasLoadedInitialData]. The
@@ -63,14 +61,18 @@ import foldio.composeapp.generated.resources.sync_retry_enqueue_failed
  * header is correct on the very first frame (ERR-W5a-004).
  *
  * The [aggregator] is a DI `single` (not owned here): the Sync screen is
- * recreated on tab re-entry but the transfer feed must keep accruing across
- * those recreations, and a fast upload may complete while the screen is gone
- * (REL-004). The VM merely feeds it and mirrors its [SyncActivityState] into
- * [SyncState].
+ * recreated on tab re-entry but must keep its latest activity snapshot across
+ * those recreations. The VM merely feeds it and mirrors its [SyncActivityState]
+ * into [SyncState].
  *
- * SEC-001/002: the VM reads only `uploadId`, `displayName`, and `fraction` —
- * never file content, keys, or `PendingUploadEntity` plumbing fields, and
- * never logs them.
+ * SEC-001/002: the VM reads only `uploadId`, `displayName`, `sizeBytes`,
+ * `parentId`, `fraction`, and the persisted `errorCode` — never file content or
+ * keys — and never logs them.
+ *
+ * The transient terminal-snackbar path (`observe()` with first-emission dedup)
+ * is owned elsewhere (the global batch-upload sheet) and is NOT consumed here:
+ * the durable feed populates the LIST only, so there is no ghost-snackbar storm
+ * on cold start (ADR-017 — snackbars and the list are deliberately separate).
  */
 class SyncViewModel(
     private val syncRepository: SyncRepository,
@@ -89,7 +91,7 @@ class SyncViewModel(
     /**
      * In-VM cache mapping a `parentId` → its resolved folder display name
      * (sync-rows-spec §0 — the first metadata segment is the FOLDER name). Filled
-     * lazily by [resolveFolderNames] via `FileRepository.getItem`; read by
+     * lazily by [resolveFolderNames] via `FileRepository.getCachedItem`; read by
      * [withResolvedFolders] when projecting the aggregator state into [SyncState].
      * A plain mutable map guarded by the single-threaded `viewModelScope` Main
      * dispatcher (all reads/writes happen inside Main-confined flow collectors and
@@ -99,19 +101,18 @@ class SyncViewModel(
 
     /**
      * parentIds with an in-flight [resolveFolderNames] request, so a burst of
-     * progress emissions for the same folder doesn't fan out duplicate lookups.
+     * activity emissions for the same folder doesn't fan out duplicate lookups.
      */
     private val resolvingParentIds = mutableSetOf<String>()
 
     /**
-     * Guards against launching a SECOND pair of collectors on screen re-entry.
-     * The `observeStatus()`/`observeWifiOnly()` collectors are rooted in
-     * `viewModelScope` (via `.launchIn`), NOT in the `stateIn` upstream — so
-     * when `WhileSubscribed(5s)` cancels the upstream after the screen leaves
-     * for >5s, the collectors survive. Without this flag the next subscription
-     * would run `.onStart {}` again and launch a duplicate pair, accumulating
-     * one extra pair per re-entry. The flag makes the bootstrap one-shot for
-     * the VM's lifetime (a single collector pair, kept alive by viewModelScope).
+     * Guards against launching a SECOND set of collectors on screen re-entry.
+     * The observation collectors are rooted in `viewModelScope` (via `.launchIn`),
+     * NOT in the `stateIn` upstream — so when `WhileSubscribed(5s)` cancels the
+     * upstream after the screen leaves for >5s, the collectors survive. Without
+     * this flag the next subscription would run `.onStart {}` again and launch a
+     * duplicate set, accumulating one extra per re-entry. The flag makes the
+     * bootstrap one-shot for the VM's lifetime.
      */
     private var hasLoadedInitialData = false
 
@@ -120,7 +121,7 @@ class SyncViewModel(
             if (!hasLoadedInitialData) {
                 observeStatus()
                 observeWifiOnly()
-                observeLocalTransfers()
+                observeActivity()
                 observeAggregate()
                 hasLoadedInitialData = true
             }
@@ -142,42 +143,77 @@ class SyncViewModel(
             }
             is SyncAction.OnCancelTransfer -> cancelTransfer(action.uploadId)
             is SyncAction.OnRetryFailed -> retryFailed(listOf(action.uploadId))
-            is SyncAction.OnClearFailed -> aggregator.clear(action.uploadId)
+            is SyncAction.OnClearFailed -> clearFailed(listOf(action.uploadId))
             SyncAction.OnRetryAllFailed ->
                 retryFailed(_state.value.failed.map { it.uploadId })
-            SyncAction.OnClearAllFailed -> aggregator.clearAll()
+            SyncAction.OnClearAllFailed ->
+                clearFailed(_state.value.failed.map { it.uploadId })
         }
     }
 
     /**
-     * Re-enqueue the given failed [uploadIds] via [BackgroundUploadScheduler]
-     * (AC-W5a-3-014/018). The aggregator row is dropped ONLY AFTER the enqueue
-     * succeeds (WARN-2): on failure the row is KEPT so the user can retry again,
-     * and a one-time [SyncEvent.ShowError] is emitted so the failure is visible
-     * (REL-W5a-3-004) rather than silently swallowed.
+     * Retry the given failed [uploadIds], routing each by its persisted
+     * [SyncFailedRow.errorCode] (AC-W5a-3-014/018).
+     *
+     *  - A row whose code is [SESSION_EXPIRED_CODE] has a DEAD server session
+     *    (past its `expiresAt`): re-enqueuing the Worker would just re-resume the
+     *    dead session and fail again. Instead we call [UploadRepository.reinitiate],
+     *    which opens a FRESH session, reuses the existing temp cipher blob, and
+     *    re-enqueues on the new id (no re-encryption — see `reinitiate` KDoc).
+     *  - Any other code is a normal resumable failure (checksum, file-too-large,
+     *    transient network): we keep the existing [BackgroundUploadScheduler]
+     *    re-enqueue, which resumes from `lastSuccessfulChunk + 1`.
+     *
+     * A row that is no longer in [SyncState.failed] (e.g. it cleared between the
+     * tap and this launch) is skipped — its `errorCode` is unknown, so we cannot
+     * route it; the durable feed is the source of truth and will not show it.
+     *
+     * The row is NOT removed optimistically — the durable feed is the single
+     * source of truth (ADR-017): a successful retry reclassifies the
+     * `pending_uploads` row Queued→Uploading via the next `observeActivity()`
+     * emission, so the row updates in place. On failure (a thrown error OR a
+     * `Result.Failure` from `reinitiate`) the row stays Failed and a one-time
+     * [SyncEvent.ShowError] is emitted so the failure is visible (REL-W5a-3-004)
+     * rather than silently swallowed.
      *
      * The master key is NOT touched here — the Worker reads it independently via
      * `WorkerMasterKeyProvider` (ADR-011 / SEC-W5a-3-003). Per-id failures do not
      * abort the loop (AC-W5a-3-016); `CancellationException` is rethrown so VM
      * teardown cancels in-flight retries cleanly (ERR-W5a-3-008). For "Retry all"
-     * a single aggregate error is surfaced if at least one enqueue failed (one
-     * snackbar, not one per failing row). The removal is optimistic: the Worker
-     * repopulates a fresh Transferring row via `observeRunning()` once it starts
-     * (AC-W5a-3-019).
+     * a single aggregate error is surfaced if at least one retry failed (one
+     * snackbar, not one per failing row).
      */
     private fun retryFailed(uploadIds: List<String>) {
         if (uploadIds.isEmpty()) return
+        // Snapshot the failed rows once so each id's errorCode is resolvable for
+        // routing (reinitiate vs re-enqueue) without re-reading the live state.
+        val failedById = _state.value.failed.associateBy { it.uploadId }
         viewModelScope.launch {
             var anyFailed = false
             for (uploadId in uploadIds) {
+                val row = failedById[uploadId] ?: continue
                 try {
-                    uploadScheduler.enqueueUpload(uploadId)
-                    // Only drop the row once the enqueue actually succeeded.
-                    aggregator.retry(uploadId)
+                    if (row.errorCode == SESSION_EXPIRED_CODE) {
+                        // Dead session — open a fresh one; a Result.Failure leaves
+                        // the dead row intact so the user can retry again.
+                        val result = uploadRepository.reinitiate(uploadId)
+                        if (result is Result.Failure) anyFailed = true
+                    } else {
+                        // Normal resumable failure — resume from the last chunk.
+                        uploadScheduler.enqueueUpload(uploadId)
+                        // Clear the persisted error so the durable feed
+                        // reclassifies the row Failed→Queued immediately. On
+                        // Android this is cosmetic (WorkInfo flips to ENQUEUED
+                        // right away), but the iOS feed classifies purely by
+                        // `lastErrorCode != null`, so without this the row stays
+                        // in the Failed section until BGTask next wakes. Cleared
+                        // AFTER enqueue so a throwing enqueue leaves the code
+                        // intact and the row stays Failed (reinitiate already
+                        // clears it by replacing the row wholesale).
+                        uploadRepository.clearErrorCode(uploadId)
+                    }
                 } catch (e: Throwable) {
                     coroutineContext.ensureActive()
-                    // Keep the row (do NOT call aggregator.retry) so the user can
-                    // retry again; flag for the aggregate error below.
                     anyFailed = true
                 }
             }
@@ -192,21 +228,56 @@ class SyncViewModel(
     }
 
     /**
-     * Cancel the in-flight upload for [uploadId] (the row's × affordance). The
-     * aggregator row is removed OPTIMISTICALLY first so the row disappears the
-     * instant the user taps — the actual abort (`UploadRepository.cancel` →
-     * server cancel + local cleanup) runs in [viewModelScope] and is best-effort.
-     * `cancelTransfer` only evicts non-terminal rows, so a tap that races a
-     * just-completed upload is a safe no-op on the view side. We do not surface a
-     * snackbar on cancel failure: the upload either already terminated (nothing to
-     * cancel) or the next Worker tick reconciles — a failed cancel is not an
-     * actionable user error here. `CancellationException` propagates so VM
-     * teardown cancels cleanly.
+     * Clear (per-row ×) or Clear all the given failed [uploadIds] — DESTRUCTIVE
+     * under the durable model (ADR-017). A "Clear" is the user giving up on a
+     * dead upload that never committed a server file, so it must DELETE the
+     * durable `pending_uploads` record (+ temp cipher file) via
+     * [UploadRepository.cancel]; a view-only removal would just reappear on the
+     * next `observeActivity()` emission. The row vanishes from the feed once the
+     * delete lands — no optimistic view-side removal is needed (and none is
+     * possible: the aggregator is a pure projection of the durable feed).
+     *
+     * `cancel` is best-effort + idempotent (it also does a best-effort server
+     * cancel for a never-completed upload, which is correct here). Per-id failures
+     * do not abort the loop. We do not surface a snackbar on a failed clear: the
+     * row simply persists and the user can clear again. `CancellationException`
+     * propagates so VM teardown cancels cleanly.
+     */
+    private fun clearFailed(uploadIds: List<String>) {
+        if (uploadIds.isEmpty()) return
+        viewModelScope.launch {
+            for (uploadId in uploadIds) {
+                try {
+                    uploadRepository.cancel(uploadId)
+                } catch (e: Throwable) {
+                    coroutineContext.ensureActive()
+                    // Best-effort — the row stays in the feed; the user retries the clear.
+                }
+            }
+        }
+    }
+
+    /**
+     * Cancel the in-flight upload for [uploadId] (the row's × affordance). Routes
+     * to [UploadRepository.cancel], which aborts the transfer and DELETES the
+     * durable `pending_uploads` record (+ temp cipher file) — the row disappears
+     * from the next `observeActivity()` emission (ADR-017). No optimistic
+     * view-side removal: the durable feed is the single source of truth. We do
+     * not surface a snackbar on cancel failure (the upload either already
+     * terminated or the next feed tick reconciles). `CancellationException`
+     * propagates (via [ensureActive]) so VM teardown cancels cleanly; any other
+     * throwable is swallowed — cancel is best-effort and must never crash the VM
+     * (code-review note 1). The durable feed re-emits to reflect the actual
+     * deletion regardless of whether this call threw.
      */
     private fun cancelTransfer(uploadId: String) {
-        aggregator.cancelTransfer(uploadId)
         viewModelScope.launch {
-            uploadRepository.cancel(uploadId)
+            try {
+                uploadRepository.cancel(uploadId)
+            } catch (e: Throwable) {
+                coroutineContext.ensureActive()
+                // Best-effort — the durable feed reconciles on the next emission.
+            }
         }
     }
 
@@ -233,14 +304,12 @@ class SyncViewModel(
      * Resolve the folder name for every still-unresolved `parentId` in
      * [parentIds] via `FileRepository.getCachedItem` — a ROOM-ONLY lookup that
      * never hits the network (the parent folder is already in the local cache
-     * because the user navigated into it to start the upload). A network-first
-     * `getItem` would fire a round-trip per label during an active upload, which
-     * is wrong (slow, and fails offline while the upload itself is local). A
-     * cache miss (`null`) is left unresolved — the row simply keeps showing no
-     * folder segment rather than a broken one. De-duped via [resolvingParentIds]
-     * so a burst of progress samples for one folder triggers a single lookup.
-     * Confined to [viewModelScope]'s Main dispatcher, so the cache/set mutations
-     * need no extra synchronisation.
+     * because the user navigated into it to start the upload). A cache miss
+     * (`null`) is left unresolved — the row simply keeps showing no folder
+     * segment rather than a broken one. De-duped via [resolvingParentIds] so a
+     * burst of emissions for one folder triggers a single lookup. Confined to
+     * [viewModelScope]'s Main dispatcher, so the cache/set mutations need no extra
+     * synchronisation.
      */
     private fun resolveFolderNames(parentIds: Set<String>) {
         val pending = parentIds.filter {
@@ -293,42 +362,30 @@ class SyncViewModel(
             .launchIn(viewModelScope)
 
     /**
-     * Feeds this device's Worker / BGTask signals into the [aggregator]
-     * (AC-W5a-2-004/007/008). `observeRunning()` drives the live fraction;
-     * `observe()` drives the terminal transitions. If `observeRunning()` errors
-     * the section is simply absent — the empty body still renders (REL-002), so
-     * the collector swallows upstream failures rather than crashing the screen.
+     * Feeds the DURABLE upload-activity snapshot into the [aggregator] (ADR-017).
+     * `observeActivity()` re-emits the full `pending_uploads` ⨝ work-state list
+     * on every change (and on cold start), so a single `setActivity` projection
+     * fully describes the Transferring / Queued / Failed feed — Queued / Failed
+     * rows survive process death and stay retryable.
+     *
+     * This must NOT fire snackbars — the durable feed populates the LIST only;
+     * the transient terminal snackbar path (`observe()` first-emission dedup)
+     * lives in the global batch sheet and is untouched (ADR-017). If the feed
+     * errors the section is simply absent — the empty body still renders
+     * (REL-002), so the collector swallows upstream failures rather than crashing
+     * the screen.
      */
-    private fun observeLocalTransfers(): Job {
-        uploadProgressObserver.observe()
-            .catch { /* REL-002 — terminal feed failure must not blank the screen. */ }
-            .onEach { event ->
-                aggregator.onLocalTerminal(event)
-                // BUG-2: the aggregator's Done-linger eviction is LAZY (runs on
-                // the next mutation). When this is the LAST upload to complete and
-                // no further events arrive, the 100% row would linger forever.
-                // Schedule a one-shot prune just past the linger window so the row
-                // evicts on a quiescent feed. (Failed terminals are unaffected —
-                // pruneExpired only evicts expired Done rows.)
-                if (event is UploadTerminalEvent.Completed) {
-                    viewModelScope.launch {
-                        delay(SyncActivityAggregator.DONE_LINGER_MS + PRUNE_GRACE_MS)
-                        aggregator.pruneExpired()
-                    }
-                }
-            }
+    private fun observeActivity(): Job =
+        uploadProgressObserver.observeActivity()
+            .catch { /* REL-002 — feed failure must not blank the screen. */ }
+            .onEach { activities -> aggregator.setActivity(activities) }
             .launchIn(viewModelScope)
-        return uploadProgressObserver.observeRunning()
-            .catch { /* REL-002 — running feed failure must not blank the screen. */ }
-            .onEach { progress -> aggregator.onLocalProgress(progress) }
-            .launchIn(viewModelScope)
-    }
 
     /**
      * Mirrors the [aggregator]'s [SyncActivityState] into [SyncState] (the
-     * transfer rows + the derived counts that drive the chip badge and footer
-     * pill). Kept as a one-way projection so the aggregate fraction can never
-     * drift from the row map (PERF-003).
+     * transfer + failed rows + the derived counts that drive the chip badges and
+     * footer pill). Kept as a one-way projection so the aggregate fraction can
+     * never drift from the row map (PERF-003).
      */
     private fun observeAggregate(): Job =
         aggregator.state
@@ -343,7 +400,7 @@ class SyncViewModel(
                         transfers = transfers,
                         failed = failed,
                         transferringCount = activity.activeCount,
-                        transfersDoneCount = activity.doneCount,
+                        queuedCount = activity.queuedCount,
                         transfersFailedCount = activity.failedCount,
                         transfersTotalCount = activity.totalCount,
                         transfersAggregateFraction = activity.aggregateFraction,
@@ -364,7 +421,17 @@ class SyncViewModel(
     companion object {
         const val SUBSCRIPTION_TIMEOUT_MS = 5_000L
 
-        /** Buffer past the aggregator's Done-linger before the scheduled prune fires. */
-        const val PRUNE_GRACE_MS = 150L
+        /**
+         * The persisted error code for a session-expired upload — the value
+         * produced by `UploadError.SessionExpired.toErrorCode()` (data layer) and
+         * carried onto the Failed row as [SyncFailedRow.errorCode]. A Failed row
+         * with this code routes Retry to [UploadRepository.reinitiate] (fresh
+         * session) instead of [BackgroundUploadScheduler.enqueueUpload] (which
+         * would just re-resume the dead session). Kept as a local constant rather
+         * than importing `toErrorCode` — the data-layer mapper is off-limits to
+         * presentation, and this is the same stable string `uploadErrorCodeToUiText`
+         * already keys off (`upload/presentation/UploadErrorToUiText.kt`).
+         */
+        const val SESSION_EXPIRED_CODE = "SESSION_EXPIRED"
     }
 }

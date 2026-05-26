@@ -1,5 +1,7 @@
 package com.plcoding.foldio.upload.data.database
 
+import com.plcoding.foldio.upload.domain.UploadTerminalEvent
+
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
@@ -33,6 +35,12 @@ import androidx.room.PrimaryKey
  *    `keepBothToken` — re-issued verbatim on `/uploads/initiate` retry.
  *  - `expectedCiphertextSha256` — cached so a resume doesn't need to
  *    re-stream the temp file through SHA-256 again.
+ *  - `lastErrorCode` — W5a (ADR-017): the stable [UploadError.toErrorCode]
+ *    string persisted by the Worker / BGTask just before it returns a
+ *    terminal failure. Lets the durable Sync feed reconstruct the real
+ *    failure reason for a Failed row that survived process death (the
+ *    transient `UploadTerminalEvent.Failed` is gone after a restart).
+ *    `null` while the upload is Queued / Uploading or never failed.
  *
  * Index on `(lastSuccessfulChunk, expiresAt)` is omitted — the table is
  * expected to hold at most a handful of rows at any time (one per
@@ -60,4 +68,5 @@ data class PendingUploadEntity(
     val expectedCiphertextSha256: String,
     val expiresAt: String,
     val createdAt: Long,
+    val lastErrorCode: String? = null,
 )

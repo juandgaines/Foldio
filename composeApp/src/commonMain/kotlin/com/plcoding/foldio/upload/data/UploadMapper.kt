@@ -53,3 +53,36 @@ internal fun DataError.toUploadError(): UploadError = when (this) {
     is UploadError -> this // pass-through for already-mapped values
     else -> UploadError.Network(DataError.Remote.UNKNOWN)
 }
+
+/**
+ * W5a (ADR-017) — stable string code for persisting an [UploadError] into
+ * `pending_uploads.lastErrorCode`, so a Failed row that survives process death
+ * can be mapped back to a user-facing message after a restart (the in-memory
+ * [UploadError] instance is long gone).
+ *
+ * These names are a **persistence contract**: they are written to disk and
+ * read back across app upgrades, so DO NOT rename an existing code — only add
+ * new ones. The reverse mapping (code → message) lives in
+ * `uploadErrorCodeToUiText` in the presentation layer.
+ *
+ * [UploadError.Network] collapses to the underlying `DataError.Remote` name so
+ * NO_INTERNET stays distinguishable from a generic transport failure on
+ * restore (the only Network distinction the UI renders). `PickerCancelled` is
+ * intentionally not persisted (a cancelled pick never opens a session, so it
+ * can't reach the durable table) but is given a code for totality.
+ */
+fun UploadError.toErrorCode(): String = when (this) {
+    UploadError.VaultLocked -> "VAULT_LOCKED"
+    is UploadError.VersionConflict -> "VERSION_CONFLICT"
+    UploadError.ChecksumMismatch -> "CHECKSUM_MISMATCH"
+    UploadError.KeepBothTokenInvalid -> "KEEP_BOTH_TOKEN_INVALID"
+    UploadError.FileTooLarge -> "FILE_TOO_LARGE"
+    UploadError.StorageQuotaExceeded -> "STORAGE_QUOTA_EXCEEDED"
+    UploadError.FatalUploadProtocol -> "FATAL_PROTOCOL"
+    UploadError.SessionExpired -> "SESSION_EXPIRED"
+    is UploadError.ChunkRetryExhausted -> "CHUNK_RETRY_EXHAUSTED"
+    UploadError.PayloadOverflow -> "PAYLOAD_OVERFLOW"
+    is UploadError.SourceUnreadable -> "SOURCE_UNREADABLE"
+    UploadError.PickerCancelled -> "PICKER_CANCELLED"
+    is UploadError.Network -> "NETWORK_${cause.name}"
+}
