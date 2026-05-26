@@ -2,6 +2,7 @@ package com.plcoding.foldio.sync.presentation
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.plcoding.foldio.core.domain.util.Result
 import com.plcoding.foldio.core.presentation.util.UiText
 import com.plcoding.foldio.filemanagement.domain.FileRepository
 import com.plcoding.foldio.sync.domain.SyncPreferences
@@ -151,28 +152,56 @@ class SyncViewModel(
     }
 
     /**
-     * Re-enqueue the given failed [uploadIds] via [BackgroundUploadScheduler]
-     * (AC-W5a-3-014/018). The row is NOT removed optimistically — the durable
-     * feed is the single source of truth (ADR-017): a successful re-enqueue
-     * reclassifies the `pending_uploads` row Queued→Uploading via the next
-     * `observeActivity()` emission, so the row updates in place. On failure the
-     * row stays Failed and a one-time [SyncEvent.ShowError] is emitted so the
-     * failure is visible (REL-W5a-3-004) rather than silently swallowed.
+     * Retry the given failed [uploadIds], routing each by its persisted
+     * [SyncFailedRow.errorCode] (AC-W5a-3-014/018).
+     *
+     *  - A row whose code is [SESSION_EXPIRED_CODE] has a DEAD server session
+     *    (past its `expiresAt`): re-enqueuing the Worker would just re-resume the
+     *    dead session and fail again. Instead we call [UploadRepository.reinitiate],
+     *    which opens a FRESH session, reuses the existing temp cipher blob, and
+     *    re-enqueues on the new id (no re-encryption — see `reinitiate` KDoc).
+     *  - Any other code is a normal resumable failure (checksum, file-too-large,
+     *    transient network): we keep the existing [BackgroundUploadScheduler]
+     *    re-enqueue, which resumes from `lastSuccessfulChunk + 1`.
+     *
+     * A row that is no longer in [SyncState.failed] (e.g. it cleared between the
+     * tap and this launch) is skipped — its `errorCode` is unknown, so we cannot
+     * route it; the durable feed is the source of truth and will not show it.
+     *
+     * The row is NOT removed optimistically — the durable feed is the single
+     * source of truth (ADR-017): a successful retry reclassifies the
+     * `pending_uploads` row Queued→Uploading via the next `observeActivity()`
+     * emission, so the row updates in place. On failure (a thrown error OR a
+     * `Result.Failure` from `reinitiate`) the row stays Failed and a one-time
+     * [SyncEvent.ShowError] is emitted so the failure is visible (REL-W5a-3-004)
+     * rather than silently swallowed.
      *
      * The master key is NOT touched here — the Worker reads it independently via
      * `WorkerMasterKeyProvider` (ADR-011 / SEC-W5a-3-003). Per-id failures do not
      * abort the loop (AC-W5a-3-016); `CancellationException` is rethrown so VM
      * teardown cancels in-flight retries cleanly (ERR-W5a-3-008). For "Retry all"
-     * a single aggregate error is surfaced if at least one enqueue failed (one
+     * a single aggregate error is surfaced if at least one retry failed (one
      * snackbar, not one per failing row).
      */
     private fun retryFailed(uploadIds: List<String>) {
         if (uploadIds.isEmpty()) return
+        // Snapshot the failed rows once so each id's errorCode is resolvable for
+        // routing (reinitiate vs re-enqueue) without re-reading the live state.
+        val failedById = _state.value.failed.associateBy { it.uploadId }
         viewModelScope.launch {
             var anyFailed = false
             for (uploadId in uploadIds) {
+                val row = failedById[uploadId] ?: continue
                 try {
-                    uploadScheduler.enqueueUpload(uploadId)
+                    if (row.errorCode == SESSION_EXPIRED_CODE) {
+                        // Dead session — open a fresh one; a Result.Failure leaves
+                        // the dead row intact so the user can retry again.
+                        val result = uploadRepository.reinitiate(uploadId)
+                        if (result is Result.Failure) anyFailed = true
+                    } else {
+                        // Normal resumable failure — resume from the last chunk.
+                        uploadScheduler.enqueueUpload(uploadId)
+                    }
                 } catch (e: Throwable) {
                     coroutineContext.ensureActive()
                     anyFailed = true
@@ -381,5 +410,18 @@ class SyncViewModel(
 
     companion object {
         const val SUBSCRIPTION_TIMEOUT_MS = 5_000L
+
+        /**
+         * The persisted error code for a session-expired upload — the value
+         * produced by `UploadError.SessionExpired.toErrorCode()` (data layer) and
+         * carried onto the Failed row as [SyncFailedRow.errorCode]. A Failed row
+         * with this code routes Retry to [UploadRepository.reinitiate] (fresh
+         * session) instead of [BackgroundUploadScheduler.enqueueUpload] (which
+         * would just re-resume the dead session). Kept as a local constant rather
+         * than importing `toErrorCode` — the data-layer mapper is off-limits to
+         * presentation, and this is the same stable string `uploadErrorCodeToUiText`
+         * already keys off (`upload/presentation/UploadErrorToUiText.kt`).
+         */
+        const val SESSION_EXPIRED_CODE = "SESSION_EXPIRED"
     }
 }

@@ -675,6 +675,117 @@ class SyncViewModelTest {
     }
 
     @Test
+    fun `OnRetryFailed re-initiates a session-expired row instead of re-enqueueing`() = runTest {
+        // The dead server session can't be resumed — Retry on a SESSION_EXPIRED row
+        // routes to UploadRepository.reinitiate (fresh session), NOT the scheduler.
+        val source = FakeUploadProgressSource()
+        val scheduler = FakeBackgroundUploadScheduler()
+        val uploadRepository = FakeUploadRepository()
+        val vm = viewModel(
+            observer = UploadProgressObserver(source),
+            scheduler = scheduler,
+            uploadRepository = uploadRepository,
+        )
+
+        vm.state.test {
+            awaitItem()
+            source.emitActivity(listOf(failedActivity("u1", "a.png", "SESSION_EXPIRED")))
+            assertEquals(1, expectMostRecentItem().failedCount)
+
+            vm.onAction(SyncAction.OnRetryFailed("u1"))
+            assertEquals(listOf("u1"), uploadRepository.reinitiateCalls)
+            assertTrue(scheduler.enqueuedIds.isEmpty())
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `OnRetryFailed re-enqueues a non-session-expired row without re-initiating`() = runTest {
+        // A normal resumable failure (e.g. CHECKSUM_MISMATCH) resumes via the
+        // scheduler — reinitiate is reserved for dead sessions only.
+        val source = FakeUploadProgressSource()
+        val scheduler = FakeBackgroundUploadScheduler()
+        val uploadRepository = FakeUploadRepository()
+        val vm = viewModel(
+            observer = UploadProgressObserver(source),
+            scheduler = scheduler,
+            uploadRepository = uploadRepository,
+        )
+
+        vm.state.test {
+            awaitItem()
+            source.emitActivity(listOf(failedActivity("u1", "a.png", "CHECKSUM_MISMATCH")))
+            assertEquals(1, expectMostRecentItem().failedCount)
+
+            vm.onAction(SyncAction.OnRetryFailed("u1"))
+            assertEquals(listOf("u1"), scheduler.enqueuedIds)
+            assertTrue(uploadRepository.reinitiateCalls.isEmpty())
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `OnRetryAllFailed routes each row by its error code`() = runTest {
+        // Retry-all reinitiates the session-expired rows and re-enqueues the rest.
+        val source = FakeUploadProgressSource()
+        val scheduler = FakeBackgroundUploadScheduler()
+        val uploadRepository = FakeUploadRepository()
+        val vm = viewModel(
+            observer = UploadProgressObserver(source),
+            scheduler = scheduler,
+            uploadRepository = uploadRepository,
+        )
+
+        vm.state.test {
+            awaitItem()
+            source.emitActivity(
+                listOf(
+                    failedActivity("u1", "a.png", "FILE_TOO_LARGE"),
+                    failedActivity("u2", "b.png", "SESSION_EXPIRED"),
+                ),
+            )
+            assertEquals(2, expectMostRecentItem().failedCount)
+
+            vm.onAction(SyncAction.OnRetryAllFailed)
+            assertEquals(listOf("u1"), scheduler.enqueuedIds)
+            assertEquals(listOf("u2"), uploadRepository.reinitiateCalls)
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `reinitiate failure keeps the row and emits ShowError`() = runTest {
+        // REL-W5a-3-004 — a Result.Failure from reinitiate leaves the dead row in
+        // the feed (no optimistic removal) and surfaces a one-time ShowError.
+        val source = FakeUploadProgressSource()
+        val scheduler = FakeBackgroundUploadScheduler()
+        val uploadRepository = FakeUploadRepository().apply {
+            reinitiateResult = Result.Failure(UploadError.SessionExpired)
+        }
+        val vm = viewModel(
+            observer = UploadProgressObserver(source),
+            scheduler = scheduler,
+            uploadRepository = uploadRepository,
+        )
+
+        vm.state.test {
+            awaitItem()
+            source.emitActivity(listOf(failedActivity("u1", "a.png", "SESSION_EXPIRED")))
+            assertEquals(1, expectMostRecentItem().failedCount)
+
+            vm.events.test {
+                vm.onAction(SyncAction.OnRetryFailed("u1"))
+                assertEquals(listOf("u1"), uploadRepository.reinitiateCalls)
+                assertTrue(awaitItem() is SyncEvent.ShowError)
+                cancelAndIgnoreRemainingEvents()
+            }
+            // The row is unchanged — the feed never re-emitted it as Uploading.
+            assertEquals(1, expectMostRecentItem().failedCount)
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
     fun `OnClearFailed deletes the durable record via the repository`() = runTest {
         // ADR-017 — Clear is now DESTRUCTIVE: it routes to UploadRepository.cancel
         // (deletes the pending_uploads row + temp file), NOT a view-only removal.
@@ -705,7 +816,9 @@ class SyncViewModelTest {
 
     @Test
     fun `OnRetryAllFailed re-enqueues every failed upload`() = runTest {
-        // AC-W5a-3-014 — Retry all re-enqueues each failed id.
+        // AC-W5a-3-014 — Retry all re-enqueues each non-session-expired failed id.
+        // (Session-expired routing is covered by `OnRetryAllFailed routes each row
+        // by its error code`; both codes here are resumable so both hit the scheduler.)
         val source = FakeUploadProgressSource()
         val scheduler = FakeBackgroundUploadScheduler()
         val vm = viewModel(observer = UploadProgressObserver(source), scheduler = scheduler)
@@ -715,7 +828,7 @@ class SyncViewModelTest {
             source.emitActivity(
                 listOf(
                     failedActivity("u1", "a.png", "FILE_TOO_LARGE"),
-                    failedActivity("u2", "b.png", "SESSION_EXPIRED"),
+                    failedActivity("u2", "b.png", "CHECKSUM_MISMATCH"),
                 ),
             )
             assertEquals(2, expectMostRecentItem().failedCount)
@@ -738,7 +851,7 @@ class SyncViewModelTest {
             source.emitActivity(
                 listOf(
                     failedActivity("u1", "a.png", "FILE_TOO_LARGE"),
-                    failedActivity("u2", "b.png", "SESSION_EXPIRED"),
+                    failedActivity("u2", "b.png", "CHECKSUM_MISMATCH"),
                 ),
             )
             assertEquals(2, expectMostRecentItem().failedCount)
@@ -905,6 +1018,8 @@ private class FakeBackgroundUploadScheduler : BackgroundUploadScheduler {
 private class FakeUploadRepository : UploadRepository {
 
     val cancelCalls = mutableListOf<String>()
+    val reinitiateCalls = mutableListOf<String>()
+    var reinitiateResult: Result<String, UploadError> = Result.Success("fresh-upload-id")
 
     override suspend fun upload(
         source: SourceFile,
@@ -926,6 +1041,11 @@ private class FakeUploadRepository : UploadRepository {
         uploadId: String,
         masterKey: MasterKey,
     ): Result<Item, UploadError> = Result.Failure(UploadError.SessionExpired)
+
+    override suspend fun reinitiate(uploadId: String): Result<String, UploadError> {
+        reinitiateCalls += uploadId
+        return reinitiateResult
+    }
 
     override suspend fun cancel(uploadId: String): Result<Unit, UploadError> {
         cancelCalls += uploadId
