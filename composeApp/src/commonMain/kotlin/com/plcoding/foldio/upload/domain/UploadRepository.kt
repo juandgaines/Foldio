@@ -161,6 +161,44 @@ interface UploadRepository {
         masterKey: MasterKey,
     ): Result<Item, UploadError>
 
+    /**
+     * W5a — re-initiate a session-expired upload by opening a FRESH server
+     * session and re-uploading the EXISTING encrypted chunks. No re-encryption.
+     *
+     * Used by the Sync feed's Retry action on a Failed row whose underlying
+     * failure was [UploadError.SessionExpired]: the original server `uploadId`
+     * is dead (past its `expiresAt`), but the temp cipher blob — keyed by
+     * `fileId` (`tmp-$fileId`), not by the server session — survives across
+     * sessions on disk. Re-initiate therefore re-runs ONLY the
+     * initiate → persist → enqueue steps of [upload], reusing the dead row's
+     * blob + metadata and swapping in the new server `uploadId`.
+     *
+     * Mechanics:
+     *  1. Look up the dead `pending_uploads` row by [uploadId].
+     *  2. `POST /uploads/initiate` with the row's persisted metadata
+     *     (displayName, plaintextSize, chunkSize, ciphertextSha256, parentId,
+     *     baseVersionId, keepBothToken). On failure the old row is left
+     *     untouched so the user can retry again.
+     *  3. Upsert a new row reusing the same `fileId` / `versionId` / temp blob,
+     *     with the new server `uploadId`, a reset cursor
+     *     (`lastSuccessfulChunk = -1`), a cleared `lastErrorCode`, and the new
+     *     `expiresAt`; delete the dead row.
+     *  4. Enqueue the Worker / BGTask on the new id. The Worker's resume reads
+     *     the existing temp blob from chunk 0 and completes against the same
+     *     `expectedCiphertextSha256` — no master key needed in this method
+     *     (the Worker pulls its own per ADR-011).
+     *
+     * If the temp blob is gone, no upfront check is made — the Worker's resume
+     * fails naturally with [UploadError.SourceUnreadable].
+     *
+     * @param uploadId the dead (expired) session's id, as persisted on the
+     *                 Failed `pending_uploads` row.
+     * @return the new server-issued `uploadId` on success; the mapped
+     *         [UploadError] from `/uploads/initiate` on failure (old row
+     *         preserved).
+     */
+    suspend fun reinitiate(uploadId: String): Result<String, UploadError>
+
     /** Cancel an in-progress session (server-side) and clear local state. */
     suspend fun cancel(uploadId: String): Result<Unit, UploadError>
 

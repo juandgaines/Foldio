@@ -89,6 +89,9 @@ internal class FakeUploadRepository : UploadRepository {
         masterKey: MasterKey,
     ): Result<Item, UploadError> = Result.Failure(UploadError.SessionExpired)
 
+    override suspend fun reinitiate(uploadId: String): Result<String, UploadError> =
+        Result.Success("reinitiated-upload-id")
+
     override suspend fun cancel(uploadId: String): Result<Unit, UploadError> =
         Result.Success(Unit)
 

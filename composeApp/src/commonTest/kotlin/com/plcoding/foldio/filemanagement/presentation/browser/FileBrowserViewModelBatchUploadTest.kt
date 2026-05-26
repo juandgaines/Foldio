@@ -449,6 +449,9 @@ internal class BatchAwareFakeUploadRepository :
     ): Result<com.plcoding.foldio.filemanagement.domain.Item, UploadError> =
         Result.Failure(UploadError.SessionExpired)
 
+    override suspend fun reinitiate(uploadId: String): Result<String, UploadError> =
+        Result.Success("reinitiated-upload-id")
+
     override suspend fun cancel(uploadId: String): Result<Unit, UploadError> {
         cancelCalls += uploadId
         return Result.Success(Unit)

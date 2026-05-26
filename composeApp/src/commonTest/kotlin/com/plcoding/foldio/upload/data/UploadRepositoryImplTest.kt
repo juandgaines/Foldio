@@ -263,6 +263,110 @@ class UploadRepositoryImplTest {
         assertEquals(1, scheduler.cancelAllUploadsCallCount)
     }
 
+    // ---------- W5a — `reinitiate` (fresh session, reused blob) ----------
+
+    @Test
+    fun `reinitiate opens a fresh session reusing the blob and resets the row`() = runTest {
+        // Seed a dead (session-expired) row directly — the temp blob and all
+        // metadata survive; only the server session is gone.
+        dao.upsert(
+            PendingUploadEntity(
+                uploadId = "dead-session",
+                fileId = "f-1", versionId = "v-1",
+                plaintextSize = 4096, chunkSize = ChunkCipher.CHUNK_SIZE_BYTES,
+                chunkCount = 1, lastSuccessfulChunk = 0,
+                temporaryCipherFilePath = "mem://tmp-f-1",
+                displayName = "doc.pdf", mimeType = "application/pdf",
+                parentId = "parent-7", baseVersionId = "base-v", keepBothToken = "k-tok",
+                expectedCiphertextSha256 = "a".repeat(64),
+                expiresAt = "2026-01-01T00:00:00Z", createdAt = 1L,
+                lastErrorCode = "SESSION_EXPIRED",
+            )
+        )
+        api.initiateResponse = Result.Success(
+            InitiateUploadResponse(
+                uploadId = "fresh-session",
+                chunkSize = ChunkCipher.CHUNK_SIZE_BYTES,
+                totalChunks = 1,
+                expiresAt = "2026-12-31T00:00:00Z",
+            )
+        )
+
+        val result = repo.reinitiate("dead-session")
+
+        val success = result as? Result.Success ?: error("expected Success, got $result")
+        assertEquals("fresh-session", success.data)
+
+        // Old row deleted; new row carries the new id + reset cursor + cleared
+        // error + new expiry, reusing the same blob + metadata.
+        assertNull(dao.findById("dead-session"))
+        val fresh = dao.findById("fresh-session")
+        assertNotNull(fresh)
+        assertEquals(-1, fresh.lastSuccessfulChunk)
+        assertNull(fresh.lastErrorCode)
+        assertEquals("2026-12-31T00:00:00Z", fresh.expiresAt)
+        assertEquals("mem://tmp-f-1", fresh.temporaryCipherFilePath)
+        assertEquals("f-1", fresh.fileId)
+        assertEquals("v-1", fresh.versionId)
+        assertEquals("a".repeat(64), fresh.expectedCiphertextSha256)
+
+        // Initiate re-issued the persisted metadata verbatim.
+        val req = api.initiateRequests.single()
+        assertEquals("doc.pdf", req.fileName)
+        assertEquals("parent-7", req.parentId)
+        assertEquals("base-v", req.baseVersionId)
+        assertEquals("k-tok", req.keepBothToken)
+        assertEquals("a".repeat(64), req.expectedCiphertextSha256)
+
+        // Worker enqueued on the new id; no re-encryption (no chunk PUTs here).
+        assertEquals(listOf("fresh-session"), scheduler.enqueueCalls)
+        assertEquals(0, api.chunkUploads.size)
+    }
+
+    @Test
+    fun `reinitiate leaves the dead row untouched and does not enqueue when initiate fails`() = runTest {
+        dao.upsert(
+            PendingUploadEntity(
+                uploadId = "dead-session",
+                fileId = "f-1", versionId = "v-1",
+                plaintextSize = 4096, chunkSize = ChunkCipher.CHUNK_SIZE_BYTES,
+                chunkCount = 1, lastSuccessfulChunk = 0,
+                temporaryCipherFilePath = "mem://tmp-f-1",
+                displayName = "doc.pdf", mimeType = "application/pdf",
+                parentId = null, baseVersionId = null, keepBothToken = null,
+                expectedCiphertextSha256 = "a".repeat(64),
+                expiresAt = "2026-01-01T00:00:00Z", createdAt = 1L,
+                lastErrorCode = "SESSION_EXPIRED",
+            )
+        )
+        api.initiateResponse = Result.Failure(DataError.Remote.SERVER_ERROR)
+
+        val result = repo.reinitiate("dead-session")
+
+        assertIs<Result.Failure<*>>(result)
+        // SERVER_ERROR maps to Network so the user can retry again.
+        assertEquals(UploadError.Network(DataError.Remote.SERVER_ERROR), result.error)
+
+        // Old row NOT deleted or mutated.
+        val stillDead = dao.findById("dead-session")
+        assertNotNull(stillDead)
+        assertEquals(0, stillDead.lastSuccessfulChunk)
+        assertEquals("SESSION_EXPIRED", stillDead.lastErrorCode)
+        assertEquals("2026-01-01T00:00:00Z", stillDead.expiresAt)
+
+        // Scheduler NOT called.
+        assertEquals(emptyList<String>(), scheduler.enqueueCalls)
+    }
+
+    @Test
+    fun `reinitiate fails with SourceUnreadable when no pending row exists`() = runTest {
+        val result = repo.reinitiate("ghost")
+        assertIs<Result.Failure<*>>(result)
+        assertIs<UploadError.SourceUnreadable>(result.error)
+        assertEquals(emptyList(), api.initiateRequests)
+        assertEquals(emptyList<String>(), scheduler.enqueueCalls)
+    }
+
     // ---------- Wire-format invariants (AC-R5-1-017..024) ----------
 
     @Test
