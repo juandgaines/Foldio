@@ -30,6 +30,16 @@ Concretely `UploadProgressObserver.observeActivity(): Flow<List<UploadActivity>>
 
 **The source-of-truth invariant:** every state change goes through the ledger, never an optimistic UI mutation. Clear deletes the row; Retry/re-initiate mutate the row; completion deletes it. The UI reflects whatever the next `observeActivity()` emission says. This is why a cold start rebuilds the exact feed, and why there's no in-memory state to lose. The `SyncActivityAggregator` is a thin live projection of this flow (no `Done`-linger machinery: a completion deletes its ledger row and so simply leaves the feed — that also retired the earlier "stuck at 100%" class of bug).
 
+### Why the work-state alone isn't enough
+WorkManager persists its work across restarts, so a fair question is: why not just use `getWorkInfosByTagFlow` as the durable source and drop the ledger join? Because the work-state can't carry the feed on its own:
+
+- **Terminal WorkInfos are pruned.** SUCCEEDED/FAILED/CANCELLED `WorkInfo`s are retained only for a bounded window (WorkManager GC + `pruneWork`). A failed upload's `WorkInfo` can disappear — so a WorkManager-only feed would *silently lose* the Failed row and make it unretryable. The `pending_uploads` row persists until explicit success/cancel/clear, so it outlives the `WorkInfo` — this is exactly the "no WorkInfo + ledger row present → Failed" branch in the table above.
+- **`WorkInfo` carries no upload metadata.** It has state + tags + progress `Data` and nothing else — no `displayName`, size, `parentId`, mimeType, error reason, expected ciphertext SHA, chunk cursor, or temp-blob handle. You cannot render "{folder} · {size} · {reason}", nor resume/re-initiate, from a `WorkInfo`. All of that lives in the ledger.
+- **It's Android-only.** The feed is `commonMain` and must work on iOS, which has no WorkManager (it uses BGTask + the in-process bus). A WorkManager-sourced feed simply wouldn't exist on iOS. The shared Room ledger is the only cross-platform durable source; the platform work-state is a thin per-platform *status overlay*.
+- **Recovery reads ledger-only fields.** Resume needs the chunk cursor + temp-blob handle; re-initiate needs `fileId`/`versionId`/metadata/SHA. None of these are in `WorkInfo`.
+
+Conversely, the **ledger alone can't tell you live status** (Running vs Queued/Blocked vs the live fraction). So neither source is sufficient by itself — that's the whole point of the join: **ledger = durable existence + metadata + recovery data; work-state = live status overlay.**
+
 ### Supporting pieces
 1. **Persist the failure reason.** `PendingUploadEntity.lastErrorCode: String?` (Room **v4→v5**, manual `Migration_4_5` ALTER TABLE, registered in `CoreModule`). The Worker/BGTask writes the mapped `UploadError.toErrorCode()` string **before** a terminal failure; `uploadErrorCodeToUiText(code)` maps it back to a message — so a row restored after restart shows its real reason, not a generic one.
 2. **`PendingUploadDao.observeAll()`** (reactive) alongside `findAll()`.
