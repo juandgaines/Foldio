@@ -41,7 +41,6 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.flatMapLatest
-import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.flow.shareIn
@@ -134,7 +133,19 @@ internal class KtorSyncRepository(
         networkObserver.isOnWifi,
     ) { wifiOnly, onWifi -> !wifiOnly || onWifi }
 
-    override val events: SharedFlow<SyncEvent> = combine(
+    /**
+     * Shared connectivity / auth gate. Collected by BOTH the always-on status
+     * driver ([init]) and the [events] SSE flow.
+     *
+     * CRITICAL: dedup identical gate decisions. Without this, every emission
+     * from any combine input (e.g. `networkObserver.isConnected` re-emitting
+     * `true` on Android's periodic ConnectivityManager callbacks) re-fires
+     * combine, and the [flatMapLatest] in [events] cancels the active SSE
+     * stream + opens a new one even though the gate state didn't change —
+     * killing every socket ~3s after open and losing ~70% of broadcast events
+     * (issue #111 root cause).
+     */
+    private val gate: Flow<GateDecision> = combine(
         sessionManager.isLoggedIn,
         networkObserver.isConnected,
         wifiGate,
@@ -146,20 +157,26 @@ internal class KtorSyncRepository(
             online = online,
             wifiOk = wifiOk,
         )
+    }.distinctUntilChanged()
+
+    init {
+        // BUG-1 fix: drive idle/connectivity status from an ALWAYS-ON collector,
+        // independent of who (if anyone) is subscribed to [events]. The status
+        // side-effect used to live inside the [events] flow (WhileSubscribed), so
+        // if its sole subscriber (SyncEventDispatcher) ever dropped, the gate
+        // combine tore down after the 5s grace and `_status` FROZE — e.g. stuck
+        // on OFFLINE after connectivity recovered (no input re-fired it). The SSE
+        // flow still owns CONNECTING→SYNCED/ERROR while connected; this owns the
+        // OFFLINE/PAUSED/idle-CONNECTING states. The single `shouldConnect`
+        // decision is the only one that maps to CONNECTING here, and you can't
+        // transition between two distinct shouldConnect decisions, so this never
+        // flickers a live SYNCED back to CONNECTING.
+        applicationScope.launch {
+            gate.collect { decision -> _status.value = decision.idleStatus() }
+        }
     }
-        // CRITICAL: dedup identical gate decisions. Without this, every
-        // emission from any combine input (e.g., networkObserver.isConnected
-        // re-emitting `true` on Android's periodic ConnectivityManager
-        // callbacks) re-fires combine, and the flatMapLatest below cancels
-        // the active SSE stream + opens a new one — even though the gate
-        // state didn't actually change. Backend session-flapping logs
-        // (`Broadcast failed eventId=N sid=X: Broken pipe` every ~3s)
-        // surfaced this — the client was killing every SSE socket
-        // ~3s after open. Combined with the at-most-once `Last-Event-ID`
-        // replay semantics, ~70% of broadcast events were lost (issue #111
-        // root cause).
-        .distinctUntilChanged()
-        .onEach { decision -> _status.value = decision.idleStatus() }
+
+    override val events: SharedFlow<SyncEvent> = gate
         .flatMapLatest { decision ->
             if (!decision.shouldConnect) {
                 emptyFlow()
