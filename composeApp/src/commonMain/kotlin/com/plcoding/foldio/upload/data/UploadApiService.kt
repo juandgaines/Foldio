@@ -23,6 +23,7 @@ import io.ktor.client.request.put
 import io.ktor.client.request.setBody
 import io.ktor.client.request.url
 import io.ktor.client.statement.HttpResponse
+import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.contentType
 import kotlinx.coroutines.CancellationException
@@ -250,21 +251,25 @@ internal open class UploadApiService(
     private suspend fun resolveCompleteServerError(
         response: HttpResponse,
     ): Result<CompleteUploadDto, DataError> {
-        return try {
-            val body = response.body<com.plcoding.foldio.filemanagement.data.dto.ErrorResponseDto>()
-            val msg = body.message.lowercase()
-            val objectGone = body.code == "S3_ERROR" &&
-                ("not found" in msg || "does not exist" in msg || "nosuchupload" in msg)
-            if (objectGone) {
-                Result.Failure(UploadErrorCode.SessionExpired)
-            } else {
-                Result.Failure(DataError.Remote.SERVER_ERROR)
-            }
+        // Match on the RAW body text, NOT typed deserialization. The 500 body
+        // shape isn't guaranteed and `response.body<ErrorResponseDto>()` can
+        // throw `JsonConvertException` / `NoTransformationFoundException` (which
+        // are NOT `SerializationException`, so they'd escape uncaught) or a
+        // `SerializationException` (which would silently fall back to
+        // SERVER_ERROR) — either way masking the S3-gone signal and leaving the
+        // Worker in its retry loop. A substring scan is immune to all of that.
+        val raw = try {
+            response.bodyAsText().lowercase()
         } catch (e: CancellationException) {
             throw e
-        } catch (_: SerializationException) {
-            Result.Failure(DataError.Remote.SERVER_ERROR)
-        } catch (_: IllegalArgumentException) {
+        } catch (_: Exception) {
+            return Result.Failure(DataError.Remote.SERVER_ERROR)
+        }
+        val objectGone = "s3_error" in raw &&
+            ("not found" in raw || "does not exist" in raw || "nosuchupload" in raw)
+        return if (objectGone) {
+            Result.Failure(UploadErrorCode.SessionExpired)
+        } else {
             Result.Failure(DataError.Remote.SERVER_ERROR)
         }
     }
