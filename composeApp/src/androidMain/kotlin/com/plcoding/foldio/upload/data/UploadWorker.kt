@@ -91,7 +91,20 @@ internal class UploadWorker(
                     // pending_uploads.lastSuccessfulChunk (no wasted
                     // re-uploads of already-PUT chunks).
                     is UploadError.ChunkRetryExhausted -> Result.retry()
-                    else -> Result.failure()
+                    // W5a (ADR-017) — terminal, non-retryable failure
+                    // (auth / ciphertext mismatch / malformed session). The
+                    // `pending_uploads` row is RETAINED on terminal failure,
+                    // so persist the mapped error code BEFORE returning
+                    // `Result.failure()`: a row restored on the next cold
+                    // start surfaces the real reason in the durable Sync
+                    // feed (observeActivity) instead of a bare "Failed".
+                    // Network / ChunkRetryExhausted take the retry branches
+                    // above and intentionally persist no terminal code —
+                    // they're still trying, not failed.
+                    else -> {
+                        pendingUploadDao.setLastErrorCode(uploadId, r.error.toErrorCode())
+                        Result.failure()
+                    }
                 }
             }
         } catch (e: CancellationException) {
