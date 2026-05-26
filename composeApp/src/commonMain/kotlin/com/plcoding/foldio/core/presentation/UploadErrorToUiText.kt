@@ -1,8 +1,6 @@
 package com.plcoding.foldio.core.presentation
 
-import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.presentation.util.UiText
-import com.plcoding.foldio.upload.domain.UploadError
 import foldio.composeapp.generated.resources.Res
 import foldio.composeapp.generated.resources.upload_error_checksum_mismatch
 import foldio.composeapp.generated.resources.upload_error_chunk_retry_exhausted
@@ -19,52 +17,16 @@ import foldio.composeapp.generated.resources.upload_error_vault_locked
 import foldio.composeapp.generated.resources.upload_error_version_conflict
 
 /**
- * Feature-specific [UploadError] → [UiText] mapper for R5.2a (and beyond).
- *
- * Every named [UploadError] variant that can surface during the foreground
- * upload path is mapped to a dedicated string resource (AC-R5-2a-025) — no
- * variant is silently swallowed by a generic `error_unknown` fallback.
- *
- * [UploadError.PickerCancelled] returns `null` because cancelling the OS
- * file picker is a neutral user action and the presentation layer MUST
- * suppress any snackbar for it (AC-R5-2a-020). Call sites should use
- * `error.toUploadUiText()?.let { showSnackbar(it) }` so the null short-
- * circuit is explicit at the use site.
- */
-fun UploadError.toUploadUiText(): UiText? = when (this) {
-    UploadError.PickerCancelled -> null
-
-    UploadError.VaultLocked -> UiText.Resource(Res.string.upload_error_vault_locked)
-    is UploadError.SourceUnreadable ->
-        UiText.Resource(Res.string.upload_error_source_unreadable)
-    UploadError.FileTooLarge -> UiText.Resource(Res.string.upload_error_file_too_large)
-    UploadError.PayloadOverflow -> UiText.Resource(Res.string.upload_error_payload_overflow)
-    UploadError.StorageQuotaExceeded ->
-        UiText.Resource(Res.string.upload_error_storage_quota_exceeded)
-    is UploadError.VersionConflict ->
-        UiText.Resource(Res.string.upload_error_version_conflict)
-    UploadError.ChecksumMismatch ->
-        UiText.Resource(Res.string.upload_error_checksum_mismatch)
-    UploadError.KeepBothTokenInvalid ->
-        UiText.Resource(Res.string.upload_error_keep_both_token_invalid)
-    UploadError.FatalUploadProtocol ->
-        UiText.Resource(Res.string.upload_error_fatal_protocol)
-    UploadError.SessionExpired ->
-        UiText.Resource(Res.string.upload_error_session_expired)
-    is UploadError.ChunkRetryExhausted ->
-        UiText.Resource(Res.string.upload_error_chunk_retry_exhausted)
-    is UploadError.Network -> when (cause) {
-        DataError.Remote.NO_INTERNET ->
-            UiText.Resource(Res.string.upload_error_network_no_internet)
-        else -> UiText.Resource(Res.string.upload_error_network_generic)
-    }
-}
-
-/**
  * W5a (ADR-017) — maps a persisted `pending_uploads.lastErrorCode` string
  * (produced by `UploadError.toErrorCode()`) back to a [UiText] for the durable
  * Sync feed's Failed rows. A restored Failed row only has the persisted code,
- * not the original [UploadError] instance, so this is the reverse path.
+ * not the original `UploadError` instance, so this is the reverse path.
+ *
+ * This is the STRING→UiText reverse mapper and is layer-neutral (it depends on
+ * neither `upload.domain.UploadError` nor `core.domain.util.DataError`), so it
+ * stays in `core.presentation`. The forward `UploadError.toUploadUiText()`
+ * mapper lives in `upload.presentation` (EXT-002 — a core module must not
+ * depend on a feature domain type).
  *
  * Returns the generic upload-failed copy when [code] is `null` (Worker died
  * before persisting a reason) or unrecognized (a newer build wrote a code this
