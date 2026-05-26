@@ -1,6 +1,8 @@
 package com.plcoding.foldio.sync.presentation
 
 import app.cash.turbine.test
+import com.plcoding.foldio.conflicts.domain.ConflictRecord
+import com.plcoding.foldio.conflicts.domain.ConflictRepository
 import com.plcoding.foldio.core.domain.crypto.MasterKey
 import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.EmptyResult
@@ -97,6 +99,7 @@ class SyncViewModelTest {
         scheduler: FakeBackgroundUploadScheduler = FakeBackgroundUploadScheduler(),
         uploadRepository: FakeUploadRepository = FakeUploadRepository(),
         fileRepository: FakeFileRepository = FakeFileRepository(),
+        conflictRepository: FakeConflictRepository = FakeConflictRepository(),
     ) = SyncViewModel(
         repository,
         preferences,
@@ -105,6 +108,7 @@ class SyncViewModelTest {
         scheduler,
         uploadRepository,
         fileRepository,
+        conflictRepository,
     )
 
     // region AC-006-100..104 / AC-W5a-1-005 — status → state mapping
@@ -1205,4 +1209,24 @@ private class FakeSyncPreferences(
     override suspend fun setLastEventId(eventId: String) = Unit
     override suspend fun clearLastEventId() = Unit
     override suspend fun setSyncWifiOnly(enabled: Boolean) = Unit
+}
+
+/**
+ * Fake [ConflictRepository] (W5a-4): a hot [MutableStateFlow] of conflict records
+ * so a test can [emit] a new snapshot and assert the VM's projection. Defaults to
+ * an empty list (no open conflicts).
+ */
+private class FakeConflictRepository(
+    initial: List<ConflictRecord> = emptyList(),
+) : ConflictRepository {
+
+    private val _conflicts = MutableStateFlow(initial)
+    override fun observeConflicts(): Flow<List<ConflictRecord>> = _conflicts
+
+    fun emit(records: List<ConflictRecord>) {
+        _conflicts.value = records
+    }
+
+    override suspend fun upsertConflict(conflict: ConflictRecord) = Unit
+    override suspend fun deleteConflict(fileId: String) = Unit
 }

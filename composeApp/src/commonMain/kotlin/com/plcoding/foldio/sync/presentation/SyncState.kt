@@ -29,7 +29,10 @@ import com.plcoding.foldio.sync.domain.SyncStatus
  * @param queuedCount live count of Queued (ENQUEUED/BLOCKED) rows, wired to the
  *   "Queued" chip badge (ADR-017 — the state the live-only feed could never
  *   surface).
- * @param conflictsCount conflict feed size. Still 0 (W5a-4).
+ * @param conflicts live "Conflicts" section rows from
+ *   `ConflictRepository.observeConflicts()` (W5a-4). Read-only; each row deep-links
+ *   to the W5' resolution screen in a later wave. [conflictsCount] is derived from
+ *   `.size` so the chip badge can never drift from the rendered rows.
  */
 data class SyncState(
     val status: SyncStatus = SyncStatus.CONNECTING,
@@ -41,13 +44,17 @@ data class SyncState(
     val transfersFailedCount: Int = 0,
     val transfersTotalCount: Int = 0,
     val queuedCount: Int = 0,
-    val conflictsCount: Int = 0,
     /**
      * Live "Failed" section rows from the durable feed (ADR-017). This device's
      * terminally-failed uploads, retained across restarts until the user retries
      * or clears them. Mirrored from [SyncActivityState.failed].
      */
     val failed: List<SyncFailedRow> = emptyList(),
+    /**
+     * Live "Conflicts" section rows from the conflict feed (W5a-4). Read-only;
+     * the tap is a no-op stub until the W5' resolution screen lands.
+     */
+    val conflicts: List<SyncConflictRow> = emptyList(),
     /**
      * Aggregate fill for the footer pill — mean of every row's fraction
      * (PERF-003). Threaded straight from [SyncActivityState.aggregateFraction]
@@ -61,4 +68,12 @@ data class SyncState(
      * [failed] so it can never drift from the rendered rows.
      */
     val failedCount: Int get() = failed.size
+
+    /**
+     * Count wired to the "Conflicts" chip badge + its amber attention dot
+     * (AC-W5a-4-002/003/004). Derived from [conflicts] so it can never drift from
+     * the rendered rows — only `STATUS_DETECTED` / `STATUS_RESOLVING` conflicts
+     * reach this list (the VM filters out `STATUS_RESOLVED` before projecting).
+     */
+    val conflictsCount: Int get() = conflicts.size
 }

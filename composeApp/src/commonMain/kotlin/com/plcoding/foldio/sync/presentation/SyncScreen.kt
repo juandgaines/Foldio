@@ -9,14 +9,18 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -39,9 +43,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.plcoding.foldio.core.designsystem.components.BrowseTopBarVariant
 import com.plcoding.foldio.core.designsystem.components.ConnectionPinState
@@ -62,6 +68,7 @@ import com.plcoding.foldio.core.designsystem.components.FoldioSyncErrorBanner
 import com.plcoding.foldio.core.designsystem.components.HorizontalSpacer
 import com.plcoding.foldio.core.designsystem.components.InlineCardKind
 import com.plcoding.foldio.core.designsystem.components.OperationsPillState
+import com.plcoding.foldio.core.designsystem.util.currentDeviceConfiguration
 import com.plcoding.foldio.core.domain.util.formatFileSize
 import com.plcoding.foldio.core.designsystem.theme.extended
 import com.plcoding.foldio.sync.domain.SyncStatus
@@ -71,6 +78,12 @@ import foldio.composeapp.generated.resources.sync_banner_offline
 import foldio.composeapp.generated.resources.sync_banner_paused
 import foldio.composeapp.generated.resources.sync_banner_wifi_only
 import foldio.composeapp.generated.resources.sync_chip_all
+import foldio.composeapp.generated.resources.sync_conflict_row_a11y
+import foldio.composeapp.generated.resources.sync_conflict_supporting
+import foldio.composeapp.generated.resources.sync_conflict_unknown_file
+import foldio.composeapp.generated.resources.sync_conflicts_section
+import foldio.composeapp.generated.resources.sync_conflicts_section_count
+import foldio.composeapp.generated.resources.sync_status_conflict
 import foldio.composeapp.generated.resources.sync_chip_conflicts
 import foldio.composeapp.generated.resources.sync_chip_failed
 import foldio.composeapp.generated.resources.sync_chip_queued
@@ -142,6 +155,39 @@ fun SyncScreen(
     modifier: Modifier = Modifier,
     snackbarHostState: SnackbarHostState? = null,
 ) {
+    // The adaptive decision (single- vs two-column body + pill placement) is read
+    // here from the active window's WindowSizeClass (ADR-008) and passed as an
+    // explicit boolean into the stateless [SyncScreenContent]. `isWideScreen` is
+    // true for MOBILE_LANDSCAPE / TABLET_PORTRAIT / TABLET_LANDSCAPE / DESKTOP.
+    // Threading it as a PARAMETER (rather than reading currentWindowAdaptiveInfo
+    // inside the content) keeps the body deterministically previewable + testable
+    // — a @Preview / golden can drive the two-column path without a window context
+    // (AND-W5a-4-001/002).
+    SyncScreenContent(
+        state = state,
+        onAction = onAction,
+        isWideScreen = currentDeviceConfiguration().isWideScreen,
+        modifier = modifier,
+        snackbarHostState = snackbarHostState,
+    )
+}
+
+/**
+ * Stateless Sync tab content (W5a-4). Receives the adaptive [isWideScreen]
+ * decision as a parameter so it is fully previewable without a window context.
+ * Wide → two-column body (left Transferring + Queued, right Conflicts + Failed)
+ * with the pill docked bottom-right; otherwise the single-column phone body with
+ * the full-width footer pill. The banner + scope chips span the full width above
+ * the body in BOTH layouts.
+ */
+@Composable
+fun SyncScreenContent(
+    state: SyncState,
+    onAction: (SyncAction) -> Unit,
+    isWideScreen: Boolean,
+    modifier: Modifier = Modifier,
+    snackbarHostState: SnackbarHostState? = null,
+) {
     // Per-bucket section grouping (designer Ruling 1): each section's header must
     // match the rows beneath it. Uploading rows sit under "Transferring", Queued
     // rows under "Queued", Failed rows under "Failed". Compute each bucket once
@@ -169,7 +215,18 @@ fun SyncScreen(
     } else {
         emptyList()
     }
-    val showBody = uploadingRows.isNotEmpty() || queuedRows.isNotEmpty() || failedRows.isNotEmpty()
+    // AC-W5a-4-012: the CONFLICTS chip filters the body to the Conflicts section
+    // only. ALL stacks it LAST (Transferring → Queued → Failed → Conflicts). Any
+    // other chip hides it.
+    val conflictRows = if (
+        state.selectedChip == SyncScopeChip.ALL || state.selectedChip == SyncScopeChip.CONFLICTS
+    ) {
+        state.conflicts
+    } else {
+        emptyList()
+    }
+    val showBody = uploadingRows.isNotEmpty() || queuedRows.isNotEmpty() ||
+        failedRows.isNotEmpty() || conflictRows.isNotEmpty()
 
     FoldioScaffold(
         modifier = modifier,
@@ -213,173 +270,357 @@ fun SyncScreen(
                 onChipSelected = { onAction(SyncAction.OnChipSelected(it)) },
             )
 
-            if (showBody) {
-                // A single scrollable body so Transferring + Queued + Failed stack
-                // under ALL (AC-W5a-3, body composition) without nested scroll
-                // containers. Each section is keyed so a per-row change
-                // recomposes only the affected row (PERF-W5a-3-001).
-                SyncActivityBody(
-                    uploading = uploadingRows,
-                    queued = queuedRows,
-                    failed = failedRows,
-                    onAction = onAction,
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth(),
-                )
-            } else {
-                // The empty body's own title/subtitle Text nodes carry the
-                // semantics — no extra anchor needed on the container.
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxSize(),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    SyncEmptyBody(state = state)
-                }
-            }
-
             // sync-rows-spec §9 + designer Ruling 2: the pill summarizes work that
             // is ACTIVELY in progress or has FAILED. Queued-but-not-started is NOT
-            // "in progress" — an all-queued state (active=0) must hide the pill
-            // rather than announce a nonsensical "Syncing 0 of N". Visibility
-            // predicate: uploading > 0 || failed > 0 (queued excluded).
-            // onClick is a no-op placeholder this PR — tap-to-detail is W5a-5.
-            if (state.transferringCount > 0 || state.transfersFailedCount > 0) {
-                SyncTransfersPill(
-                    state = state,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 8.dp),
-                )
+            // "in progress" — an all-queued state (active=0) must hide the pill.
+            val pillVisible = state.transferringCount > 0 || state.transfersFailedCount > 0
+
+            // The body region fills the remaining height below the full-width
+            // banner + chips. On wide screens it splits into two columns; the pill
+            // docks bottom-right INSIDE this Box. On phones it is a single column
+            // with the pill as a full-width footer below the body.
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+            ) {
+                if (isWideScreen) {
+                    // AC-W5a-4-018..023: two-column body. LEFT = in-flight work
+                    // (Transferring + Queued); RIGHT = needs-attention (Conflicts +
+                    // Failed). Banner + chips stay full-width above (not in a column).
+                    SyncTwoPaneBody(
+                        uploading = uploadingRows,
+                        queued = queuedRows,
+                        failed = failedRows,
+                        conflicts = conflictRows,
+                        emptyState = { SyncEmptyBody(state = state) },
+                        onAction = onAction,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                    // AC-W5a-4-020: docked bottom-right, wrap-content (max ~360dp),
+                    // 16dp end + bottom inset — NOT full width.
+                    if (pillVisible) {
+                        SyncTransfersPill(
+                            state = state,
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(end = 16.dp, bottom = 16.dp)
+                                .widthIn(max = 360.dp),
+                        )
+                    }
+                } else {
+                    // Phone single column: body fills the Box; the full-width footer
+                    // pill is anchored to the bottom (unchanged from W5a-2/3).
+                    if (showBody) {
+                        // A single scrollable body so Transferring + Queued + Failed +
+                        // Conflicts stack under ALL without nested scroll containers.
+                        // Each section is keyed so a per-row change recomposes only
+                        // the affected row (PERF-W5a-3-001 / AC-W5a-4-011).
+                        SyncActivityBody(
+                            uploading = uploadingRows,
+                            queued = queuedRows,
+                            failed = failedRows,
+                            conflicts = conflictRows,
+                            // Phone bottom padding leaves room for the docked pill so
+                            // the last row isn't occluded when transfers are active.
+                            contentBottomPadding = if (pillVisible) 72.dp else 8.dp,
+                            onAction = onAction,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    } else {
+                        // The empty body's own title/subtitle Text nodes carry the
+                        // semantics — no extra anchor needed on the container.
+                        Box(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            SyncEmptyBody(state = state)
+                        }
+                    }
+                    if (pillVisible) {
+                        SyncTransfersPill(
+                            state = state,
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 8.dp),
+                        )
+                    }
+                }
             }
         }
     }
 }
 
 /**
- * The activity body: a single [LazyColumn] stacking up to three sections, each
- * with its OWN header bound to the bucket beneath it (designer Ruling 1):
- * "Transferring" ([uploading] rows), "Queued" ([queued] rows), then "Failed"
- * ([failed] rows). Any list may be empty — the caller passes empty lists to apply
- * the chip filter (TRANSFERRING → only uploading; QUEUED → only queued; FAILED →
- * only failed; ALL → all non-empty sections stacked). Keyed on `uploadId` so a
- * per-row change recomposes only the affected row (PERF-W5a-3-001) and 10+ rows
- * scroll jank-free.
+ * The single-column activity body: one [LazyColumn] stacking up to FOUR sections,
+ * each with its OWN header bound to the bucket beneath it (designer Ruling 1):
+ * "Transferring" ([uploading]), "Queued" ([queued]), "Failed" ([failed]), then
+ * "Conflicts" ([conflicts]). Any list may be empty — the caller passes empty lists
+ * to apply the chip filter. Keyed per row so a per-row change recomposes only the
+ * affected row (PERF-W5a-3-001 / AC-W5a-4-011) and 10+ rows scroll jank-free.
+ *
+ * [contentBottomPadding] reserves space below the last row so the docked footer
+ * pill (when transfers are active) does not occlude it.
  */
 @Composable
 private fun SyncActivityBody(
     uploading: List<SyncTransferRow>,
     queued: List<SyncTransferRow>,
     failed: List<SyncFailedRow>,
+    conflicts: List<SyncConflictRow>,
     onAction: (SyncAction) -> Unit,
     modifier: Modifier = Modifier,
+    contentBottomPadding: Dp = 8.dp,
 ) {
     // sync-rows-spec §1: body has 8dp top padding; cards are siblings with an
     // 8dp inter-row gap (`flex flex-col gap-8`).
     LazyColumn(
         modifier = modifier,
-        contentPadding = PaddingValues(top = 8.dp, bottom = 8.dp),
+        contentPadding = PaddingValues(top = 8.dp, bottom = contentBottomPadding),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        // Transferring section — header bound to the Uploading bucket.
-        if (uploading.isNotEmpty()) {
-            item(key = "transferring-header") {
-                FoldioListSectionHeader(
-                    label = stringResource(Res.string.sync_transferring_section),
-                    trailing = {
-                        Text(
-                            text = stringResource(
-                                Res.string.sync_transferring_section_count,
-                                uploading.size,
-                            ),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    },
-                )
-            }
-            items(items = uploading, key = { "transfer-${it.uploadId}" }) { row ->
-                SyncTransferItem(row = row, onAction = onAction)
-            }
-        }
+        transferringSection(uploading, onAction)
+        queuedSection(queued, onAction)
+        failedSection(failed, onAction)
+        conflictsSection(conflicts, onAction)
+    }
+}
 
-        // Queued section — header bound to the Queued bucket (NOT "Transferring";
-        // a "Transferring" header over queued rows is a semantic lie — Ruling 1).
-        if (queued.isNotEmpty()) {
-            item(key = "queued-header") {
-                FoldioListSectionHeader(
-                    label = stringResource(Res.string.sync_queued_section),
-                    trailing = {
-                        Text(
-                            text = stringResource(
-                                Res.string.sync_queued_section_count,
-                                queued.size,
-                            ),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    },
-                )
-            }
-            items(items = queued, key = { "queued-${it.uploadId}" }) { row ->
-                SyncTransferItem(row = row, onAction = onAction)
-            }
+/**
+ * Two-column body for wide screens (AC-W5a-4-018..023). LEFT pane = the in-flight
+ * work the user watches but doesn't act on (Transferring + Queued); RIGHT pane =
+ * the items needing a decision/action (Conflicts + Failed). A 1dp `outlineVariant`
+ * divider separates the two equal-weight panes. Each pane is its own [LazyColumn]
+ * so the two scroll independently (no shared nested scroll). When BOTH panes are
+ * empty, the whole region falls back to a single centred [emptyState] spanning the
+ * full width (the all-synced state).
+ */
+@Composable
+private fun SyncTwoPaneBody(
+    uploading: List<SyncTransferRow>,
+    queued: List<SyncTransferRow>,
+    failed: List<SyncFailedRow>,
+    conflicts: List<SyncConflictRow>,
+    emptyState: @Composable () -> Unit,
+    onAction: (SyncAction) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val leftEmpty = uploading.isEmpty() && queued.isEmpty()
+    val rightEmpty = conflicts.isEmpty() && failed.isEmpty()
+    if (leftEmpty && rightEmpty) {
+        // AC-W5a-4-019 empty-pane behaviour: both panes empty → one centred
+        // all-synced empty state spanning the full content width.
+        Box(modifier = modifier, contentAlignment = Alignment.Center) {
+            emptyState()
         }
+        return
+    }
 
-        // AC-W5a-3-017: the entire Failed section (header + action chips + rows)
-        // is present only when there is at least one failed row.
-        //
-        // DEVIATION (flag for Phase 6 audit): sync-rows-spec §8b draws the section
-        // header as [colored dot + title] on the left with "Retry all" / "Clear
-        // all" links inline on the right. We keep the existing
-        // FoldioListSectionHeader (title + count) plus a separate action-chips
-        // row below — same affordances, simpler composition. Reconciling to the
-        // exact §8b header layout is DS-header work, not row work.
-        if (failed.isNotEmpty()) {
-            item(key = "failed-header") {
-                FoldioListSectionHeader(
-                    label = stringResource(Res.string.sync_failed_section),
-                    trailing = {
-                        Text(
-                            text = stringResource(
-                                Res.string.sync_failed_section_count,
-                                failed.size,
-                            ),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    },
-                )
-            }
-            // AC-W5a-3-013: "Retry all" + "Clear all" action chips below the header.
-            item(key = "failed-actions") {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 8.dp),
-                ) {
-                    FoldioGhostButton(
-                        text = stringResource(Res.string.sync_failed_retry_all),
-                        onClick = { onAction(SyncAction.OnRetryAllFailed) },
-                        size = FoldioButtonSize.XS,
-                    )
-                    HorizontalSpacer(width = 8.dp)
-                    // Designer polish: "Clear all" is destructive-intent — render
-                    // its ghost label in colorScheme.error (red), not neutral.
-                    FoldioGhostButton(
-                        text = stringResource(Res.string.sync_failed_clear_all),
-                        onClick = { onAction(SyncAction.OnClearAllFailed) },
-                        size = FoldioButtonSize.XS,
-                        contentColor = MaterialTheme.colorScheme.error,
-                    )
-                }
-            }
-            items(items = failed, key = { "failed-${it.uploadId}" }) { row ->
-                SyncFailedItem(row = row, onAction = onAction)
-            }
+    Row(modifier = modifier.testTag("sync-two-pane-container")) {
+        LazyColumn(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxHeight()
+                .testTag("sync-left-pane"),
+            contentPadding = PaddingValues(top = 8.dp, bottom = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            transferringSection(uploading, onAction)
+            queuedSection(queued, onAction)
         }
+        // 1dp outlineVariant vertical divider, full body height (matches the
+        // file-browser two-pane divider).
+        Box(
+            modifier = Modifier
+                .width(1.dp)
+                .fillMaxHeight()
+                .testTag("sync-pane-divider")
+                .background(MaterialTheme.colorScheme.outlineVariant),
+        )
+        LazyColumn(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxHeight()
+                .testTag("sync-right-pane"),
+            contentPadding = PaddingValues(top = 8.dp, bottom = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            conflictsSection(conflicts, onAction)
+            failedSection(failed, onAction)
+        }
+    }
+}
+
+/** Transferring section — header bound to the Uploading bucket. */
+private fun LazyListScope.transferringSection(
+    uploading: List<SyncTransferRow>,
+    onAction: (SyncAction) -> Unit,
+) {
+    if (uploading.isEmpty()) return
+    item(key = "transferring-header") {
+        SyncSectionHeader(
+            label = stringResource(Res.string.sync_transferring_section),
+            count = stringResource(Res.string.sync_transferring_section_count, uploading.size),
+        )
+    }
+    items(items = uploading, key = { "transfer-${it.uploadId}" }) { row ->
+        SyncTransferItem(row = row, onAction = onAction)
+    }
+}
+
+/**
+ * Queued section — header bound to the Queued bucket (NOT "Transferring"; a
+ * "Transferring" header over queued rows is a semantic lie — Ruling 1).
+ */
+private fun LazyListScope.queuedSection(
+    queued: List<SyncTransferRow>,
+    onAction: (SyncAction) -> Unit,
+) {
+    if (queued.isEmpty()) return
+    item(key = "queued-header") {
+        SyncSectionHeader(
+            label = stringResource(Res.string.sync_queued_section),
+            count = stringResource(Res.string.sync_queued_section_count, queued.size),
+        )
+    }
+    items(items = queued, key = { "queued-${it.uploadId}" }) { row ->
+        SyncTransferItem(row = row, onAction = onAction)
+    }
+}
+
+/**
+ * AC-W5a-3-017: the entire Failed section (header + action chips + rows) is present
+ * only when there is at least one failed row.
+ *
+ * DEVIATION (flag for Phase 6 audit): sync-rows-spec §8b draws the section header
+ * as [colored dot + title] on the left with "Retry all" / "Clear all" links inline
+ * on the right. We keep the existing FoldioListSectionHeader (title + count) plus a
+ * separate action-chips row below — same affordances, simpler composition.
+ */
+private fun LazyListScope.failedSection(
+    failed: List<SyncFailedRow>,
+    onAction: (SyncAction) -> Unit,
+) {
+    if (failed.isEmpty()) return
+    item(key = "failed-header") {
+        SyncSectionHeader(
+            label = stringResource(Res.string.sync_failed_section),
+            count = stringResource(Res.string.sync_failed_section_count, failed.size),
+        )
+    }
+    // AC-W5a-3-013: "Retry all" + "Clear all" action chips below the header.
+    item(key = "failed-actions") {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp),
+        ) {
+            FoldioGhostButton(
+                text = stringResource(Res.string.sync_failed_retry_all),
+                onClick = { onAction(SyncAction.OnRetryAllFailed) },
+                size = FoldioButtonSize.XS,
+            )
+            HorizontalSpacer(width = 8.dp)
+            // Designer polish: "Clear all" is destructive-intent — render its ghost
+            // label in colorScheme.error (red), not neutral.
+            FoldioGhostButton(
+                text = stringResource(Res.string.sync_failed_clear_all),
+                onClick = { onAction(SyncAction.OnClearAllFailed) },
+                size = FoldioButtonSize.XS,
+                contentColor = MaterialTheme.colorScheme.error,
+            )
+        }
+    }
+    items(items = failed, key = { "failed-${it.uploadId}" }) { row ->
+        SyncFailedItem(row = row, onAction = onAction)
+    }
+}
+
+/**
+ * AC-W5a-4-007..013: the read-only Conflicts section — present only when there is
+ * at least one open conflict. A "Conflicts (N)" header (amber attention dot via
+ * [SyncSectionHeader]) followed by the conflict rows, each keyed by `fileId`
+ * (AC-W5a-4-011). No action chips, no progress bar, no per-row clear — read-only.
+ */
+private fun LazyListScope.conflictsSection(
+    conflicts: List<SyncConflictRow>,
+    onAction: (SyncAction) -> Unit,
+) {
+    if (conflicts.isEmpty()) return
+    item(key = "conflicts-header") {
+        SyncSectionHeader(
+            label = stringResource(Res.string.sync_conflicts_section),
+            count = stringResource(Res.string.sync_conflicts_section_count, conflicts.size),
+        )
+    }
+    items(items = conflicts, key = { "conflict-${it.fileId}" }) { row ->
+        SyncConflictItem(row = row, onAction = onAction)
+    }
+}
+
+/** Shared "{label} ({count})" section header used by every sync section. */
+@Composable
+private fun SyncSectionHeader(label: String, count: String) {
+    FoldioListSectionHeader(
+        label = label,
+        trailing = {
+            Text(
+                text = count,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        },
+    )
+}
+
+/**
+ * A single read-only Conflict card (AC-W5a-4-008/013, design cache Row 1.4). The
+ * whole card is `clickable` (it LOOKS tappable — a future W5' deep-link) but the
+ * tap dispatches [SyncAction.OnConflictClick], a no-op stub this wave. Renders:
+ * the 48dp file-type icon, the file name (falling back to a generic label when not
+ * yet resolved), the hardcoded "2 versions · tap to resolve" supporting line tinted
+ * AMBER (`extended.warning`, unlike transferring/failed which stay neutral), and an
+ * AMBER conflict [SyncBadge]. No progress bar, no Retry chip, no × clear.
+ *
+ * AMBER (not red) is load-bearing: a conflict needs a DECISION, a failure needs a
+ * RETRY — the red `colorScheme.error` badge is reserved for the Failed row.
+ */
+@Composable
+private fun SyncConflictItem(
+    row: SyncConflictRow,
+    onAction: (SyncAction) -> Unit,
+) {
+    // ERR-W5a-4-001: an unresolved (or empty-fileId) row shows a generic title
+    // rather than a blank label — never crashes.
+    val displayName = row.displayName.ifBlank {
+        stringResource(Res.string.sync_conflict_unknown_file)
+    }
+    val supporting = stringResource(Res.string.sync_conflict_supporting)
+    val rowDescription = stringResource(Res.string.sync_conflict_row_a11y, displayName)
+
+    SyncRowCard(
+        modifier = Modifier
+            .testTag("sync-conflict-row")
+            .clickable { onAction(SyncAction.OnConflictClick(row.fileId)) }
+            .semantics { contentDescription = rowDescription },
+    ) {
+        SyncFileTypeIcon(displayName = displayName)
+        HorizontalSpacer(width = 12.dp)
+        SyncRowTextColumn(
+            name = displayName,
+            metadata = supporting,
+            // Design cache Row 1.4: conflict rows tint the supporting line AMBER.
+            metadataColor = MaterialTheme.colorScheme.extended.warning,
+            modifier = Modifier.weight(1f),
+        )
+        HorizontalSpacer(width = 8.dp)
+        // AMBER conflict badge — STATUS indicator, no tap.
+        SyncBadge(
+            icon = Icons.Default.ErrorOutline,
+            background = MaterialTheme.colorScheme.extended.warning,
+            contentDescription = stringResource(Res.string.sync_status_conflict),
+        )
     }
 }
 
