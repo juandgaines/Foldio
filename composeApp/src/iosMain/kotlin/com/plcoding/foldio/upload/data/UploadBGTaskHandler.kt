@@ -174,6 +174,8 @@ object UploadBGTaskHandler {
                                     uploadId = row.uploadId,
                                     displayName = displayName,
                                     fraction = fraction,
+                                    sizeBytes = row.plaintextSize,
+                                    parentId = row.parentId,
                                 ),
                             )
                             runCatching {
