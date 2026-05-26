@@ -615,11 +615,14 @@ private fun SyncConflictItem(
             modifier = Modifier.weight(1f),
         )
         HorizontalSpacer(width = 8.dp)
-        // AMBER conflict badge — STATUS indicator, no tap.
+        // AMBER conflict badge — STATUS indicator, no tap. A dark (scrim) glyph
+        // reads clearly on the amber fill; onPrimary (near-white) would be low
+        // contrast (no flat extended.onWarning token to lean on — see SyncBadge).
         SyncBadge(
             icon = Icons.Default.ErrorOutline,
             background = MaterialTheme.colorScheme.extended.warning,
             contentDescription = stringResource(Res.string.sync_status_conflict),
+            contentTint = MaterialTheme.colorScheme.scrim,
         )
     }
 }
@@ -862,15 +865,23 @@ private fun SyncRowTextColumn(
 }
 
 /**
- * The sync-row "sync-badge": a 20dp filled circle with a 12dp white-ish glyph
+ * The sync-row "sync-badge": a 20dp filled circle with a 12dp glyph
  * (sync-rows-spec §4a / §5b). Blue (`primary`) = uploading STATUS; red (`error`)
- * = failed. Purely a status indicator — the caller wires no tap.
+ * = failed; amber (`extended.warning`) = conflict. Purely a status indicator —
+ * the caller wires no tap.
+ *
+ * [contentTint] colours the glyph and defaults to `onPrimary` (a near-white that
+ * reads on the blue/red fills). The amber conflict fill needs a DARK glyph for
+ * legible contrast on `#F5A623` — `FoldioExtendedColors` is intentionally FLAT
+ * (no `extended.onWarning` token exists), so the conflict call-site passes
+ * `colorScheme.scrim` (near-black) explicitly rather than inventing a token.
  */
 @Composable
 private fun SyncBadge(
     icon: ImageVector,
     background: Color,
     contentDescription: String,
+    contentTint: Color = MaterialTheme.colorScheme.onPrimary,
 ) {
     Box(
         modifier = Modifier
@@ -882,7 +893,7 @@ private fun SyncBadge(
         Icon(
             imageVector = icon,
             contentDescription = contentDescription,
-            tint = MaterialTheme.colorScheme.onPrimary,
+            tint = contentTint,
             modifier = Modifier.size(12.dp),
         )
     }
@@ -1216,12 +1227,11 @@ private fun chipLabel(chip: SyncScopeChip): String = when (chip) {
 }
 
 private fun chipCount(chip: SyncScopeChip, state: SyncState): Int = when (chip) {
-    // "All" = every tracked item in the durable feed (uploading + queued +
-    // failed). transfersTotalCount is the row count straight off the feed, so it
-    // covers all three buckets without double-counting. The Conflicts feed
-    // arrives in a later wave; its count is 0 today but the badge still renders
-    // the zero per spec §7c.
-    SyncScopeChip.ALL -> state.transfersTotalCount
+    // "All" = every tracked item across both live feeds: the durable upload feed
+    // (uploading + queued + failed, all covered by transfersTotalCount) PLUS the
+    // open conflicts (W5a-4). The two feeds are disjoint sets, so summing never
+    // double-counts. The badge renders the zero when both are empty (spec §7c).
+    SyncScopeChip.ALL -> state.transfersTotalCount + state.conflictsCount
     SyncScopeChip.TRANSFERRING -> state.transferringCount
     SyncScopeChip.QUEUED -> state.queuedCount
     SyncScopeChip.CONFLICTS -> state.conflictsCount
