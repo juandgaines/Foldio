@@ -84,14 +84,16 @@ fun FoldioOperationsPill(
             Triple(
                 Icons.Default.ErrorOutline,
                 MaterialTheme.colorScheme.error,
-                // spec §9 has-failures: "{done} of {total} done · {failed} failed".
-                stringResource(Res.string.ds_operations_pill_failed, doneCount, totalCount, failedCount),
+                // Durable feed (ADR-017): completed uploads leave the feed, so
+                // there is no surviving "done" count — surface only failures.
+                stringResource(Res.string.ds_operations_pill_failed, failedCount),
             )
         OperationsPillState.PARTIAL_FAILURE ->
             Triple(
                 Icons.Default.Sync,
                 MaterialTheme.colorScheme.primary,
-                stringResource(Res.string.ds_operations_pill_partial, doneCount, totalCount, failedCount),
+                // Active + failed (no "done" under the durable model).
+                stringResource(Res.string.ds_operations_pill_partial, activeCount, totalCount, failedCount),
             )
     }
 
