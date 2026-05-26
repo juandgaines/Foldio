@@ -199,6 +199,12 @@ object UploadBGTaskHandler {
                     uploadRepository.resumeUpload(row.uploadId, masterKey)
                 }
                 progressJob.cancelAndJoin()
+                // W5a (ADR-017) — this row stopped draining. Clear the durable
+                // active signal so it reclassifies in the observeActivity feed
+                // (Queued if still pending, Failed once lastErrorCode is
+                // persisted below, or gone if deleted on success) instead of
+                // lingering as Uploading.
+                IosUploadRunningProgressBus.clearActive()
                 when {
                     outcome.isFailure -> {
                         allOk = false
@@ -221,14 +227,33 @@ object UploadBGTaskHandler {
                                 ),
                             )
                             is DomainResult.Failure -> {
+                                // W5a (ADR-017) — persist the mapped error code
+                                // BEFORE settling so a restored Failed row in
+                                // the observeActivity feed shows the real
+                                // reason after process death (the row survives
+                                // — only success deletes it). resumeUpload
+                                // returns a terminal, non-retryable Failure
+                                // here (a retryable transport error throws and
+                                // lands in the outcome.isFailure branch above,
+                                // which leaves the row Queued for the next
+                                // launch — so we do NOT mark it Failed there).
+                                runCatching {
+                                    pendingUploadDao.setLastErrorCode(
+                                        uploadId = row.uploadId,
+                                        code = result.error.toErrorCode(),
+                                    )
+                                }.onFailure { e ->
+                                    logger.warn(
+                                        tag = TAG,
+                                        message = "setLastErrorCode failed — Failed row will show generic reason",
+                                        throwable = e,
+                                    )
+                                }
                                 IosUploadTerminalEventBus.emit(
                                     UploadTerminalEvent.Failed(
                                         uploadId = row.uploadId,
                                         displayName = displayName,
-                                        // Same as Android: structured error
-                                        // reason wired in R5.2d / W8
-                                        // progress sheet.
-                                        error = null,
+                                        error = result.error,
                                     ),
                                 )
                                 allOk = false
