@@ -1,5 +1,9 @@
 package com.plcoding.foldio.upload.domain
 
+import com.plcoding.foldio.upload.domain.UploadTerminalEvent
+
+import com.plcoding.foldio.upload.domain.BackgroundUploadScheduler
+
 import com.plcoding.foldio.core.domain.crypto.MasterKey
 import com.plcoding.foldio.core.domain.util.Result
 import com.plcoding.foldio.filemanagement.domain.Item
@@ -13,7 +17,7 @@ import kotlinx.coroutines.flow.Flow
  * 1. `upload(...)` is called by the file-picker UI (R5.2). The implementation
  *    encrypts the entire file to a temp ciphertext file, persists a
  *    `PendingUploadEntity`, enqueues a Worker / BGTask via
- *    [com.plcoding.foldio.upload.data.BackgroundUploadScheduler], and returns
+ *    [com.plcoding.foldio.upload.domain.BackgroundUploadScheduler], and returns
  *    the freshly minted `uploadId` IMMEDIATELY — it does NOT block on the
  *    Worker-driven chunk upload finishing. The ViewModel observes terminal
  *    state via `WorkManager.getWorkInfosByTagFlow("upload")` on Android (or

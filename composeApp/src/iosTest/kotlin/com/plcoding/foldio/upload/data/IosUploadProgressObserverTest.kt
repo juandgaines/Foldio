@@ -1,5 +1,11 @@
 package com.plcoding.foldio.upload.data
 
+import com.plcoding.foldio.upload.domain.UploadTerminalEvent
+
+import com.plcoding.foldio.upload.domain.UploadProgressSource
+
+import com.plcoding.foldio.upload.domain.UploadProgressObserver
+
 import app.cash.turbine.test
 import com.plcoding.foldio.upload.domain.UploadError
 import kotlinx.coroutines.test.runTest

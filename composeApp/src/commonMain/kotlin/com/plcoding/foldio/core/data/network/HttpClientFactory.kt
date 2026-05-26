@@ -109,17 +109,25 @@ fun createHttpClient(
             //   release → LogLevel.HEADERS (mandatory per AC-001-042 — request bodies
             //             expose email + verification tokens + master-key wrap material
             //             even under ZK auth where passwords aren't on the wire)
-            //
-            // KNOWN SIDE-EFFECT of LogLevel.BODY (KTOR-7160): the Logging plugin
-            // drains response bodies for logging, which kills `text/event-stream`
-            // streaming. So **SSE will not work in debug builds** as long as the
-            // shared HttpClient runs at BODY level. Release builds (HEADERS) are
-            // unaffected. The medium-term fix is splitting SSE onto its own
-            // HttpClient with a HEADERS-only Logging config — tracked as a
-            // follow-up. For now, debug developers either tolerate broken SSE
-            // for the body-log debug value or temporarily switch to HEADERS
-            // locally.
             level = if (isDebug) LogLevel.BODY else LogLevel.HEADERS
+
+            // EXCLUDE two routes from logging entirely (any level). At BODY level
+            // the Logging plugin buffers/drains the body into a String, which is
+            // catastrophic for:
+            //   • chunk uploads (`PUT /uploads/{id}/chunks/{i}`, multi-MB encrypted
+            //     OctetStream) → `OutOfMemoryError` building the log StringBuilder
+            //     (HttpClientCallLogger.logRequest).
+            //   • the SSE stream (`/sync/events`, text/event-stream) → draining the
+            //     body kills streaming (KTOR-7160) — this is why SSE was broken in
+            //     debug builds.
+            // `filter` is inclusive: when present, only requests for which the
+            // predicate returns true are logged. We return false for those two so
+            // they're skipped, while every other (small JSON) request still logs
+            // normally at the build-conditional level above.
+            filter { request ->
+                val url = request.url.buildString()
+                "/chunks/" !in url && "/sync/events" !in url
+            }
         }
         defaultRequest {
             url("$BASE_URL_HTTP/")

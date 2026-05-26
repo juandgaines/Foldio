@@ -18,14 +18,14 @@ import com.plcoding.foldio.core.domain.crypto.IosMasterKeyStore
 import com.plcoding.foldio.core.domain.crypto.MasterKeyStore
 import com.plcoding.foldio.core.preferences.OnboardingPreferences
 import com.plcoding.foldio.core.preferences.OnboardingPreferencesImpl
-import com.plcoding.foldio.upload.data.BackgroundUploadScheduler
+import com.plcoding.foldio.upload.domain.BackgroundUploadScheduler
 import com.plcoding.foldio.upload.data.IosBackgroundUploadScheduler
 import com.plcoding.foldio.upload.data.IosFileTempCipherStore
 import com.plcoding.foldio.upload.data.IosSourceFileFactory
 import com.plcoding.foldio.upload.data.IosUploadProgressSource
 import com.plcoding.foldio.upload.data.TempCipherStore
-import com.plcoding.foldio.upload.data.UploadProgressObserver
-import com.plcoding.foldio.upload.data.UploadProgressSource
+import com.plcoding.foldio.upload.domain.UploadProgressObserver
+import com.plcoding.foldio.upload.domain.UploadProgressSource
 import com.plcoding.foldio.upload.domain.SourceFileFactory
 import okio.Path.Companion.toPath
 import org.koin.core.module.Module

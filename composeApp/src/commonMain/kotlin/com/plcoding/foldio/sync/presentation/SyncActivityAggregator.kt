@@ -1,7 +1,8 @@
 package com.plcoding.foldio.sync.presentation
 
-import com.plcoding.foldio.upload.data.UploadRunningProgress
-import com.plcoding.foldio.upload.data.UploadTerminalEvent
+import com.plcoding.foldio.upload.domain.UploadRunningProgress
+import com.plcoding.foldio.upload.domain.UploadTerminalEvent
+import com.plcoding.foldio.upload.domain.UploadError
 import kotlinx.coroutines.flow.FlowCollector
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -41,8 +42,11 @@ import kotlin.time.ExperimentalTime
  *
  *  - **Terminal handling:** [onLocalTerminal] `Completed` marks the row `Done`
  *    (it lingers [DONE_LINGER_MS] then evicts so the user sees the 100% tick),
- *    `Failed` marks it `Failed` and it is evicted immediately — the failed
- *    list is W5a-3's surface (AC-W5a-2-007/008).
+ *    `Failed` marks it `Failed` and RETAINS it (W5a-3): failed rows are split
+ *    out of [SyncActivityState.transfers] (status filter) into
+ *    [SyncActivityState.failed] and persist until the user retries
+ *    ([retry]/[retryAll]) or clears them ([clear]/[clearAll]) —
+ *    AC-W5a-3-001 (AC-W5a-2-008 preserved: they never appear in Transferring).
  *
  * Eviction is LAZY: the [DONE_LINGER_MS] prune runs on every mutation against
  * the injected [clock], so no background ticker is needed (deterministic +
@@ -101,6 +105,14 @@ class SyncActivityAggregator(
         val row: SyncTransferRow,
         val firstSeenMillis: Long,
         val terminalAtMillis: Long?,
+        /**
+         * The mapped [UploadError] for a `Failed` row (W5a-3). `null` on
+         * non-failed rows and on failures whose terminal event carried no
+         * error — the UI maps `null` to a generic "Upload failed" string
+         * (AC-W5a-3-003). Carried on the entry (not [SyncTransferRow]) so the
+         * Transferring row model stays free of error plumbing.
+         */
+        val error: UploadError? = null,
     )
 
     /** A chunk-progress sample from this device's Worker / BGTask. */
@@ -122,6 +134,16 @@ class SyncActivityAggregator(
                 displayName = progress.displayName,
                 progressFraction = clampedFraction,
                 status = SyncTransferStatus.Uploading,
+                // W5a sync-row-v2: thread the metadata fields through for the
+                // "{folder} · {size} · {percent}" line. Both are nullable on the
+                // producer; if a later emission drops them, keep the last known
+                // non-null value so the row's metadata doesn't flicker.
+                sizeBytes = progress.sizeBytes ?: existing?.row?.sizeBytes,
+                parentId = progress.parentId ?: existing?.row?.parentId,
+                // folderName is left null here — SyncViewModel owns the
+                // parentId→name cache and merges the resolved name into the row
+                // when it projects the aggregator state into SyncState (it can't
+                // be resolved synchronously inside this pure state machine).
             )
             copy[progress.uploadId] = Entry(
                 row = row,
@@ -156,9 +178,110 @@ class SyncActivityAggregator(
                         terminalAtMillis = now,
                     )
                 }
-                // Failed rows are W5a-3's surface — evict here so they don't linger
-                // in the Transferring section (AC-W5a-2-008).
-                is UploadTerminalEvent.Failed -> copy.remove(event.uploadId)
+                // W5a-3: Failed rows are RETAINED (not evicted) — they are the
+                // Failed section's surface and persist until the user retries or
+                // clears them (AC-W5a-3-001). They are split out of the
+                // Transferring list by SyncActivityState.transfers (status filter)
+                // so they never linger in the Transferring section
+                // (AC-W5a-2-008 preserved). A second terminal failure for the
+                // same id replaces the existing entry (keyed on uploadId — no
+                // duplicate row; ERR-W5a-3-002 / AC-W5a-3-020).
+                is UploadTerminalEvent.Failed -> {
+                    val base = existing ?: seedEntry(
+                        uploadId = event.uploadId,
+                        displayName = event.displayName,
+                        now = now,
+                    )
+                    copy[event.uploadId] = base.copy(
+                        row = base.row.copy(
+                            displayName = event.displayName,
+                            status = SyncTransferStatus.Failed,
+                        ),
+                        terminalAtMillis = now,
+                        error = event.error,
+                    )
+                }
+            }
+            publish(copy, now)
+        }
+    }
+
+    /**
+     * W5a-3 — optimistically remove the failed row for [uploadId] after a retry
+     * is dispatched. The Worker re-enqueue (driven by the ViewModel) repopulates
+     * a fresh Transferring row via `observeRunning()` once it starts; until then
+     * the row simply disappears from the Failed section. A no-op if [uploadId]
+     * is not a currently-failed row. Removing a row NEVER touches the DAO / upload
+     * pipeline (DUR-W5a-3-001/002) — pure view-side projection.
+     */
+    fun retry(uploadId: String) = removeFailed(setOf(uploadId))
+
+    /** W5a-3 — optimistically remove every failed row (Retry all). */
+    fun retryAll() = removeFailed(failedUploadIds())
+
+    /**
+     * W5a sync-row-v2 — optimistically remove the ACTIVE transfer row for
+     * [uploadId] after the user taps the row's × cancel. Mirrors [retry]'s
+     * optimistic removal but the inverse status guard: only `Queued`/`Uploading`
+     * rows are removable here, so a stray cancel can never evict a `Done` (about
+     * to evict on its own) or `Failed` row (owned by the Failed section's
+     * retry/clear). The actual upload abort is driven by the ViewModel
+     * (`UploadRepository.cancel`); this is the pure view-side removal. A no-op if
+     * [uploadId] is not a currently-active row. Removing a row NEVER touches the
+     * DAO / upload pipeline (DUR-001) — pure projection.
+     */
+    fun cancelTransfer(uploadId: String) {
+        _internal.update { current ->
+            val now = clock.now().toEpochMilliseconds()
+            val copy = LinkedHashMap(current.entries)
+            val status = copy[uploadId]?.row?.status
+            if (status == SyncTransferStatus.Queued || status == SyncTransferStatus.Uploading) {
+                copy.remove(uploadId)
+            }
+            publish(copy, now)
+        }
+    }
+
+    /** W5a-3 — per-row clear (×): drop one failed row from the view only. */
+    fun clear(uploadId: String) = removeFailed(setOf(uploadId))
+
+    /** W5a-3 — Clear all: drop every failed row from the view only. */
+    fun clearAll() = removeFailed(failedUploadIds())
+
+    /**
+     * BUG-2 — force the lazy [DONE_LINGER_MS] prune to run NOW. Eviction is
+     * otherwise lazy (re-evaluated only on the next mutation), so when the LAST
+     * upload completes and no further events arrive, its `Done` row would linger
+     * at 100% forever. The ViewModel schedules a call ~[DONE_LINGER_MS] after a
+     * terminal `Completed` so the row evicts even on a quiescent feed. No-op when
+     * nothing is expired.
+     */
+    fun pruneExpired() {
+        _internal.update { current ->
+            publish(LinkedHashMap(current.entries), clock.now().toEpochMilliseconds())
+        }
+    }
+
+    private fun failedUploadIds(): Set<String> =
+        _internal.value.entries.values
+            .filter { it.row.status == SyncTransferStatus.Failed }
+            .map { it.row.uploadId }
+            .toSet()
+
+    /**
+     * Remove the given failed [uploadIds] from the entry map. Only `Failed` rows
+     * are removable here — a request for a non-failed id is silently ignored so
+     * a stray retry/clear can never evict an active Transferring row.
+     */
+    private fun removeFailed(uploadIds: Set<String>) {
+        if (uploadIds.isEmpty()) return
+        _internal.update { current ->
+            val now = clock.now().toEpochMilliseconds()
+            val copy = LinkedHashMap(current.entries)
+            for (id in uploadIds) {
+                if (copy[id]?.row?.status == SyncTransferStatus.Failed) {
+                    copy.remove(id)
+                }
             }
             publish(copy, now)
         }
@@ -209,17 +332,27 @@ class SyncActivityAggregator(
         val ordered = working.values.sortedBy { it.firstSeenMillis }
         val orderedEntries = LinkedHashMap<String, Entry>(ordered.size)
         val rows = LinkedHashMap<String, SyncTransferRow>(ordered.size)
+        val errors = LinkedHashMap<String, UploadError?>(ordered.size)
+        val failedAt = LinkedHashMap<String, Long>(ordered.size)
         for (entry in ordered) {
             orderedEntries[entry.row.uploadId] = entry
             rows[entry.row.uploadId] = entry.row
+            errors[entry.row.uploadId] = entry.error
+            // For Failed rows, terminalAtMillis is the failure time — feed it
+            // through so SyncActivityState can order the Failed list oldest-first
+            // (WARN-1). A second failure restamps terminalAtMillis (Failed branch
+            // sets it to `now`), so the row re-sorts to the end.
+            if (entry.row.status == SyncTransferStatus.Failed) {
+                failedAt[entry.row.uploadId] = entry.terminalAtMillis ?: 0L
+            }
         }
         return Internal(
             entries = orderedEntries,
-            activityState = SyncActivityState.fromRows(rows),
+            activityState = SyncActivityState.fromRows(rows, errors, failedAt),
         )
     }
 
-    private companion object {
+    companion object {
         /** How long a completed row stays visible so the 100% tick registers. */
         const val DONE_LINGER_MS = 2_000L
     }

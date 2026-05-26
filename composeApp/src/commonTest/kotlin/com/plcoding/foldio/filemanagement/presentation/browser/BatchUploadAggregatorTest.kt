@@ -1,6 +1,6 @@
 package com.plcoding.foldio.filemanagement.presentation.browser
 
-import com.plcoding.foldio.upload.data.UploadTerminalEvent
+import com.plcoding.foldio.upload.domain.UploadTerminalEvent
 import com.plcoding.foldio.upload.domain.UploadError
 import kotlin.test.Test
 import kotlin.test.assertEquals

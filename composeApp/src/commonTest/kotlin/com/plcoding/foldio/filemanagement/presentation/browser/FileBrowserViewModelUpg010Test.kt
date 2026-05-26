@@ -1,5 +1,7 @@
 package com.plcoding.foldio.filemanagement.presentation.browser
 
+import com.plcoding.foldio.upload.domain.UploadProgressObserver
+
 import androidx.paging.PagingData
 import com.plcoding.foldio.auth.test.FakeNetworkObserver
 import com.plcoding.foldio.core.domain.util.DataError
@@ -965,6 +967,8 @@ private class Upg010FakeFileRepository : FileRepository {
 
     override suspend fun getItem(id: String): Result<Item, DataError> =
         Result.Failure(DataError.Remote.NOT_FOUND)
+
+    override suspend fun getCachedItem(id: String): Item? = null
 
     override suspend fun getRecents(limit: Int): Result<List<Item>, DataError> =
         Result.Success(emptyList())

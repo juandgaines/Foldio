@@ -1,5 +1,9 @@
 package com.plcoding.foldio.filemanagement.presentation.browser
 
+import com.plcoding.foldio.upload.domain.UploadTerminalEvent
+
+import com.plcoding.foldio.upload.domain.UploadProgressObserver
+
 import app.cash.turbine.test
 import com.plcoding.foldio.auth.test.FakeNetworkObserver
 import com.plcoding.foldio.core.domain.util.DataError

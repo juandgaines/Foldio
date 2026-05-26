@@ -13,6 +13,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.plcoding.foldio.core.designsystem.theme.FoldioTheme
 
@@ -156,8 +157,13 @@ fun FoldioDestructiveButton(
 }
 
 /**
- * Ghost / text-only button. No background, no border. Label colour `onSurface`.
- * Loading state mirrors the others — 20dp spinner replaces the label.
+ * Ghost / text-only button. No background, no border. Loading state mirrors the
+ * others — 20dp spinner replaces the label.
+ *
+ * [contentColor] defaults to `onSurface` (the canonical ghost label colour);
+ * callers may override it for a destructive-intent ghost action (e.g. a "Clear
+ * all" chip rendered in `colorScheme.error`). Stateless — the colour is hoisted,
+ * not remembered.
  *
  * Figma button frame `817:198` Kind=Ghost.
  */
@@ -168,6 +174,7 @@ fun FoldioGhostButton(
     enabled: Boolean = true,
     isLoading: Boolean = false,
     size: FoldioButtonSize = FoldioButtonSize.Default,
+    contentColor: Color = MaterialTheme.colorScheme.onSurface,
     modifier: Modifier = Modifier,
 ) {
     TextButton(
@@ -178,14 +185,14 @@ fun FoldioGhostButton(
         enabled = enabled && !isLoading,
         shape = FoldioTheme.shapes.buttonShape,
         colors = ButtonDefaults.textButtonColors(
-            contentColor = MaterialTheme.colorScheme.onSurface,
-            disabledContentColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f),
+            contentColor = contentColor,
+            disabledContentColor = contentColor.copy(alpha = 0.4f),
         ),
     ) {
         if (isLoading) {
             CircularProgressIndicator(
                 modifier = Modifier.size(20.dp),
-                color = MaterialTheme.colorScheme.onSurface,
+                color = contentColor,
                 strokeWidth = 2.dp
             )
         } else {

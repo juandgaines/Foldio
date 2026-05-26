@@ -1,5 +1,7 @@
 package com.plcoding.foldio.upload.data
 
+import com.plcoding.foldio.upload.domain.BackgroundUploadScheduler
+
 import com.plcoding.foldio.core.data.network.NetworkObserver
 import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
 import com.plcoding.foldio.core.domain.crypto.ChunkCipher

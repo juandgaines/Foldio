@@ -1,4 +1,4 @@
-package com.plcoding.foldio.upload.data
+package com.plcoding.foldio.upload.domain
 
 /**
  * Schedules upload work to run in a platform background runner that survives

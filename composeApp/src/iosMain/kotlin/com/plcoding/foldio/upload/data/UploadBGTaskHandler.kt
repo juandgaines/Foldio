@@ -1,5 +1,13 @@
 package com.plcoding.foldio.upload.data
 
+import com.plcoding.foldio.upload.domain.UploadTerminalEvent
+
+import com.plcoding.foldio.upload.domain.UploadRunningProgress
+
+import com.plcoding.foldio.upload.domain.UploadProgressSource
+
+import com.plcoding.foldio.upload.domain.BackgroundUploadScheduler
+
 import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
 import com.plcoding.foldio.core.domain.util.Result as DomainResult
 import com.plcoding.foldio.core.logging.FoldioLogger
@@ -174,6 +182,8 @@ object UploadBGTaskHandler {
                                     uploadId = row.uploadId,
                                     displayName = displayName,
                                     fraction = fraction,
+                                    sizeBytes = row.plaintextSize,
+                                    parentId = row.parentId,
                                 ),
                             )
                             runCatching {

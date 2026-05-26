@@ -1,5 +1,9 @@
 package com.plcoding.foldio.upload.data
 
+import com.plcoding.foldio.upload.domain.UploadProgressObserver
+
+import com.plcoding.foldio.upload.domain.BackgroundUploadScheduler
+
 import android.content.Context
 import androidx.work.BackoffPolicy
 import androidx.work.Constraints

@@ -1,4 +1,4 @@
-package com.plcoding.foldio.upload.data
+package com.plcoding.foldio.upload.domain
 
 import com.plcoding.foldio.upload.domain.UploadError
 import kotlinx.coroutines.flow.Flow
@@ -63,11 +63,22 @@ interface UploadProgressSource {
  * R5.2d — per-row running progress sample emitted by [UploadProgressSource]
  * during a Worker / BGTask chunk loop. Surfaced to the VM as
  * `aggregator.onProgress(uploadId, fraction)`.
+ *
+ * W5a — [sizeBytes] and [parentId] let the Sync transfer row render
+ * "folder · size · percent". Both are nullable because not every platform
+ * producer can populate them on every emission (e.g. a RUNNING WorkInfo
+ * recovered without its `PendingUpload` row, or a BGTask drain that only
+ * carries the chunk fraction). Consumers MUST tolerate `null`:
+ *  - `sizeBytes == null` → render no size segment (or "—").
+ *  - `parentId == null` → render no folder segment; the VM resolves
+ *    `parentId` → folder display name via `FileRepository.getItem(parentId)`.
  */
 data class UploadRunningProgress(
     val uploadId: String,
     val displayName: String,
     val fraction: Float,
+    val sizeBytes: Long? = null,
+    val parentId: String? = null,
 )
 
 /**

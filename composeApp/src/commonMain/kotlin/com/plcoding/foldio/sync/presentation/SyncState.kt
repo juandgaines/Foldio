@@ -43,10 +43,22 @@ data class SyncState(
     val queuedCount: Int = 0,
     val conflictsCount: Int = 0,
     /**
+     * Live "Failed" section rows from [SyncActivityAggregator] (W5a-3). This
+     * device's terminally-failed uploads, retained until the user retries or
+     * clears them (AC-W5a-3-005). Mirrored from [SyncActivityState.failed].
+     */
+    val failed: List<SyncFailedRow> = emptyList(),
+    /**
      * Aggregate fill for the footer pill — mean of every row's fraction
      * (PERF-003). Threaded straight from [SyncActivityState.aggregateFraction]
      * (the aggregator is the single source of truth) rather than re-derived
      * here, so the two can never drift (WARN-002).
      */
     val transfersAggregateFraction: Float = 0f,
-)
+) {
+    /**
+     * Count wired to the "Failed" chip badge (AC-W5a-3-005/022). Derived from
+     * [failed] so it can never drift from the rendered rows.
+     */
+    val failedCount: Int get() = failed.size
+}

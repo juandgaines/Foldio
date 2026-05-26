@@ -1,5 +1,9 @@
 package com.plcoding.foldio.sync.di
 
+import com.plcoding.foldio.upload.domain.UploadProgressObserver
+
+import com.plcoding.foldio.upload.domain.BackgroundUploadScheduler
+
 import com.plcoding.foldio.auth.di.ApplicationScopeQualifier
 import com.plcoding.foldio.sync.data.DataStoreSyncPreferences
 import com.plcoding.foldio.sync.data.KtorSyncRepository
@@ -82,10 +86,12 @@ val syncModule = module {
     // into the SyncViewModel, never into a composable.
     single { SyncActivityAggregator() }
 
-    // W5a-1 shell + W5a-2 transfers feed: Sync tab ViewModel. Pure consumer of
-    // SyncRepository.status/events + SyncPreferences.syncWifiOnly +
-    // UploadProgressObserver — it does NOT own the SSE lifecycle (that belongs
-    // to the SyncDispatcher single above). Recreated on tab re-entry; re-reads
+    // W5a-1 shell + W5a-2 transfers feed + W5a-3 Failed section: Sync tab
+    // ViewModel. Pure consumer of SyncRepository.status/events +
+    // SyncPreferences.syncWifiOnly + UploadProgressObserver — it does NOT own
+    // the SSE lifecycle (that belongs to the SyncDispatcher single above).
+    // W5a-3 retry re-enqueues failed uploads via BackgroundUploadScheduler
+    // (bound platform-side, autowired here). Recreated on tab re-entry; re-reads
     // the hot status StateFlow immediately (ERR-W5a-004) and re-attaches to the
     // shared aggregator's live state.
     viewModelOf(::SyncViewModel)

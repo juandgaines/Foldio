@@ -91,6 +91,19 @@ interface FileRepository {
 
     suspend fun getItem(id: String): Result<Item, DataError>
 
+    /**
+     * W5a — cache-only single-item read. Returns the locally cached [Item]
+     * for [id] or `null` if it isn't in Room. Never touches the network,
+     * unlike [getItem] (which is network-first with a cache fallback).
+     *
+     * Intended for cheap label resolution where a stale-but-present name is
+     * preferable to a network round-trip — e.g. the Sync transfer row
+     * resolving a `parentId` to its folder display name. The parent folder
+     * is virtually always already cached (you can't upload into a folder you
+     * haven't navigated to), so this stays offline-safe and jank-free.
+     */
+    suspend fun getCachedItem(id: String): Item?
+
     suspend fun getRecents(limit: Int = 20): Result<List<Item>, DataError>
 
     suspend fun getStorageUsage(): Result<StorageUsage, DataError>

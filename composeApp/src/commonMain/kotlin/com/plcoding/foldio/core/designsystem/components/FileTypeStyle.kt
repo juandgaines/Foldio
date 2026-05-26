@@ -57,10 +57,13 @@ fun rememberFileTypeStyle(
             backgroundColor = colorScheme.error,
             iconTint = colorScheme.onError,
         )
+        // Figma DS file-list-item: video category is RED (the `rememberFileTypeStyle`
+        // KDoc + sync-rows-spec §2 both call out "red for video"). Use the same
+        // `error`/`onError` token PDF uses — `tertiary` (purple) was a miscolor.
         "mp4", "mov", "avi" -> FileTypeStyle(
             icon = Icons.Default.Videocam,
-            backgroundColor = colorScheme.tertiary,
-            iconTint = colorScheme.onTertiary,
+            backgroundColor = colorScheme.error,
+            iconTint = colorScheme.onError,
         )
         "doc", "docx" -> FileTypeStyle(
             icon = Icons.Default.Description,

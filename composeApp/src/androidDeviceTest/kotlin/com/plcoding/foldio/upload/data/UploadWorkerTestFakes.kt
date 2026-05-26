@@ -46,6 +46,7 @@ internal class FakeUploadRepository : UploadRepository {
     override suspend fun uploadBatch(
         sources: List<SourceFile>,
         parentId: String?,
+        onEachEnqueued: suspend (BatchUploadEntry) -> Unit,
     ): DomainResult<List<BatchUploadEntry>, UploadError> =
         DomainResult.Failure(UploadError.SourceUnreadable())
 

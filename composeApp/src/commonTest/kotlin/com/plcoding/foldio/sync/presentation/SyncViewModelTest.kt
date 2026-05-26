@@ -1,14 +1,36 @@
 package com.plcoding.foldio.sync.presentation
 
 import app.cash.turbine.test
+import com.plcoding.foldio.core.domain.crypto.MasterKey
+import com.plcoding.foldio.core.domain.util.DataError
+import com.plcoding.foldio.core.domain.util.EmptyResult
+import com.plcoding.foldio.core.domain.util.Result
+import com.plcoding.foldio.filemanagement.domain.BatchOperationHandle
+import com.plcoding.foldio.filemanagement.domain.BatchOperationStatus
+import com.plcoding.foldio.filemanagement.domain.FileKind
+import com.plcoding.foldio.filemanagement.domain.FileRepository
+import com.plcoding.foldio.filemanagement.domain.FileType
+import com.plcoding.foldio.filemanagement.domain.Item
+import com.plcoding.foldio.filemanagement.domain.PaginatedItems
+import com.plcoding.foldio.filemanagement.domain.SortBy
+import com.plcoding.foldio.filemanagement.domain.SortOrder
+import com.plcoding.foldio.filemanagement.domain.StorageUsage
 import com.plcoding.foldio.sync.domain.SyncEvent
 import com.plcoding.foldio.sync.domain.SyncPreferences
 import com.plcoding.foldio.sync.domain.SyncRepository
 import com.plcoding.foldio.sync.domain.SyncStatus
-import com.plcoding.foldio.upload.data.UploadProgressObserver
-import com.plcoding.foldio.upload.data.UploadProgressSource
-import com.plcoding.foldio.upload.data.UploadRunningProgress
-import com.plcoding.foldio.upload.data.UploadTerminalEvent
+import com.plcoding.foldio.upload.domain.BackgroundUploadScheduler
+import com.plcoding.foldio.upload.domain.UploadProgressObserver
+import com.plcoding.foldio.upload.domain.UploadProgressSource
+import com.plcoding.foldio.upload.domain.UploadRunningProgress
+import com.plcoding.foldio.upload.domain.UploadTerminalEvent
+import com.plcoding.foldio.upload.domain.BatchUploadEntry
+import com.plcoding.foldio.upload.domain.SourceFile
+import com.plcoding.foldio.upload.domain.UploadError
+import com.plcoding.foldio.upload.domain.UploadProgress
+import com.plcoding.foldio.upload.domain.UploadRepository
+import androidx.paging.PagingData
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -70,7 +92,18 @@ class SyncViewModelTest {
         preferences: FakeSyncPreferences = FakeSyncPreferences(),
         observer: UploadProgressObserver = UploadProgressObserver(FakeUploadProgressSource()),
         aggregator: SyncActivityAggregator = SyncActivityAggregator(),
-    ) = SyncViewModel(repository, preferences, observer, aggregator)
+        scheduler: FakeBackgroundUploadScheduler = FakeBackgroundUploadScheduler(),
+        uploadRepository: FakeUploadRepository = FakeUploadRepository(),
+        fileRepository: FakeFileRepository = FakeFileRepository(),
+    ) = SyncViewModel(
+        repository,
+        preferences,
+        observer,
+        aggregator,
+        scheduler,
+        uploadRepository,
+        fileRepository,
+    )
 
     // region AC-006-100..104 / AC-W5a-1-005 — status → state mapping
 
@@ -470,6 +503,274 @@ class SyncViewModelTest {
         }
     }
 
+    @Test
+    fun `transfer row resolves parent folder name from FileRepository`() = runTest {
+        // sync-row-v2 §0 — a progress sample carrying a parentId triggers a
+        // getItem lookup; the resolved folder name lands on the row's folderName.
+        val source = FakeUploadProgressSource()
+        val fileRepository = FakeFileRepository().apply {
+            putItem(folderItem(id = "p1", name = "Design"))
+        }
+        val vm = viewModel(observer = UploadProgressObserver(source), fileRepository = fileRepository)
+
+        vm.state.test {
+            awaitItem() // seed
+            source.emitRunning(
+                UploadRunningProgress(
+                    uploadId = "u1",
+                    displayName = "banner.png",
+                    fraction = 0.4f,
+                    sizeBytes = 2_200_000L,
+                    parentId = "p1",
+                ),
+            )
+            // The folder name lands once the Room-only getCachedItem resolves
+            // (immediate under the unconfined dispatcher → republish).
+            val latest = expectMostRecentItem()
+            assertEquals("Design", latest.transfers.first().folderName)
+            assertEquals(listOf("p1"), fileRepository.getCachedItemCalls)
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `parent folder name is resolved once and cached for repeat parentIds`() = runTest {
+        // The in-VM cache de-dupes: a second progress sample for the same parentId
+        // must NOT fire a second getCachedItem lookup.
+        val source = FakeUploadProgressSource()
+        val fileRepository = FakeFileRepository().apply {
+            putItem(folderItem(id = "p1", name = "Recordings"))
+        }
+        val vm = viewModel(observer = UploadProgressObserver(source), fileRepository = fileRepository)
+
+        vm.state.test {
+            awaitItem()
+            source.emitRunning(
+                UploadRunningProgress("u1", "a.mp4", 0.2f, sizeBytes = 1L, parentId = "p1"),
+            )
+            source.emitRunning(
+                UploadRunningProgress("u2", "b.mp4", 0.3f, sizeBytes = 2L, parentId = "p1"),
+            )
+            val latest = expectMostRecentItem()
+            assertEquals("Recordings", latest.transfers[0].folderName)
+            assertEquals("Recordings", latest.transfers[1].folderName)
+            // Exactly one lookup for the shared parentId.
+            assertEquals(listOf("p1"), fileRepository.getCachedItemCalls)
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `unresolved folder name leaves the row without a folder segment`() = runTest {
+        // A cache miss (folder not in Room) keeps folderName null — the row
+        // renders without a folder segment rather than blocking or erroring.
+        val source = FakeUploadProgressSource()
+        val fileRepository = FakeFileRepository() // no items → getCachedItem returns null
+        val vm = viewModel(observer = UploadProgressObserver(source), fileRepository = fileRepository)
+
+        vm.state.test {
+            awaitItem()
+            source.emitRunning(
+                UploadRunningProgress("u1", "a.png", 0.5f, sizeBytes = 10L, parentId = "missing"),
+            )
+            val latest = expectMostRecentItem()
+            assertEquals(null, latest.transfers.first().folderName)
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `OnCancelTransfer cancels the upload and removes the active row`() = runTest {
+        // sync-row-v2 §4b — the × cancel aborts via UploadRepository.cancel and
+        // optimistically removes the active Transferring row.
+        val source = FakeUploadProgressSource()
+        val uploadRepository = FakeUploadRepository()
+        val vm = viewModel(
+            observer = UploadProgressObserver(source),
+            uploadRepository = uploadRepository,
+        )
+
+        vm.state.test {
+            awaitItem()
+            source.emitRunning(UploadRunningProgress("u1", "a.png", 0.4f))
+            assertEquals(1, expectMostRecentItem().transferringCount)
+
+            vm.onAction(SyncAction.OnCancelTransfer("u1"))
+
+            assertEquals(0, expectMostRecentItem().transferringCount)
+            assertEquals(listOf("u1"), uploadRepository.cancelCalls)
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    // endregion
+
+    // region W5a-3 — Failed section retry / clear wiring
+
+    @Test
+    fun `local terminal failed surfaces a failed row retained in state`() = runTest {
+        // AC-W5a-3-001/005 — Failed rows are retained (not evicted) and mirrored
+        // into SyncState.failed; they are NOT in the Transferring list.
+        val source = FakeUploadProgressSource()
+        val vm = viewModel(observer = UploadProgressObserver(source))
+
+        vm.state.test {
+            awaitItem()
+            source.emitRunning(
+                UploadRunningProgress(uploadId = "u1", displayName = "a.png", fraction = 0.5f),
+            )
+            source.emitTerminal(
+                UploadTerminalEvent.Failed("u1", "a.png", UploadError.FileTooLarge),
+            )
+            val latest = expectMostRecentItem()
+            assertEquals(1, latest.failed.size)
+            assertEquals("a.png", latest.failed.first().displayName)
+            assertEquals(UploadError.FileTooLarge, latest.failed.first().error)
+            assertEquals(1, latest.failedCount)
+            assertEquals(0, latest.transferringCount)
+            assertTrue(latest.transfers.isEmpty())
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `OnRetryFailed re-enqueues the upload and removes the failed row`() = runTest {
+        // AC-W5a-3-014/018 — retry calls enqueueUpload and optimistically drops
+        // the row from the Failed section.
+        val source = FakeUploadProgressSource()
+        val scheduler = FakeBackgroundUploadScheduler()
+        val vm = viewModel(observer = UploadProgressObserver(source), scheduler = scheduler)
+
+        vm.state.test {
+            awaitItem()
+            source.emitTerminal(
+                UploadTerminalEvent.Failed("u1", "a.png", UploadError.ChecksumMismatch),
+            )
+            assertEquals(1, expectMostRecentItem().failedCount)
+
+            vm.onAction(SyncAction.OnRetryFailed("u1"))
+
+            assertEquals(listOf("u1"), scheduler.enqueuedIds)
+            assertEquals(0, expectMostRecentItem().failedCount)
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `OnClearFailed removes the row without re-enqueueing`() = runTest {
+        // AC-W5a-3-011 / DUR-W5a-3-002 — clear is view-only; no scheduler call.
+        val source = FakeUploadProgressSource()
+        val scheduler = FakeBackgroundUploadScheduler()
+        val vm = viewModel(observer = UploadProgressObserver(source), scheduler = scheduler)
+
+        vm.state.test {
+            awaitItem()
+            source.emitTerminal(UploadTerminalEvent.Failed("u1", "a.png", null))
+            assertEquals(1, expectMostRecentItem().failedCount)
+
+            vm.onAction(SyncAction.OnClearFailed("u1"))
+
+            assertEquals(0, expectMostRecentItem().failedCount)
+            assertTrue(scheduler.enqueuedIds.isEmpty())
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `OnRetryAllFailed re-enqueues every failed upload`() = runTest {
+        // AC-W5a-3-014 — Retry all re-enqueues each failed id.
+        val source = FakeUploadProgressSource()
+        val scheduler = FakeBackgroundUploadScheduler()
+        val vm = viewModel(observer = UploadProgressObserver(source), scheduler = scheduler)
+
+        vm.state.test {
+            awaitItem()
+            source.emitTerminal(UploadTerminalEvent.Failed("u1", "a.png", UploadError.FileTooLarge))
+            source.emitTerminal(UploadTerminalEvent.Failed("u2", "b.png", UploadError.SessionExpired))
+            assertEquals(2, expectMostRecentItem().failedCount)
+
+            vm.onAction(SyncAction.OnRetryAllFailed)
+
+            assertEquals(listOf("u1", "u2"), scheduler.enqueuedIds)
+            assertEquals(0, expectMostRecentItem().failedCount)
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `OnRetryAllFailed continues after a single enqueue failure`() = runTest {
+        // AC-W5a-3-016 / REL-W5a-3-004 — one bad enqueue must not abort the rest;
+        // the failing row stays in Failed, the others are removed.
+        val source = FakeUploadProgressSource()
+        val scheduler = FakeBackgroundUploadScheduler().apply { throwForId = "u1" }
+        val vm = viewModel(observer = UploadProgressObserver(source), scheduler = scheduler)
+
+        vm.state.test {
+            awaitItem()
+            source.emitTerminal(UploadTerminalEvent.Failed("u1", "a.png", UploadError.FileTooLarge))
+            source.emitTerminal(UploadTerminalEvent.Failed("u2", "b.png", UploadError.SessionExpired))
+            assertEquals(2, expectMostRecentItem().failedCount)
+
+            vm.onAction(SyncAction.OnRetryAllFailed)
+
+            // Both enqueue attempts were made; u1 threw (row retained), u2 removed.
+            assertEquals(listOf("u1", "u2"), scheduler.enqueuedIds)
+            val latest = expectMostRecentItem()
+            assertEquals(1, latest.failedCount)
+            assertEquals("u1", latest.failed.first().uploadId)
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `retry enqueue failure keeps the failed row and emits ShowError`() = runTest {
+        // WARN-2 / REL-W5a-3-004 — when enqueueUpload throws, the row is NOT
+        // dropped (kept so the user can retry again) AND a one-time ShowError is
+        // emitted so the failure is visible rather than silently swallowed.
+        val source = FakeUploadProgressSource()
+        val scheduler = FakeBackgroundUploadScheduler().apply { throwForId = "u1" }
+        val vm = viewModel(observer = UploadProgressObserver(source), scheduler = scheduler)
+
+        // Collect state so the VM's onStart collectors bootstrap, then seed a failure.
+        vm.state.test {
+            awaitItem()
+            source.emitTerminal(UploadTerminalEvent.Failed("u1", "a.png", UploadError.FileTooLarge))
+            assertEquals(1, expectMostRecentItem().failedCount)
+
+            vm.events.test {
+                vm.onAction(SyncAction.OnRetryFailed("u1"))
+
+                // The enqueue was attempted, threw, and the row was KEPT.
+                assertEquals(listOf("u1"), scheduler.enqueuedIds)
+                assertTrue(awaitItem() is SyncEvent.ShowError)
+                cancelAndIgnoreRemainingEvents()
+            }
+            assertEquals(1, expectMostRecentItem().failedCount)
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `OnClearAllFailed removes all rows without re-enqueueing`() = runTest {
+        // AC-W5a-3-015 / DUR-W5a-3-001 — Clear all is view-only.
+        val source = FakeUploadProgressSource()
+        val scheduler = FakeBackgroundUploadScheduler()
+        val vm = viewModel(observer = UploadProgressObserver(source), scheduler = scheduler)
+
+        vm.state.test {
+            awaitItem()
+            source.emitTerminal(UploadTerminalEvent.Failed("u1", "a.png", UploadError.FileTooLarge))
+            source.emitTerminal(UploadTerminalEvent.Failed("u2", "b.png", null))
+            assertEquals(2, expectMostRecentItem().failedCount)
+
+            vm.onAction(SyncAction.OnClearAllFailed)
+
+            assertEquals(0, expectMostRecentItem().failedCount)
+            assertTrue(scheduler.enqueuedIds.isEmpty())
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
     // endregion
 }
 
@@ -532,6 +833,182 @@ private class FakeUploadProgressSource : UploadProgressSource {
     suspend fun emitRunning(progress: UploadRunningProgress) = running.emit(progress)
     suspend fun emitTerminal(event: UploadTerminalEvent) = terminal.emit(event)
 }
+
+/**
+ * Driveable [BackgroundUploadScheduler] fake for the W5a-3 retry tests. Records
+ * each [enqueueUpload] call so a test can assert which ids were re-enqueued, and
+ * can be set to throw on a specific id to exercise the "one bad enqueue does not
+ * abort Retry all" path (AC-W5a-3-016 / REL-W5a-3-004).
+ */
+private class FakeBackgroundUploadScheduler : BackgroundUploadScheduler {
+
+    val enqueuedIds = mutableListOf<String>()
+    var throwForId: String? = null
+
+    override suspend fun enqueueUpload(uploadId: String) {
+        enqueuedIds += uploadId
+        if (uploadId == throwForId) error("simulated enqueue failure for $uploadId")
+    }
+
+    override suspend fun cancelUpload(uploadId: String) = Unit
+    override suspend fun cancelAllUploads() = Unit
+}
+
+/**
+ * Driveable [UploadRepository] fake for the W5a sync-row-v2 cancel tests. Records
+ * each [cancel] call so a test can assert the × affordance aborted the right
+ * upload. Every other member is inert — the VM only calls [cancel].
+ */
+private class FakeUploadRepository : UploadRepository {
+
+    val cancelCalls = mutableListOf<String>()
+
+    override suspend fun upload(
+        source: SourceFile,
+        parentId: String?,
+        baseVersionId: String?,
+        keepBothToken: String?,
+    ): Result<String, UploadError> = Result.Success("upload-id")
+
+    override suspend fun uploadBatch(
+        sources: List<SourceFile>,
+        parentId: String?,
+        onEachEnqueued: suspend (BatchUploadEntry) -> Unit,
+    ): Result<List<BatchUploadEntry>, UploadError> = Result.Success(emptyList())
+
+    override suspend fun resume(uploadId: String): Result<Item, UploadError> =
+        Result.Failure(UploadError.SessionExpired)
+
+    override suspend fun resumeUpload(
+        uploadId: String,
+        masterKey: MasterKey,
+    ): Result<Item, UploadError> = Result.Failure(UploadError.SessionExpired)
+
+    override suspend fun cancel(uploadId: String): Result<Unit, UploadError> {
+        cancelCalls += uploadId
+        return Result.Success(Unit)
+    }
+
+    override suspend fun cancelAllUploads() = Unit
+
+    override fun observeProgress(correlationId: String): Flow<UploadProgress> = emptyFlow()
+}
+
+/**
+ * Driveable [FileRepository] fake for the W5a sync-row-v2 folder-name resolution
+ * tests. Only [getCachedItem] is meaningful — the Room-only lookup the VM uses
+ * for per-row folder labels. It returns the item put via [putItem] (or `null` on
+ * a miss) and records each lookup in [getCachedItemCalls] so a test can assert
+ * the cache de-dupes repeat parentIds. Every other member is an inert stub
+ * (mirrors `RecordingFileRepository` in `SyncEventDispatcherTest`).
+ */
+private class FakeFileRepository : FileRepository {
+
+    private val items = mutableMapOf<String, Item>()
+    val getCachedItemCalls = mutableListOf<String>()
+
+    fun putItem(item: Item) {
+        items[item.id] = item
+    }
+
+    override suspend fun getCachedItem(id: String): Item? {
+        getCachedItemCalls += id
+        return items[id]
+    }
+
+    override suspend fun getItem(id: String): Result<Item, DataError> =
+        items[id]?.let { Result.Success(it) }
+            ?: Result.Failure(DataError.Remote.NOT_FOUND)
+
+    override fun pagedItems(
+        parentId: String?,
+        sortBy: SortBy,
+        sortOrder: SortOrder,
+        kindFilter: FileKind?,
+        filesOnly: Boolean,
+    ): Flow<PagingData<Item>> = flowOf(PagingData.empty())
+
+    override fun searchPaged(query: String, parentId: String?): Flow<PagingData<Item>> =
+        flowOf(PagingData.empty())
+
+    override fun pagedRecents(): Flow<PagingData<Item>> = flowOf(PagingData.empty())
+
+    override fun observeFolderChildren(parentId: String?): Flow<List<Item>> = flowOf(emptyList())
+
+    override suspend fun getItems(
+        parentId: String?,
+        cursor: String?,
+        limit: Int,
+    ): Result<PaginatedItems, DataError> =
+        Result.Success(PaginatedItems(emptyList(), null, hasMore = false))
+
+    override suspend fun getRecents(limit: Int): Result<List<Item>, DataError> =
+        Result.Success(emptyList())
+
+    override suspend fun getStorageUsage(): Result<StorageUsage, DataError> =
+        Result.Success(StorageUsage(totalBytes = 0L, usedBytes = 0L, versionHistoryBytes = 0L))
+
+    override suspend fun createFolder(name: String, parentId: String?): Result<Item, DataError> =
+        Result.Failure(DataError.Remote.UNKNOWN)
+
+    override suspend fun renameItem(
+        id: String,
+        name: String,
+        baseVersionId: String?,
+    ): Result<Item, DataError> = Result.Failure(DataError.Remote.UNKNOWN)
+
+    override suspend fun moveItem(
+        id: String,
+        targetParentId: String,
+        baseVersionId: String?,
+    ): Result<Item, DataError> = Result.Failure(DataError.Remote.UNKNOWN)
+
+    override suspend fun deleteItem(id: String): EmptyResult<DataError> = Result.Success(Unit)
+
+    override suspend fun batchDelete(itemIds: List<String>): EmptyResult<DataError> =
+        Result.Success(Unit)
+
+    override suspend fun batchMove(
+        itemIds: List<String>,
+        targetParentId: String?,
+    ): EmptyResult<DataError> = Result.Success(Unit)
+
+    override suspend fun batchDeleteAsync(
+        itemIds: List<String>,
+    ): Result<BatchOperationHandle, DataError> = Result.Success(BatchOperationHandle("op-0", 0))
+
+    override suspend fun batchMoveAsync(
+        itemIds: List<String>,
+        targetParentId: String?,
+    ): Result<BatchOperationHandle, DataError> = Result.Success(BatchOperationHandle("op-0", 0))
+
+    override suspend fun pollBatchDeleteStatus(
+        operationId: String,
+    ): Result<BatchOperationStatus, DataError> = Result.Failure(DataError.Remote.UNKNOWN)
+
+    override suspend fun pollBatchMoveStatus(
+        operationId: String,
+    ): Result<BatchOperationStatus, DataError> = Result.Failure(DataError.Remote.UNKNOWN)
+
+    override suspend fun countChildren(parentId: String): Int = 0
+
+    override suspend fun invalidateItem(itemId: String) = Unit
+
+    override suspend fun invalidateAll() = Unit
+}
+
+/** A folder [Item] stub for the folder-name resolution tests. */
+private fun folderItem(id: String, name: String): Item = Item(
+    id = id,
+    name = name,
+    type = FileType.FOLDER,
+    parentId = null,
+    mimeType = null,
+    sizeBytes = null,
+    currentVersionId = null,
+    createdAt = kotlin.time.Instant.fromEpochMilliseconds(0L),
+    updatedAt = kotlin.time.Instant.fromEpochMilliseconds(0L),
+)
 
 /**
  * Driveable [SyncPreferences] fake for VM tests. Backs [syncWifiOnly] with a

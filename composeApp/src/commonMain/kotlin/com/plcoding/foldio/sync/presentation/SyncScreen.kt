@@ -1,22 +1,43 @@
 package com.plcoding.foldio.sync.presentation
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudQueue
+import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Upload
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -26,30 +47,41 @@ import com.plcoding.foldio.core.designsystem.components.BrowseTopBarVariant
 import com.plcoding.foldio.core.designsystem.components.ConnectionPinState
 import com.plcoding.foldio.core.designsystem.components.FileTypeIcon
 import com.plcoding.foldio.core.designsystem.components.FoldioBrowseTopBar
+import com.plcoding.foldio.core.designsystem.components.FoldioButtonSize
 import com.plcoding.foldio.core.designsystem.components.FoldioConnectionPin
 import com.plcoding.foldio.core.designsystem.components.FoldioEmptyState
+import com.plcoding.foldio.core.designsystem.components.FoldioGhostButton
 import com.plcoding.foldio.core.designsystem.components.FoldioInlineCard
 import com.plcoding.foldio.core.designsystem.components.FoldioListSectionHeader
 import com.plcoding.foldio.core.designsystem.components.FoldioOperationsPill
-import com.plcoding.foldio.core.designsystem.components.FoldioProgressBarFullWidth
 import com.plcoding.foldio.core.designsystem.components.FoldioScaffold
-import com.plcoding.foldio.core.designsystem.components.FoldioSortChipsRow
+import com.plcoding.foldio.core.designsystem.components.FoldioSnackbar
+import com.plcoding.foldio.core.designsystem.components.FoldioSnackbarKind
+import com.plcoding.foldio.core.designsystem.components.FoldioSnackbarVisuals
 import com.plcoding.foldio.core.designsystem.components.FoldioSyncErrorBanner
 import com.plcoding.foldio.core.designsystem.components.HorizontalSpacer
 import com.plcoding.foldio.core.designsystem.components.InlineCardKind
 import com.plcoding.foldio.core.designsystem.components.OperationsPillState
-import com.plcoding.foldio.core.designsystem.components.VerticalSpacer
+import com.plcoding.foldio.core.domain.util.formatFileSize
 import com.plcoding.foldio.core.designsystem.theme.extended
 import com.plcoding.foldio.sync.domain.SyncStatus
+import com.plcoding.foldio.core.presentation.toUploadUiText
 import foldio.composeapp.generated.resources.Res
 import foldio.composeapp.generated.resources.sync_banner_offline
 import foldio.composeapp.generated.resources.sync_banner_paused
 import foldio.composeapp.generated.resources.sync_banner_wifi_only
 import foldio.composeapp.generated.resources.sync_chip_all
 import foldio.composeapp.generated.resources.sync_chip_conflicts
+import foldio.composeapp.generated.resources.sync_chip_failed
 import foldio.composeapp.generated.resources.sync_chip_queued
 import foldio.composeapp.generated.resources.sync_chip_transferring
-import foldio.composeapp.generated.resources.sync_chip_with_count
+import foldio.composeapp.generated.resources.sync_failed_clear_all
+import foldio.composeapp.generated.resources.sync_failed_generic_error
+import foldio.composeapp.generated.resources.sync_failed_retry
+import foldio.composeapp.generated.resources.sync_failed_retry_all
+import foldio.composeapp.generated.resources.sync_failed_row_a11y
+import foldio.composeapp.generated.resources.sync_failed_section
+import foldio.composeapp.generated.resources.sync_failed_section_count
 import foldio.composeapp.generated.resources.sync_empty_no_conflicts_subtitle
 import foldio.composeapp.generated.resources.sync_empty_no_conflicts_title
 import foldio.composeapp.generated.resources.sync_empty_nothing_subtitle
@@ -67,10 +99,15 @@ import foldio.composeapp.generated.resources.sync_header_synced
 import foldio.composeapp.generated.resources.sync_scope_chips_a11y
 import foldio.composeapp.generated.resources.sync_status_indicator_a11y
 import foldio.composeapp.generated.resources.sync_tab_title
+import foldio.composeapp.generated.resources.sync_row_metadata_separator
+import foldio.composeapp.generated.resources.sync_transfer_cancel
+import foldio.composeapp.generated.resources.sync_transfer_cancel_a11y
 import foldio.composeapp.generated.resources.sync_transfer_row_a11y
 import foldio.composeapp.generated.resources.sync_transfer_row_metadata
 import foldio.composeapp.generated.resources.sync_transferring_section
 import foldio.composeapp.generated.resources.sync_transferring_section_count
+import foldio.composeapp.generated.resources.sync_status_uploading
+import foldio.composeapp.generated.resources.sync_status_item_error
 import org.jetbrains.compose.resources.stringResource
 import kotlin.math.roundToInt
 
@@ -99,15 +136,31 @@ fun SyncScreen(
     state: SyncState,
     onAction: (SyncAction) -> Unit,
     modifier: Modifier = Modifier,
+    snackbarHostState: SnackbarHostState? = null,
 ) {
     // AC-W5a-2-024: the TRANSFERRING chip filters the body to the Transferring
-    // section only. The ALL chip shows it alongside (future) sections. Any
+    // section only. The ALL chip shows it alongside the Failed section. Any
     // other chip hides it.
     val showTransferring = state.transfers.isNotEmpty() &&
         (state.selectedChip == SyncScopeChip.ALL || state.selectedChip == SyncScopeChip.TRANSFERRING)
+    // AC-W5a-3-023: the FAILED chip filters the body to the Failed section only.
+    // ALL stacks it below Transferring. Any other chip hides it.
+    val showFailed = state.failed.isNotEmpty() &&
+        (state.selectedChip == SyncScopeChip.ALL || state.selectedChip == SyncScopeChip.FAILED)
 
     FoldioScaffold(
         modifier = modifier,
+        snackbarHostState = snackbarHostState,
+        // WARN-2: retry-enqueue failures surface via SyncEvent.ShowError →
+        // showSnackbar(FoldioSnackbarVisuals(kind = ERROR)). Route through the DS
+        // FoldioSnackbar so the error chrome matches the rest of the app.
+        snackbarContent = { data ->
+            val kind = (data.visuals as? FoldioSnackbarVisuals)?.kind ?: FoldioSnackbarKind.INFO
+            FoldioSnackbar(
+                message = data.visuals.message,
+                kind = kind,
+            )
+        },
         topBar = {
             FoldioBrowseTopBar(
                 title = stringResource(Res.string.sync_tab_title),
@@ -137,9 +190,15 @@ fun SyncScreen(
                 onChipSelected = { onAction(SyncAction.OnChipSelected(it)) },
             )
 
-            if (showTransferring) {
-                SyncTransferringSection(
-                    transfers = state.transfers,
+            if (showTransferring || showFailed) {
+                // A single scrollable body so Transferring + Failed stack under
+                // ALL (AC-W5a-3, body composition) without nested scroll
+                // containers. Each section is keyed so a per-row change
+                // recomposes only the affected row (PERF-W5a-3-001).
+                SyncActivityBody(
+                    transfers = if (showTransferring) state.transfers else emptyList(),
+                    failed = if (showFailed) state.failed else emptyList(),
+                    onAction = onAction,
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth(),
@@ -157,9 +216,12 @@ fun SyncScreen(
                 }
             }
 
-            // AC-W5a-2-021: the pill is absent when there are no transfers.
+            // AC-W5a-2-021 + BUG-2: the pill summarizes ACTIVE work, so it shows
+            // only while something is actually in progress — never "0 in progress".
+            // (`transfers` can be briefly non-empty with a lingering 100% Done row,
+            // but transferringCount counts only Queued/Uploading.)
             // onClick is a no-op placeholder this PR — tap-to-detail is W5a-5.
-            if (state.transfers.isNotEmpty()) {
+            if (state.transferringCount > 0) {
                 SyncTransfersPill(
                     state = state,
                     modifier = Modifier
@@ -172,102 +234,414 @@ fun SyncScreen(
 }
 
 /**
- * The "Transferring" section: a [FoldioListSectionHeader] with the active item
- * count followed by one [SyncTransferItem] per in-flight upload. Uses a
- * [LazyColumn] keyed on `uploadId` so a fraction change recomposes only the
- * row that moved (PERF-001) and 10+ rows scroll jank-free.
+ * The activity body: a single [LazyColumn] stacking the "Transferring" section
+ * (one [SyncTransferItem] per in-flight upload) above the "Failed" section (one
+ * [SyncFailedItem] per terminally-failed upload). Either list may be empty —
+ * the caller passes empty lists to apply the chip filter (TRANSFERRING → only
+ * transfers; FAILED → only failed; ALL → both). Keyed on `uploadId` so a
+ * per-row change recomposes only the affected row (PERF-W5a-3-001) and 10+ rows
+ * scroll jank-free.
  */
 @Composable
-private fun SyncTransferringSection(
+private fun SyncActivityBody(
     transfers: List<SyncTransferRow>,
+    failed: List<SyncFailedRow>,
+    onAction: (SyncAction) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    LazyColumn(modifier = modifier) {
-        item(key = "transferring-header") {
-            FoldioListSectionHeader(
-                label = stringResource(Res.string.sync_transferring_section),
-                trailing = {
-                    Text(
-                        text = stringResource(
-                            Res.string.sync_transferring_section_count,
-                            transfers.size,
-                        ),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                },
-            )
+    // sync-rows-spec §1: body has 8dp top padding; cards are siblings with an
+    // 8dp inter-row gap (`flex flex-col gap-8`).
+    LazyColumn(
+        modifier = modifier,
+        contentPadding = PaddingValues(top = 8.dp, bottom = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        if (transfers.isNotEmpty()) {
+            item(key = "transferring-header") {
+                FoldioListSectionHeader(
+                    label = stringResource(Res.string.sync_transferring_section),
+                    trailing = {
+                        Text(
+                            text = stringResource(
+                                Res.string.sync_transferring_section_count,
+                                transfers.size,
+                            ),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    },
+                )
+            }
+            items(items = transfers, key = { "transfer-${it.uploadId}" }) { row ->
+                SyncTransferItem(row = row, onAction = onAction)
+            }
         }
-        items(items = transfers, key = { it.uploadId }) { row ->
-            SyncTransferItem(row = row)
+
+        // AC-W5a-3-017: the entire Failed section (header + action chips + rows)
+        // is present only when there is at least one failed row.
+        //
+        // DEVIATION (flag for Phase 6 audit): sync-rows-spec §8b draws the section
+        // header as [colored dot + title] on the left with "Retry all" / "Clear
+        // all" links inline on the right. We keep the existing
+        // FoldioListSectionHeader (title + count) plus a separate action-chips
+        // row below — same affordances, simpler composition. Reconciling to the
+        // exact §8b header layout is DS-header work, not row work.
+        if (failed.isNotEmpty()) {
+            item(key = "failed-header") {
+                FoldioListSectionHeader(
+                    label = stringResource(Res.string.sync_failed_section),
+                    trailing = {
+                        Text(
+                            text = stringResource(
+                                Res.string.sync_failed_section_count,
+                                failed.size,
+                            ),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    },
+                )
+            }
+            // AC-W5a-3-013: "Retry all" + "Clear all" action chips below the header.
+            item(key = "failed-actions") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp),
+                ) {
+                    FoldioGhostButton(
+                        text = stringResource(Res.string.sync_failed_retry_all),
+                        onClick = { onAction(SyncAction.OnRetryAllFailed) },
+                        size = FoldioButtonSize.XS,
+                    )
+                    HorizontalSpacer(width = 8.dp)
+                    // Designer polish: "Clear all" is destructive-intent — render
+                    // its ghost label in colorScheme.error (red), not neutral.
+                    FoldioGhostButton(
+                        text = stringResource(Res.string.sync_failed_clear_all),
+                        onClick = { onAction(SyncAction.OnClearAllFailed) },
+                        size = FoldioButtonSize.XS,
+                        contentColor = MaterialTheme.colorScheme.error,
+                    )
+                }
+            }
+            items(items = failed, key = { "failed-${it.uploadId}" }) { row ->
+                SyncFailedItem(row = row, onAction = onAction)
+            }
         }
     }
 }
 
 /**
- * A single read-only transfer row: file-type icon, name, a percent metadata
- * line, and a determinate [FoldioProgressBarFullWidth] beneath. Built as a
- * purpose-made row (not [com.plcoding.foldio.core.designsystem.components.FileItemRow])
- * because transfer rows carry no overflow/long-press/cancel affordances in
- * W5a-2 (OOS-005) and add a progress bar the file row does not model. The
- * percent is folded into a single a11y description on the row. Every row is one
- * of this device's in-flight uploads (in-flight progress is local-only —
- * DEV-W5a-2-003), so there is no device-origin label.
+ * A single Failed card (sync-rows-spec §5b): a 12dp-radius `surfaceContainer`
+ * card holding the 48dp file-type icon, the file name, a `{folder} · {size} ·
+ * {reason}` metadata line (the reason mapped from [SyncFailedRow.error] via
+ * `UploadError.toUploadUiText()` — never crypto / server-internal detail,
+ * SEC-W5a-3-002), then an outlined `↻ Retry` chip and a red [SyncBadge]. Per
+ * spec there is NO per-row × on Failed rows — clearing is the section-level
+ * "Clear all". Every row is one of this device's failed uploads.
  */
 @Composable
-private fun SyncTransferItem(row: SyncTransferRow) {
-    val percent = (row.progressFraction * 100).roundToInt().coerceIn(0, 100)
-    val metadata = stringResource(Res.string.sync_transfer_row_metadata, percent)
-    val rowDescription = stringResource(Res.string.sync_transfer_row_a11y, row.displayName, percent)
+private fun SyncFailedItem(
+    row: SyncFailedRow,
+    onAction: (SyncAction) -> Unit,
+) {
+    // AC-W5a-3-003/008: map the optional error to a stable user-facing string;
+    // null (or an unmappable variant) falls back to the generic "Upload failed".
+    val errorMessage = row.error?.toUploadUiText()?.asString()
+        ?: stringResource(Res.string.sync_failed_generic_error)
+    val metadata = syncRowMetadata(
+        folderName = row.folderName,
+        sizeBytes = row.sizeBytes,
+        tail = errorMessage,
+    )
+    val rowDescription =
+        stringResource(Res.string.sync_failed_row_a11y, row.displayName, errorMessage)
 
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 12.dp)
-            .semantics { contentDescription = rowDescription },
+    SyncRowCard(
+        modifier = Modifier.semantics { contentDescription = rowDescription },
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            FileTypeIcon(
-                isFolder = false,
-                extension = row.displayName.substringAfterLast('.', missingDelimiterValue = ""),
+        SyncFileTypeIcon(displayName = row.displayName)
+        HorizontalSpacer(width = 12.dp)
+        SyncRowTextColumn(
+            name = row.displayName,
+            metadata = metadata,
+            // sync-rows-spec §3 / phone-D: failed rows are NOT a wall of red —
+            // the filename stays onSurface (handled in SyncRowTextColumn) and the
+            // `{folder} · {size} · {reason}` metadata line stays neutral gray
+            // (onSurfaceVariant). Only the error badge + section dot are red.
+            metadataColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(1f),
+        )
+        HorizontalSpacer(width = 8.dp)
+        // sync-rows-spec §5b: outlined ↻ Retry chip (67×28dp, 10dp radius).
+        SyncRetryChip(onClick = { onAction(SyncAction.OnRetryFailed(row.uploadId)) })
+        HorizontalSpacer(width = 8.dp)
+        SyncBadge(
+            icon = Icons.Default.ErrorOutline,
+            background = MaterialTheme.colorScheme.error,
+            contentDescription = stringResource(Res.string.sync_status_item_error),
+        )
+    }
+}
+
+/**
+ * A single Transferring card (sync-rows-spec §4): a 12dp-radius `surfaceContainer`
+ * card with the 48dp file-type icon, the file name, a `{folder} · {size} ·
+ * {percent}%` metadata line, a blue uploading [SyncBadge] (STATUS, not an action),
+ * a × cancel [IconButton] ([SyncAction.OnCancelTransfer]), and a 3dp determinate
+ * progress bar flush to the card's bottom edge. Every row is one of this device's
+ * in-flight uploads (in-flight progress is local-only — DEV-W5a-2-003).
+ */
+@Composable
+private fun SyncTransferItem(
+    row: SyncTransferRow,
+    onAction: (SyncAction) -> Unit,
+) {
+    val percent = (row.progressFraction * 100).roundToInt().coerceIn(0, 100)
+    val metadata = syncRowMetadata(
+        folderName = row.folderName,
+        sizeBytes = row.sizeBytes,
+        tail = stringResource(Res.string.sync_transfer_row_metadata, percent),
+    )
+    val rowDescription = stringResource(Res.string.sync_transfer_row_a11y, row.displayName, percent)
+    val cancelDescription = stringResource(Res.string.sync_transfer_cancel_a11y, row.displayName)
+
+    SyncRowCard(
+        // sync-rows-spec §6: the progress bar is pinned flush to the card's
+        // bottom edge, inside the card's clip region.
+        bottomBar = {
+            SyncRowProgressBar(fraction = row.progressFraction)
+        },
+        modifier = Modifier.semantics { contentDescription = rowDescription },
+    ) {
+        SyncFileTypeIcon(displayName = row.displayName)
+        HorizontalSpacer(width = 12.dp)
+        SyncRowTextColumn(
+            name = row.displayName,
+            metadata = metadata,
+            metadataColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(1f),
+        )
+        HorizontalSpacer(width = 8.dp)
+        // sync-rows-spec §4a: blue uploading badge — STATUS, no tap handler.
+        SyncBadge(
+            icon = Icons.Default.Upload,
+            background = MaterialTheme.colorScheme.primary,
+            contentDescription = stringResource(Res.string.sync_status_uploading),
+        )
+        // sync-rows-spec §4b: × cancel action.
+        IconButton(
+            onClick = { onAction(SyncAction.OnCancelTransfer(row.uploadId)) },
+            modifier = Modifier.size(24.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Default.Close,
+                contentDescription = cancelDescription,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp),
             )
-            HorizontalSpacer(width = 12.dp)
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = row.displayName,
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = metadata,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+        }
+    }
+}
+
+/**
+ * Shared sync-row card chrome (sync-rows-spec §1): a 12dp-radius
+ * `surfaceContainer` card, 72dp tall, with 16dp horizontal / 12dp vertical inner
+ * padding. [content] is laid out in a center-aligned `Row` (the icon + text +
+ * trailing affordances). [bottomBar], when supplied, is drawn flush to the card's
+ * bottom edge inside the clip region (the transfer progress bar). The card clips
+ * its children so the bottom bar reads as a filling bottom border.
+ */
+@Composable
+private fun SyncRowCard(
+    modifier: Modifier = Modifier,
+    bottomBar: (@Composable () -> Unit)? = null,
+    content: @Composable RowScope.() -> Unit,
+) {
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainer)
+            .heightIn(min = 72.dp),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 72.dp)
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            content()
+        }
+        if (bottomBar != null) {
+            Box(modifier = Modifier.align(Alignment.BottomStart)) {
+                bottomBar()
             }
         }
-        VerticalSpacer(height = 8.dp)
-        FoldioProgressBarFullWidth(progress = row.progressFraction)
     }
+}
+
+/** The 48dp / 22dp / 10dp-radius file-type square used by every sync row (§2). */
+@Composable
+private fun SyncFileTypeIcon(displayName: String) {
+    FileTypeIcon(
+        isFolder = false,
+        extension = displayName.substringAfterLast('.', missingDelimiterValue = ""),
+        containerSize = 48.dp,
+        glyphSize = 22.dp,
+        shape = RoundedCornerShape(10.dp),
+    )
+}
+
+/** Title (onSurface) + metadata line, both single-line ellipsis (§3). */
+@Composable
+private fun SyncRowTextColumn(
+    name: String,
+    metadata: String,
+    metadataColor: Color,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Text(
+            text = name,
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+            text = metadata,
+            style = MaterialTheme.typography.bodyMedium,
+            color = metadataColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+/**
+ * The sync-row "sync-badge": a 20dp filled circle with a 12dp white-ish glyph
+ * (sync-rows-spec §4a / §5b). Blue (`primary`) = uploading STATUS; red (`error`)
+ * = failed. Purely a status indicator — the caller wires no tap.
+ */
+@Composable
+private fun SyncBadge(
+    icon: ImageVector,
+    background: Color,
+    contentDescription: String,
+) {
+    Box(
+        modifier = Modifier
+            .size(20.dp)
+            .clip(CircleShape)
+            .background(background),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = MaterialTheme.colorScheme.onPrimary,
+            modifier = Modifier.size(12.dp),
+        )
+    }
+}
+
+/**
+ * Outlined `↻ Retry` chip (sync-rows-spec §5b): 28dp tall, 10dp radius, 1dp
+ * subtle outline, `onSurface` glyph + label.
+ */
+@Composable
+private fun SyncRetryChip(onClick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .height(28.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .border(
+                width = 1.dp,
+                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.14f),
+                shape = RoundedCornerShape(10.dp),
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Icon(
+            imageVector = Icons.Default.Refresh,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.size(14.dp),
+        )
+        Text(
+            text = stringResource(Res.string.sync_failed_retry),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+    }
+}
+
+/**
+ * The 3dp determinate progress bar pinned to a transfer card's bottom edge
+ * (sync-rows-spec §6): full card width, square ends, `surfaceVariant` track with
+ * a `primary` fill proportional to [fraction].
+ */
+@Composable
+private fun SyncRowProgressBar(fraction: Float) {
+    val clamped = fraction.coerceIn(0f, 1f)
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(3.dp)
+            .background(MaterialTheme.colorScheme.surfaceVariant),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth(clamped)
+                .height(3.dp)
+                .background(MaterialTheme.colorScheme.primary),
+        )
+    }
+}
+
+/**
+ * Build the `{folder} · {size} · {tail}` metadata line (sync-rows-spec §3),
+ * omitting any segment whose data is absent so the row never renders "null" or a
+ * stray "·". [folderName] is dropped when null (root upload / unresolved);
+ * [sizeBytes] is dropped when null. The [tail] (percent / reason) is always
+ * present. Segments are joined with " · " (U+00B7).
+ */
+@Composable
+private fun syncRowMetadata(
+    folderName: String?,
+    sizeBytes: Long?,
+    tail: String,
+): String {
+    val separator = stringResource(Res.string.sync_row_metadata_separator)
+    val segments = buildList {
+        folderName?.takeIf { it.isNotBlank() }?.let(::add)
+        sizeBytes?.let { add(formatFileSize(it)) }
+        add(tail)
+    }
+    return segments.joinToString(separator)
 }
 
 /**
  * Docked footer pill summarising the batch (AC-W5a-2-017..021). State is
  * derived from the live counts: failures flip it to the failure / partial
- * variant, otherwise ACTIVE shows the in-progress count. The pill's own
+ * variant, otherwise ACTIVE shows the sync progress. The pill's own
  * `bodyMedium` label carries its semantics, so no contentDescription override.
  * `onClick` is a no-op placeholder (tap-to-detail is W5a-5 — OOS-004).
  *
- * DEVIATION (flag for Phase 6 audit): Figma Row 1.3 reads "Syncing N of M
- * items"; the shared [FoldioOperationsPill] ACTIVE variant renders "N in
- * progress" instead. `ongoing-operations-pill` is flagged drift `yes` in
- * `design-cache/sync.md`. We consume the DS component as-is rather than forking
- * its copy — reconciling the label belongs in a DS update, not this screen.
- * The done/total counts ARE passed through so the PARTIAL_FAILURE variant shows
- * "N of M done · K failed" once W5a-3 surfaces failures.
+ * Closes DEV-W5a-2-001: the [FoldioOperationsPill] ACTIVE variant now renders
+ * sync-rows-spec §9 copy "Syncing {active} of {total} items" — the first number
+ * is the in-progress/transferring count (because we pass a non-zero `totalCount`)
+ * — and the failure variant renders "{done} of {total} done · {failed} failed".
  */
 @Composable
 private fun SyncTransfersPill(
@@ -394,52 +768,121 @@ private fun SyncConnectivityBanner(
 }
 
 /**
- * Scope chips with count badges. Labels are resolved here (composable context)
- * into a per-chip map, then handed to the non-composable `label` lambda of
- * [FoldioSortChipsRow]. The count badge is appended only when count > 0
- * (AC-W5a-1-008 — badge suppressed at zero per the resolved ambiguity). In
- * W5a-1 all counts are zero, so every chip renders its bare label this PR.
+ * Status filter chips (sync-rows-spec §7). Every chip shows a count badge
+ * INCLUDING zero ("All 5", "Transferring 2", "Queued 0", "Conflicts 1",
+ * "Failed 0"); the Conflicts chip carries an amber attention dot and the Failed
+ * chip a red one when their count > 0. Selected chip = `primary` fill with
+ * `onPrimary` text; unselected = transparent + subtle outline + `onSurfaceVariant`.
+ *
+ * Built inline (not via the generic [com.plcoding.foldio.core.designsystem.components.FoldioSortChipsRow])
+ * because the per-chip count badge + attention dot are sync-specific and don't
+ * belong in the shared sort/filter chip.
  */
 @Composable
 private fun SyncScopeChipsRow(
     state: SyncState,
     onChipSelected: (SyncScopeChip) -> Unit,
 ) {
-    val labels: Map<SyncScopeChip, String> = mapOf(
-        SyncScopeChip.ALL to stringResource(Res.string.sync_chip_all),
-        SyncScopeChip.TRANSFERRING to chipLabelWithCount(
-            base = stringResource(Res.string.sync_chip_transferring),
-            count = state.transferringCount,
-        ),
-        SyncScopeChip.QUEUED to chipLabelWithCount(
-            base = stringResource(Res.string.sync_chip_queued),
-            count = state.queuedCount,
-        ),
-        SyncScopeChip.CONFLICTS to chipLabelWithCount(
-            base = stringResource(Res.string.sync_chip_conflicts),
-            count = state.conflictsCount,
-        ),
-    )
-
     val chipsDescription = stringResource(Res.string.sync_scope_chips_a11y)
-    FoldioSortChipsRow(
-        options = SyncScopeChip.entries,
-        selected = state.selectedChip,
-        onSelect = onChipSelected,
-        label = { chip -> labels.getValue(chip) },
+    Row(
         modifier = Modifier
-            .padding(vertical = 4.dp)
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 6.dp)
             .semantics { contentDescription = chipsDescription },
-    )
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        SyncScopeChip.entries.forEach { chip ->
+            SyncScopeChipItem(
+                label = chipLabel(chip),
+                count = chipCount(chip, state),
+                selected = chip == state.selectedChip,
+                attentionDot = when (chip) {
+                    SyncScopeChip.CONFLICTS ->
+                        if (state.conflictsCount > 0) MaterialTheme.colorScheme.extended.warning else null
+                    SyncScopeChip.FAILED ->
+                        if (state.failedCount > 0) MaterialTheme.colorScheme.error else null
+                    else -> null
+                },
+                onClick = { onChipSelected(chip) },
+            )
+        }
+    }
+}
+
+/** A single status chip: blue fill when selected, label + always-on count badge,
+ *  optional 6dp attention dot. */
+@Composable
+private fun SyncScopeChipItem(
+    label: String,
+    count: Int,
+    selected: Boolean,
+    attentionDot: Color?,
+    onClick: () -> Unit,
+) {
+    val containerModifier = if (selected) {
+        Modifier.background(MaterialTheme.colorScheme.primary)
+    } else {
+        Modifier.border(
+            width = 1.dp,
+            color = MaterialTheme.colorScheme.outline.copy(alpha = 0.14f),
+            shape = RoundedCornerShape(16.dp),
+        )
+    }
+    val labelColor =
+        if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
+
+    Row(
+        modifier = Modifier
+            .height(32.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .then(containerModifier)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            color = labelColor,
+        )
+        Text(
+            text = count.toString(),
+            style = MaterialTheme.typography.labelMedium,
+            color = labelColor.copy(alpha = 0.75f),
+        )
+        if (attentionDot != null) {
+            Box(
+                modifier = Modifier
+                    .size(6.dp)
+                    .clip(CircleShape)
+                    .background(attentionDot),
+            )
+        }
+    }
 }
 
 @Composable
-private fun chipLabelWithCount(base: String, count: Int): String =
-    if (count > 0) {
-        stringResource(Res.string.sync_chip_with_count, base, count)
-    } else {
-        base
-    }
+private fun chipLabel(chip: SyncScopeChip): String = when (chip) {
+    SyncScopeChip.ALL -> stringResource(Res.string.sync_chip_all)
+    SyncScopeChip.TRANSFERRING -> stringResource(Res.string.sync_chip_transferring)
+    SyncScopeChip.QUEUED -> stringResource(Res.string.sync_chip_queued)
+    SyncScopeChip.CONFLICTS -> stringResource(Res.string.sync_chip_conflicts)
+    SyncScopeChip.FAILED -> stringResource(Res.string.sync_chip_failed)
+}
+
+private fun chipCount(chip: SyncScopeChip, state: SyncState): Int = when (chip) {
+    // "All" = every tracked item (active transfers + failures). Queued/Conflicts
+    // feeds arrive in later waves; their counts are 0 today but the badge still
+    // renders the zero per spec §7c.
+    SyncScopeChip.ALL -> state.transferringCount + state.failedCount
+    SyncScopeChip.TRANSFERRING -> state.transferringCount
+    SyncScopeChip.QUEUED -> state.queuedCount
+    SyncScopeChip.CONFLICTS -> state.conflictsCount
+    SyncScopeChip.FAILED -> state.failedCount
+}
 
 /**
  * The empty body shown while the Transferring section is empty. Selection +

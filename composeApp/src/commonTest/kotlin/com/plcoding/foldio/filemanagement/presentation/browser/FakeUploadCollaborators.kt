@@ -1,13 +1,15 @@
 package com.plcoding.foldio.filemanagement.presentation.browser
 
+import com.plcoding.foldio.upload.domain.UploadRunningProgress
+
 import com.plcoding.foldio.core.domain.crypto.MasterKey
 import com.plcoding.foldio.core.domain.util.Result
 import com.plcoding.foldio.core.presentation.filepicker.PickedFile
 import com.plcoding.foldio.filemanagement.domain.FileType
 import com.plcoding.foldio.filemanagement.domain.Item
-import com.plcoding.foldio.upload.data.UploadProgressObserver
-import com.plcoding.foldio.upload.data.UploadProgressSource
-import com.plcoding.foldio.upload.data.UploadTerminalEvent
+import com.plcoding.foldio.upload.domain.UploadProgressObserver
+import com.plcoding.foldio.upload.domain.UploadProgressSource
+import com.plcoding.foldio.upload.domain.UploadTerminalEvent
 import com.plcoding.foldio.upload.domain.BatchUploadEntry
 import com.plcoding.foldio.upload.domain.SourceFile
 import com.plcoding.foldio.upload.domain.SourceFileFactory
@@ -151,14 +153,14 @@ internal class FakeUploadProgressObserver {
         replay = 0,
         extraBufferCapacity = 16,
     )
-    private val runningSamples = MutableSharedFlow<com.plcoding.foldio.upload.data.UploadRunningProgress>(
+    private val runningSamples = MutableSharedFlow<com.plcoding.foldio.upload.domain.UploadRunningProgress>(
         replay = 0,
         extraBufferCapacity = 64,
     )
 
     private val source = object : UploadProgressSource {
         override fun observe(): Flow<UploadTerminalEvent> = events.asSharedFlow()
-        override fun observeRunning(): Flow<com.plcoding.foldio.upload.data.UploadRunningProgress> =
+        override fun observeRunning(): Flow<com.plcoding.foldio.upload.domain.UploadRunningProgress> =
             runningSamples.asSharedFlow()
     }
 
