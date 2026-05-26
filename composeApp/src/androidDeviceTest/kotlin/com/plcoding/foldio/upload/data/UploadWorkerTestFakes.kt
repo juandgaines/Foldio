@@ -64,6 +64,8 @@ internal class FakeUploadRepository : UploadRepository {
     override suspend fun reinitiate(uploadId: String): DomainResult<String, UploadError> =
         DomainResult.Failure(UploadError.SourceUnreadable())
 
+    override suspend fun clearErrorCode(uploadId: String) = Unit
+
     override suspend fun cancel(uploadId: String): DomainResult<Unit, UploadError> =
         DomainResult.Success(Unit)
 

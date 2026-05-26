@@ -387,6 +387,12 @@ internal class UploadRepositoryImpl(
             Result.Success(newId)
         }
 
+    override suspend fun clearErrorCode(uploadId: String) {
+        // Single-column update; Room is main-safe so no dispatcher hop needed.
+        // No-ops cleanly if the row is already gone.
+        pendingUploadDao.setLastErrorCode(uploadId, null)
+    }
+
     override suspend fun cancel(uploadId: String): Result<Unit, UploadError> =
         // Ktor and Room are main-safe; cancel has no CPU-bound work. We use
         // `dispatchers.default` here to match the dispatcher used by

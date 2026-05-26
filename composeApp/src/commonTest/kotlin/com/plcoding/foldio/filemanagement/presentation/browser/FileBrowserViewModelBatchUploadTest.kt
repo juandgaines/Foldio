@@ -452,6 +452,8 @@ internal class BatchAwareFakeUploadRepository :
     override suspend fun reinitiate(uploadId: String): Result<String, UploadError> =
         Result.Success("reinitiated-upload-id")
 
+    override suspend fun clearErrorCode(uploadId: String) = Unit
+
     override suspend fun cancel(uploadId: String): Result<Unit, UploadError> {
         cancelCalls += uploadId
         return Result.Success(Unit)

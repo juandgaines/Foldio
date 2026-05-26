@@ -720,6 +720,10 @@ class SyncViewModelTest {
             vm.onAction(SyncAction.OnRetryFailed("u1"))
             assertEquals(listOf("u1"), scheduler.enqueuedIds)
             assertTrue(uploadRepository.reinitiateCalls.isEmpty())
+            // The persisted error must be cleared so the durable feed
+            // reclassifies the row Failed→Queued immediately (iOS classifies by
+            // lastErrorCode != null; review comment on fork PR #3).
+            assertEquals(listOf("u1"), uploadRepository.clearErrorCodeCalls)
             cancelAndIgnoreRemainingEvents()
         }
     }
@@ -1045,6 +1049,11 @@ private class FakeUploadRepository : UploadRepository {
     override suspend fun reinitiate(uploadId: String): Result<String, UploadError> {
         reinitiateCalls += uploadId
         return reinitiateResult
+    }
+
+    val clearErrorCodeCalls = mutableListOf<String>()
+    override suspend fun clearErrorCode(uploadId: String) {
+        clearErrorCodeCalls += uploadId
     }
 
     override suspend fun cancel(uploadId: String): Result<Unit, UploadError> {

@@ -710,6 +710,8 @@ class AuthRepositoryImplTest {
                 com.plcoding.foldio.upload.domain.UploadError.SessionExpired,
             )
 
+        override suspend fun clearErrorCode(uploadId: String) = Unit
+
         override suspend fun cancel(uploadId: String) =
             com.plcoding.foldio.core.domain.util.Result.Success(Unit)
 

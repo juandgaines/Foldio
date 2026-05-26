@@ -92,6 +92,8 @@ internal class FakeUploadRepository : UploadRepository {
     override suspend fun reinitiate(uploadId: String): Result<String, UploadError> =
         Result.Success("reinitiated-upload-id")
 
+    override suspend fun clearErrorCode(uploadId: String) = Unit
+
     override suspend fun cancel(uploadId: String): Result<Unit, UploadError> =
         Result.Success(Unit)
 

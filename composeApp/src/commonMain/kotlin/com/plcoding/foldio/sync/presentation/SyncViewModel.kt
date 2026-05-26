@@ -201,6 +201,16 @@ class SyncViewModel(
                     } else {
                         // Normal resumable failure — resume from the last chunk.
                         uploadScheduler.enqueueUpload(uploadId)
+                        // Clear the persisted error so the durable feed
+                        // reclassifies the row Failed→Queued immediately. On
+                        // Android this is cosmetic (WorkInfo flips to ENQUEUED
+                        // right away), but the iOS feed classifies purely by
+                        // `lastErrorCode != null`, so without this the row stays
+                        // in the Failed section until BGTask next wakes. Cleared
+                        // AFTER enqueue so a throwing enqueue leaves the code
+                        // intact and the row stays Failed (reinitiate already
+                        // clears it by replacing the row wholesale).
+                        uploadRepository.clearErrorCode(uploadId)
                     }
                 } catch (e: Throwable) {
                     coroutineContext.ensureActive()

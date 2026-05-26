@@ -199,6 +199,17 @@ interface UploadRepository {
      */
     suspend fun reinitiate(uploadId: String): Result<String, UploadError>
 
+    /**
+     * Clear the persisted terminal error on a failed `pending_uploads` row
+     * (sets `lastErrorCode = null`). Called when a normal (non-session-expired)
+     * failed upload is re-enqueued for resume: the durable feed classifies a
+     * row as Failed while `lastErrorCode != null`, so without clearing it the
+     * iOS feed keeps the row in the Failed section until BGTask next wakes
+     * (ADR-017). The `reinitiate` path doesn't need this — it replaces the row
+     * wholesale with a fresh one whose code is already null.
+     */
+    suspend fun clearErrorCode(uploadId: String)
+
     /** Cancel an in-progress session (server-side) and clear local state. */
     suspend fun cancel(uploadId: String): Result<Unit, UploadError>
 
