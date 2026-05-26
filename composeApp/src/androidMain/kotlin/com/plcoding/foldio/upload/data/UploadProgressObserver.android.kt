@@ -177,12 +177,16 @@ internal class WorkManagerUploadProgressSource(
                     if (total <= 0) return@mapNotNull null
                     val uploadId = recoverUploadIdFromTags(info.tags)
                         ?: return@mapNotNull null
-                    val displayName = pendingUploadDao.findById(uploadId)?.displayName
+                    // Single DAO lookup — reuse the row for displayName,
+                    // sizeBytes, and parentId (W5a Sync transfer row).
+                    val pending = pendingUploadDao.findById(uploadId)
                         ?: return@mapNotNull null
                     UploadRunningProgress(
                         uploadId = uploadId,
-                        displayName = displayName,
+                        displayName = pending.displayName,
                         fraction = (completed.toFloat() / total.toFloat()).coerceIn(0f, 1f),
+                        sizeBytes = pending.plaintextSize,
+                        parentId = pending.parentId,
                     )
                 }
             }
