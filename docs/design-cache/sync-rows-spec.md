@@ -299,8 +299,14 @@ Docked in a `floating-pill-row` (height 60dp, `px-16 py-8`, centered) **above th
 
 | State | Leading badge | Copy | Source |
 |---|---|---|---|
-| Active sync, no failures | blue (Syncing) | `Syncing 2 of 5 items` → `Syncing {done} of {total} items` | phone-A |
+| Active sync, no failures | blue (Syncing) | `Syncing 2 of 5 items` → `Syncing {active} of {total} items` | phone-A |
 | Has failures | red (Error) | `3 of 5 done · 2 failed` → `{done} of {total} done · {failed} failed` | phone-D |
+
+> **CLARIFICATION (audit 2026-05-26, w5a-rows-audit.md Ruling 1):** in the active-sync copy the first
+> number is the **in-progress / Transferring count, NOT a completed count**. Proof: phone-A shows
+> `Syncing 2 of 5` while both visible rows are at 49%/22% (nothing done) and the Transferring chip = 2,
+> All chip = 5. So bind `{active}` = transferring count, `{total}` = All count. An earlier `{done}` label
+> here was a misnomer. The *failures* copy below IS a genuine done count — leave it.
 
 Pill is hidden entirely when nothing is in progress and nothing failed (idle/empty state, phone-E).
 
