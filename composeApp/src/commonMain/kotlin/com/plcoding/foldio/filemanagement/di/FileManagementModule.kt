@@ -1,5 +1,7 @@
 package com.plcoding.foldio.filemanagement.di
 
+import com.plcoding.foldio.upload.domain.UploadProgressObserver
+
 import com.plcoding.foldio.core.database.FoldioDatabase
 import com.plcoding.foldio.core.presentation.batch.GlobalBatchUploadSheetViewModel
 import com.plcoding.foldio.filemanagement.data.FileRepositoryImpl

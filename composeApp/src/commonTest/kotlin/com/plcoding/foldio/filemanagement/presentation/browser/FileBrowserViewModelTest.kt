@@ -1,5 +1,7 @@
 package com.plcoding.foldio.filemanagement.presentation.browser
 
+import com.plcoding.foldio.upload.domain.UploadProgressObserver
+
 import androidx.paging.PagingData
 import com.plcoding.foldio.auth.test.FakeNetworkObserver
 import com.plcoding.foldio.core.domain.util.DataError

@@ -1,5 +1,7 @@
 package com.plcoding.foldio.upload.data
 
+import com.plcoding.foldio.upload.domain.BackgroundUploadScheduler
+
 import android.Manifest
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider

@@ -1,7 +1,7 @@
 package com.plcoding.foldio.sync.presentation
 
-import com.plcoding.foldio.upload.data.UploadRunningProgress
-import com.plcoding.foldio.upload.data.UploadTerminalEvent
+import com.plcoding.foldio.upload.domain.UploadRunningProgress
+import com.plcoding.foldio.upload.domain.UploadTerminalEvent
 import com.plcoding.foldio.upload.domain.UploadError
 import kotlinx.coroutines.flow.FlowCollector
 import kotlinx.coroutines.flow.MutableStateFlow

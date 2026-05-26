@@ -7,9 +7,9 @@ import com.plcoding.foldio.filemanagement.domain.FileRepository
 import com.plcoding.foldio.sync.domain.SyncPreferences
 import com.plcoding.foldio.sync.domain.SyncRepository
 import com.plcoding.foldio.sync.domain.SyncStatus
-import com.plcoding.foldio.upload.data.BackgroundUploadScheduler
-import com.plcoding.foldio.upload.data.UploadProgressObserver
-import com.plcoding.foldio.upload.data.UploadTerminalEvent
+import com.plcoding.foldio.upload.domain.BackgroundUploadScheduler
+import com.plcoding.foldio.upload.domain.UploadProgressObserver
+import com.plcoding.foldio.upload.domain.UploadTerminalEvent
 import com.plcoding.foldio.upload.domain.UploadRepository
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay

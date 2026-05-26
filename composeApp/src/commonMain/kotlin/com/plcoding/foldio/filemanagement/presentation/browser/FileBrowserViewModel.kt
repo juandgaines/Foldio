@@ -1,5 +1,7 @@
 package com.plcoding.foldio.filemanagement.presentation.browser
 
+import com.plcoding.foldio.upload.domain.UploadProgressSource
+
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.paging.PagingData
@@ -22,8 +24,8 @@ import com.plcoding.foldio.filemanagement.presentation.util.toDispatchedUiText
 import com.plcoding.foldio.sync.domain.SyncEvent
 import com.plcoding.foldio.sync.domain.SyncRepository
 import com.plcoding.foldio.sync.domain.SyncStatus
-import com.plcoding.foldio.upload.data.UploadProgressObserver
-import com.plcoding.foldio.upload.data.UploadTerminalEvent
+import com.plcoding.foldio.upload.domain.UploadProgressObserver
+import com.plcoding.foldio.upload.domain.UploadTerminalEvent
 import com.plcoding.foldio.upload.domain.SourceFile
 import com.plcoding.foldio.upload.domain.SourceFileFactory
 import com.plcoding.foldio.upload.domain.UploadError

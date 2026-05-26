@@ -1,11 +1,13 @@
 package com.plcoding.foldio.core.presentation.batch
 
+import com.plcoding.foldio.upload.domain.UploadProgressSource
+
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.plcoding.foldio.core.logging.FoldioLogger
 import com.plcoding.foldio.filemanagement.presentation.browser.BatchUploadAggregator
 import com.plcoding.foldio.filemanagement.presentation.browser.BatchUploadState
-import com.plcoding.foldio.upload.data.UploadProgressObserver
+import com.plcoding.foldio.upload.domain.UploadProgressObserver
 import com.plcoding.foldio.upload.domain.UploadError
 import com.plcoding.foldio.upload.domain.UploadRepository
 import kotlinx.coroutines.CancellationException

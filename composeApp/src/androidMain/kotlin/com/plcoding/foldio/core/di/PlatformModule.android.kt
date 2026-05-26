@@ -27,10 +27,10 @@ import com.plcoding.foldio.core.preferences.OnboardingPreferencesImpl
 import com.plcoding.foldio.upload.data.AndroidBackgroundUploadScheduler
 import com.plcoding.foldio.upload.data.AndroidFileTempCipherStore
 import com.plcoding.foldio.upload.data.AndroidSourceFileFactory
-import com.plcoding.foldio.upload.data.BackgroundUploadScheduler
+import com.plcoding.foldio.upload.domain.BackgroundUploadScheduler
 import com.plcoding.foldio.upload.data.TempCipherStore
-import com.plcoding.foldio.upload.data.UploadProgressObserver
-import com.plcoding.foldio.upload.data.UploadProgressSource
+import com.plcoding.foldio.upload.domain.UploadProgressObserver
+import com.plcoding.foldio.upload.domain.UploadProgressSource
 import com.plcoding.foldio.upload.data.WorkManagerUploadProgressSource
 import com.plcoding.foldio.upload.domain.SourceFileFactory
 import okio.Path.Companion.toPath

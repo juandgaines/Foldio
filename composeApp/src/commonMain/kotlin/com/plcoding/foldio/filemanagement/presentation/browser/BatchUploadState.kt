@@ -1,5 +1,11 @@
 package com.plcoding.foldio.filemanagement.presentation.browser
 
+import com.plcoding.foldio.upload.domain.UploadProgressSource
+
+import com.plcoding.foldio.upload.domain.UploadProgressObserver
+
+import com.plcoding.foldio.upload.domain.BackgroundUploadScheduler
+
 /**
  * R5.2d aggregate state for a multi-file upload batch surfaced by
  * `BatchUploadProgressSheet`.
@@ -103,7 +109,7 @@ data class UploadRowState(
  * in every renderer.
  */
 enum class UploadRowStatus {
-    /** Enqueued via [com.plcoding.foldio.upload.data.BackgroundUploadScheduler] but no chunk has landed yet. */
+    /** Enqueued via [com.plcoding.foldio.upload.domain.BackgroundUploadScheduler] but no chunk has landed yet. */
     Queued,
     /** Worker / BGTask has started uploading chunks; [UploadRowState.progressFraction] is live. */
     Uploading,

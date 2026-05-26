@@ -1,5 +1,11 @@
 package com.plcoding.foldio.upload.data
 
+import com.plcoding.foldio.upload.domain.UploadTerminalEvent
+
+import com.plcoding.foldio.upload.domain.UploadRunningProgress
+
+import com.plcoding.foldio.upload.domain.UploadProgressSource
+
 import android.content.Context
 import androidx.work.WorkInfo
 import androidx.work.WorkManager

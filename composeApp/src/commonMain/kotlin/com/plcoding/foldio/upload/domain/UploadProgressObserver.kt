@@ -1,4 +1,4 @@
-package com.plcoding.foldio.upload.data
+package com.plcoding.foldio.upload.domain
 
 import com.plcoding.foldio.upload.domain.UploadError
 import kotlinx.coroutines.flow.Flow

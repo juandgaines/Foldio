@@ -19,11 +19,11 @@ import com.plcoding.foldio.sync.domain.SyncEvent
 import com.plcoding.foldio.sync.domain.SyncPreferences
 import com.plcoding.foldio.sync.domain.SyncRepository
 import com.plcoding.foldio.sync.domain.SyncStatus
-import com.plcoding.foldio.upload.data.BackgroundUploadScheduler
-import com.plcoding.foldio.upload.data.UploadProgressObserver
-import com.plcoding.foldio.upload.data.UploadProgressSource
-import com.plcoding.foldio.upload.data.UploadRunningProgress
-import com.plcoding.foldio.upload.data.UploadTerminalEvent
+import com.plcoding.foldio.upload.domain.BackgroundUploadScheduler
+import com.plcoding.foldio.upload.domain.UploadProgressObserver
+import com.plcoding.foldio.upload.domain.UploadProgressSource
+import com.plcoding.foldio.upload.domain.UploadRunningProgress
+import com.plcoding.foldio.upload.domain.UploadTerminalEvent
 import com.plcoding.foldio.upload.domain.BatchUploadEntry
 import com.plcoding.foldio.upload.domain.SourceFile
 import com.plcoding.foldio.upload.domain.UploadError

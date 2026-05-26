@@ -1,5 +1,9 @@
 package com.plcoding.foldio.sync.di
 
+import com.plcoding.foldio.upload.domain.UploadProgressObserver
+
+import com.plcoding.foldio.upload.domain.BackgroundUploadScheduler
+
 import com.plcoding.foldio.auth.di.ApplicationScopeQualifier
 import com.plcoding.foldio.sync.data.DataStoreSyncPreferences
 import com.plcoding.foldio.sync.data.KtorSyncRepository
