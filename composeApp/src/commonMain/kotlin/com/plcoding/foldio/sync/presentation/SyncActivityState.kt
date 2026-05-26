@@ -106,6 +106,12 @@ data class SyncActivityState(
                             displayName = row.displayName,
                             error = errorByUploadId[row.uploadId],
                             failedAtMillis = failedAtByUploadId[row.uploadId] ?: 0L,
+                            // Carry the metadata fields through from the transfer
+                            // row so the Failed card renders the same
+                            // "{folder} · {size} · {reason}" line (sync-rows-spec §3).
+                            sizeBytes = row.sizeBytes,
+                            parentId = row.parentId,
+                            folderName = row.folderName,
                         )
                     }
                 }
@@ -148,6 +154,22 @@ data class SyncFailedRow(
      * (AC-W5a-3-004 / AC-W5a-3-020).
      */
     val failedAtMillis: Long,
+    /**
+     * File byte count for the failed row's `{folder} · {size} · {reason}`
+     * metadata line (sync-rows-spec §3). Carried through from the row's last
+     * known progress sample; `null` → size segment omitted.
+     */
+    val sizeBytes: Long? = null,
+    /**
+     * Destination folder id, used by the VM to resolve [folderName]. `null` for
+     * a root-level upload → no folder segment.
+     */
+    val parentId: String? = null,
+    /**
+     * Resolved parent folder display name (sync-rows-spec §0). Filled by the
+     * VM's parentId→name resolution; `null` until resolved or for root uploads.
+     */
+    val folderName: String? = null,
 )
 
 /**
@@ -161,12 +183,25 @@ data class SyncFailedRow(
  *    `UploadRunningProgress.displayName` / `UploadTerminalEvent.displayName`).
  *  - [progressFraction] — `0f..1f`, monotonically increasing while uploading.
  *  - [status] — finite-state tag; closed enum so the UI `when` is exhaustive.
+ *  - [sizeBytes] — file byte count for the `{folder} · {size} · {percent}`
+ *    metadata line (sync-rows-spec §3). Nullable: the platform producer may not
+ *    carry it on every emission (a RUNNING WorkInfo recovered without its
+ *    `PendingUpload` row) — the renderer omits the size segment when `null`.
+ *  - [parentId] — the upload's destination folder id, used by the VM to resolve
+ *    [folderName]. Nullable; `null` means root ("My Files") → no folder segment.
+ *  - [folderName] — resolved parent folder display name (sync-rows-spec §0 — the
+ *    first metadata segment is the FOLDER name, not a file-type category). Filled
+ *    asynchronously by `SyncViewModel`'s parentId→name resolution; `null` until
+ *    resolved (or for a root-level upload), in which case the segment is omitted.
  */
 data class SyncTransferRow(
     val uploadId: String,
     val displayName: String,
     val progressFraction: Float,
     val status: SyncTransferStatus,
+    val sizeBytes: Long? = null,
+    val parentId: String? = null,
+    val folderName: String? = null,
 )
 
 /**

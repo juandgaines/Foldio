@@ -12,6 +12,13 @@ sealed interface SyncAction {
     /** User selected a scope chip (AC-W5a-1-009). */
     data class OnChipSelected(val chip: SyncScopeChip) : SyncAction
 
+    /**
+     * User tapped the × cancel button on an active Transferring row. Aborts the
+     * in-flight upload (`UploadRepository.cancel`) and optimistically removes the
+     * row from the Transferring section.
+     */
+    data class OnCancelTransfer(val uploadId: String) : SyncAction
+
     /** Per-row retry on a Failed row — re-enqueues the upload Worker (AC-W5a-3-039). */
     data class OnRetryFailed(val uploadId: String) : SyncAction
 

@@ -2,13 +2,16 @@ package com.plcoding.foldio.sync.presentation
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.plcoding.foldio.core.domain.util.onSuccess
 import com.plcoding.foldio.core.presentation.util.UiText
+import com.plcoding.foldio.filemanagement.domain.FileRepository
 import com.plcoding.foldio.sync.domain.SyncPreferences
 import com.plcoding.foldio.sync.domain.SyncRepository
 import com.plcoding.foldio.sync.domain.SyncStatus
 import com.plcoding.foldio.upload.data.BackgroundUploadScheduler
 import com.plcoding.foldio.upload.data.UploadProgressObserver
 import com.plcoding.foldio.upload.data.UploadTerminalEvent
+import com.plcoding.foldio.upload.domain.UploadRepository
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -76,11 +79,30 @@ class SyncViewModel(
     private val uploadProgressObserver: UploadProgressObserver,
     private val aggregator: SyncActivityAggregator,
     private val uploadScheduler: BackgroundUploadScheduler,
+    private val uploadRepository: UploadRepository,
+    private val fileRepository: FileRepository,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(
         SyncState(status = syncRepository.status.value),
     )
+
+    /**
+     * In-VM cache mapping a `parentId` → its resolved folder display name
+     * (sync-rows-spec §0 — the first metadata segment is the FOLDER name). Filled
+     * lazily by [resolveFolderNames] via `FileRepository.getItem`; read by
+     * [withResolvedFolders] when projecting the aggregator state into [SyncState].
+     * A plain mutable map guarded by the single-threaded `viewModelScope` Main
+     * dispatcher (all reads/writes happen inside Main-confined flow collectors and
+     * launches) — no `null` value is ever cached, so a miss always re-attempts.
+     */
+    private val folderNameCache = mutableMapOf<String, String>()
+
+    /**
+     * parentIds with an in-flight [resolveFolderNames] request, so a burst of
+     * progress emissions for the same folder doesn't fan out duplicate lookups.
+     */
+    private val resolvingParentIds = mutableSetOf<String>()
 
     /**
      * Guards against launching a SECOND pair of collectors on screen re-entry.
@@ -119,6 +141,7 @@ class SyncViewModel(
             is SyncAction.OnChipSelected -> {
                 _state.update { it.copy(selectedChip = action.chip) }
             }
+            is SyncAction.OnCancelTransfer -> cancelTransfer(action.uploadId)
             is SyncAction.OnRetryFailed -> retryFailed(listOf(action.uploadId))
             is SyncAction.OnClearFailed -> aggregator.clear(action.uploadId)
             SyncAction.OnRetryAllFailed ->
@@ -167,6 +190,78 @@ class SyncViewModel(
                 )
             }
         }
+    }
+
+    /**
+     * Cancel the in-flight upload for [uploadId] (the row's × affordance). The
+     * aggregator row is removed OPTIMISTICALLY first so the row disappears the
+     * instant the user taps — the actual abort (`UploadRepository.cancel` →
+     * server cancel + local cleanup) runs in [viewModelScope] and is best-effort.
+     * `cancelTransfer` only evicts non-terminal rows, so a tap that races a
+     * just-completed upload is a safe no-op on the view side. We do not surface a
+     * snackbar on cancel failure: the upload either already terminated (nothing to
+     * cancel) or the next Worker tick reconciles — a failed cancel is not an
+     * actionable user error here. `CancellationException` propagates so VM
+     * teardown cancels cleanly.
+     */
+    private fun cancelTransfer(uploadId: String) {
+        aggregator.cancelTransfer(uploadId)
+        viewModelScope.launch {
+            uploadRepository.cancel(uploadId)
+        }
+    }
+
+    /**
+     * Project the [aggregator]'s [SyncActivityState] into [SyncState], stamping
+     * each row's resolved [SyncTransferRow.folderName] / [SyncFailedRow.folderName]
+     * from [folderNameCache] (sync-rows-spec §0). Rows whose `parentId` is not yet
+     * cached render with no folder segment until [resolveFolderNames] fills it on a
+     * later emission — the row is shown IMMEDIATELY, never blocked on the lookup.
+     */
+    private fun SyncActivityState.withResolvedFolders(): Pair<List<SyncTransferRow>, List<SyncFailedRow>> {
+        val resolvedTransfers = transfers.map { row ->
+            val name = row.parentId?.let { folderNameCache[it] }
+            if (name != null) row.copy(folderName = name) else row
+        }
+        val resolvedFailed = failed.map { row ->
+            val name = row.parentId?.let { folderNameCache[it] }
+            if (name != null) row.copy(folderName = name) else row
+        }
+        return resolvedTransfers to resolvedFailed
+    }
+
+    /**
+     * Kick off a `FileRepository.getItem` lookup for every still-unresolved
+     * `parentId` in [parentIds]. Successful names are cached and a fresh
+     * projection is pushed so the affected rows pick up their folder segment. A
+     * lookup failure (offline, deleted folder) is swallowed — the row simply keeps
+     * showing no folder segment rather than a broken one. De-duped via
+     * [resolvingParentIds] so a burst of progress samples for one folder fires a
+     * single lookup. Confined to [viewModelScope]'s Main dispatcher, so the
+     * cache/set mutations need no extra synchronisation.
+     */
+    private fun resolveFolderNames(parentIds: Set<String>) {
+        val pending = parentIds.filter {
+            it !in folderNameCache && it !in resolvingParentIds
+        }
+        if (pending.isEmpty()) return
+        resolvingParentIds += pending
+        viewModelScope.launch {
+            for (parentId in pending) {
+                fileRepository.getItem(parentId).onSuccess { item ->
+                    folderNameCache[parentId] = item.name
+                }
+                resolvingParentIds -= parentId
+            }
+            // Re-project so rows for the now-resolved folders pick up their name.
+            republishWithResolvedFolders()
+        }
+    }
+
+    /** Re-stamp folder names onto the current rows (after a resolution lands). */
+    private fun republishWithResolvedFolders() {
+        val (transfers, failed) = aggregator.state.value.withResolvedFolders()
+        _state.update { it.copy(transfers = transfers, failed = failed) }
     }
 
     /**
@@ -236,16 +331,30 @@ class SyncViewModel(
     private fun observeAggregate(): Job =
         aggregator.state
             .onEach { activity ->
+                // Stamp already-cached folder names onto the rows; rows whose
+                // parentId isn't cached yet render with no folder segment until
+                // resolveFolderNames fills it (the row is never blocked on the
+                // lookup — sync-rows-spec §0).
+                val (transfers, failed) = activity.withResolvedFolders()
                 _state.update {
                     it.copy(
-                        transfers = activity.transfers,
-                        failed = activity.failed,
+                        transfers = transfers,
+                        failed = failed,
                         transferringCount = activity.activeCount,
                         transfersDoneCount = activity.doneCount,
                         transfersFailedCount = activity.failedCount,
                         transfersTotalCount = activity.totalCount,
                         transfersAggregateFraction = activity.aggregateFraction,
                     )
+                }
+                // Fire-and-forget resolution for any parentId we haven't resolved
+                // yet (across both sections). De-duped inside resolveFolderNames.
+                val unresolvedParents = buildSet {
+                    activity.transfers.forEach { it.parentId?.let(::add) }
+                    activity.failed.forEach { it.parentId?.let(::add) }
+                }
+                if (unresolvedParents.isNotEmpty()) {
+                    resolveFolderNames(unresolvedParents)
                 }
             }
             .launchIn(viewModelScope)

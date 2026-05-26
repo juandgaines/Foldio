@@ -155,12 +155,18 @@ fun SyncActiveTransfersDarkPreview() {
             displayName = "banner_final.png",
             progressFraction = 0.49f,
             status = SyncTransferStatus.Uploading,
+            sizeBytes = 2_202_009L,
+            parentId = "p-design",
+            folderName = "Design",
         ),
         SyncTransferRow(
             uploadId = "u2",
             displayName = "screen_recording.mp4",
             progressFraction = 0.22f,
             status = SyncTransferStatus.Uploading,
+            sizeBytes = 88_080_384L,
+            parentId = "p-rec",
+            folderName = "Recordings",
         ),
     )
     val activity = SyncActivityState.fromRows(rows.associateBy { it.uploadId })
@@ -206,6 +212,9 @@ fun SyncFailedDarkPreview() {
                         displayName = "quarterly_report.pdf",
                         error = UploadError.FileTooLarge,
                         failedAtMillis = 1_000L,
+                        sizeBytes = 3_650_722_201L,
+                        parentId = "p-videos",
+                        folderName = "Videos",
                     ),
                     SyncFailedRow(
                         uploadId = "f2",
@@ -214,6 +223,9 @@ fun SyncFailedDarkPreview() {
                             cause = com.plcoding.foldio.core.domain.util.DataError.Remote.NO_INTERNET,
                         ),
                         failedAtMillis = 2_000L,
+                        sizeBytes = 12_582_912L,
+                        parentId = "p-clips",
+                        folderName = "Clips",
                     ),
                 ),
             ),
@@ -241,6 +253,9 @@ fun SyncTransferringAndFailedDarkPreview() {
             displayName = "vacation_album.zip",
             progressFraction = 0.63f,
             status = SyncTransferStatus.Uploading,
+            sizeBytes = 524_288_000L,
+            parentId = "p-archives",
+            folderName = "Archives",
         ),
     )
     val activity = SyncActivityState.fromRows(transfers.associateBy { it.uploadId })

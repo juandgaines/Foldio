@@ -75,7 +75,7 @@ class SyncActivityAggregatorTest {
     }
 
     @Test
-    fun `pruneExpired evicts a lingering Done row with no further activity (BUG-2)`() {
+    fun `pruneExpired evicts a lingering Done row with no further activity - BUG-2`() {
         // BUG-2: when the LAST upload completes and no further events arrive, the
         // lazy eviction never fires on its own. pruneExpired() (scheduled by the
         // VM ~linger later) must evict the stuck 100% row on a quiescent feed.
@@ -249,6 +249,97 @@ class SyncActivityAggregatorTest {
         // u1 is Uploading, not Failed — clear is a no-op for it.
         assertEquals(1, current.transfers.size)
         assertEquals(SyncTransferStatus.Uploading, current.rows.getValue("u1").status)
+    }
+
+    @Test
+    fun `cancelTransfer removes an active row optimistically`() {
+        // sync-row-v2 §4b — the inverse of retry: cancelTransfer drops a
+        // Queued/Uploading row from the view.
+        aggregator.onLocalProgress(running("u1", fraction = 0.4f))
+        assertEquals(1, current.transfers.size)
+
+        aggregator.cancelTransfer("u1")
+
+        assertEquals(0, current.transfers.size)
+        assertNull(current.rows["u1"])
+    }
+
+    @Test
+    fun `cancelTransfer never evicts a failed row`() {
+        // Only active rows are cancellable; a Failed row is owned by the Failed
+        // section's retry/clear and must survive a stray cancel.
+        aggregator.onLocalTerminal(UploadTerminalEvent.Failed("u1", "u1.png", null))
+        aggregator.cancelTransfer("u1")
+
+        assertEquals(1, current.failed.size)
+        assertEquals(SyncTransferStatus.Failed, current.rows.getValue("u1").status)
+    }
+
+    @Test
+    fun `progress passes sizeBytes and parentId through to the row`() {
+        // sync-row-v2 §3 — the metadata fields thread from UploadRunningProgress
+        // onto the row so the UI can render "{folder} · {size} · {percent}".
+        aggregator.onLocalProgress(
+            UploadRunningProgress(
+                uploadId = "u1",
+                displayName = "a.png",
+                fraction = 0.5f,
+                sizeBytes = 2_200_000L,
+                parentId = "p1",
+            ),
+        )
+
+        val row = current.rows.getValue("u1")
+        assertEquals(2_200_000L, row.sizeBytes)
+        assertEquals("p1", row.parentId)
+    }
+
+    @Test
+    fun `metadata fields persist when a later progress sample drops them`() {
+        // The producer may omit size/parentId on a later emission; the last known
+        // non-null value is kept so the row's metadata doesn't flicker.
+        aggregator.onLocalProgress(
+            UploadRunningProgress("u1", "a.png", 0.3f, sizeBytes = 100L, parentId = "p1"),
+        )
+        aggregator.onLocalProgress(
+            UploadRunningProgress("u1", "a.png", 0.6f, sizeBytes = null, parentId = null),
+        )
+
+        val row = current.rows.getValue("u1")
+        assertEquals(100L, row.sizeBytes)
+        assertEquals("p1", row.parentId)
+    }
+
+    @Test
+    fun `failed row carries over size and parent from the prior uploading row`() {
+        // sync-row-v2 §3 + lead note: UploadTerminalEvent.Failed carries only
+        // (uploadId, displayName, error) — no size/parent. When the row was
+        // Uploading first, the Failed row must inherit its sizeBytes/parentId so
+        // the metadata line still reads "{folder} · {size} · {reason}".
+        aggregator.onLocalProgress(
+            UploadRunningProgress("u1", "a.png", 0.5f, sizeBytes = 4_096L, parentId = "p1"),
+        )
+        aggregator.onLocalTerminal(
+            UploadTerminalEvent.Failed("u1", "a.png", UploadError.FileTooLarge),
+        )
+
+        val failed = current.failed.single()
+        assertEquals(4_096L, failed.sizeBytes)
+        assertEquals("p1", failed.parentId)
+    }
+
+    @Test
+    fun `fast-failed row with no prior uploading entry leaves size and parent null`() {
+        // The fast-fail path (terminal arrives with no prior Uploading entry) has
+        // no size/parent to carry — the Failed row keeps them null and the UI
+        // renders just the error tail (no stray separator).
+        aggregator.onLocalTerminal(
+            UploadTerminalEvent.Failed("u1", "a.png", UploadError.FileTooLarge),
+        )
+
+        val failed = current.failed.single()
+        assertNull(failed.sizeBytes)
+        assertNull(failed.parentId)
     }
 
     @Test

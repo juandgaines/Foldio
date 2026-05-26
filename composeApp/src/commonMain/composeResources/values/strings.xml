@@ -278,6 +278,11 @@
     <!-- Row metadata: "<percent>%" (in-flight progress is local-only, no device-origin label — DEV-W5a-2-003). -->
     <string name="sync_transfer_row_metadata">%1$d%</string>
     <string name="sync_transfer_row_a11y">%1$s, %2$d percent uploaded</string>
+    <!-- sync-row-v2: middot separator between metadata segments ({folder} · {size} · {tail}). -->
+    <string name="sync_row_metadata_separator"> · </string>
+    <!-- × cancel button on an active Transferring row (sync-rows-spec §4b). -->
+    <string name="sync_transfer_cancel">Cancel upload</string>
+    <string name="sync_transfer_cancel_a11y">Cancel upload of %1$s</string>
 
     <!-- W5a-3 Failed transfers section (AC-W5a-3-005..017, 021..024). -->
     <string name="sync_chip_failed">Failed</string>
@@ -492,9 +497,14 @@
     <string name="ds_version_row_current_label">Current</string>
     <string name="ds_version_row_conflict_label">Conflict</string>
 
-    <!-- DS components: operations pill (Wave 4 deferred consumer) -->
+    <!-- DS components: operations pill. The ACTIVE variant has two copies: the
+         count-only "<n> in progress" (Home, which tracks only an active count)
+         and, when a total is supplied (Sync), the sync-rows-spec §9
+         "Syncing {done} of {total} items". Both failure variants share the
+         "{done} of {total} done · {failed} failed" copy (spec §9 has-failures). -->
     <string name="ds_operations_pill_in_progress">%1$d in progress</string>
-    <string name="ds_operations_pill_failed">%1$d failed</string>
+    <string name="ds_operations_pill_active_syncing">Syncing %1$d of %2$d items</string>
+    <string name="ds_operations_pill_failed">%1$d of %2$d done · %3$d failed</string>
     <string name="ds_operations_pill_partial">%1$d of %2$d done · %3$d failed</string>
     <string name="ds_operations_pill_action_progress">%1$s %2$d of %3$d items</string>
 

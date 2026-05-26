@@ -22,6 +22,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 import foldio.composeapp.generated.resources.Res
+import foldio.composeapp.generated.resources.ds_operations_pill_active_syncing
 import foldio.composeapp.generated.resources.ds_operations_pill_failed
 import foldio.composeapp.generated.resources.ds_operations_pill_in_progress
 import foldio.composeapp.generated.resources.ds_operations_pill_partial
@@ -37,11 +38,14 @@ import org.jetbrains.compose.resources.stringResource
  * surfaces partial failures inline.
  *
  * State semantics:
- *   - ACTIVE         -> primary tint, Sync icon, "<n> in progress" copy.
- *   - HAS_FAILURES   -> error tint, ErrorOutline icon, "<n> failed" copy.
+ *   - ACTIVE         -> primary tint, Sync icon. "Syncing <done> of <total>
+ *                       items" when a `totalCount` is supplied (Sync), else the
+ *                       count-only "<n> in progress" (Home).
+ *   - HAS_FAILURES   -> error tint, ErrorOutline icon, "<done> of <total> done ·
+ *                       <failed> failed" copy.
  *   - PARTIAL_FAILURE -> primary tint, Sync icon, "<done> of <total> done · <failed> failed" copy.
  *
- * Wave 4 consumer.
+ * Wave 4 / W5a consumer.
  */
 enum class OperationsPillState {
     ACTIVE,
@@ -64,13 +68,21 @@ fun FoldioOperationsPill(
             Triple(
                 Icons.Default.Sync,
                 MaterialTheme.colorScheme.primary,
-                stringResource(Res.string.ds_operations_pill_in_progress, activeCount),
+                // Two ACTIVE copies: when a total is supplied (Sync, sync-rows-spec
+                // §9) render "Syncing {done} of {total} items"; otherwise the
+                // count-only "{n} in progress" (Home tracks only an active count).
+                if (totalCount > 0) {
+                    stringResource(Res.string.ds_operations_pill_active_syncing, doneCount, totalCount)
+                } else {
+                    stringResource(Res.string.ds_operations_pill_in_progress, activeCount)
+                },
             )
         OperationsPillState.HAS_FAILURES ->
             Triple(
                 Icons.Default.ErrorOutline,
                 MaterialTheme.colorScheme.error,
-                stringResource(Res.string.ds_operations_pill_failed, failedCount.takeIf { it > 0 } ?: activeCount),
+                // spec §9 has-failures: "{done} of {total} done · {failed} failed".
+                stringResource(Res.string.ds_operations_pill_failed, doneCount, totalCount, failedCount),
             )
         OperationsPillState.PARTIAL_FAILURE ->
             Triple(

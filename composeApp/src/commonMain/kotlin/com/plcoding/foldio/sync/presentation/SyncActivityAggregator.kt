@@ -134,6 +134,16 @@ class SyncActivityAggregator(
                 displayName = progress.displayName,
                 progressFraction = clampedFraction,
                 status = SyncTransferStatus.Uploading,
+                // W5a sync-row-v2: thread the metadata fields through for the
+                // "{folder} · {size} · {percent}" line. Both are nullable on the
+                // producer; if a later emission drops them, keep the last known
+                // non-null value so the row's metadata doesn't flicker.
+                sizeBytes = progress.sizeBytes ?: existing?.row?.sizeBytes,
+                parentId = progress.parentId ?: existing?.row?.parentId,
+                // folderName is left null here — SyncViewModel owns the
+                // parentId→name cache and merges the resolved name into the row
+                // when it projects the aggregator state into SyncState (it can't
+                // be resolved synchronously inside this pure state machine).
             )
             copy[progress.uploadId] = Entry(
                 row = row,
@@ -208,6 +218,29 @@ class SyncActivityAggregator(
 
     /** W5a-3 — optimistically remove every failed row (Retry all). */
     fun retryAll() = removeFailed(failedUploadIds())
+
+    /**
+     * W5a sync-row-v2 — optimistically remove the ACTIVE transfer row for
+     * [uploadId] after the user taps the row's × cancel. Mirrors [retry]'s
+     * optimistic removal but the inverse status guard: only `Queued`/`Uploading`
+     * rows are removable here, so a stray cancel can never evict a `Done` (about
+     * to evict on its own) or `Failed` row (owned by the Failed section's
+     * retry/clear). The actual upload abort is driven by the ViewModel
+     * (`UploadRepository.cancel`); this is the pure view-side removal. A no-op if
+     * [uploadId] is not a currently-active row. Removing a row NEVER touches the
+     * DAO / upload pipeline (DUR-001) — pure projection.
+     */
+    fun cancelTransfer(uploadId: String) {
+        _internal.update { current ->
+            val now = clock.now().toEpochMilliseconds()
+            val copy = LinkedHashMap(current.entries)
+            val status = copy[uploadId]?.row?.status
+            if (status == SyncTransferStatus.Queued || status == SyncTransferStatus.Uploading) {
+                copy.remove(uploadId)
+            }
+            publish(copy, now)
+        }
+    }
 
     /** W5a-3 — per-row clear (×): drop one failed row from the view only. */
     fun clear(uploadId: String) = removeFailed(setOf(uploadId))
