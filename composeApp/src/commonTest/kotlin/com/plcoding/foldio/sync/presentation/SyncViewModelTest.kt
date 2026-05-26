@@ -42,6 +42,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
@@ -930,6 +931,142 @@ class SyncViewModelTest {
     }
 
     // endregion
+
+    // region W5a-4 Conflicts section — observeConflicts projection + click stub
+
+    @Test
+    fun `open conflicts project into state and conflictsCount reflects size`() = runTest {
+        // AC-W5a-4-001/002 — two DETECTED records → conflicts.size == 2.
+        val conflicts = FakeConflictRepository()
+        val vm = viewModel(conflictRepository = conflicts)
+
+        vm.state.test {
+            awaitItem() // seed
+            conflicts.emit(listOf(conflictRecord("c1"), conflictRecord("c2")))
+            val latest = expectMostRecentItem()
+            assertEquals(2, latest.conflicts.size)
+            assertEquals(2, latest.conflictsCount)
+            assertEquals(listOf("c1", "c2"), latest.conflicts.map { it.fileId })
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `only DETECTED and RESOLVING conflicts surface; RESOLVED is filtered`() = runTest {
+        // AC-W5a-4-006 — a RESOLVED record never counts as an open conflict.
+        val conflicts = FakeConflictRepository()
+        val vm = viewModel(conflictRepository = conflicts)
+
+        vm.state.test {
+            awaitItem()
+            conflicts.emit(
+                listOf(
+                    conflictRecord("c1", ConflictRecord.STATUS_DETECTED),
+                    conflictRecord("c2", ConflictRecord.STATUS_RESOLVING),
+                    conflictRecord("c3", ConflictRecord.STATUS_RESOLVED),
+                ),
+            )
+            val latest = expectMostRecentItem()
+            assertEquals(2, latest.conflictsCount)
+            assertEquals(listOf("c1", "c2"), latest.conflicts.map { it.fileId })
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `a resolved conflict removed from the feed drops out of state`() = runTest {
+        // AC-W5a-4-017 — a FILE_VERSION_CONFLICT_RESOLVED dispatch deletes the row;
+        // the pure projection drops it and the count falls back to 0.
+        val conflicts = FakeConflictRepository(initial = listOf(conflictRecord("c1")))
+        val vm = viewModel(conflictRepository = conflicts)
+
+        vm.state.test {
+            assertEquals(1, awaitItem().conflictsCount) // seed already carries c1
+            conflicts.emit(emptyList())
+            assertEquals(0, expectMostRecentItem().conflictsCount)
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `conflict file name resolves from FileRepository`() = runTest {
+        // AC-W5a-4-008 — a fileId cached in Room resolves to the file display name.
+        val conflicts = FakeConflictRepository()
+        val fileRepository = FakeFileRepository().apply {
+            putItem(folderItem(id = "c1", name = "proposal_v2.docx"))
+        }
+        val vm = viewModel(conflictRepository = conflicts, fileRepository = fileRepository)
+
+        vm.state.test {
+            awaitItem()
+            conflicts.emit(listOf(conflictRecord("c1")))
+            val latest = expectMostRecentItem()
+            assertEquals("proposal_v2.docx", latest.conflicts.first().displayName)
+            assertEquals(listOf("c1"), fileRepository.getCachedItemCalls)
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `conflict with a cache miss still emits the row`() = runTest {
+        // ERR-W5a-4-001 — a fileId not in the local cache renders the row with an
+        // empty display name (UI substitutes a fallback); it is NEVER dropped.
+        val conflicts = FakeConflictRepository()
+        val fileRepository = FakeFileRepository() // no items → getCachedItem returns null
+        val vm = viewModel(conflictRepository = conflicts, fileRepository = fileRepository)
+
+        vm.state.test {
+            awaitItem()
+            conflicts.emit(listOf(conflictRecord("missing")))
+            val latest = expectMostRecentItem()
+            assertEquals(1, latest.conflictsCount)
+            assertEquals("missing", latest.conflicts.first().fileId)
+            assertEquals("", latest.conflicts.first().displayName)
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `OnConflictClick is a no-op - emits no event and does not mutate state`() = runTest {
+        // AC-W5a-4-009 / OOS-006 — the row looks tappable (future W5' deep-link)
+        // but the handler is a stub: no SyncEvent, no state change.
+        val conflicts = FakeConflictRepository(initial = listOf(conflictRecord("c1")))
+        val vm = viewModel(conflictRepository = conflicts)
+
+        vm.state.test {
+            val before = awaitItem()
+            vm.events.test {
+                vm.onAction(SyncAction.OnConflictClick("c1"))
+                expectNoEvents()
+                cancelAndIgnoreRemainingEvents()
+            }
+            // No new state emission was produced by the click.
+            expectNoEvents()
+            assertEquals(before.conflicts, vm.state.value.conflicts)
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `conflict feed error does not blank the screen`() = runTest {
+        // REL-W5a-4-016 — observeConflicts() throwing must not crash the VM or
+        // blank the screen: state still emits and conflicts stays empty.
+        val conflicts = FakeConflictRepository(throwing = true)
+        val vm = viewModel(
+            repository = FakeSyncRepository(initialStatus = SyncStatus.SYNCED),
+            conflictRepository = conflicts,
+        )
+
+        vm.state.test {
+            val latest = expectMostRecentItem()
+            assertEquals(SyncStatus.SYNCED, latest.status) // header still renders
+            assertTrue(latest.conflicts.isEmpty())
+            assertEquals(0, latest.conflictsCount)
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    // endregion
 }
 
 /**
@@ -1214,14 +1351,17 @@ private class FakeSyncPreferences(
 /**
  * Fake [ConflictRepository] (W5a-4): a hot [MutableStateFlow] of conflict records
  * so a test can [emit] a new snapshot and assert the VM's projection. Defaults to
- * an empty list (no open conflicts).
+ * an empty list (no open conflicts). When [throwing] is true, [observeConflicts]
+ * returns a flow that throws on collection — exercising the VM's REL `.catch{}`.
  */
 private class FakeConflictRepository(
     initial: List<ConflictRecord> = emptyList(),
+    private val throwing: Boolean = false,
 ) : ConflictRepository {
 
     private val _conflicts = MutableStateFlow(initial)
-    override fun observeConflicts(): Flow<List<ConflictRecord>> = _conflicts
+    override fun observeConflicts(): Flow<List<ConflictRecord>> =
+        if (throwing) flow { throw IllegalStateException("conflict feed boom") } else _conflicts
 
     fun emit(records: List<ConflictRecord>) {
         _conflicts.value = records
@@ -1230,3 +1370,24 @@ private class FakeConflictRepository(
     override suspend fun upsertConflict(conflict: ConflictRecord) = Unit
     override suspend fun deleteConflict(fileId: String) = Unit
 }
+
+/**
+ * Build a [ConflictRecord] fixture; [status] defaults to DETECTED (open). Only
+ * [fileId] / [status] matter to the VM projection — the version ids are never
+ * surfaced (SEC-W5a-4-002).
+ */
+private fun conflictRecord(
+    fileId: String,
+    status: String = ConflictRecord.STATUS_DETECTED,
+): ConflictRecord = ConflictRecord(
+    fileId = fileId,
+    mineVersionId = "mine-$fileId",
+    theirsVersionId = "theirs-$fileId",
+    kind = null,
+    status = status,
+    detectedAt = "1970-01-01T00:00:00Z",
+    mineDeviceName = null,
+    theirsDeviceName = null,
+    mineSizeBytes = null,
+    theirsSizeBytes = null,
+)
