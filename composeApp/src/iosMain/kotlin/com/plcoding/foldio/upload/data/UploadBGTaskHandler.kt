@@ -125,12 +125,15 @@ object UploadBGTaskHandler {
                 return@launch
             }
 
-            val pending = runCatching { pendingUploadDao.findAll() }
-                .getOrElse { e ->
-                    logger.error(tag = TAG, message = "findAll failed", throwable = e)
-                    completed.complete(false)
-                    return@launch
-                }
+            val pending = try {
+                pendingUploadDao.findAll()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                logger.error(tag = TAG, message = "findAll failed", throwable = e)
+                completed.complete(false)
+                return@launch
+            }
 
             if (pending.isEmpty()) {
                 logger.info(tag = TAG, message = "No pending uploads — completing")
@@ -196,8 +199,12 @@ object UploadBGTaskHandler {
                         }
                         .collect {}
                 }
-                val outcome = runCatching {
-                    uploadRepository.resumeUpload(row.uploadId, masterKey)
+                val outcome = try {
+                    Result.success(uploadRepository.resumeUpload(row.uploadId, masterKey))
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Throwable) {
+                    Result.failure(e)
                 }
                 progressJob.cancelAndJoin()
                 // W5a (ADR-017) — this row stopped draining. Clear the durable
@@ -238,12 +245,14 @@ object UploadBGTaskHandler {
                                 // lands in the outcome.isFailure branch above,
                                 // which leaves the row Queued for the next
                                 // launch — so we do NOT mark it Failed there).
-                                runCatching {
+                                try {
                                     pendingUploadDao.setLastErrorCode(
                                         uploadId = row.uploadId,
                                         code = result.error.toErrorCode(),
                                     )
-                                }.onFailure { e ->
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (e: Throwable) {
                                     logger.warn(
                                         tag = TAG,
                                         message = "setLastErrorCode failed — Failed row will show generic reason",
