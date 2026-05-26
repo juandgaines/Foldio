@@ -2,7 +2,6 @@ package com.plcoding.foldio.sync.presentation
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.plcoding.foldio.core.domain.util.onSuccess
 import com.plcoding.foldio.core.presentation.util.UiText
 import com.plcoding.foldio.filemanagement.domain.FileRepository
 import com.plcoding.foldio.sync.domain.SyncPreferences
@@ -231,14 +230,17 @@ class SyncViewModel(
     }
 
     /**
-     * Kick off a `FileRepository.getItem` lookup for every still-unresolved
-     * `parentId` in [parentIds]. Successful names are cached and a fresh
-     * projection is pushed so the affected rows pick up their folder segment. A
-     * lookup failure (offline, deleted folder) is swallowed — the row simply keeps
-     * showing no folder segment rather than a broken one. De-duped via
-     * [resolvingParentIds] so a burst of progress samples for one folder fires a
-     * single lookup. Confined to [viewModelScope]'s Main dispatcher, so the
-     * cache/set mutations need no extra synchronisation.
+     * Resolve the folder name for every still-unresolved `parentId` in
+     * [parentIds] via `FileRepository.getCachedItem` — a ROOM-ONLY lookup that
+     * never hits the network (the parent folder is already in the local cache
+     * because the user navigated into it to start the upload). A network-first
+     * `getItem` would fire a round-trip per label during an active upload, which
+     * is wrong (slow, and fails offline while the upload itself is local). A
+     * cache miss (`null`) is left unresolved — the row simply keeps showing no
+     * folder segment rather than a broken one. De-duped via [resolvingParentIds]
+     * so a burst of progress samples for one folder triggers a single lookup.
+     * Confined to [viewModelScope]'s Main dispatcher, so the cache/set mutations
+     * need no extra synchronisation.
      */
     private fun resolveFolderNames(parentIds: Set<String>) {
         val pending = parentIds.filter {
@@ -248,7 +250,7 @@ class SyncViewModel(
         resolvingParentIds += pending
         viewModelScope.launch {
             for (parentId in pending) {
-                fileRepository.getItem(parentId).onSuccess { item ->
+                fileRepository.getCachedItem(parentId)?.let { item ->
                     folderNameCache[parentId] = item.name
                 }
                 resolvingParentIds -= parentId

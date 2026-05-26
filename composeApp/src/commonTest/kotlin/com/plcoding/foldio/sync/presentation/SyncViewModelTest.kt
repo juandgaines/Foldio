@@ -524,11 +524,11 @@ class SyncViewModelTest {
                     parentId = "p1",
                 ),
             )
-            // The folder name lands once the suspend getItem resolves (immediate
-            // under the unconfined dispatcher → republish).
+            // The folder name lands once the Room-only getCachedItem resolves
+            // (immediate under the unconfined dispatcher → republish).
             val latest = expectMostRecentItem()
             assertEquals("Design", latest.transfers.first().folderName)
-            assertEquals(listOf("p1"), fileRepository.getItemCalls)
+            assertEquals(listOf("p1"), fileRepository.getCachedItemCalls)
             cancelAndIgnoreRemainingEvents()
         }
     }
@@ -536,7 +536,7 @@ class SyncViewModelTest {
     @Test
     fun `parent folder name is resolved once and cached for repeat parentIds`() = runTest {
         // The in-VM cache de-dupes: a second progress sample for the same parentId
-        // must NOT fire a second getItem lookup.
+        // must NOT fire a second getCachedItem lookup.
         val source = FakeUploadProgressSource()
         val fileRepository = FakeFileRepository().apply {
             putItem(folderItem(id = "p1", name = "Recordings"))
@@ -555,17 +555,17 @@ class SyncViewModelTest {
             assertEquals("Recordings", latest.transfers[0].folderName)
             assertEquals("Recordings", latest.transfers[1].folderName)
             // Exactly one lookup for the shared parentId.
-            assertEquals(listOf("p1"), fileRepository.getItemCalls)
+            assertEquals(listOf("p1"), fileRepository.getCachedItemCalls)
             cancelAndIgnoreRemainingEvents()
         }
     }
 
     @Test
     fun `unresolved folder name leaves the row without a folder segment`() = runTest {
-        // A getItem failure (offline / deleted folder) keeps folderName null — the
-        // row renders without a folder segment rather than blocking or erroring.
+        // A cache miss (folder not in Room) keeps folderName null — the row
+        // renders without a folder segment rather than blocking or erroring.
         val source = FakeUploadProgressSource()
-        val fileRepository = FakeFileRepository() // no items → getItem fails
+        val fileRepository = FakeFileRepository() // no items → getCachedItem returns null
         val vm = viewModel(observer = UploadProgressObserver(source), fileRepository = fileRepository)
 
         vm.state.test {
@@ -896,26 +896,29 @@ private class FakeUploadRepository : UploadRepository {
 
 /**
  * Driveable [FileRepository] fake for the W5a sync-row-v2 folder-name resolution
- * tests. Only [getItem] is meaningful — it returns the item put via [putItem],
- * or a `NOT_FOUND` failure for an unknown id — and records each lookup in
- * [getItemCalls] so a test can assert the cache de-dupes repeat parentIds. Every
- * other member is an inert stub (mirrors `RecordingFileRepository` in
- * `SyncEventDispatcherTest`).
+ * tests. Only [getCachedItem] is meaningful — the Room-only lookup the VM uses
+ * for per-row folder labels. It returns the item put via [putItem] (or `null` on
+ * a miss) and records each lookup in [getCachedItemCalls] so a test can assert
+ * the cache de-dupes repeat parentIds. Every other member is an inert stub
+ * (mirrors `RecordingFileRepository` in `SyncEventDispatcherTest`).
  */
 private class FakeFileRepository : FileRepository {
 
     private val items = mutableMapOf<String, Item>()
-    val getItemCalls = mutableListOf<String>()
+    val getCachedItemCalls = mutableListOf<String>()
 
     fun putItem(item: Item) {
         items[item.id] = item
     }
 
-    override suspend fun getItem(id: String): Result<Item, DataError> {
-        getItemCalls += id
-        return items[id]?.let { Result.Success(it) }
-            ?: Result.Failure(DataError.Remote.NOT_FOUND)
+    override suspend fun getCachedItem(id: String): Item? {
+        getCachedItemCalls += id
+        return items[id]
     }
+
+    override suspend fun getItem(id: String): Result<Item, DataError> =
+        items[id]?.let { Result.Success(it) }
+            ?: Result.Failure(DataError.Remote.NOT_FOUND)
 
     override fun pagedItems(
         parentId: String?,
@@ -938,8 +941,6 @@ private class FakeFileRepository : FileRepository {
         limit: Int,
     ): Result<PaginatedItems, DataError> =
         Result.Success(PaginatedItems(emptyList(), null, hasMore = false))
-
-    override suspend fun getCachedItem(id: String): Item? = items[id]
 
     override suspend fun getRecents(limit: Int): Result<List<Item>, DataError> =
         Result.Success(emptyList())
