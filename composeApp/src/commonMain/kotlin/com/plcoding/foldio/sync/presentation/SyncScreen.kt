@@ -366,9 +366,11 @@ private fun SyncFailedItem(
         SyncRowTextColumn(
             name = row.displayName,
             metadata = metadata,
-            // sync-rows-spec §3: the failed-row metadata reason is in the error
-            // tint; the folder/size segments share that line, kept legible.
-            metadataColor = MaterialTheme.colorScheme.error,
+            // sync-rows-spec §3 / phone-D: failed rows are NOT a wall of red —
+            // the filename stays onSurface (handled in SyncRowTextColumn) and the
+            // `{folder} · {size} · {reason}` metadata line stays neutral gray
+            // (onSurfaceVariant). Only the error badge + section dot are red.
+            metadataColor = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.weight(1f),
         )
         HorizontalSpacer(width = 8.dp)
@@ -637,9 +639,9 @@ private fun syncRowMetadata(
  * `onClick` is a no-op placeholder (tap-to-detail is W5a-5 — OOS-004).
  *
  * Closes DEV-W5a-2-001: the [FoldioOperationsPill] ACTIVE variant now renders
- * sync-rows-spec §9 copy "Syncing {done} of {total} items" (because we pass a
- * non-zero `totalCount`), and the failure variant renders
- * "{done} of {total} done · {failed} failed".
+ * sync-rows-spec §9 copy "Syncing {active} of {total} items" — the first number
+ * is the in-progress/transferring count (because we pass a non-zero `totalCount`)
+ * — and the failure variant renders "{done} of {total} done · {failed} failed".
  */
 @Composable
 private fun SyncTransfersPill(

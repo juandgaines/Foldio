@@ -235,6 +235,45 @@ fun SyncFailedDarkPreview() {
 }
 
 /**
+ * W5a-3 — chip attention dots (audit Finding 6 / sync-rows-spec §7c). Seeds
+ * `conflictsCount = 1` and a non-empty `failed` list so the Conflicts chip shows
+ * its amber 6dp dot and the Failed chip its red 6dp dot simultaneously. Uses the
+ * CONFLICTS chip (no conflict row feed yet — W5a-4) so the body renders the
+ * "No conflicts" empty copy while the chip badges + dots are still proven.
+ */
+@PreviewTest
+@Preview(
+    name = "Sync - Chip attention dots - Dark",
+    showBackground = true,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+)
+@Composable
+fun SyncChipAttentionDotsDarkPreview() {
+    FoldioTheme(darkTheme = true) {
+        SyncScreen(
+            state = SyncState(
+                status = SyncStatus.SYNCED,
+                hasSyncedAtLeastOnce = true,
+                selectedChip = SyncScopeChip.CONFLICTS,
+                conflictsCount = 1,
+                failed = listOf(
+                    SyncFailedRow(
+                        uploadId = "f1",
+                        displayName = "raw_footage_4k.mp4",
+                        error = UploadError.FileTooLarge,
+                        failedAtMillis = 1_000L,
+                        sizeBytes = 3_650_722_201L,
+                        parentId = "p-videos",
+                        folderName = "Videos",
+                    ),
+                ),
+            ),
+            onAction = {},
+        )
+    }
+}
+
+/**
  * W5a-3 — combined Transferring + Failed under the ALL chip: an active upload
  * row above the retained Failed section. Proves the two sections stack in one
  * scrollable body.
@@ -273,6 +312,12 @@ fun SyncTransferringAndFailedDarkPreview() {
                         displayName = "quarterly_report.pdf",
                         error = UploadError.ChecksumMismatch,
                         failedAtMillis = 1_000L,
+                        // Seed folder + size so this fixture demonstrates the full
+                        // `{folder} · {size} · {reason}` failed-metadata format
+                        // (audit Finding 3) — matches the Failed-only golden.
+                        sizeBytes = 18_874_368L,
+                        parentId = "p-reports",
+                        folderName = "Reports",
                     ),
                 ),
             ),

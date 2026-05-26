@@ -38,9 +38,10 @@ import org.jetbrains.compose.resources.stringResource
  * surfaces partial failures inline.
  *
  * State semantics:
- *   - ACTIVE         -> primary tint, Sync icon. "Syncing <done> of <total>
- *                       items" when a `totalCount` is supplied (Sync), else the
- *                       count-only "<n> in progress" (Home).
+ *   - ACTIVE         -> primary tint, Sync icon. "Syncing <active> of <total>
+ *                       items" when a `totalCount` is supplied (Sync) — the first
+ *                       number is the IN-PROGRESS/transferring count, not done —
+ *                       else the count-only "<n> in progress" (Home).
  *   - HAS_FAILURES   -> error tint, ErrorOutline icon, "<done> of <total> done ·
  *                       <failed> failed" copy.
  *   - PARTIAL_FAILURE -> primary tint, Sync icon, "<done> of <total> done · <failed> failed" copy.
@@ -69,10 +70,12 @@ fun FoldioOperationsPill(
                 Icons.Default.Sync,
                 MaterialTheme.colorScheme.primary,
                 // Two ACTIVE copies: when a total is supplied (Sync, sync-rows-spec
-                // §9) render "Syncing {done} of {total} items"; otherwise the
-                // count-only "{n} in progress" (Home tracks only an active count).
+                // §9) render "Syncing {active} of {total} items" — the first number
+                // is the in-progress/transferring count, NOT done (the phone-A proof
+                // frame reads "Syncing 2 of 5" with 0 done, 2 transferring). Otherwise
+                // the count-only "{n} in progress" (Home tracks only an active count).
                 if (totalCount > 0) {
-                    stringResource(Res.string.ds_operations_pill_active_syncing, doneCount, totalCount)
+                    stringResource(Res.string.ds_operations_pill_active_syncing, activeCount, totalCount)
                 } else {
                     stringResource(Res.string.ds_operations_pill_in_progress, activeCount)
                 },
