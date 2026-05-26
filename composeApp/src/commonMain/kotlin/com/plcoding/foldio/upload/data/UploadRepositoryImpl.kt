@@ -392,7 +392,19 @@ internal class UploadRepositoryImpl(
         // Authoritative cursor lives on the server.
         val status = when (val r = apiService.status(uploadId)) {
             is Result.Success -> r.data
-            is Result.Failure -> return Result.Failure(UploadError.Network(r.error))
+            // A 404 here means the server session is GONE (expired past its
+            // `expiresAt`, or never existed) — NOT a transient network blip.
+            // Mapping it to Network would make the Worker `Result.retry()`
+            // forever (WorkManager re-enqueues a dead session). Treat it as the
+            // terminal SessionExpired so the row settles to Failed + the user
+            // can re-upload. Other DataError.Remote stays Network (retryable).
+            is Result.Failure -> return Result.Failure(
+                if (r.error == DataError.Remote.NOT_FOUND) {
+                    UploadError.SessionExpired
+                } else {
+                    UploadError.Network(r.error)
+                },
+            )
         }
 
         when (UploadSessionStatus.parse(status.status)) {

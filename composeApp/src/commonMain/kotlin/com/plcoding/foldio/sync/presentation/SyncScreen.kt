@@ -76,6 +76,7 @@ import foldio.composeapp.generated.resources.sync_chip_failed
 import foldio.composeapp.generated.resources.sync_chip_queued
 import foldio.composeapp.generated.resources.sync_chip_transferring
 import foldio.composeapp.generated.resources.sync_failed_clear_all
+import foldio.composeapp.generated.resources.sync_failed_clear_row_a11y
 import foldio.composeapp.generated.resources.sync_failed_retry
 import foldio.composeapp.generated.resources.sync_failed_retry_all
 import foldio.composeapp.generated.resources.sync_failed_row_a11y
@@ -387,10 +388,11 @@ private fun SyncActivityBody(
  * card holding the 48dp file-type icon, the file name, a `{folder} · {size} ·
  * {reason}` metadata line (the reason mapped from the persisted
  * [SyncFailedRow.errorCode] via `uploadErrorCodeToUiText()` — never crypto /
- * server-internal detail, SEC-W5a-3-002), then an outlined `↻ Retry` chip and a
- * red [SyncBadge]. Per spec there is NO per-row × on Failed rows — clearing is
- * the section-level "Clear all". Rows are restored from the durable feed, so a
- * row that survived a restart shows its real persisted reason (ADR-017).
+ * server-internal detail, SEC-W5a-3-002), then an outlined `↻ Retry` chip, a
+ * red [SyncBadge], and a per-row `×` clear (dismisses this one failed upload —
+ * deletes its durable record, same path as "Clear all"). Rows are restored from
+ * the durable feed, so a row that survived a restart shows its real persisted
+ * reason (ADR-017).
  */
 @Composable
 private fun SyncFailedItem(
@@ -433,6 +435,19 @@ private fun SyncFailedItem(
             background = MaterialTheme.colorScheme.error,
             contentDescription = stringResource(Res.string.sync_status_item_error),
         )
+        // Per-row × clear: dismiss a single failed upload (deletes its durable
+        // pending_uploads record + temp cipher file, same path as Clear all).
+        IconButton(
+            onClick = { onAction(SyncAction.OnClearFailed(row.uploadId)) },
+            modifier = Modifier.size(24.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Default.Close,
+                contentDescription = stringResource(Res.string.sync_failed_clear_row_a11y),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp),
+            )
+        }
     }
 }
 

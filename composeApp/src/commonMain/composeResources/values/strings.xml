@@ -297,6 +297,7 @@
     <string name="sync_failed_section_count">%1$d items</string>
     <string name="sync_failed_retry_all">Retry all</string>
     <string name="sync_failed_clear_all">Clear all</string>
+    <string name="sync_failed_clear_row_a11y">Clear this failed upload</string>
     <string name="sync_failed_retry">Retry</string>
     <!-- Fallback when UploadTerminalEvent.Failed carried no UploadError (AC-W5a-3-003). -->
     <string name="sync_failed_generic_error">Upload failed</string>
@@ -575,7 +576,7 @@
     <string name="upload_error_checksum_mismatch">Upload failed integrity check. Please try again.</string>
     <string name="upload_error_keep_both_token_invalid">Couldn't resolve the version conflict. Please try again.</string>
     <string name="upload_error_fatal_protocol">Upload failed due to a protocol error. Please try again.</string>
-    <string name="upload_error_session_expired">Upload session expired. Please try again.</string>
+    <string name="upload_error_session_expired">Upload session expired. Retry to upload it again.</string>
     <string name="upload_error_chunk_retry_exhausted">Upload failed after multiple retries. Please try again.</string>
     <string name="upload_error_network_no_internet">No internet connection. The upload will resume when you're back online.</string>
     <string name="upload_error_network_generic">Network error during upload. Please try again.</string>
