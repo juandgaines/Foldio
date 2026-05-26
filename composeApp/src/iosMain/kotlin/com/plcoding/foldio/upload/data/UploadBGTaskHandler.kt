@@ -14,6 +14,7 @@ import com.plcoding.foldio.core.logging.FoldioLogger
 import com.plcoding.foldio.upload.data.database.PendingUploadDao
 import com.plcoding.foldio.upload.domain.UploadRepository
 import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -285,13 +286,42 @@ object UploadBGTaskHandler {
                 // during the drain), iOS does not auto-reschedule a
                 // BGContinuedProcessingTaskRequest — submit a fresh one.
                 scope.launch {
-                    val remaining = runCatching { pendingUploadDao.findAll() }
-                        .getOrNull()
-                        .orEmpty()
-                    if (remaining.isNotEmpty()) {
-                        runCatching { scheduler.enqueueUpload(remaining.first().uploadId) }
+                    // The BGTask is already completed at this point, so nothing
+                    // else will tear down this scope — if a DAO/scheduler call
+                    // throws, the throw would escape before scope.cancel() and
+                    // leak the SupervisorJob. Guard the whole body in
+                    // try/finally so cancellation ALWAYS runs, and rethrow
+                    // CancellationException so structured concurrency is honoured
+                    // while other throwables are swallowed best-effort.
+                    try {
+                        val remaining = try {
+                            pendingUploadDao.findAll()
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Throwable) {
+                            logger.warn(
+                                tag = TAG,
+                                message = "reschedule findAll failed — skipping resubmit",
+                                throwable = e,
+                            )
+                            emptyList()
+                        }
+                        if (remaining.isNotEmpty()) {
+                            try {
+                                scheduler.enqueueUpload(remaining.first().uploadId)
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Throwable) {
+                                logger.warn(
+                                    tag = TAG,
+                                    message = "reschedule enqueueUpload failed — iOS won't relaunch until next trigger",
+                                    throwable = e,
+                                )
+                            }
+                        }
+                    } finally {
+                        scope.cancel()
                     }
-                    scope.cancel()
                 }
             }
         }
