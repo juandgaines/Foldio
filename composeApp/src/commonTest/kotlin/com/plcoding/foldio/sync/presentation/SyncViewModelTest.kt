@@ -20,6 +20,7 @@ import com.plcoding.foldio.sync.domain.SyncPreferences
 import com.plcoding.foldio.sync.domain.SyncRepository
 import com.plcoding.foldio.sync.domain.SyncStatus
 import com.plcoding.foldio.upload.domain.BackgroundUploadScheduler
+import com.plcoding.foldio.upload.domain.UploadActivity
 import com.plcoding.foldio.upload.domain.UploadProgressObserver
 import com.plcoding.foldio.upload.domain.UploadProgressSource
 import com.plcoding.foldio.upload.domain.UploadRunningProgress
@@ -826,12 +827,18 @@ private class FakeUploadProgressSource : UploadProgressSource {
 
     private val running = MutableSharedFlow<UploadRunningProgress>(extraBufferCapacity = 16)
     private val terminal = MutableSharedFlow<UploadTerminalEvent>(extraBufferCapacity = 16)
+    private val activity = MutableSharedFlow<List<UploadActivity>>(
+        replay = 1,
+        extraBufferCapacity = 16,
+    )
 
     override fun observe(): Flow<UploadTerminalEvent> = terminal
     override fun observeRunning(): Flow<UploadRunningProgress> = running
+    override fun observeActivity(): Flow<List<UploadActivity>> = activity
 
     suspend fun emitRunning(progress: UploadRunningProgress) = running.emit(progress)
     suspend fun emitTerminal(event: UploadTerminalEvent) = terminal.emit(event)
+    suspend fun emitActivity(items: List<UploadActivity>) = activity.emit(items)
 }
 
 /**

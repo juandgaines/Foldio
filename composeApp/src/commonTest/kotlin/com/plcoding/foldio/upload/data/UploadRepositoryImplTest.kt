@@ -745,8 +745,13 @@ private class FakePendingUploadDao : PendingUploadDao {
     override suspend fun upsert(entity: PendingUploadEntity) { rows[entity.uploadId] = entity }
     override suspend fun findById(uploadId: String): PendingUploadEntity? = rows[uploadId]
     override suspend fun findAll(): List<PendingUploadEntity> = rows.values.sortedBy { it.createdAt }
+    override fun observeAll(): kotlinx.coroutines.flow.Flow<List<PendingUploadEntity>> =
+        kotlinx.coroutines.flow.flowOf(rows.values.sortedBy { it.createdAt })
     override suspend fun setLastSuccessfulChunk(uploadId: String, index: Int) {
         rows[uploadId] = rows[uploadId]!!.copy(lastSuccessfulChunk = index)
+    }
+    override suspend fun setLastErrorCode(uploadId: String, code: String?) {
+        rows[uploadId] = rows[uploadId]!!.copy(lastErrorCode = code)
     }
     override suspend fun delete(uploadId: String) { rows.remove(uploadId) }
 }

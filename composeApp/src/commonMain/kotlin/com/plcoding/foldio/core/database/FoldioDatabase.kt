@@ -24,7 +24,7 @@ import com.plcoding.foldio.upload.data.database.PendingUploadEntity
         RecentSearchEntity::class,
         PendingUploadEntity::class,
     ],
-    version = 4
+    version = 5
 )
 @ConstructedBy(FoldioDatabaseConstructor::class)
 abstract class FoldioDatabase : RoomDatabase() {

@@ -198,4 +198,15 @@ internal class WorkManagerUploadProgressSource(
             }
             .transform { samples -> samples.forEach { emit(it) } }
     }
+
+    /**
+     * [FUTURE-PHASE] STUB — not for end-user use. W5a (ADR-017) interface
+     * contract placeholder; the real Android implementation
+     * (`combine(pendingUploadDao.observeAll(), workManager.getWorkInfosByTagFlow(TAG))`
+     * classifying each pending entity into [UploadActivityStatus]) is owned by
+     * android-dev. Returns an empty list so the durable Sync feed shows nothing
+     * until that lands; commonMain + tests compile against the interface now.
+     */
+    override fun observeActivity(): Flow<List<UploadActivity>> =
+        kotlinx.coroutines.flow.flowOf(emptyList())
 }

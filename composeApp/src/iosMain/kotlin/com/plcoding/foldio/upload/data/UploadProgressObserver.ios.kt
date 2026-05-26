@@ -41,4 +41,15 @@ internal class IosUploadProgressSource : UploadProgressSource {
      */
     override fun observeRunning(): Flow<UploadRunningProgress> =
         IosUploadRunningProgressBus.samples
+
+    /**
+     * [FUTURE-PHASE] STUB — not for end-user use. W5a (ADR-017) interface
+     * contract placeholder; the real iOS implementation (over the shared
+     * `pending_uploads` rows + the single-active BGTask state, with
+     * `lastErrorCode` persisted by `UploadBGTaskHandler` on failure) is owned
+     * by ios-dev. Returns an empty list so the durable Sync feed shows nothing
+     * until that lands; commonMain + tests compile against the interface now.
+     */
+    override fun observeActivity(): Flow<List<UploadActivity>> =
+        kotlinx.coroutines.flow.flowOf(emptyList())
 }

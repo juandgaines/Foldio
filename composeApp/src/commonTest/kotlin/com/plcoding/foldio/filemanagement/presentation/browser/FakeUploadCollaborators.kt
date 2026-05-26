@@ -162,6 +162,8 @@ internal class FakeUploadProgressObserver {
         override fun observe(): Flow<UploadTerminalEvent> = events.asSharedFlow()
         override fun observeRunning(): Flow<com.plcoding.foldio.upload.domain.UploadRunningProgress> =
             runningSamples.asSharedFlow()
+        override fun observeActivity(): Flow<List<com.plcoding.foldio.upload.data.UploadActivity>> =
+            kotlinx.coroutines.flow.flowOf(emptyList())
     }
 
     fun asObserver(): UploadProgressObserver = UploadProgressObserver(source)
