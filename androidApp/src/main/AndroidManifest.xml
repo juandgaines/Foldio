@@ -77,6 +77,26 @@
             android:name="androidx.work.impl.foreground.SystemForegroundService"
             android:foregroundServiceType="dataSync"
             tools:node="merge" />
+
+        <!--
+          External-Edit (track D, ADR-020): SAF DocumentsProvider exposing vault
+          entries to third-party editors. android:permission="MANAGE_DOCUMENTS"
+          + the DOCUMENTS_PROVIDER intent-filter mean ONLY the system can bind
+          the provider — arbitrary apps cannot reach it; the system mediates the
+          scoped, temporary R/W URI grant the editor receives. Authority is
+          ${applicationId}.edithub (matches the authority the ExternalEditor
+          actual and the provider compute from packageName at runtime).
+        -->
+        <provider
+            android:name="com.plcoding.foldio.externaledit.data.FoldioDocumentsProvider"
+            android:authorities="${applicationId}.edithub"
+            android:exported="true"
+            android:grantUriPermissions="true"
+            android:permission="android.permission.MANAGE_DOCUMENTS">
+            <intent-filter>
+                <action android:name="android.content.action.DOCUMENTS_PROVIDER" />
+            </intent-filter>
+        </provider>
     </application>
 
 </manifest>
