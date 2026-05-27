@@ -24,6 +24,8 @@ import com.plcoding.foldio.settings.data.IosCacheManager
 import com.plcoding.foldio.settings.domain.CacheManager
 import com.plcoding.foldio.downloads.data.DownloadCacheStore
 import com.plcoding.foldio.downloads.data.IosFileDownloadCacheStore
+import com.plcoding.foldio.externaledit.domain.ExternalEditor
+import com.plcoding.foldio.externaledit.domain.IosExternalEditor
 import com.plcoding.foldio.upload.domain.BackgroundUploadScheduler
 import com.plcoding.foldio.upload.data.IosBackgroundUploadScheduler
 import com.plcoding.foldio.upload.data.IosFileTempCipherStore
@@ -148,4 +150,9 @@ actual val platformModule: Module = module {
     // file must survive storage-pressure reclamation). Same file:// handle
     // shape as Android so DownloadRepositoryImpl stays platform-agnostic.
     single<DownloadCacheStore> { IosFileDownloadCacheStore(get()) }
+
+    // External-Edit (track D, ADR-020) — iOS no-op actual. Editing is
+    // Android-only in v1; this binding exists so commonMain consumers can
+    // inject ExternalEditor on both targets.
+    single<ExternalEditor> { IosExternalEditor(get()) }
 }

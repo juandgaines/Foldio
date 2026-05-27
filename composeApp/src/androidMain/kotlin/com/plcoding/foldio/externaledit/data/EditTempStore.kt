@@ -1,0 +1,105 @@
+package com.plcoding.foldio.externaledit.data
+
+import android.content.Context
+import com.plcoding.foldio.core.logging.FoldioLogger
+import java.io.File
+import java.security.SecureRandom
+
+/**
+ * Manages the app-private, no-backup temp files that hold decrypted plaintext
+ * while an external editor has a vault file open (ADR-020).
+ *
+ * Location: `context.noBackupFilesDir/edit_temp/<docId>`. No-backup because the
+ * plaintext must never be captured in an Android Auto Backup / device-transfer
+ * snapshot; app-private internal storage because decryption targets internal
+ * storage only — never shared/external (ADR-020 invariants).
+ *
+ * The plaintext window is minimised: the file is wiped immediately after the
+ * new version is sealed. Best-effort secure wipe (overwrite + delete) — on
+ * modern flash the overwrite is not a guarantee, so short lifetime is the real
+ * protection. Plaintext bytes are never logged.
+ */
+internal class EditTempStore(
+    context: Context,
+    private val logger: FoldioLogger,
+) {
+
+    private val appContext = context.applicationContext
+    private val random = SecureRandom()
+
+    private val editTempDir: File
+        get() = File(appContext.noBackupFilesDir, EDIT_TEMP_DIR).apply { mkdirs() }
+
+    /** Absolute temp file for [docId]. Does not create it. */
+    fun tempFileFor(docId: String): File = File(editTempDir, sanitize(docId))
+
+    /**
+     * Best-effort secure wipe: overwrite the file's bytes with random data, then
+     * delete it. Swallows failures (the file may already be gone) — never throws
+     * into the caller's CLOSE path.
+     */
+    fun wipe(file: File) {
+        try {
+            if (file.exists()) {
+                val length = file.length()
+                if (length > 0) {
+                    file.outputStream().use { out ->
+                        val buffer = ByteArray(WIPE_BUFFER_SIZE)
+                        var remaining = length
+                        while (remaining > 0) {
+                            val n = minOf(remaining, buffer.size.toLong()).toInt()
+                            random.nextBytes(buffer)
+                            out.write(buffer, 0, n)
+                            remaining -= n
+                        }
+                        out.flush()
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            logger.warn(tag = TAG, message = "secure-wipe overwrite failed for edit temp", throwable = e)
+        } finally {
+            runCatching { file.delete() }
+        }
+    }
+
+    /**
+     * Orphan sweep — called on app launch. Deletes every edit temp older than
+     * [TTL_MILLIS] (editor crashed / never closed the handle, so the
+     * close-listener never wiped it). Uses a plain delete (not the secure wipe):
+     * the goal here is just to reclaim leaked plaintext that lingered past the
+     * editing session, and a full overwrite of every stale file on a cold start
+     * would add boot I/O for no extra real-world protection on flash storage.
+     */
+    fun sweepOrphans(nowMillis: Long = System.currentTimeMillis()) {
+        val dir = editTempDir
+        val children = dir.listFiles() ?: return
+        var swept = 0
+        for (child in children) {
+            if (nowMillis - child.lastModified() >= TTL_MILLIS) {
+                if (runCatching { child.delete() }.getOrDefault(false)) swept++
+            }
+        }
+        if (swept > 0) {
+            logger.info(tag = TAG, message = "swept $swept orphaned edit temp(s)")
+        }
+    }
+
+    /**
+     * Document ids are server UUIDs, but defend against path traversal: strip any
+     * separator so a crafted id can never escape [editTempDir].
+     */
+    private fun sanitize(docId: String): String =
+        docId.replace(Regex("[^A-Za-z0-9._-]"), "_")
+
+    private companion object {
+        const val EDIT_TEMP_DIR = "edit_temp"
+        const val WIPE_BUFFER_SIZE = 64 * 1024
+
+        // An external edit session is interactive; anything older than this on
+        // the next launch is certainly orphaned.
+        const val TTL_MILLIS = 24L * 60 * 60 * 1000 // 24h
+
+        const val TAG = "ExternalEdit"
+    }
+}

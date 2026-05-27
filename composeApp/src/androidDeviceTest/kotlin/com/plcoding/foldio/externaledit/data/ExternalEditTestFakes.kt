@@ -1,0 +1,155 @@
+package com.plcoding.foldio.externaledit.data
+
+import androidx.paging.PagingData
+import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
+import com.plcoding.foldio.core.domain.util.DataError
+import com.plcoding.foldio.core.domain.util.EmptyResult
+import com.plcoding.foldio.core.domain.util.Result
+import com.plcoding.foldio.downloads.data.FileContentResolver
+import com.plcoding.foldio.filemanagement.domain.BatchOperationHandle
+import com.plcoding.foldio.filemanagement.domain.BatchOperationStatus
+import com.plcoding.foldio.filemanagement.domain.FileKind
+import com.plcoding.foldio.filemanagement.domain.FileRepository
+import com.plcoding.foldio.filemanagement.domain.FileType
+import com.plcoding.foldio.filemanagement.domain.Item
+import com.plcoding.foldio.filemanagement.domain.PaginatedItems
+import com.plcoding.foldio.filemanagement.domain.SortBy
+import com.plcoding.foldio.filemanagement.domain.SortOrder
+import com.plcoding.foldio.filemanagement.domain.StorageUsage
+import com.plcoding.foldio.upload.domain.BatchUploadEntry
+import com.plcoding.foldio.upload.domain.SourceFile
+import com.plcoding.foldio.upload.domain.UploadError
+import com.plcoding.foldio.upload.domain.UploadProgress
+import com.plcoding.foldio.upload.domain.UploadRepository
+import com.plcoding.foldio.core.domain.crypto.MasterKey
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
+import kotlin.time.Instant
+
+/** Single-thread-friendly dispatcher provider for the instrumented tests. */
+internal class TestDispatchers : DispatcherProvider {
+    override val main = Dispatchers.Unconfined
+    override val io = Dispatchers.Unconfined
+    override val default = Dispatchers.Unconfined
+}
+
+internal fun stubItem(
+    id: String = "doc-1",
+    name: String = "notes.txt",
+    mimeType: String? = "text/plain",
+    sizeBytes: Long? = 42L,
+    currentVersionId: String? = "v-1",
+    parentId: String? = null,
+): Item = Item(
+    id = id,
+    name = name,
+    type = FileType.REGULAR,
+    parentId = parentId,
+    mimeType = mimeType,
+    sizeBytes = sizeBytes,
+    currentVersionId = currentVersionId,
+    createdAt = Instant.fromEpochSeconds(1_700_000_000L),
+    updatedAt = Instant.fromEpochSeconds(1_700_000_000L),
+)
+
+/**
+ * Records whether [loadPlaintext] was invoked so a test can assert metadata
+ * queries never decrypt. Returns a fixed plaintext when reached.
+ */
+internal class RecordingFileContentResolver(
+    private val plaintext: ByteArray = "hello".encodeToByteArray(),
+) : FileContentResolver {
+    var loadCount = 0
+        private set
+
+    override suspend fun loadPlaintext(
+        fileId: String,
+        versionId: String,
+        plaintextSize: Long,
+    ): Result<ByteArray, DataError> {
+        loadCount++
+        return Result.Success(plaintext)
+    }
+}
+
+/** Records every upload() so the read-only / no-version path can be asserted. */
+internal class RecordingUploadRepository : UploadRepository {
+    var uploadCount = 0
+        private set
+
+    override suspend fun upload(
+        source: SourceFile,
+        parentId: String?,
+        baseVersionId: String?,
+        keepBothToken: String?,
+    ): Result<String, UploadError> {
+        uploadCount++
+        return Result.Success("upload-1")
+    }
+
+    override suspend fun uploadBatch(
+        sources: List<SourceFile>,
+        parentId: String?,
+        onEachEnqueued: suspend (BatchUploadEntry) -> Unit,
+    ): Result<List<BatchUploadEntry>, UploadError> = Result.Success(emptyList())
+
+    override suspend fun resume(uploadId: String) =
+        Result.Failure(UploadError.SourceUnreadable())
+
+    override suspend fun resumeUpload(uploadId: String, masterKey: MasterKey) =
+        Result.Failure(UploadError.SourceUnreadable())
+
+    override suspend fun reinitiate(uploadId: String) =
+        Result.Failure(UploadError.SourceUnreadable())
+
+    override suspend fun clearErrorCode(uploadId: String) = Unit
+    override suspend fun cancel(uploadId: String) = Result.Success(Unit)
+    override suspend fun cancelAllUploads() = Unit
+    override fun observeProgress(correlationId: String): Flow<UploadProgress> = emptyFlow()
+}
+
+/** Cache-only fake — only [getCachedItem] is exercised by External-Edit. */
+internal class FakeFileRepository(
+    private val cached: Map<String, Item>,
+) : FileRepository {
+
+    override suspend fun getCachedItem(id: String): Item? = cached[id]
+
+    // --- everything else unused by External-Edit ---
+    override fun pagedItems(
+        parentId: String?,
+        sortBy: SortBy,
+        sortOrder: SortOrder,
+        kindFilter: FileKind?,
+        filesOnly: Boolean,
+    ): Flow<PagingData<Item>> = emptyFlow()
+
+    override fun searchPaged(query: String, parentId: String?): Flow<PagingData<Item>> = emptyFlow()
+    override fun pagedRecents(): Flow<PagingData<Item>> = emptyFlow()
+    override suspend fun getItems(parentId: String?, cursor: String?, limit: Int) =
+        Result.Success(PaginatedItems(emptyList(), null, false))
+    override fun observeFolderChildren(parentId: String?): Flow<List<Item>> = emptyFlow()
+    override suspend fun getItem(id: String) = Result.Failure(DataError.Local.UNKNOWN)
+    override suspend fun getRecents(limit: Int) = Result.Success(emptyList<Item>())
+    override suspend fun getStorageUsage() = Result.Failure(DataError.Local.UNKNOWN)
+    override suspend fun createFolder(name: String, parentId: String?) =
+        Result.Failure(DataError.Local.UNKNOWN)
+    override suspend fun renameItem(id: String, name: String, baseVersionId: String?) =
+        Result.Failure(DataError.Local.UNKNOWN)
+    override suspend fun moveItem(id: String, targetParentId: String, baseVersionId: String?) =
+        Result.Failure(DataError.Local.UNKNOWN)
+    override suspend fun deleteItem(id: String): EmptyResult<DataError> =
+        Result.Failure(DataError.Local.UNKNOWN)
+    override suspend fun batchDeleteAsync(itemIds: List<String>) =
+        Result.Failure(DataError.Local.UNKNOWN)
+    override suspend fun batchMoveAsync(itemIds: List<String>, targetParentId: String?) =
+        Result.Failure(DataError.Local.UNKNOWN)
+    override suspend fun pollBatchDeleteStatus(operationId: String) =
+        Result.Failure(DataError.Local.UNKNOWN)
+    override suspend fun pollBatchMoveStatus(operationId: String) =
+        Result.Failure(DataError.Local.UNKNOWN)
+    override suspend fun countChildren(parentId: String): Int = 0
+    override suspend fun invalidateItem(itemId: String) = Unit
+    override suspend fun invalidateAll() = Unit
+}

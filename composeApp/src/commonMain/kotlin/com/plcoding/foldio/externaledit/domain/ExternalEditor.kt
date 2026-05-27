@@ -1,0 +1,55 @@
+package com.plcoding.foldio.externaledit.domain
+
+/**
+ * External-Edit entry point (ADR-020, track D). Hands a vault file to whatever
+ * third-party Android app handles its MIME type, then captures the edited
+ * result as a **new encrypted version** of the same entry when the editor
+ * closes the file.
+ *
+ * Round-trip (Android impl):
+ *  1. The caller (FileBrowser "Edit" action) already knows the file id +
+ *     current version id and has ensured the ciphertext is locally cached
+ *     (download-gating is the caller's responsibility — ADR-020).
+ *  2. [edit] fires an `ACTION_EDIT` intent with a single temporary R/W URI
+ *     grant keyed on the file's stable document id, backed by the app's
+ *     `FoldioDocumentsProvider`.
+ *  3. The provider decrypts the cached ciphertext to an app-private, no-backup
+ *     temp on `openDocument`, returning a file handle + close-listener.
+ *  4. On CLOSE in write mode with no error, the listener reads the modified
+ *     temp and mints the next version via the existing upload pipeline
+ *     (`UploadRepository.upload(baseVersionId = currentVersionId)`), then wipes
+ *     the temp and revokes the grant. Read-only opens / close-with-error write
+ *     no version.
+ *
+ * Modeled as an `interface` (not `expect class`) so platform impls are ordinary
+ * classes bound in the platform Koin module and presentation tests can supply a
+ * fake. iOS is out of scope for v1 (see ADR-020 Consequences) — its impl is a
+ * logged no-op so commonMain consumers can inject this on both targets.
+ *
+ * Crypto runs off the main thread and plaintext is never logged.
+ */
+interface ExternalEditor {
+
+    /**
+     * Opens [fileId]'s [versionId] in an external editor. The new version is
+     * captured asynchronously when the editor closes the file — this call
+     * returns once the editor has been launched (or immediately on the iOS
+     * no-op), it does NOT block until editing finishes.
+     *
+     * @param fileId stable vault entry id; doubles as the SAF document id.
+     * @param versionId the current version the edit is based on; forwarded as
+     *   `baseVersionId` to the upload pipeline for the OCC check (spec 007).
+     * @param displayName file name surfaced to the editor + on the new version.
+     * @param mimeType MIME type used to resolve the editor and tag the grant.
+     * @param plaintextSize cleartext byte count, needed to split the ciphertext
+     *   envelope on the upload chunk boundary during decrypt (no decryption
+     *   happens until the editor opens the document).
+     */
+    suspend fun edit(
+        fileId: String,
+        versionId: String,
+        displayName: String,
+        mimeType: String,
+        plaintextSize: Long,
+    )
+}

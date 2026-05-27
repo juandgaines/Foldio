@@ -658,4 +658,12 @@
     <string name="offline_files_empty_subtitle">Files you download for offline access will appear here.</string>
 
     <!-- ===== external-edit ===== (feature D appends here; bare apostrophes only) -->
+    <string name="file_action_edit">Edit</string>
+    <string name="file_action_edit_a11y">Edit %1$s with another app</string>
+    <string name="external_edit_preparing">Preparing to edit %1$s…</string>
+    <string name="external_edit_downloading">Downloading %1$s to edit…</string>
+    <string name="external_edit_no_app">No app available to edit this file.</string>
+    <string name="external_edit_download_failed">Couldn't download %1$s for editing. Try again.</string>
+    <string name="external_edit_failed">Couldn't open %1$s for editing.</string>
+    <string name="external_edit_offline_unavailable">Connect to the internet to edit this file.</string>
 </resources>
