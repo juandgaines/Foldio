@@ -1,0 +1,74 @@
+package com.plcoding.foldio.settings.data
+
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
+import com.plcoding.foldio.settings.domain.AutoLockTimeout
+import com.plcoding.foldio.settings.domain.SettingsPreferences
+import com.plcoding.foldio.settings.domain.ThemeMode
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+
+/**
+ * DataStore-backed [SettingsPreferences]. Reuses the shared Preferences
+ * [DataStore] registered in `PlatformModule.android.kt` / `.ios.kt` — the same
+ * store [com.plcoding.foldio.sync.data.DataStoreSyncPreferences] uses. Safe to
+ * share because Preferences DataStore is keyed by String and these `settings_*`
+ * keys can't collide with the sync (`sync_*`) or onboarding keys.
+ *
+ * None of these values are secrets (a theme choice / lock window / sync toggle),
+ * so no encryption is applied — the file lives in the app-private sandbox and is
+ * wiped on uninstall, mirroring [DataStoreSyncPreferences].
+ *
+ * Enums are persisted by [Enum.name] (a stable string), decoded defensively:
+ * an unknown / absent stored name falls back to the documented default rather
+ * than throwing, so a downgrade or a renamed enum constant can never crash the
+ * settings read path.
+ */
+internal class DataStoreSettingsPreferences(
+    private val dataStore: DataStore<Preferences>,
+) : SettingsPreferences {
+
+    override val themeMode: Flow<ThemeMode> =
+        dataStore.data.map { prefs ->
+            prefs[THEME_MODE_KEY].toThemeModeOrDefault()
+        }
+
+    override val autoLockTimeout: Flow<AutoLockTimeout> =
+        dataStore.data.map { prefs ->
+            prefs[AUTO_LOCK_KEY].toAutoLockOrDefault()
+        }
+
+    override val backgroundSyncEnabled: Flow<Boolean> =
+        dataStore.data.map { prefs ->
+            prefs[BACKGROUND_SYNC_KEY] ?: DEFAULT_BACKGROUND_SYNC
+        }
+
+    override suspend fun setThemeMode(mode: ThemeMode) {
+        dataStore.edit { prefs -> prefs[THEME_MODE_KEY] = mode.name }
+    }
+
+    override suspend fun setAutoLockTimeout(timeout: AutoLockTimeout) {
+        dataStore.edit { prefs -> prefs[AUTO_LOCK_KEY] = timeout.name }
+    }
+
+    override suspend fun setBackgroundSyncEnabled(enabled: Boolean) {
+        dataStore.edit { prefs -> prefs[BACKGROUND_SYNC_KEY] = enabled }
+    }
+
+    private fun String?.toThemeModeOrDefault(): ThemeMode =
+        ThemeMode.entries.firstOrNull { it.name == this } ?: ThemeMode.SYSTEM
+
+    private fun String?.toAutoLockOrDefault(): AutoLockTimeout =
+        AutoLockTimeout.entries.firstOrNull { it.name == this } ?: AutoLockTimeout.DEFAULT
+
+    private companion object {
+        const val DEFAULT_BACKGROUND_SYNC = true
+
+        val THEME_MODE_KEY = stringPreferencesKey("settings_theme_mode")
+        val AUTO_LOCK_KEY = stringPreferencesKey("settings_auto_lock_timeout")
+        val BACKGROUND_SYNC_KEY = booleanPreferencesKey("settings_background_sync_enabled")
+    }
+}

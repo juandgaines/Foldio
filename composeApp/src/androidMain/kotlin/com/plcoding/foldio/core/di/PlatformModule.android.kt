@@ -24,6 +24,8 @@ import com.plcoding.foldio.core.domain.crypto.AndroidMasterKeyStore
 import com.plcoding.foldio.core.domain.crypto.MasterKeyStore
 import com.plcoding.foldio.core.preferences.OnboardingPreferences
 import com.plcoding.foldio.core.preferences.OnboardingPreferencesImpl
+import com.plcoding.foldio.settings.data.AndroidCacheManager
+import com.plcoding.foldio.settings.domain.CacheManager
 import com.plcoding.foldio.upload.data.AndroidBackgroundUploadScheduler
 import com.plcoding.foldio.upload.data.AndroidFileTempCipherStore
 import com.plcoding.foldio.upload.data.AndroidSourceFileFactory
@@ -143,4 +145,9 @@ actual val platformModule: Module = module {
     // about platform actuals.
     single<UploadProgressSource> { WorkManagerUploadProgressSource(androidContext(), get()) }
     single { UploadProgressObserver(get()) }
+
+    // Settings (Wave 6) — CacheManager Android binding. Bound here (not in
+    // settingsModule) because the actual takes the Android Context to reach
+    // `cacheDir`. Operates only on the evictable decrypt-on-access cache.
+    single<CacheManager> { AndroidCacheManager(androidContext(), get()) }
 }

@@ -1,0 +1,79 @@
+package com.plcoding.foldio.settings.data
+
+import android.content.Context
+import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
+import com.plcoding.foldio.core.domain.util.DataError
+import com.plcoding.foldio.core.domain.util.EmptyResult
+import com.plcoding.foldio.core.domain.util.Result
+import com.plcoding.foldio.settings.domain.CacheManager
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.onStart
+import kotlinx.coroutines.withContext
+import java.io.File
+
+/**
+ * Android [CacheManager]. Operates on the evictable decrypt-on-access /
+ * preview cache directory under `context.cacheDir/$DIR_NAME`.
+ *
+ * `cacheDir` (NOT `filesDir`) is deliberate and the inverse of
+ * [com.plcoding.foldio.upload.data.AndroidFileTempCipherStore]: this content is
+ * evictable by definition — the OS may already reclaim it under storage
+ * pressure, and a user "Clear cache" does the same on demand. Losing it is
+ * harmless; the next file open re-fetches the ciphertext and re-decrypts.
+ *
+ * Offline downloads and in-flight upload temp ciphertext live under `filesDir`
+ * and are untouched here (see [CacheManager] KDoc).
+ *
+ * [cacheSizeBytes] is backed by a [MutableStateFlow] that lazily snapshots the
+ * on-disk size on first collection ([onStart]) and is re-snapshotted after each
+ * [clearCache]. No filesystem watcher — decrypt writes aren't observed, so a
+ * passive size row doesn't justify one.
+ *
+ * Note (R5.4): decrypt-on-access currently decrypts in memory. The cache
+ * directory may therefore not exist yet — an absent directory reads as an empty
+ * cache (size `0`, clear no-op). When a decrypt-to-disk cache lands, it must
+ * write under this same directory for Clear Cache to reach it.
+ */
+internal class AndroidCacheManager(
+    private val context: Context,
+    private val dispatchers: DispatcherProvider,
+) : CacheManager {
+
+    private val sizeState = MutableStateFlow(0L)
+
+    override val cacheSizeBytes: Flow<Long> = sizeState.onStart {
+        sizeState.value = readSize()
+    }
+
+    override suspend fun clearCache(): EmptyResult<DataError> =
+        withContext(dispatchers.io + NonCancellable) {
+            try {
+                cacheDir().takeIf { it.exists() }?.deleteRecursively()
+                sizeState.value = 0L
+                Result.Success(Unit)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Partial deletes still free space; surface a recoverable error
+                // but refresh the size so the row reflects whatever was removed.
+                sizeState.value = runCatching { readSize() }.getOrDefault(0L)
+                Result.Failure(DataError.Local.UNKNOWN)
+            }
+        }
+
+    private suspend fun readSize(): Long = withContext(dispatchers.io) {
+        cacheDir().takeIf { it.exists() }?.sizeRecursively() ?: 0L
+    }
+
+    private fun cacheDir(): File = File(context.cacheDir, DIR_NAME)
+
+    private fun File.sizeRecursively(): Long =
+        walkBottomUp().filter { it.isFile }.sumOf { it.length() }
+
+    private companion object {
+        const val DIR_NAME = "decrypt_cache"
+    }
+}
