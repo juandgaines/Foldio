@@ -1,4 +1,4 @@
-package com.plcoding.foldio.core.presentation
+package com.plcoding.foldio.upload.presentation
 
 import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.upload.domain.UploadError
@@ -25,6 +25,10 @@ import kotlin.test.assertNull
  * mapping per AC-R5-2a-025: every named variant has a dedicated, non-empty,
  * non-fallback string resource. [UploadError.PickerCancelled] is the only
  * variant allowed to map to `null` (AC-R5-2a-020).
+ *
+ * Lives in `upload.presentation` alongside the mapper it covers (EXT-002 — the
+ * forward `UploadError.toUploadUiText()` mapper moved out of `core.presentation`
+ * so a core module no longer depends on a feature domain type).
  */
 class UploadErrorToUiTextTest {
 
