@@ -3,6 +3,7 @@ package com.plcoding.foldio.auth.data.token
 import com.plcoding.foldio.auth.data.AuthApiService
 import com.plcoding.foldio.auth.domain.SessionEventBus
 import com.plcoding.foldio.auth.domain.SessionManager
+import com.plcoding.foldio.core.data.network.BASE_URL_HTTP
 import com.plcoding.foldio.core.domain.crypto.MasterKeyStore
 import com.plcoding.foldio.upload.domain.UploadRepository
 import io.ktor.client.HttpClient
@@ -120,12 +121,22 @@ internal fun HttpClientConfig<*>.installTokenInterceptor(
                 }
             }
 
-            // Send the Authorization header eagerly on every non-auth endpoint
-            // instead of waiting for an initial 401 challenge. Auth endpoints
-            // are public and should not carry a Bearer token.
+            // Send the Authorization header eagerly (instead of waiting for an
+            // initial 401 challenge) — but ONLY to our own backend, and never to
+            // the public /auth/ endpoints.
+            //
+            // Scoping to BASE_URL_HTTP is load-bearing, not just hygiene: the
+            // decrypt-on-access download path (R5.4) fetches the file ciphertext
+            // from a PRESIGNED S3 URL on a different host. S3 rejects a presigned
+            // request that ALSO carries an Authorization header (two auth
+            // mechanisms → 400/403), so an unscoped `!contains("/auth/")` predicate
+            // silently broke every download (the failure was also invisible — that
+            // fetch carries NO_BODY_LOG_HEADER). It would also LEAK the session
+            // bearer token to S3/any external host the app fetches. The token must
+            // only ever go to our backend.
             sendWithoutRequest { request ->
-                val path = request.url.buildString()
-                !path.contains("/auth/")
+                val url = request.url.buildString()
+                url.startsWith(BASE_URL_HTTP) && "/auth/" !in url
             }
         }
     }
