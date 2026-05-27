@@ -61,3 +61,16 @@ Conclusion: the round-trip is correct and proven; the user-facing answer is **"u
 - **Common code:** reuse the existing entry/version model (`ItemEntity` + server `ContentVersion` + `currentVersionId`), `ChunkCipher`, and the upload pipeline. **No new DEK storage** (settled model).
 - **Android-only.** iOS (File Provider extension) + desktop (temp file + default-app launch + filesystem watcher) are separate future implementations, not shared logic.
 - **Future hardening:** a proxy file descriptor serving reads/writes on demand (decrypt/re-encrypt in memory, no full plaintext on disk) — requires a chunked seekable layout. Per-version DEKs would make per-version revocation/sharing feasible. Both tracked, out of v1.
+
+## References (official Android documentation)
+Each mechanic above maps to a documented Android API/contract (all links verified `200 OK`, 2026-05-27):
+
+| Mechanic (step) | Official documentation |
+|---|---|
+| Custom `DocumentsProvider` exposing documents (steps 1–3) | [Build a custom document provider](https://developer.android.com/guide/topics/providers/document-provider) · [`DocumentsProvider` reference](https://developer.android.com/reference/android/provider/DocumentsProvider) |
+| `MANAGE_DOCUMENTS` so only the system binds the provider (step 1) | [`Manifest.permission.MANAGE_DOCUMENTS`](https://developer.android.com/reference/android/Manifest.permission#MANAGE_DOCUMENTS) |
+| Building the document `content://` URI (step 1) | [`DocumentsContract`](https://developer.android.com/reference/android/provider/DocumentsContract) |
+| `ACTION_EDIT` + temporary URI permission grants (`FLAG_GRANT_READ/WRITE_URI_PERMISSION`) (step 1) | [Intents and intent filters — granting URI permissions](https://developer.android.com/guide/components/intents-filters) · [`Intent` reference](https://developer.android.com/reference/android/content/Intent) · [Share a file / grant access to content URIs](https://developer.android.com/training/secure-file-sharing/share-file) |
+| Editor opens the document; provider receives `openDocument(id, mode, signal)` (steps 2–3) | [`DocumentsProvider.openDocument`](https://developer.android.com/reference/android/provider/DocumentsProvider) · [Open files using the Storage Access Framework](https://developer.android.com/training/data-storage/shared/documents-files) |
+| Returning a `ParcelFileDescriptor` with an `OnCloseListener` to mint a version on CLOSE (steps 3, 5) | [`ParcelFileDescriptor.open(File, int, Handler, OnCloseListener)`](https://developer.android.com/reference/android/os/ParcelFileDescriptor) · [`ParcelFileDescriptor.OnCloseListener`](https://developer.android.com/reference/android/os/ParcelFileDescriptor.OnCloseListener) |
+| `<queries>` package-visibility so the chooser can resolve handler apps (Android 11+) | [Package visibility filtering](https://developer.android.com/training/package-visibility) |
