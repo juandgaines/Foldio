@@ -95,6 +95,11 @@ internal class FoldioDocumentsProvider : DocumentsProvider(), KoinComponent {
         signal: CancellationSignal?,
     ): ParcelFileDescriptor {
         val writable = mode.contains('w')
+        logger.info(
+            tag = TAG,
+            message = "openDocument docId=$documentId mode='$mode' writable=$writable " +
+                "(editor requested ${if (writable) "READ-WRITE → may mint a version" else "READ-ONLY → no version"})",
+        )
 
         val temp = runBlocking { coordinator.decryptToTemp(documentId) }
             ?: throw java.io.FileNotFoundException("cannot open $documentId for edit")
@@ -102,6 +107,14 @@ internal class FoldioDocumentsProvider : DocumentsProvider(), KoinComponent {
         val pfdMode = ParcelFileDescriptor.parseMode(mode)
 
         return ParcelFileDescriptor.open(temp, pfdMode, callbackHandler) { error ->
+            // Diagnostic: did the editor write anything back? tempSizeOnClose vs
+            // the decrypted size tells us whether the editor saved to OUR URI
+            // (changed) or to a copy elsewhere / read-only (unchanged).
+            logger.info(
+                tag = TAG,
+                message = "openDocument CLOSE docId=$documentId writable=$writable " +
+                    "error=${error != null} tempSizeOnClose=${temp.length()}",
+            )
             // CLOSE listener. Read-only opens and close-with-error write NO
             // version — just wipe the temp + drop the lock. A clean close in
             // write mode mints the next version.

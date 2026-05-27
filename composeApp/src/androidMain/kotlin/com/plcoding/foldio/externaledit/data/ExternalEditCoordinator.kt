@@ -85,8 +85,21 @@ internal class ExternalEditCoordinator(
             return null
         }
         val plaintextSize = item.sizeBytes ?: 0L
+        logger.info(
+            tag = TAG,
+            message = "edit open: docId=$docId versionId=$versionId name=${item.name} " +
+                "mime=${item.mimeType} expectedPlaintextSize=$plaintextSize",
+        )
 
         val plaintext = resolvePlaintext(docId, versionId, plaintextSize) ?: return null
+        // Diagnostic: confirm the decrypt produced the expected number of bytes
+        // (a 0-byte or size-mismatched result is why an editor opens "empty").
+        // We log the SIZE only — never the plaintext bytes (SEC).
+        logger.info(
+            tag = TAG,
+            message = "edit open: decrypted ${plaintext.size} bytes (expected $plaintextSize) for $docId" +
+                if (plaintext.size.toLong() != plaintextSize) " ⚠ SIZE MISMATCH" else "",
+        )
 
         val temp = editTempStore.tempFileFor(docId)
         try {
@@ -101,6 +114,10 @@ internal class ExternalEditCoordinator(
             editTempStore.wipe(temp)
             return null
         }
+        logger.info(
+            tag = TAG,
+            message = "edit open: wrote temp ${temp.length()} bytes at ${temp.absolutePath} for $docId",
+        )
         temp
     }
 
@@ -125,6 +142,10 @@ internal class ExternalEditCoordinator(
         plaintextSize: Long,
     ): ByteArray? {
         val cached = downloadCacheStore.read(docId, versionId)
+        logger.info(
+            tag = TAG,
+            message = "edit open: ${if (cached != null) "cache HIT envelope=${cached.size} bytes" else "cache MISS → network fetch"} for $docId",
+        )
         if (cached != null) {
             try {
                 return fileDecryptor.decrypt(docId, versionId, plaintextSize, cached)
