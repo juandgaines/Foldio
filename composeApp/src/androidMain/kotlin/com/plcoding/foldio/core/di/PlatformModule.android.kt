@@ -164,7 +164,7 @@ actual val platformModule: Module = module {
     single<CacheManager> { AndroidCacheManager(androidContext(), get()) }
 
     // External-Edit (track D, ADR-020). The DocumentsProvider is OS-instantiated
-    // and pulls these from the global Koin context; the ExternalEditor actual
+    // and pulls these from the global Koin context; the ExternalEditor impl
     // takes the Context + the shared BiometricActivityHolder to reach the
     // foreground Activity.
     single { EditTempStore(androidContext(), get()) }
