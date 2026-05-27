@@ -3,6 +3,7 @@ package com.plcoding.foldio.externaledit.domain
 import android.content.Context
 import android.content.Intent
 import android.provider.DocumentsContract
+import android.webkit.MimeTypeMap
 import com.plcoding.foldio.auth.platform.BiometricActivityHolder
 import com.plcoding.foldio.core.logging.FoldioLogger
 import foldio.composeapp.generated.resources.Res
@@ -39,6 +40,7 @@ internal class AndroidExternalEditor(
         plaintextSize: Long,
     ): EditLaunchResult = launchChooser(
         fileId = fileId,
+        displayName = displayName,
         mimeType = mimeType,
         action = Intent.ACTION_EDIT,
         // R/W grant: the chosen editor may write the modified document back,
@@ -56,6 +58,7 @@ internal class AndroidExternalEditor(
         plaintextSize: Long,
     ): EditLaunchResult = launchChooser(
         fileId = fileId,
+        displayName = displayName,
         mimeType = mimeType,
         action = Intent.ACTION_VIEW,
         // Read grant ONLY: the document is opened read-only, so the provider
@@ -80,6 +83,7 @@ internal class AndroidExternalEditor(
      */
     private fun launchChooser(
         fileId: String,
+        displayName: String,
         mimeType: String,
         action: String,
         grantFlags: Int,
@@ -88,18 +92,45 @@ internal class AndroidExternalEditor(
         val authority = "${context.packageName}.edithub"
         val documentUri = DocumentsContract.buildDocumentUri(authority, fileId)
 
+        // The MIME the caller hands us is often null/generic — `Item.mimeType`
+        // can be null and the Offline Files path defaults to
+        // `application/octet-stream`. Almost NO app registers for octet-stream,
+        // so the chooser would resolve to zero handlers and we'd report NO_APP
+        // for an ordinary .txt/.jpg/.mp4. Derive a real type from the file
+        // EXTENSION when the supplied MIME is missing/generic; fall back to
+        // `*/*` (the OS shows every app) only when the extension is unknown.
+        val ext = displayName.substringAfterLast('.', "").lowercase()
+        val derivedFromExt = ext.takeIf { it.isNotEmpty() }
+            ?.let { MimeTypeMap.getSingleton().getMimeTypeFromExtension(it) }
+        val effectiveMime = mimeType
+            .takeIf { it.isNotBlank() && it != GENERIC_MIME }
+            ?: derivedFromExt
+            ?: WILDCARD_MIME
+
         val baseIntent = Intent(action).apply {
-            setDataAndType(documentUri, mimeType)
+            setDataAndType(documentUri, effectiveMime)
             addFlags(grantFlags)
         }
+
+        // Diagnostic: surface exactly which extension/MIME we resolved and how
+        // many apps the OS would offer (and who they are) — so a NO_APP is
+        // explainable rather than a black box.
+        val handlers = context.packageManager.queryIntentActivities(baseIntent, 0)
+        logger.info(
+            tag = TAG,
+            message = "external-open action=$action ext=${ext.ifEmpty { "<none>" }} " +
+                "providedMime=$mimeType effectiveMime=$effectiveMime " +
+                "handlers=${handlers.size} [${handlers.joinToString { it.activityInfo.packageName }}]",
+        )
 
         // Detect "no app" up-front: createChooser wraps the intent in the system
         // chooser Activity which always resolves, so we'd otherwise never see
         // ActivityNotFoundException. An empty chooser is a confusing dead-end.
-        if (baseIntent.resolveActivity(context.packageManager) == null) {
+        if (handlers.isEmpty()) {
             logger.warn(
                 tag = TAG,
-                message = "no external app for action=$action mimeType=$mimeType (fileId=$fileId)",
+                message = "no external app for action=$action effectiveMime=$effectiveMime " +
+                    "(ext=$ext, fileId=$fileId)",
             )
             return EditLaunchResult.NO_APP
         }
@@ -144,5 +175,11 @@ internal class AndroidExternalEditor(
 
     private companion object {
         const val TAG = "ExternalEdit"
+
+        /** Caller's generic fallback — too vague for the OS to offer any app. */
+        const val GENERIC_MIME = "application/octet-stream"
+
+        /** Last resort when the extension is unknown — OS offers every app. */
+        const val WILDCARD_MIME = "*/*"
     }
 }
