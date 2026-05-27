@@ -16,6 +16,26 @@
     -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
 
+    <!--
+      Android 11+ (API 30+) package visibility. Without this, the app's own
+      queryIntentActivities()/resolveActivity() for the external-edit "Open
+      with…"/Edit choosers (ExternalEditor) return ZERO handlers even when
+      viewer/editor apps are installed — they're filtered out of our process's
+      view — so we'd false-report NO_APP for an ordinary .jpg/.txt/.mp4. These
+      declarations let us see (and correctly count) the apps that handle
+      VIEW/EDIT of a document, matching what the system chooser would show.
+    -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:mimeType="*/*" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.EDIT" />
+            <data android:mimeType="*/*" />
+        </intent>
+    </queries>
+
     <application
         android:name=".FoldioApplication"
         android:allowBackup="false"
