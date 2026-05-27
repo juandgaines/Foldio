@@ -196,6 +196,11 @@ internal class UploadRepositoryImpl(
         // --- /uploads/initiate ---
 
         val initiateRequest = InitiateUploadRequest.build(
+            // ZK §10: send the client-generated ids we sealed the nonce/AAD with so
+            // the server adopts them as canonical (decrypt-on-access derives from
+            // these). See `docs/backend-changes/initiate-adopt-client-ids.md`.
+            fileId = fileId,
+            versionId = versionId,
             fileName = source.displayName,
             plaintextSize = plaintextSize,
             mimeType = source.mimeType,
@@ -344,6 +349,10 @@ internal class UploadRepositoryImpl(
                 )
 
             val request = InitiateUploadRequest.build(
+                // Reuse the ORIGINAL seal-time ids — the temp blob's nonce/AAD are
+                // bound to them; a fresh id would make every chunk fail INTEGRITY.
+                fileId = old.fileId,
+                versionId = old.versionId,
                 fileName = old.displayName,
                 plaintextSize = old.plaintextSize,
                 mimeType = old.mimeType,
