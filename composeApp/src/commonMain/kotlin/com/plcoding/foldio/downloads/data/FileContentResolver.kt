@@ -4,6 +4,7 @@ import com.plcoding.foldio.core.domain.crypto.DecryptionException
 import com.plcoding.foldio.core.domain.crypto.FileDecryptor
 import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.Result
+import com.plcoding.foldio.core.logging.FoldioLogger
 import kotlinx.coroutines.CancellationException
 
 /**
@@ -24,43 +25,57 @@ interface FileContentResolver {
      * Fetches and decrypts the [versionId] envelope of [fileId] to plaintext.
      *
      * Handles the 15-minute presigned-URL TTL by re-requesting the URL once if
-     * the S3 fetch reports it expired (403/404), then retrying the fetch.
-     *
-     * @param plaintextSize Cleartext byte count (from `FileVersionDto`),
-     *   required to split the envelope on the upload chunk boundary.
+     * the S3 fetch reports it expired (403/404), then retrying the fetch. The
+     * plaintext size is derived from the envelope by [FileDecryptor] — callers
+     * do NOT pass it (the item's stored size is the encrypted envelope size,
+     * not the cleartext length).
      */
     suspend fun loadPlaintext(
         fileId: String,
         versionId: String,
-        plaintextSize: Long,
     ): Result<ByteArray, DataError>
 }
 
 internal class DefaultFileContentResolver(
     private val apiService: DownloadApiService,
     private val fileDecryptor: FileDecryptor,
+    private val logger: FoldioLogger,
 ) : FileContentResolver {
 
     override suspend fun loadPlaintext(
         fileId: String,
         versionId: String,
-        plaintextSize: Long,
     ): Result<ByteArray, DataError> {
         val ciphertext = when (val fetched = fetchWithUrlRefresh(fileId, versionId)) {
             is Result.Success -> fetched.data
             is Result.Failure -> return Result.Failure(fetched.error)
         }
+        logger.info(
+            tag = TAG,
+            message = "loadPlaintext: fetched envelope=${ciphertext.size} bytes, decrypting " +
+                "(fileId=$fileId versionId=$versionId)",
+        )
 
         return try {
             Result.Success(
-                fileDecryptor.decrypt(fileId, versionId, plaintextSize, ciphertext),
+                fileDecryptor.decrypt(fileId, versionId, ciphertext),
             )
         } catch (e: CancellationException) {
             throw e
         } catch (e: DecryptionException) {
             // Map decrypt failures onto the shared DataError surface. A locked
             // vault is an auth/session problem; a corrupt envelope is a local
-            // integrity failure (re-download). No plaintext or key in the log.
+            // integrity failure (re-download). No plaintext or key in the log —
+            // but the reason + the decryptor's size detail ARE logged: a
+            // MALFORMED_ENVELOPE message carries "envelope size X..." which
+            // tells us whether the envelope is the wrong shape for the
+            // decrypt geometry (the prime suspect when callers used to pass
+            // the encrypted size as `plaintextSize`).
+            logger.warn(
+                tag = TAG,
+                message = "loadPlaintext: decrypt FAILED reason=${e.reason} — ${e.message} " +
+                    "(envelope=${ciphertext.size}, fileId=$fileId)",
+            )
             when (e.reason) {
                 DecryptionException.Reason.VAULT_LOCKED ->
                     Result.Failure(DataError.Remote.UNAUTHORIZED)
@@ -100,5 +115,9 @@ internal class DefaultFileContentResolver(
             is Result.Failure -> return Result.Failure(r.error)
         }
         return apiService.fetchCiphertext(freshUrl.url)
+    }
+
+    private companion object {
+        const val TAG = "FileContentResolver"
     }
 }

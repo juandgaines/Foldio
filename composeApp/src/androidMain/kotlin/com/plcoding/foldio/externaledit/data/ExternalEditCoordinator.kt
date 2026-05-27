@@ -96,9 +96,19 @@ internal class ExternalEditCoordinator(
             logger.warn(tag = TAG, message = "edit open: item $docId has no currentVersionId")
             return null
         }
-        val plaintextSize = item.sizeBytes ?: 0L
+        logger.info(
+            tag = TAG,
+            message = "edit open: docId=$docId versionId=$versionId name=${item.name} " +
+                "mime=${item.mimeType} storedSize=${item.sizeBytes} (encrypted; plaintext derived from envelope)",
+        )
 
-        val plaintext = resolvePlaintext(docId, versionId, plaintextSize) ?: return null
+        val plaintext = resolvePlaintext(docId, versionId) ?: return null
+        // Diagnostic: the decrypted plaintext size (derived from the envelope).
+        // We log the SIZE only — never the plaintext bytes (SEC).
+        logger.info(
+            tag = TAG,
+            message = "edit open: decrypted ${plaintext.size} bytes for $docId",
+        )
 
         val temp = editTempStore.tempFileFor(docId)
         try {
@@ -139,12 +149,11 @@ internal class ExternalEditCoordinator(
     private suspend fun resolvePlaintext(
         docId: String,
         versionId: String,
-        plaintextSize: Long,
     ): ByteArray? {
         val cached = downloadCacheStore.read(docId, versionId)
         if (cached != null) {
             try {
-                return fileDecryptor.decrypt(docId, versionId, plaintextSize, cached)
+                return fileDecryptor.decrypt(docId, versionId, cached)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: DecryptionException) {
@@ -160,7 +169,7 @@ internal class ExternalEditCoordinator(
             }
         }
 
-        return when (val r = fileContentResolver.loadPlaintext(docId, versionId, plaintextSize)) {
+        return when (val r = fileContentResolver.loadPlaintext(docId, versionId)) {
             is Result.Success -> r.data
             is Result.Failure -> {
                 logger.warn(tag = TAG, message = "edit open: decrypt/fetch failed for $docId (${r.error})")

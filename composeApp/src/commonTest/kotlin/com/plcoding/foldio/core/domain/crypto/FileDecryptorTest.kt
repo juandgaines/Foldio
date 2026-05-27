@@ -60,7 +60,7 @@ class FileDecryptorTest {
     fun `round trip single partial chunk`() = runTest {
         val plaintext = ByteArray(4096) { (it * 31 % 256).toByte() }
         val envelope = seal(plaintext)
-        val recovered = decryptor.decrypt(fileId, versionId, plaintext.size.toLong(), envelope)
+        val recovered = decryptor.decrypt(fileId, versionId, envelope)
         assertContentEquals(plaintext, recovered)
     }
 
@@ -69,7 +69,7 @@ class FileDecryptorTest {
         // Two full chunks, no remainder.
         val plaintext = ByteArray(2 * ChunkCipher.CHUNK_SIZE_BYTES) { (it % 251).toByte() }
         val envelope = seal(plaintext)
-        val recovered = decryptor.decrypt(fileId, versionId, plaintext.size.toLong(), envelope)
+        val recovered = decryptor.decrypt(fileId, versionId, envelope)
         assertContentEquals(plaintext, recovered)
     }
 
@@ -78,13 +78,13 @@ class FileDecryptorTest {
         // One full chunk + a partial last chunk.
         val plaintext = ByteArray(ChunkCipher.CHUNK_SIZE_BYTES + 1234) { (it * 7 % 256).toByte() }
         val envelope = seal(plaintext)
-        val recovered = decryptor.decrypt(fileId, versionId, plaintext.size.toLong(), envelope)
+        val recovered = decryptor.decrypt(fileId, versionId, envelope)
         assertContentEquals(plaintext, recovered)
     }
 
     @Test
     fun `round trip empty file`() = runTest {
-        val recovered = decryptor.decrypt(fileId, versionId, 0L, ByteArray(0))
+        val recovered = decryptor.decrypt(fileId, versionId, ByteArray(0))
         assertEquals(0, recovered.size)
     }
 
@@ -96,20 +96,24 @@ class FileDecryptorTest {
         envelope[ChunkCipher.NONCE_BYTES + 5] =
             (envelope[ChunkCipher.NONCE_BYTES + 5].toInt() xor 0xFF).toByte()
         val e = assertFailsWith<DecryptionException> {
-            decryptor.decrypt(fileId, versionId, plaintext.size.toLong(), envelope)
+            decryptor.decrypt(fileId, versionId, envelope)
         }
         assertEquals(DecryptionException.Reason.INTEGRITY, e.reason)
     }
 
     @Test
-    fun `truncated envelope fails as malformed`() = runTest {
+    fun `truncated envelope fails integrity`() = runTest {
+        // The plaintext size is now derived from the envelope, so a truncated
+        // envelope is decoded as a (slightly smaller) valid-looking blob whose
+        // final chunk's GCM tag no longer validates → INTEGRITY (the missing
+        // tail corrupts the last chunk), rather than the old up-front size check.
         val plaintext = ByteArray(4096) { it.toByte() }
         val envelope = seal(plaintext)
         val truncated = envelope.copyOfRange(0, envelope.size - 1)
         val e = assertFailsWith<DecryptionException> {
-            decryptor.decrypt(fileId, versionId, plaintext.size.toLong(), truncated)
+            decryptor.decrypt(fileId, versionId, truncated)
         }
-        assertEquals(DecryptionException.Reason.MALFORMED_ENVELOPE, e.reason)
+        assertEquals(DecryptionException.Reason.INTEGRITY, e.reason)
     }
 
     @Test
@@ -117,7 +121,7 @@ class FileDecryptorTest {
         val lockedVault = InMemoryMasterKeyVault()
         val lockedDecryptor = DefaultFileDecryptor(cipher, lockedVault, dispatchers)
         val e = assertFailsWith<DecryptionException> {
-            lockedDecryptor.decrypt(fileId, versionId, 10L, ByteArray(38))
+            lockedDecryptor.decrypt(fileId, versionId, ByteArray(38))
         }
         assertEquals(DecryptionException.Reason.VAULT_LOCKED, e.reason)
     }
