@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.Preferences
 import com.plcoding.foldio.auth.data.token.EncryptedSessionDataSerializer
 import com.plcoding.foldio.auth.data.token.SecureTokenStorage
 import com.plcoding.foldio.auth.data.token.SecureTokenStore
+import com.plcoding.foldio.auth.di.ApplicationScopeQualifier
 import com.plcoding.foldio.auth.data.token.SessionData
 import com.plcoding.foldio.auth.data.token.SessionDataStore
 import com.plcoding.foldio.auth.platform.AuthDeepLinkRouter
@@ -184,6 +185,13 @@ actual val platformModule: Module = module {
 
     // Orphan-temp sweep runs at boot: createdAtStart constructs the sweeper
     // during initKoin, whose init launches the directory walk off the main
-    // thread. Keeps EditTempStore internal to this module (no androidApp ref).
-    single(createdAtStart = true) { EditTempSweeper(get(), get<DispatcherProvider>()) }
+    // thread on the process-lifetime application scope (WARN-002 — structured,
+    // not a floating scope). Keeps EditTempStore internal to this module.
+    single(createdAtStart = true) {
+        EditTempSweeper(
+            editTempStore = get(),
+            applicationScope = get(qualifier = ApplicationScopeQualifier),
+            dispatchers = get<DispatcherProvider>(),
+        )
+    }
 }

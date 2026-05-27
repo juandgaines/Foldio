@@ -2,7 +2,6 @@ package com.plcoding.foldio.externaledit.data
 
 import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 
 /**
@@ -15,13 +14,20 @@ import kotlinx.coroutines.launch
  * Lives in the composeApp module (not `androidApp`) so [EditTempStore] stays
  * `internal`, matching every other Android platform store. The sweep is
  * fire-and-forget — failures are logged inside the store and never block boot.
+ *
+ * Uses the injected process-lifetime [applicationScope] (Koin
+ * `ApplicationScopeQualifier`, the same scope the SSE dispatcher uses) rather
+ * than a floating `CoroutineScope(...)`, so the sweep is structured-concurrency
+ * clean (WARN-002) — it's cancelled with the app scope instead of leaking an
+ * orphan Job.
  */
 internal class EditTempSweeper(
     editTempStore: EditTempStore,
+    applicationScope: CoroutineScope,
     dispatchers: DispatcherProvider,
 ) {
     init {
-        CoroutineScope(SupervisorJob() + dispatchers.io).launch {
+        applicationScope.launch(dispatchers.io) {
             editTempStore.sweepOrphans()
         }
     }

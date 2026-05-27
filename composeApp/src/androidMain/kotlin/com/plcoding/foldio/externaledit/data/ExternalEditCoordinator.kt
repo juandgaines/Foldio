@@ -165,15 +165,21 @@ internal class ExternalEditCoordinator(
     suspend fun captureNewVersion(docId: String) {
         lockFor(docId).withLock {
             val temp = editTempStore.tempFileFor(docId)
-            if (!temp.exists()) {
-                logger.warn(tag = TAG, message = "edit close: temp gone for $docId, no version written")
-                return
-            }
+            // Single try/finally around the WHOLE body so the temp is ALWAYS
+            // wiped — including the early-exit branches (temp gone, item
+            // vanished). Leaving a decrypted plaintext temp on disk after the
+            // editing session is a security leak (WARN-001), so the wipe must
+            // never be skipped by a `return`. `wipe` no-ops when the file is
+            // absent, so the temp-gone branch is safe too.
             try {
+                if (!temp.exists()) {
+                    logger.warn(tag = TAG, message = "edit close: temp gone for $docId, no version written")
+                    return@withLock
+                }
                 val item = fileRepository.getCachedItem(docId)
                 if (item?.currentVersionId == null) {
                     logger.warn(tag = TAG, message = "edit close: item $docId vanished, discarding edit")
-                    return
+                    return@withLock
                 }
                 val source = FileSourceFile(
                     file = temp,
