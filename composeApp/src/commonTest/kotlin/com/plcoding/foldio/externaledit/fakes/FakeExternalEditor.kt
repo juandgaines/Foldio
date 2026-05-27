@@ -1,5 +1,6 @@
 package com.plcoding.foldio.externaledit.fakes
 
+import com.plcoding.foldio.externaledit.domain.EditLaunchResult
 import com.plcoding.foldio.externaledit.domain.ExternalEditor
 
 /**
@@ -14,7 +15,10 @@ class FakeExternalEditor : ExternalEditor {
     /** Args of every [edit] call, in order. */
     val edited = mutableListOf<EditCall>()
 
-    /** If non-null, [edit] throws this instead of recording (failure-path test). */
+    /** Result [edit] returns — override to exercise the NO_APP / FAILED branches (review S2). */
+    var result: EditLaunchResult = EditLaunchResult.LAUNCHED
+
+    /** If non-null, [edit] throws this instead of returning (failure-path test). */
     var editThrowable: Throwable? = null
 
     override suspend fun edit(
@@ -23,9 +27,10 @@ class FakeExternalEditor : ExternalEditor {
         displayName: String,
         mimeType: String,
         plaintextSize: Long,
-    ) {
+    ): EditLaunchResult {
         editThrowable?.let { throw it }
         edited += EditCall(fileId, versionId, displayName, mimeType, plaintextSize)
+        return result
     }
 
     data class EditCall(

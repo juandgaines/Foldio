@@ -5,6 +5,7 @@ import android.content.Intent
 import android.provider.DocumentsContract
 import com.plcoding.foldio.auth.platform.BiometricActivityHolder
 import com.plcoding.foldio.core.logging.FoldioLogger
+import kotlinx.coroutines.CancellationException
 
 /**
  * Android [ExternalEditor] impl (ADR-020). Fires an `ACTION_EDIT` intent for
@@ -32,7 +33,7 @@ internal class AndroidExternalEditor(
         displayName: String,
         mimeType: String,
         plaintextSize: Long,
-    ) {
+    ): EditLaunchResult {
         val authority = "${context.packageName}.edithub"
         val documentUri = DocumentsContract.buildDocumentUri(authority, fileId)
 
@@ -48,7 +49,7 @@ internal class AndroidExternalEditor(
         }
 
         val activity = activityHolder.current()
-        try {
+        return try {
             if (activity != null) {
                 activity.startActivity(intent)
             } else {
@@ -57,15 +58,29 @@ internal class AndroidExternalEditor(
                 // NEW_TASK flag above makes this valid.
                 context.startActivity(intent)
             }
+            EditLaunchResult.LAUNCHED
         } catch (e: android.content.ActivityNotFoundException) {
             // No installed app handles this MIME type for editing. The version
-            // pipeline is never touched (no document was opened). Surfacing this
-            // to the user is the call site's concern (d-ui) — here we log only.
+            // pipeline is never touched (no document was opened). The call site
+            // turns NO_APP into the external_edit_no_app snackbar (review S2).
             logger.warn(
                 tag = TAG,
                 message = "no external editor for mimeType=$mimeType (fileId=$fileId)",
                 throwable = e,
             )
+            EditLaunchResult.NO_APP
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // Any other launch failure (e.g. SecurityException on the grant).
+            // No document opened → no version. Call site shows the generic
+            // edit-failed snackbar.
+            logger.warn(
+                tag = TAG,
+                message = "edit launch failed for fileId=$fileId",
+                throwable = e,
+            )
+            EditLaunchResult.FAILED
         }
     }
 

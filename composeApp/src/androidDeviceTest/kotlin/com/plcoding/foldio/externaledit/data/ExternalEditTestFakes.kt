@@ -4,7 +4,9 @@ import androidx.paging.PagingData
 import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
 import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.EmptyResult
+import com.plcoding.foldio.core.domain.crypto.FileDecryptor
 import com.plcoding.foldio.core.domain.util.Result
+import com.plcoding.foldio.downloads.data.DownloadCacheStore
 import com.plcoding.foldio.downloads.data.FileContentResolver
 import com.plcoding.foldio.filemanagement.domain.BatchOperationHandle
 import com.plcoding.foldio.filemanagement.domain.BatchOperationStatus
@@ -70,6 +72,63 @@ internal class RecordingFileContentResolver(
     ): Result<ByteArray, DataError> {
         loadCount++
         return Result.Success(plaintext)
+    }
+}
+
+/**
+ * In-memory [DownloadCacheStore]. Seed via [seed] to simulate a download-gated
+ * cache hit; an absent key is a miss. Records read calls so a test can assert
+ * cache-first behaviour.
+ */
+internal class FakeDownloadCacheStore(
+    private val seeded: MutableMap<String, ByteArray> = mutableMapOf(),
+) : DownloadCacheStore {
+    var readCount = 0
+        private set
+
+    private fun key(fileId: String, versionId: String) = "$fileId|$versionId"
+
+    fun seed(fileId: String, versionId: String, envelope: ByteArray) {
+        seeded[key(fileId, versionId)] = envelope
+    }
+
+    override suspend fun read(fileId: String, versionId: String): ByteArray? {
+        readCount++
+        return seeded[key(fileId, versionId)]
+    }
+
+    override suspend fun write(fileId: String, versionId: String, envelope: ByteArray): String {
+        seeded[key(fileId, versionId)] = envelope
+        return "file://fake/${key(fileId, versionId)}"
+    }
+
+    override suspend fun size(fileId: String, versionId: String): Long? =
+        seeded[key(fileId, versionId)]?.size?.toLong()
+
+    override suspend fun delete(fileId: String, versionId: String) {
+        seeded.remove(key(fileId, versionId))
+    }
+}
+
+/**
+ * [FileDecryptor] returning a fixed plaintext for any cached envelope; records
+ * invocations so a test can assert the local-decrypt path was taken on a cache
+ * hit (vs the network resolver).
+ */
+internal class RecordingFileDecryptor(
+    private val plaintext: ByteArray = "decrypted-from-cache".encodeToByteArray(),
+) : FileDecryptor {
+    var decryptCount = 0
+        private set
+
+    override suspend fun decrypt(
+        fileId: String,
+        versionId: String,
+        plaintextSize: Long,
+        ciphertext: ByteArray,
+    ): ByteArray {
+        decryptCount++
+        return plaintext
     }
 }
 

@@ -46,6 +46,8 @@ class ExternalEditInstrumentedTest {
 
     private lateinit var resolver: RecordingFileContentResolver
     private lateinit var uploads: RecordingUploadRepository
+    private lateinit var cacheStore: FakeDownloadCacheStore
+    private lateinit var decryptor: RecordingFileDecryptor
     private lateinit var coordinator: ExternalEditCoordinator
 
     @Before
@@ -55,10 +57,14 @@ class ExternalEditInstrumentedTest {
         val item = stubItem(id = "doc-1")
         resolver = RecordingFileContentResolver()
         uploads = RecordingUploadRepository()
+        cacheStore = FakeDownloadCacheStore()
+        decryptor = RecordingFileDecryptor()
         val dispatchers = TestDispatchers()
         val editTempStore = EditTempStore(context, silentLogger)
         coordinator = ExternalEditCoordinator(
             fileRepository = FakeFileRepository(mapOf("doc-1" to item)),
+            downloadCacheStore = cacheStore,
+            fileDecryptor = decryptor,
             fileContentResolver = resolver,
             uploadRepository = uploads,
             editTempStore = editTempStore,
@@ -127,5 +133,28 @@ class ExternalEditInstrumentedTest {
         assertEquals(1, uploads.uploadCount, "clean write close must mint exactly one version")
         val temp = EditTempStore(context, silentLogger).tempFileFor("doc-1")
         assertTrue(!temp.exists(), "edit temp must be wiped after capture")
+    }
+
+    @Test
+    fun open_decrypts_from_cache_without_network_when_cached() = runTest {
+        // S1: a download-gated file has its ciphertext envelope in the cache.
+        cacheStore.seed("doc-1", "v-1", "ciphertext-envelope".encodeToByteArray())
+
+        val temp = coordinator.decryptToTemp("doc-1")
+        assertNotNull(temp, "cache-hit decrypt should produce a temp")
+
+        assertEquals(1, decryptor.decryptCount, "cache hit must decrypt the cached envelope locally")
+        assertEquals(0, resolver.loadCount, "cache hit must NOT fetch from the network")
+    }
+
+    @Test
+    fun open_falls_back_to_network_on_cache_miss() = runTest {
+        // No seed → cache miss → must fall back to the network resolver.
+        val temp = coordinator.decryptToTemp("doc-1")
+        assertNotNull(temp, "cache-miss decrypt should still produce a temp via network")
+
+        assertEquals(1, cacheStore.readCount, "cache must be consulted first")
+        assertEquals(0, decryptor.decryptCount, "no local decrypt on a cache miss")
+        assertEquals(1, resolver.loadCount, "cache miss must fall back to loadPlaintext")
     }
 }

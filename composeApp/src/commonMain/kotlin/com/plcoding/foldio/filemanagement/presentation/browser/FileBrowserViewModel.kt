@@ -15,6 +15,7 @@ import com.plcoding.foldio.core.presentation.filepicker.PickResult
 import com.plcoding.foldio.core.presentation.filepicker.PickedFile
 import com.plcoding.foldio.downloads.domain.DownloadRepository
 import com.plcoding.foldio.downloads.domain.DownloadState
+import com.plcoding.foldio.externaledit.domain.EditLaunchResult
 import com.plcoding.foldio.externaledit.domain.ExternalEditor
 import com.plcoding.foldio.filemanagement.domain.FileKind
 import com.plcoding.foldio.filemanagement.domain.FileRepository
@@ -39,6 +40,7 @@ import foldio.composeapp.generated.resources.Res
 import foldio.composeapp.generated.resources.batch_upload_too_large_template
 import foldio.composeapp.generated.resources.external_edit_download_failed
 import foldio.composeapp.generated.resources.external_edit_failed
+import foldio.composeapp.generated.resources.external_edit_no_app
 import foldio.composeapp.generated.resources.external_edit_offline_unavailable
 import foldio.composeapp.generated.resources.files_batch_failed
 import foldio.composeapp.generated.resources.files_batch_move_target_fallback
@@ -1281,13 +1283,30 @@ class FileBrowserViewModel(
                 // concrete values to resolve an app + split the ciphertext.
                 // Fall back to an opaque binary type + 0 (the provider reads the
                 // real plaintext size off the cached envelope when it opens).
-                externalEditor.edit(
-                    fileId = item.id,
-                    versionId = versionId,
-                    displayName = item.name,
-                    mimeType = item.mimeType ?: DEFAULT_EDIT_MIME_TYPE,
-                    plaintextSize = item.sizeBytes ?: 0L,
-                )
+                // Review S2: react to the launch result — a missing editor app
+                // (NO_APP) or any other launch failure (FAILED) gets a snackbar
+                // instead of silently clearing the gating.
+                when (
+                    externalEditor.edit(
+                        fileId = item.id,
+                        versionId = versionId,
+                        displayName = item.name,
+                        mimeType = item.mimeType ?: DEFAULT_EDIT_MIME_TYPE,
+                        plaintextSize = item.sizeBytes ?: 0L,
+                    )
+                ) {
+                    EditLaunchResult.LAUNCHED -> Unit // editor opened; nothing to show.
+                    EditLaunchResult.NO_APP -> eventChannel.send(
+                        FileBrowserEvent.ShowError(
+                            UiText.Resource(Res.string.external_edit_no_app),
+                        ),
+                    )
+                    EditLaunchResult.FAILED -> eventChannel.send(
+                        FileBrowserEvent.ShowError(
+                            UiText.Resource(Res.string.external_edit_failed, arrayOf(item.name)),
+                        ),
+                    )
+                }
             } catch (e: Throwable) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 eventChannel.send(

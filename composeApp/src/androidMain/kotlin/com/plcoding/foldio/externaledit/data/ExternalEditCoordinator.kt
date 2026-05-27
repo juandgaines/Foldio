@@ -1,8 +1,11 @@
 package com.plcoding.foldio.externaledit.data
 
 import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
+import com.plcoding.foldio.core.domain.crypto.DecryptionException
+import com.plcoding.foldio.core.domain.crypto.FileDecryptor
 import com.plcoding.foldio.core.domain.util.Result
 import com.plcoding.foldio.core.logging.FoldioLogger
+import com.plcoding.foldio.downloads.data.DownloadCacheStore
 import com.plcoding.foldio.downloads.data.FileContentResolver
 import com.plcoding.foldio.filemanagement.domain.FileRepository
 import com.plcoding.foldio.filemanagement.domain.Item
@@ -27,6 +30,8 @@ import java.util.concurrent.ConcurrentHashMap
  */
 internal class ExternalEditCoordinator(
     private val fileRepository: FileRepository,
+    private val downloadCacheStore: DownloadCacheStore,
+    private val fileDecryptor: FileDecryptor,
     private val fileContentResolver: FileContentResolver,
     private val uploadRepository: UploadRepository,
     private val editTempStore: EditTempStore,
@@ -34,6 +39,12 @@ internal class ExternalEditCoordinator(
     private val logger: FoldioLogger,
 ) {
 
+    // One Mutex per edited document id, never removed. Removing on completion
+    // would race a concurrent lockFor(docId) (it could mint a fresh Mutex
+    // between release and remove, so two flows briefly hold different locks for
+    // the same id). The map grows by one entry per distinct file ever edited in
+    // a process lifetime — negligible for an interactive, low-frequency action,
+    // and reset on process death. Correctness beats reclaiming a few Mutex objects.
     private val docLocks = ConcurrentHashMap<String, Mutex>()
 
     private fun lockFor(docId: String): Mutex =
@@ -49,6 +60,14 @@ internal class ExternalEditCoordinator(
      * released when this returns — the file handle's lifetime is owned by the
      * caller's [ParcelFileDescriptor]; re-locking on CLOSE serialises the
      * version mint.
+     *
+     * **Cache-first (ADR-019/020).** The UI download-gates Edit on a COMPLETED
+     * download, so the at-rest ciphertext envelope is almost always already in
+     * [DownloadCacheStore]. We decrypt that local envelope directly and only
+     * fall back to the network ([FileContentResolver.loadPlaintext], a fresh
+     * S3 fetch) on a cache miss — realising the ADR's "edit directly from
+     * cache" leg and avoiding a redundant re-download of a file the user just
+     * downloaded.
      *
      * @return the decrypted temp file, or `null` if the item is missing from the
      *   cache or decryption/fetch failed (provider then reports the open as
@@ -67,13 +86,7 @@ internal class ExternalEditCoordinator(
         }
         val plaintextSize = item.sizeBytes ?: 0L
 
-        val plaintext = when (val r = fileContentResolver.loadPlaintext(docId, versionId, plaintextSize)) {
-            is Result.Success -> r.data
-            is Result.Failure -> {
-                logger.warn(tag = TAG, message = "edit open: decrypt/fetch failed for $docId (${r.error})")
-                return null
-            }
-        }
+        val plaintext = resolvePlaintext(docId, versionId, plaintextSize) ?: return null
 
         val temp = editTempStore.tempFileFor(docId)
         try {
@@ -92,6 +105,54 @@ internal class ExternalEditCoordinator(
     }
 
     /**
+     * Resolves the plaintext for `(docId, versionId)`, preferring the at-rest
+     * ciphertext cache. Returns `null` (after logging, never the bytes) on any
+     * failure so the caller fails the open.
+     *
+     *  1. **Cache hit:** decrypt the cached envelope locally via [FileDecryptor]
+     *     — no network. This is the common path because Edit is download-gated.
+     *  2. **Cache miss / corrupt cached envelope:** fall back to
+     *     [FileContentResolver.loadPlaintext] (presigned-URL fetch + decrypt).
+     *
+     * A `VAULT_LOCKED` decrypt failure on the cached envelope is terminal (the
+     * network path would hit the same locked vault), so we don't fall back on
+     * it; a `MALFORMED_ENVELOPE` / `INTEGRITY` cache failure DOES fall back,
+     * since a re-fetched envelope may be intact.
+     */
+    private suspend fun resolvePlaintext(
+        docId: String,
+        versionId: String,
+        plaintextSize: Long,
+    ): ByteArray? {
+        val cached = downloadCacheStore.read(docId, versionId)
+        if (cached != null) {
+            try {
+                return fileDecryptor.decrypt(docId, versionId, plaintextSize, cached)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: DecryptionException) {
+                if (e.reason == DecryptionException.Reason.VAULT_LOCKED) {
+                    logger.warn(tag = TAG, message = "edit open: vault locked decrypting cached envelope for $docId")
+                    return null
+                }
+                // Corrupt/stale cached envelope — re-fetch from the network below.
+                logger.warn(
+                    tag = TAG,
+                    message = "edit open: cached envelope unusable for $docId (${e.reason}); refetching",
+                )
+            }
+        }
+
+        return when (val r = fileContentResolver.loadPlaintext(docId, versionId, plaintextSize)) {
+            is Result.Success -> r.data
+            is Result.Failure -> {
+                logger.warn(tag = TAG, message = "edit open: decrypt/fetch failed for $docId (${r.error})")
+                null
+            }
+        }
+    }
+
+    /**
      * CLOSE handler (write mode, no error): read the modified temp and mint the
      * next version of [docId] via the existing upload pipeline
      * (`upload(baseVersionId = currentVersionId)` — ADR-020), then securely wipe
@@ -104,15 +165,21 @@ internal class ExternalEditCoordinator(
     suspend fun captureNewVersion(docId: String) {
         lockFor(docId).withLock {
             val temp = editTempStore.tempFileFor(docId)
-            if (!temp.exists()) {
-                logger.warn(tag = TAG, message = "edit close: temp gone for $docId, no version written")
-                return
-            }
+            // Single try/finally around the WHOLE body so the temp is ALWAYS
+            // wiped — including the early-exit branches (temp gone, item
+            // vanished). Leaving a decrypted plaintext temp on disk after the
+            // editing session is a security leak (WARN-001), so the wipe must
+            // never be skipped by a `return`. `wipe` no-ops when the file is
+            // absent, so the temp-gone branch is safe too.
             try {
+                if (!temp.exists()) {
+                    logger.warn(tag = TAG, message = "edit close: temp gone for $docId, no version written")
+                    return@withLock
+                }
                 val item = fileRepository.getCachedItem(docId)
                 if (item?.currentVersionId == null) {
                     logger.warn(tag = TAG, message = "edit close: item $docId vanished, discarding edit")
-                    return
+                    return@withLock
                 }
                 val source = FileSourceFile(
                     file = temp,
@@ -142,15 +209,13 @@ internal class ExternalEditCoordinator(
                 logger.warn(tag = TAG, message = "edit close: capture failed for $docId", throwable = e)
             } finally {
                 editTempStore.wipe(temp)
-                docLocks.remove(docId)
             }
         }
     }
 
-    /** Read-only / error CLOSE: no version, just wipe + drop the lock. */
+    /** Read-only / error CLOSE: no version, just wipe the temp. */
     fun discard(docId: String) {
         editTempStore.wipe(editTempStore.tempFileFor(docId))
-        docLocks.remove(docId)
     }
 
     private companion object {
