@@ -20,6 +20,8 @@ import com.plcoding.foldio.core.domain.crypto.IosMasterKeyStore
 import com.plcoding.foldio.core.domain.crypto.MasterKeyStore
 import com.plcoding.foldio.core.preferences.OnboardingPreferences
 import com.plcoding.foldio.core.preferences.OnboardingPreferencesImpl
+import com.plcoding.foldio.settings.data.IosCacheManager
+import com.plcoding.foldio.settings.domain.CacheManager
 import com.plcoding.foldio.upload.domain.BackgroundUploadScheduler
 import com.plcoding.foldio.upload.data.IosBackgroundUploadScheduler
 import com.plcoding.foldio.upload.data.IosFileTempCipherStore
@@ -133,4 +135,9 @@ actual val platformModule: Module = module {
     // shape (`file://<absolute path>`) keeps UploadRepositoryImpl
     // platform-agnostic.
     single<TempCipherStore> { IosFileTempCipherStore(get()) }
+
+    // Settings (Wave 6) — CacheManager iOS binding. Operates on the evictable
+    // decrypt-on-access cache under NSCachesDirectory. Bound here for symmetry
+    // with the Android binding and because it touches platform directories.
+    single<CacheManager> { IosCacheManager(get()) }
 }
