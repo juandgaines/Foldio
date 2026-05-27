@@ -4,22 +4,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.layout.wrapContentSize
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Upload
-import androidx.compose.material3.Badge
-import androidx.compose.material3.BadgedBox
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FloatingActionButton
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -27,43 +15,54 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.plcoding.foldio.core.designsystem.components.BatchUploadProgressSheet
-import com.plcoding.foldio.filemanagement.presentation.browser.UploadRowStatus
-import foldio.composeapp.generated.resources.Res
-import foldio.composeapp.generated.resources.batch_upload_reopen_chip_in_flight
-import foldio.composeapp.generated.resources.batch_upload_reopen_chip_recent
-import org.jetbrains.compose.resources.stringResource
+import com.plcoding.foldio.core.designsystem.components.FoldioOperationsPill
+import com.plcoding.foldio.core.designsystem.components.OperationsPillState
+import com.plcoding.foldio.core.presentation.util.ObserveAsEvents
 import org.koin.compose.viewmodel.koinViewModel
 
 /**
- * R5.2d fix-loop — global mount for [BatchUploadProgressSheet] + the
- * floating re-open chip. Sits above the bottom-nav `NavHost` in `App.kt`
- * so the user can see batch-upload progress from Home / Files / Recents /
- * Sync / Settings — not just the Files screen where the batch was kicked
- * off.
+ * W5a-5 (ADR-015) — global mount for the ongoing batch-upload indicator.
  *
- * Two visible surfaces, driven by the same [BatchUploadAggregator] state:
+ * Replaces the heavy [com.plcoding.foldio.core.designsystem.components.FoldioOperationsPill]-less
+ * `BatchUploadProgressSheet` + re-open FAB chip that this host previously
+ * rendered. The full sheet was retired: the only persistent affordance the
+ * user needs while a batch uploads is a compact summary that drills into the
+ * Sync screen (the canonical transfers surface), so the host now renders a
+ * single [FoldioOperationsPill] (`ongoing-operations-pill`, Figma 1357:8177)
+ * docked bottom-end.
  *
- *  - The full [BatchUploadProgressSheet] when `state.isVisible == true`.
- *  - A small floating "in-flight uploads" chip when there are rows
- *    (`state.rows.isNotEmpty()`) but the sheet was dismissed
- *    (`state.isVisible == false`). Tapping the chip flips
- *    `isVisible = true` via [BatchUploadAggregator.show] so the user can
- *    re-surface the sheet without starting a new batch.
+ * Sits above the bottom-nav `NavHost` in `App.kt` so the pill stays visible
+ * while the user roams Home / Files / Recents / Sync / Settings — not just
+ * the Files screen where the batch was kicked off.
  *
- * State + actions come from [GlobalBatchUploadSheetViewModel] (resolved via
- * `koinViewModel`), which owns the [com.plcoding.foldio.filemanagement.presentation.browser.BatchUploadAggregator]
- * + [com.plcoding.foldio.upload.domain.UploadRepository] collaborators. The
- * host stays a thin renderer — no data-layer dependency reaches the
- * composable directly.
+ * State + the worker/BGTask event feed still come from
+ * [GlobalBatchUploadSheetViewModel] (resolved via `koinViewModel`), which owns
+ * the [com.plcoding.foldio.filemanagement.presentation.browser.BatchUploadAggregator]
+ * (unchanged — ADR-015). The host stays a thin renderer: it derives the pill
+ * variant from the aggregate counts and forwards the tap up to `App.kt` via
+ * [onNavigateToSync] (the call site navigates to `SyncRoute` — the VM never
+ * learns navigation types exist).
+ *
+ * Pill visibility: the pill renders whenever there is in-flight or failed
+ * work to summarise — i.e. at least one row that is NOT a clean `Done`.
+ * A batch that finishes with zero failures leaves no surviving rows to
+ * summarise, so the pill disappears (mirrors the durable-feed model in
+ * [com.plcoding.foldio.core.designsystem.components.FoldioOperationsPill]).
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun GlobalBatchUploadSheetHost() {
+fun GlobalBatchUploadSheetHost(
+    onNavigateToSync: () -> Unit,
+) {
     val viewModel = koinViewModel<GlobalBatchUploadSheetViewModel>()
     val state by viewModel.state.collectAsStateWithLifecycle()
 
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
+    // One-shot nav: the VM emits NavigateToSync on a pill tap; we forward to
+    // the call-site callback so App.kt owns the actual navController.navigate.
+    ObserveAsEvents(viewModel.events) { event ->
+        when (event) {
+            BatchUploadHostEvent.NavigateToSync -> onNavigateToSync()
+        }
+    }
 
     // The aggregator feed (terminal + running events) is owned by
     // GlobalBatchUploadSheetViewModel — it subscribes in the VM's `init {}`,
@@ -71,71 +70,49 @@ fun GlobalBatchUploadSheetHost() {
     // (well before any batch can be enqueued). See the VM KDoc for why this
     // avoids the fast-Worker / first-emission-flush race.
 
-    BatchUploadProgressSheet(
-        state = state,
-        sheetState = sheetState,
-        onCancelAll = viewModel::onCancelAll,
-        onCancelRow = viewModel::onCancelRow,
-        onRetry = viewModel::onRetry,
-        onDismiss = viewModel::onDismiss,
-    )
+    val failedCount = state.failedCount
+    val totalCount = state.totalCount
 
-    // Re-open chip: small floating FAB-style indicator that appears
-    // bottom-end whenever there are rows in the aggregator but the
-    // user has dismissed the sheet. Badge count surfaces the number of
-    // rows still in-flight (Queued + Uploading); zero means everything
-    // is in a terminal state (Done / Failed) and the chip becomes a
-    // history re-opener.
-    if (!state.isVisible && state.rows.isNotEmpty()) {
-        Box(
+    // Pill only summarises live/failed work. "Active" here counts everything
+    // not yet terminal (Queued + Uploading) so a freshly-seeded batch that
+    // hasn't streamed a chunk yet still reads as in-progress.
+    val pendingCount = totalCount - state.doneCount - failedCount
+    val hasSummary = pendingCount > 0 || failedCount > 0
+    if (!hasSummary) return
+
+    val pillState = when {
+        failedCount > 0 && pendingCount == 0 -> OperationsPillState.HAS_FAILURES
+        failedCount > 0 -> OperationsPillState.PARTIAL_FAILURE
+        else -> OperationsPillState.ACTIVE
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .windowInsetsPadding(WindowInsets.safeDrawing)
+            .padding(PaddingValues(start = 16.dp, end = 16.dp, bottom = 96.dp)),
+        contentAlignment = Alignment.BottomCenter,
+    ) {
+        FoldioOperationsPill(
+            state = pillState,
+            // Active = still-pending rows (Queued + Uploading). The ACTIVE
+            // copy "Syncing {active} of {total} items" reads the first number
+            // as the in-progress count, matching the Sync screen's pill.
+            activeCount = pendingCount,
+            onClick = viewModel::onPillTapped,
+            // Durable model (ADR-017): a completed upload leaves no surviving
+            // row, so there is no meaningful "done" count to surface here.
+            doneCount = 0,
+            totalCount = totalCount,
+            failedCount = failedCount,
             modifier = Modifier
-                .fillMaxSize()
-                .windowInsetsPadding(WindowInsets.safeDrawing)
-                .padding(PaddingValues(end = 16.dp, bottom = 96.dp)),
-            contentAlignment = Alignment.BottomEnd,
-        ) {
-            val inFlightCount = state.rows.values.count { row ->
-                row.status == UploadRowStatus.Queued ||
-                    row.status == UploadRowStatus.Uploading
-            }
-            FloatingActionButton(
-                onClick = viewModel::onShow,
-                shape = CircleShape,
-                containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                modifier = Modifier
-                    .size(56.dp)
-                    .wrapContentSize()
-                    .testTag(BatchUploadReopenChipTags.ROOT),
-            ) {
-                if (inFlightCount > 0) {
-                    BadgedBox(
-                        badge = {
-                            Badge { Text(text = inFlightCount.toString()) }
-                        },
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Upload,
-                            contentDescription = stringResource(
-                                Res.string.batch_upload_reopen_chip_in_flight,
-                                inFlightCount,
-                            ),
-                        )
-                    }
-                } else {
-                    Icon(
-                        imageVector = Icons.Filled.Upload,
-                        contentDescription = stringResource(
-                            Res.string.batch_upload_reopen_chip_recent,
-                        ),
-                    )
-                }
-            }
-        }
+                .fillMaxWidth()
+                .testTag(BatchUploadPillTags.ROOT),
+        )
     }
 }
 
-/** Test tags for the global re-open chip. */
-object BatchUploadReopenChipTags {
-    const val ROOT = "batch-upload-reopen-chip"
+/** Test tags for the global ongoing-operations pill. */
+object BatchUploadPillTags {
+    const val ROOT = "batch-upload-ops-pill"
 }
