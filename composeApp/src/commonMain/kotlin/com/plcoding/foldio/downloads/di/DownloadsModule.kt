@@ -40,6 +40,7 @@ val downloadsModule: Module = module {
         DefaultFileContentResolver(
             apiService = get(),
             fileDecryptor = get(),
+            logger = get(),
         )
     }
 

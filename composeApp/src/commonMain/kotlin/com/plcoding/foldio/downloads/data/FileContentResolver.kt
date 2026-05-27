@@ -4,6 +4,7 @@ import com.plcoding.foldio.core.domain.crypto.DecryptionException
 import com.plcoding.foldio.core.domain.crypto.FileDecryptor
 import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.Result
+import com.plcoding.foldio.core.logging.FoldioLogger
 import kotlinx.coroutines.CancellationException
 
 /**
@@ -39,6 +40,7 @@ interface FileContentResolver {
 internal class DefaultFileContentResolver(
     private val apiService: DownloadApiService,
     private val fileDecryptor: FileDecryptor,
+    private val logger: FoldioLogger,
 ) : FileContentResolver {
 
     override suspend fun loadPlaintext(
@@ -50,6 +52,11 @@ internal class DefaultFileContentResolver(
             is Result.Success -> fetched.data
             is Result.Failure -> return Result.Failure(fetched.error)
         }
+        logger.info(
+            tag = TAG,
+            message = "loadPlaintext: fetched envelope=${ciphertext.size} bytes, " +
+                "decrypting with plaintextSize=$plaintextSize (fileId=$fileId versionId=$versionId)",
+        )
 
         return try {
             Result.Success(
@@ -60,7 +67,16 @@ internal class DefaultFileContentResolver(
         } catch (e: DecryptionException) {
             // Map decrypt failures onto the shared DataError surface. A locked
             // vault is an auth/session problem; a corrupt envelope is a local
-            // integrity failure (re-download). No plaintext or key in the log.
+            // integrity failure (re-download). No plaintext or key in the log —
+            // but the reason + the decryptor's size detail ARE logged: a
+            // MALFORMED_ENVELOPE message carries "envelope size X != expected Y
+            // (plaintextSize=Z, chunkCount=N)", which tells us whether the
+            // plaintextSize we were handed is wrong (the prime suspect).
+            logger.warn(
+                tag = TAG,
+                message = "loadPlaintext: decrypt FAILED reason=${e.reason} — ${e.message} " +
+                    "(envelope=${ciphertext.size}, plaintextSize=$plaintextSize, fileId=$fileId)",
+            )
             when (e.reason) {
                 DecryptionException.Reason.VAULT_LOCKED ->
                     Result.Failure(DataError.Remote.UNAUTHORIZED)
@@ -100,5 +116,9 @@ internal class DefaultFileContentResolver(
             is Result.Failure -> return Result.Failure(r.error)
         }
         return apiService.fetchCiphertext(freshUrl.url)
+    }
+
+    private companion object {
+        const val TAG = "FileContentResolver"
     }
 }
