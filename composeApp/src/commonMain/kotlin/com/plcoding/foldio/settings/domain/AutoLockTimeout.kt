@@ -11,13 +11,13 @@ import kotlin.time.Duration.Companion.minutes
  * Immediately / 1 minute / 5 minutes / 15 minutes / Never.
  *
  * Each entry carries a [Duration] so the lock-timer logic can compare elapsed
- * background time without a separate mapping table. [IMMEDIATELY] is
+ * background time without a separate mapping table. [IMMEDIATE] is
  * [Duration.ZERO] (lock on the first background) and [NEVER] is
  * [Duration.INFINITE] (the session-lock timer never fires; explicit logout is
  * the only re-lock). Persisted via [SettingsPreferences.autoLockTimeout].
  */
 enum class AutoLockTimeout(val duration: Duration) {
-    IMMEDIATELY(Duration.ZERO),
+    IMMEDIATE(Duration.ZERO),
     ONE_MINUTE(1.minutes),
     FIVE_MINUTES(5.minutes),
     FIFTEEN_MINUTES(15.minutes),

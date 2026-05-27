@@ -1,5 +1,9 @@
 package com.plcoding.foldio.settings.domain
 
+import com.plcoding.foldio.core.domain.util.DataError
+import com.plcoding.foldio.core.domain.util.EmptyResult
+import kotlinx.coroutines.flow.Flow
+
 /**
  * Computes and clears the app's *evictable* on-device cache for the Settings →
  * Storage · "Clear cache" action.
@@ -23,23 +27,30 @@ package com.plcoding.foldio.settings.domain
  *   `NSDocumentDirectory` specifically so the OS can't reclaim it mid-upload;
  *   clearing it would corrupt an active upload.
  * - **The encrypted Room database / session tokens** — durable app state.
- *
- * Both methods dispatch their blocking file IO onto an IO dispatcher internally,
- * so callers (the Settings ViewModel) may invoke them from any context.
  */
 interface CacheManager {
 
     /**
-     * Total size in bytes of the evictable cache. `0` when the cache directory
-     * is absent or empty. Cheap enough to call on screen load to render the
-     * "Clear cache (X MB)" label.
+     * Reactive size in bytes of the evictable cache, for the
+     * "Clear cache (X MB)" row. Emits the current size on collection and a fresh
+     * `0` after [clearCache] succeeds, so the row updates without the ViewModel
+     * re-querying. Emits `0` when the cache directory is absent or empty.
+     *
+     * Backed by an internally-refreshed state rather than a live filesystem
+     * watcher: decrypt-on-access writes aren't observed, so the value is a
+     * snapshot taken on first collection and re-taken after each clear. A
+     * passive cache row does not warrant an inotify / FSEvents watcher.
      */
-    suspend fun evictableCacheSize(): Long
+    val cacheSizeBytes: Flow<Long>
 
     /**
-     * Deletes all evictable cache content. Idempotent — clearing an
-     * already-empty cache is a no-op success. Returns the number of bytes
-     * reclaimed so the ViewModel can confirm the freed amount to the user.
+     * Deletes all evictable cache content and re-emits the new size (`0`) on
+     * [cacheSizeBytes]. Idempotent — clearing an already-empty cache succeeds.
+     *
+     * Returns [EmptyResult]: the clear itself is best-effort (a partial delete
+     * still frees space and the next attempt finishes the job), so the failure
+     * arm is reserved for the genuinely unexpected (e.g. an IO error walking the
+     * tree) to let the ViewModel surface a recoverable snackbar.
      */
-    suspend fun clearCache(): Long
+    suspend fun clearCache(): EmptyResult<DataError>
 }

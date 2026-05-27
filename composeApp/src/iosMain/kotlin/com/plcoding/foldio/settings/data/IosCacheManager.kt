@@ -1,9 +1,16 @@
 package com.plcoding.foldio.settings.data
 
 import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
+import com.plcoding.foldio.core.domain.util.DataError
+import com.plcoding.foldio.core.domain.util.EmptyResult
+import com.plcoding.foldio.core.domain.util.Result
 import com.plcoding.foldio.settings.domain.CacheManager
 import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.withContext
 import platform.Foundation.NSCachesDirectory
 import platform.Foundation.NSFileManager
@@ -23,29 +30,47 @@ import platform.Foundation.NSUserDomainMask
  * Offline downloads and in-flight upload temp ciphertext live under
  * `NSDocumentDirectory` and are untouched here (see [CacheManager] KDoc).
  *
+ * [cacheSizeBytes] is backed by a [MutableStateFlow] snapshotted lazily on first
+ * collection ([onStart]) and re-snapshotted after each [clearCache]. No
+ * filesystem watcher — see the interface KDoc.
+ *
  * Note (R5.4): decrypt-on-access currently decrypts in memory, so this
- * directory may not exist yet — both methods treat an absent directory as an
- * empty cache. When a decrypt-to-disk cache lands it must write here.
+ * directory may not exist yet — an absent directory reads as an empty cache.
+ * When a decrypt-to-disk cache lands it must write here.
  */
 @OptIn(ExperimentalForeignApi::class)
 internal class IosCacheManager(
     private val dispatchers: DispatcherProvider,
 ) : CacheManager {
 
-    override suspend fun evictableCacheSize(): Long = withContext(dispatchers.io) {
+    private val sizeState = MutableStateFlow(0L)
+
+    override val cacheSizeBytes: Flow<Long> = sizeState.onStart {
+        sizeState.value = readSize()
+    }
+
+    override suspend fun clearCache(): EmptyResult<DataError> =
+        withContext(dispatchers.io + NonCancellable) {
+            try {
+                val dir = cacheDir()
+                val manager = NSFileManager.defaultManager
+                if (manager.fileExistsAtPath(dir)) {
+                    manager.removeItemAtPath(dir, error = null)
+                }
+                sizeState.value = 0L
+                Result.Success(Unit)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                sizeState.value = runCatching { readSize() }.getOrDefault(0L)
+                Result.Failure(DataError.Local.UNKNOWN)
+            }
+        }
+
+    private suspend fun readSize(): Long = withContext(dispatchers.io) {
         val dir = cacheDir()
         val manager = NSFileManager.defaultManager
         if (!manager.fileExistsAtPath(dir)) 0L else dirSize(dir)
-    }
-
-    override suspend fun clearCache(): Long = withContext(dispatchers.io + NonCancellable) {
-        val dir = cacheDir()
-        val manager = NSFileManager.defaultManager
-        if (!manager.fileExistsAtPath(dir)) return@withContext 0L
-        val reclaimed = dirSize(dir)
-        // Remove the directory wholesale; the next decrypt re-creates it.
-        manager.removeItemAtPath(dir, error = null)
-        reclaimed
     }
 
     private fun dirSize(dir: String): Long {
