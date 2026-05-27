@@ -16,6 +16,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertNull
@@ -99,11 +100,6 @@ class DownloadRepositoryImplTest {
         val statuses = repo.observeDownloads().first()
         assertEquals(DownloadState.FAILED, statuses.single().state)
         assertNull(cache.read(fileId, versionId))
-    }
-
-    private fun <T> assertContentEquals(expected: ByteArray, actual: ByteArray) {
-        assertEquals(expected.size, actual.size)
-        assertTrue(expected.contentEquals(actual))
     }
 }
 
