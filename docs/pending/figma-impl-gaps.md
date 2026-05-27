@@ -9,10 +9,15 @@
 - [ ] **Ongoing-operations pill represents downloads.** W5a-5 retires `BatchUploadProgressSheet` for `FoldioOperationsPill` (`1357:8177`). The pill currently depicts **upload** progress only; per ADR-018 it must also summarise **download** progress (unified-transfers pill copy + state). → Design the download side of the pill / a combined "Syncing N items" that counts both.
 - [ ] **External-Edit round-trip UX has no Figma.** No frames for: the "Edit" action in the file actions sheet, the download-then-edit progress, the editor-chooser hand-off, or a post-edit "new version created" confirmation. Most of it is system-UI-driven (SAF / ACTION_EDIT). → Spec or draw the in-app touchpoints (Edit row, gating progress, confirmation snackbar) later.
 - [ ] **TopAppBar pending state — in-flight/loading variant.** When a screen's underlying data is reloading (sync-driven invalidation, manual refresh, paged refresh), the app bar today shows the static title with no indicator that work is in flight. Some screens use the pull-to-refresh DS pill, but a smaller persistent affordance on the app bar (badge / shimmer / linear progress under the title) is the canonical signal for "this view is reloading." → Figma needs a `pending`/`loading` variant of the existing app bar that we can wire on `isLoading`/`isRefreshing` states. (Phase 6c device triage, issue #9.)
+- [ ] **Read-only editor "can't save back" hint.** Verified on device (ADR-020, 2026-05-28): in-place write-back is editor-dependent — **QuickEdit** (`com.rhmsoft.edit`) opens `mode='rwt'` and the edit round-trips, **Acode** (`com.foxdebug.acodefree`) and **Markdown Editor** (`com.adeeteya.markdown_editor`) open `mode='r'` and their "Save" can only Save-As, so no new version is captured. The provider already logs `writable=false`. → Detect a read-only open of an *Edit* intent and surface a hint ("this editor can't save changes back — try a write-capable editor") and/or recommend known-good editors (QuickEdit, currently the only verified-write-capable editor) in the chooser copy.
 
 ## Figma shows something we changed/dropped
 
 - [ ] **Delete account — DISCARDED.** Settings frame `1658:10525` shows a red "Delete account" row, but there is **no backend delete-account endpoint** (only `PATCH /account` for email/password). Decision: drop it from v1. → Either remove the row from Figma, or add the backend endpoint + wire the destructive flow later.
+
+## Implementation is simpler than Figma's adaptive layout (revisit later)
+
+- [ ] **Settings tablet master-detail.** `docs/design-cache/settings.md` Row 7 shows an adaptive Settings layout (nav rail/drawer | settings list | sub-screen detail panel). The implementation ships a single width-capped (640dp) centred column on wide screens instead. Reason: the Account/Sync sub-screens that would fill the detail pane don't exist yet, so a two-pane shell would render an empty panel. → Implement the master-detail two-pane once those sub-screens are built. Owner: presentation-dev. (Settings visual audit B-1, 2026-05-27.)
 
 ## Behaviour to pin down (Figma underspecifies)
 
