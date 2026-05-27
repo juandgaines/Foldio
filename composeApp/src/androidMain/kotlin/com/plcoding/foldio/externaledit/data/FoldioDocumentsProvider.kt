@@ -9,6 +9,7 @@ import android.os.ParcelFileDescriptor
 import android.provider.DocumentsContract.Document
 import android.provider.DocumentsContract.Root
 import android.provider.DocumentsProvider
+import android.webkit.MimeTypeMap
 import com.plcoding.foldio.core.logging.FoldioLogger
 import kotlinx.coroutines.runBlocking
 import org.koin.core.component.KoinComponent
@@ -65,7 +66,11 @@ internal class FoldioDocumentsProvider : DocumentsProvider(), KoinComponent {
         cursor.newRow()
             .add(Document.COLUMN_DOCUMENT_ID, item.id)
             .add(Document.COLUMN_DISPLAY_NAME, item.name)
-            .add(Document.COLUMN_MIME_TYPE, item.mimeType ?: DEFAULT_MIME)
+            // Report a real MIME so the opening app interprets the bytes
+            // correctly — derive from the filename extension when the stored
+            // type is missing/generic (matches AndroidExternalEditor's chooser
+            // MIME so the chosen app and the provider agree).
+            .add(Document.COLUMN_MIME_TYPE, resolveMime(item.mimeType, item.name))
             .add(Document.COLUMN_SIZE, item.sizeBytes ?: 0L)
             // FLAG_SUPPORTS_WRITE is what lets the editor open the document R/W
             // and is the signal we capture the edit on CLOSE.
@@ -118,6 +123,20 @@ internal class FoldioDocumentsProvider : DocumentsProvider(), KoinComponent {
         android.provider.DocumentsContract.buildDocumentUri(authority(), documentId)
 
     private fun authority(): String = "${context?.packageName}.edithub"
+
+    /**
+     * Resolve the document's reported MIME: use the stored [storedMime] unless
+     * it's null/blank/generic, else derive from the filename [name] extension,
+     * else fall back to the generic type. Keeps the provider's `getType` in
+     * step with the chooser MIME in `AndroidExternalEditor`.
+     */
+    private fun resolveMime(storedMime: String?, name: String): String {
+        storedMime?.takeIf { it.isNotBlank() && it != DEFAULT_MIME }?.let { return it }
+        val ext = name.substringAfterLast('.', "").lowercase()
+        return ext.takeIf { it.isNotEmpty() }
+            ?.let { MimeTypeMap.getSingleton().getMimeTypeFromExtension(it) }
+            ?: DEFAULT_MIME
+    }
 
     private companion object {
         const val TAG = "ExternalEdit"
