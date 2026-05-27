@@ -533,16 +533,28 @@ fun NavGraphBuilder.homeNavGraph(navController: NavController) {
             // Observation bootstraps on first collection via the VM's
             // `.onStart {}` operator — no imperative onStart() call.
             val state by viewModel.state.collectAsStateWithLifecycle()
+            val snackbarHostState = remember { SnackbarHostState() }
 
             ObserveAsEvents(viewModel.events) { event ->
                 when (event) {
                     OfflineFilesEvent.NavigateBack -> navController.popBackStack()
+                    // ADR-020: "Open with…" launch outcome (no viewer app / failed).
+                    is OfflineFilesEvent.ShowMessage -> {
+                        snackbarHostState.currentSnackbarData?.dismiss()
+                        snackbarHostState.showSnackbar(
+                            FoldioSnackbarVisuals(
+                                message = event.message.asStringAsync(),
+                                kind = FoldioSnackbarKind.ERROR,
+                            ),
+                        )
+                    }
                 }
             }
 
             OfflineFilesScreen(
                 state = state,
                 onAction = viewModel::onAction,
+                snackbarHostState = snackbarHostState,
             )
         }
 

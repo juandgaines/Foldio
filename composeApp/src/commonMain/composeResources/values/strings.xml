@@ -666,4 +666,10 @@
     <string name="external_edit_download_failed">Couldn't download %1$s for editing. Try again.</string>
     <string name="external_edit_failed">Couldn't open %1$s for editing.</string>
     <string name="external_edit_offline_unavailable">Connect to the internet to edit this file.</string>
+    <string name="external_edit_chooser_title">Edit with</string>
+    <string name="external_edit_open_with">Open with…</string>
+    <string name="external_edit_open_with_chooser_title">Open with</string>
+    <string name="external_edit_open_with_a11y">Open %1$s with another app</string>
+    <string name="external_edit_open_failed">Couldn't open %1$s.</string>
+    <string name="external_edit_open_no_app">No app available to open this file.</string>
 </resources>

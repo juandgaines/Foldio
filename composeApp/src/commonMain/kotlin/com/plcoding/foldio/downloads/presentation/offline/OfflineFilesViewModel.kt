@@ -2,9 +2,15 @@ package com.plcoding.foldio.downloads.presentation.offline
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.plcoding.foldio.core.presentation.util.UiText
 import com.plcoding.foldio.downloads.domain.DownloadRepository
 import com.plcoding.foldio.downloads.domain.DownloadState
 import com.plcoding.foldio.downloads.domain.DownloadStatus
+import com.plcoding.foldio.externaledit.domain.EditLaunchResult
+import com.plcoding.foldio.externaledit.domain.ExternalEditor
+import foldio.composeapp.generated.resources.Res
+import foldio.composeapp.generated.resources.external_edit_open_failed
+import foldio.composeapp.generated.resources.external_edit_open_no_app
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.ensureActive
@@ -39,6 +45,14 @@ import kotlin.coroutines.coroutineContext
  */
 class OfflineFilesViewModel(
     private val downloadRepository: DownloadRepository,
+    /**
+     * Track D / ADR-020: opens a cached file read-only via an external app
+     * ("Open with…"). Every offline-files row is a COMPLETED download, so no
+     * download-gating is needed — the VM calls [ExternalEditor.view] directly.
+     * Domain interface only; the impl lives in the External-Edit feature
+     * (androidMain real impl / iosMain no-op).
+     */
+    private val externalEditor: ExternalEditor,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(OfflineFilesState())
@@ -68,6 +82,58 @@ class OfflineFilesViewModel(
                 eventChannel.send(OfflineFilesEvent.NavigateBack)
             }
             is OfflineFilesAction.OnRemoveClick -> evict(action.fileId)
+            is OfflineFilesAction.OnFileClick -> openWith(action.fileId)
+        }
+    }
+
+    /**
+     * ADR-020: open [fileId] read-only with an external app. The row is already
+     * a COMPLETED download (cached at rest), so this skips the download-gate the
+     * FileBrowser path uses and calls [ExternalEditor.view] straight away. The
+     * row's `versionId` / `displayName` / `sizeBytes` come from the current
+     * projected state; `DownloadStatus` carries no MIME type so we default to an
+     * opaque binary type and let the OS chooser resolve a viewer. A no-app /
+     * failed launch surfaces a snackbar via [OfflineFilesEvent.ShowMessage].
+     * `CancellationException` propagates so VM teardown cancels cleanly.
+     */
+    private fun openWith(fileId: String) {
+        val row = _state.value.files.firstOrNull { it.fileId == fileId } ?: return
+        viewModelScope.launch {
+            try {
+                val result = externalEditor.view(
+                    fileId = row.fileId,
+                    versionId = row.versionId,
+                    displayName = row.displayName,
+                    mimeType = DEFAULT_VIEW_MIME_TYPE,
+                    plaintextSize = row.sizeBytes ?: 0L,
+                )
+                when (result) {
+                    EditLaunchResult.LAUNCHED -> Unit // viewer opened; nothing to show.
+                    EditLaunchResult.NO_APP -> eventChannel.send(
+                        OfflineFilesEvent.ShowMessage(
+                            UiText.Resource(Res.string.external_edit_open_no_app),
+                        ),
+                    )
+                    EditLaunchResult.FAILED -> eventChannel.send(
+                        OfflineFilesEvent.ShowMessage(
+                            UiText.Resource(
+                                Res.string.external_edit_open_failed,
+                                arrayOf(row.displayName),
+                            ),
+                        ),
+                    )
+                }
+            } catch (e: Throwable) {
+                coroutineContext.ensureActive()
+                eventChannel.send(
+                    OfflineFilesEvent.ShowMessage(
+                        UiText.Resource(
+                            Res.string.external_edit_open_failed,
+                            arrayOf(row.displayName),
+                        ),
+                    ),
+                )
+            }
         }
     }
 
@@ -108,11 +174,18 @@ class OfflineFilesViewModel(
 
     companion object {
         const val SUBSCRIPTION_TIMEOUT_MS = 5_000L
+
+        // ADR-020: `DownloadStatus` carries no MIME type, so the Open-with launch
+        // falls back to an opaque binary type and lets the OS chooser resolve a
+        // viewer (the provider reads the real plaintext size off the cached
+        // envelope when it opens the document).
+        const val DEFAULT_VIEW_MIME_TYPE = "application/octet-stream"
     }
 }
 
 private fun DownloadStatus.toOfflineFileRow(): OfflineFileRow = OfflineFileRow(
     fileId = fileId,
+    versionId = versionId,
     displayName = displayName,
     sizeBytes = sizeBytes,
 )

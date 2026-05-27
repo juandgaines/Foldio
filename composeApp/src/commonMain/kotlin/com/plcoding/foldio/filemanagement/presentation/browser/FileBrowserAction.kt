@@ -136,6 +136,16 @@ sealed interface FileBrowserAction {
      */
     data class OnEditClick(val item: Item) : FileBrowserAction
 
+    /**
+     * Open [item] read-only with an external app ("Open with…", ADR-020).
+     * Shares the External-Edit download-gating: download-first if not
+     * offline-available, then fire the SAF round-trip with a READ-only grant so
+     * the provider writes no version. Disabled for folders / version-less items;
+     * blocked when offline AND not already downloaded (viewing a cached file
+     * needs no network, but fetching it does).
+     */
+    data class OnOpenWithClick(val item: Item) : FileBrowserAction
+
     // UPG-002 R3: sort + filter (AC UPG-002-016, UPG-002-019..021)
 
     /**

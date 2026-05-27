@@ -42,6 +42,8 @@ import foldio.composeapp.generated.resources.external_edit_download_failed
 import foldio.composeapp.generated.resources.external_edit_failed
 import foldio.composeapp.generated.resources.external_edit_no_app
 import foldio.composeapp.generated.resources.external_edit_offline_unavailable
+import foldio.composeapp.generated.resources.external_edit_open_failed
+import foldio.composeapp.generated.resources.external_edit_open_no_app
 import foldio.composeapp.generated.resources.files_batch_failed
 import foldio.composeapp.generated.resources.files_batch_move_target_fallback
 import foldio.composeapp.generated.resources.files_batch_move_target_root
@@ -338,6 +340,8 @@ class FileBrowserViewModel(
             is FileBrowserAction.OnDownloadClick -> onDownloadClick(action.item)
             // Track D (ADR-020): download-gated SAF external-edit round-trip.
             is FileBrowserAction.OnEditClick -> onEditClick(action.item)
+            // Track D (ADR-020): download-gated read-only "Open with…" chooser.
+            is FileBrowserAction.OnOpenWithClick -> onOpenWithClick(action.item)
             FileBrowserAction.CancelAllBatchUploads -> cancelAllBatchUploads()
             is FileBrowserAction.CancelBatchUploadRow -> cancelBatchUploadRow(action.uploadId)
             is FileBrowserAction.RetryBatchUploadRow -> retryBatchUploadRow(action.uploadId)
@@ -1212,45 +1216,113 @@ class FileBrowserViewModel(
     }
 
     /**
-     * Track D (ADR-020): download-gated external edit. Invoked from the
-     * file-actions sheet's Edit row.
-     *
-     * Flow:
-     *  1. Folders / items with no current version aren't editable — bail (the
-     *     sheet already disables the row, this is belt-and-braces).
-     *  2. Offline → surface a snackbar and bail: editing needs a fresh
-     *     ciphertext if it isn't already cached, and the new version can't be
-     *     uploaded offline (CLAUDE.md §Offline blocks all writes).
-     *  3. If the file is already offline-available (a COMPLETED row in the
-     *     downloads feed), go straight to [ExternalEditor.edit].
-     *  4. Otherwise `queueDownload` and AWAIT completion (the progress already
-     *     shows in the Sync feed per ADR-018) before editing. A FAILED row
-     *     surfaces a download-failed snackbar and ends the gating.
-     *
-     * The whole flow runs in a single launched coroutine; `_state.update {}`
-     * stays pure (only flips `editGatingItemId`). `CancellationException`
-     * propagates so VM teardown cancels cleanly.
+     * Track D (ADR-020): download-gated external EDIT. Invoked from the
+     * file-actions sheet's Edit row. Editing mints a new version on close, so it
+     * requires a network connection (the new version can't be uploaded offline —
+     * CLAUDE.md §Offline blocks all writes); the gate therefore blocks whenever
+     * offline, even for an already-cached file. Delegates the download-gate +
+     * launch-result handling to [gateExternalOpen] with [ExternalEditor.edit].
      */
     private fun onEditClick(item: Item) {
+        gateExternalOpen(
+            item = item,
+            // Editing always needs the network (upload-on-close), so a cached
+            // file does NOT exempt the offline block.
+            allowOfflineIfCached = false,
+            launch = { versionId ->
+                externalEditor.edit(
+                    fileId = item.id,
+                    versionId = versionId,
+                    displayName = item.name,
+                    mimeType = item.mimeType ?: DEFAULT_EDIT_MIME_TYPE,
+                    plaintextSize = item.sizeBytes ?: 0L,
+                )
+            },
+            noAppMessage = UiText.Resource(Res.string.external_edit_no_app),
+            failedMessage = UiText.Resource(Res.string.external_edit_failed, arrayOf(item.name)),
+        )
+    }
+
+    /**
+     * Track D (ADR-020): download-gated read-only "Open with…". Invoked from the
+     * file-actions sheet's Open-with row. Viewing opens the document read-only,
+     * so the provider writes no version — and an already-cached file can be
+     * viewed with no network at all. The gate therefore blocks offline ONLY when
+     * the file isn't already downloaded (it can't be fetched offline). Delegates
+     * to [gateExternalOpen] with [ExternalEditor.view].
+     */
+    private fun onOpenWithClick(item: Item) {
+        gateExternalOpen(
+            item = item,
+            // Viewing a cached file needs no network; only block offline when we
+            // have to fetch it first.
+            allowOfflineIfCached = true,
+            launch = { versionId ->
+                externalEditor.view(
+                    fileId = item.id,
+                    versionId = versionId,
+                    displayName = item.name,
+                    mimeType = item.mimeType ?: DEFAULT_EDIT_MIME_TYPE,
+                    plaintextSize = item.sizeBytes ?: 0L,
+                )
+            },
+            noAppMessage = UiText.Resource(Res.string.external_edit_open_no_app),
+            failedMessage = UiText.Resource(
+                Res.string.external_edit_open_failed,
+                arrayOf(item.name),
+            ),
+        )
+    }
+
+    /**
+     * Track D (ADR-020): shared download-gate for the external EDIT and read-only
+     * VIEW entry points. Both download-first-if-not-cached then hand the file to
+     * an external app via [launch]; only the offline policy + result copy differ.
+     *
+     * Flow:
+     *  1. Folders / items with no current version aren't openable — bail (the
+     *     sheet already disables the row, belt-and-braces).
+     *  2. Offline:
+     *     - When [allowOfflineIfCached] is `false` (edit) → always block with the
+     *       offline snackbar (a new version can't be uploaded offline).
+     *     - When `true` (view) → block only if the file isn't already cached
+     *       (a cached file opens read-only with no network); a cached file falls
+     *       through to step 4.
+     *  3. If not already offline-available, `queueDownload` + AWAIT a terminal
+     *     row (progress shows in the Sync feed, ADR-018). A FAILED row ends the
+     *     gate with a download-failed snackbar.
+     *  4. Call [launch] with the resolved version id and map the
+     *     [EditLaunchResult]: LAUNCHED is silent; NO_APP / FAILED surface the
+     *     supplied [noAppMessage] / [failedMessage] (review S2).
+     *
+     * Runs in one launched coroutine; `_state.update {}` stays pure (only flips
+     * `editGatingItemId`). `CancellationException` propagates so VM teardown
+     * cancels cleanly.
+     */
+    private fun gateExternalOpen(
+        item: Item,
+        allowOfflineIfCached: Boolean,
+        launch: suspend (versionId: String) -> EditLaunchResult,
+        noAppMessage: UiText,
+        failedMessage: UiText,
+    ) {
         if (item.type == FileType.FOLDER) return
         val versionId = item.currentVersionId ?: return
-        if (_state.value.isOffline) {
-            dismissDialogs()
-            viewModelScope.launch {
-                eventChannel.send(
-                    FileBrowserEvent.ShowError(
-                        UiText.Resource(Res.string.external_edit_offline_unavailable),
-                    ),
-                )
-            }
-            return
-        }
         // Guard against a double-tap firing two concurrent gating coroutines.
         if (_state.value.editGatingItemId == item.id) return
         _state.update { it.copy(editGatingItemId = item.id) }
         viewModelScope.launch {
             try {
-                if (!isDownloaded(item.id)) {
+                val cached = isDownloaded(item.id)
+                if (_state.value.isOffline && !(allowOfflineIfCached && cached)) {
+                    eventChannel.send(
+                        FileBrowserEvent.ShowError(
+                            UiText.Resource(Res.string.external_edit_offline_unavailable),
+                        ),
+                    )
+                    return@launch
+                }
+                if (!cached) {
                     val queued = downloadRepository.queueDownload(item.id, versionId, item.name)
                     if (queued is Result.Failure) {
                         eventChannel.send(
@@ -1279,44 +1351,27 @@ class FileBrowserViewModel(
                         return@launch
                     }
                 }
-                // mimeType / sizeBytes can be null on the Item; the editor needs
-                // concrete values to resolve an app + split the ciphertext.
-                // Fall back to an opaque binary type + 0 (the provider reads the
-                // real plaintext size off the cached envelope when it opens).
-                // Review S2: react to the launch result — a missing editor app
-                // (NO_APP) or any other launch failure (FAILED) gets a snackbar
-                // instead of silently clearing the gating.
-                when (
-                    externalEditor.edit(
-                        fileId = item.id,
-                        versionId = versionId,
-                        displayName = item.name,
-                        mimeType = item.mimeType ?: DEFAULT_EDIT_MIME_TYPE,
-                        plaintextSize = item.sizeBytes ?: 0L,
-                    )
-                ) {
-                    EditLaunchResult.LAUNCHED -> Unit // editor opened; nothing to show.
+                // mimeType / sizeBytes can be null on the Item; the launcher
+                // falls back to an opaque binary type + 0 (the provider reads
+                // the real plaintext size off the cached envelope when it opens).
+                // Review S2: react to the launch result — a missing app (NO_APP)
+                // or any other launch failure (FAILED) gets a snackbar instead of
+                // silently clearing the gating.
+                when (launch(versionId)) {
+                    EditLaunchResult.LAUNCHED -> Unit // app opened; nothing to show.
                     EditLaunchResult.NO_APP -> eventChannel.send(
-                        FileBrowserEvent.ShowError(
-                            UiText.Resource(Res.string.external_edit_no_app),
-                        ),
+                        FileBrowserEvent.ShowError(noAppMessage),
                     )
                     EditLaunchResult.FAILED -> eventChannel.send(
-                        FileBrowserEvent.ShowError(
-                            UiText.Resource(Res.string.external_edit_failed, arrayOf(item.name)),
-                        ),
+                        FileBrowserEvent.ShowError(failedMessage),
                     )
                 }
             } catch (e: Throwable) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
-                eventChannel.send(
-                    FileBrowserEvent.ShowError(
-                        UiText.Resource(Res.string.external_edit_failed, arrayOf(item.name)),
-                    ),
-                )
+                eventChannel.send(FileBrowserEvent.ShowError(failedMessage))
             } finally {
                 // Close the gating affordance and the file-actions sheet: on
-                // success the editor is now foreground; on failure the snackbar
+                // success the app is now foreground; on failure the snackbar
                 // carries the outcome. Guard on identity so a different item
                 // selected during the await isn't clobbered.
                 _state.update {

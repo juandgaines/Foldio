@@ -21,6 +21,15 @@ class FakeExternalEditor : ExternalEditor {
     /** If non-null, [edit] throws this instead of returning (failure-path test). */
     var editThrowable: Throwable? = null
 
+    /** Args of every [view] call ("Open with…"), in order. */
+    val viewed = mutableListOf<EditCall>()
+
+    /** Result [view] returns — override to exercise the NO_APP / FAILED branches. */
+    var viewResult: EditLaunchResult = EditLaunchResult.LAUNCHED
+
+    /** If non-null, [view] throws this instead of returning (failure-path test). */
+    var viewThrowable: Throwable? = null
+
     override suspend fun edit(
         fileId: String,
         versionId: String,
@@ -31,6 +40,18 @@ class FakeExternalEditor : ExternalEditor {
         editThrowable?.let { throw it }
         edited += EditCall(fileId, versionId, displayName, mimeType, plaintextSize)
         return result
+    }
+
+    override suspend fun view(
+        fileId: String,
+        versionId: String,
+        displayName: String,
+        mimeType: String,
+        plaintextSize: Long,
+    ): EditLaunchResult {
+        viewThrowable?.let { throw it }
+        viewed += EditCall(fileId, versionId, displayName, mimeType, plaintextSize)
+        return viewResult
     }
 
     data class EditCall(

@@ -5,7 +5,11 @@ import android.content.Intent
 import android.provider.DocumentsContract
 import com.plcoding.foldio.auth.platform.BiometricActivityHolder
 import com.plcoding.foldio.core.logging.FoldioLogger
+import foldio.composeapp.generated.resources.Res
+import foldio.composeapp.generated.resources.external_edit_chooser_title
+import foldio.composeapp.generated.resources.external_edit_open_with_chooser_title
 import kotlinx.coroutines.CancellationException
+import org.jetbrains.compose.resources.getString
 
 /**
  * Android [ExternalEditor] impl (ADR-020). Fires an `ACTION_EDIT` intent for
@@ -33,17 +37,75 @@ internal class AndroidExternalEditor(
         displayName: String,
         mimeType: String,
         plaintextSize: Long,
+    ): EditLaunchResult = launchChooser(
+        fileId = fileId,
+        mimeType = mimeType,
+        action = Intent.ACTION_EDIT,
+        // R/W grant: the chosen editor may write the modified document back,
+        // which the provider's close-listener captures as a new version.
+        grantFlags = Intent.FLAG_GRANT_READ_URI_PERMISSION or
+            Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+        chooserTitle = getString(Res.string.external_edit_chooser_title),
+    )
+
+    override suspend fun view(
+        fileId: String,
+        versionId: String,
+        displayName: String,
+        mimeType: String,
+        plaintextSize: Long,
+    ): EditLaunchResult = launchChooser(
+        fileId = fileId,
+        mimeType = mimeType,
+        action = Intent.ACTION_VIEW,
+        // Read grant ONLY: the document is opened read-only, so the provider
+        // writes no version on close (mirrors the read-only edit case).
+        grantFlags = Intent.FLAG_GRANT_READ_URI_PERMISSION,
+        chooserTitle = getString(Res.string.external_edit_open_with_chooser_title),
+    )
+
+    /**
+     * Builds the SAF document intent for [fileId] / [mimeType] with the given
+     * [action] + [grantFlags], wraps it in [Intent.createChooser] (so the user
+     * ALWAYS picks the target app — the grant flags on the base intent are
+     * propagated by the chooser to whatever the user selects), and launches it
+     * from the foreground Activity (falling back to the application context with
+     * NEW_TASK when the app was backgrounded between tap and launch).
+     *
+     * No-app detection runs on the BASE intent BEFORE wrapping — `createChooser`
+     * itself resolves to the system chooser Activity and so rarely throws
+     * `ActivityNotFoundException`, which would mask "nothing can handle this".
+     * Result mapping matches [edit]'s original contract (review S2):
+     * `resolveActivity == null` → NO_APP; SecurityException / other → FAILED.
+     */
+    private fun launchChooser(
+        fileId: String,
+        mimeType: String,
+        action: String,
+        grantFlags: Int,
+        chooserTitle: String,
     ): EditLaunchResult {
         val authority = "${context.packageName}.edithub"
         val documentUri = DocumentsContract.buildDocumentUri(authority, fileId)
 
-        val intent = Intent(Intent.ACTION_EDIT).apply {
+        val baseIntent = Intent(action).apply {
             setDataAndType(documentUri, mimeType)
-            addFlags(
-                Intent.FLAG_GRANT_READ_URI_PERMISSION or
-                    Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+            addFlags(grantFlags)
+        }
+
+        // Detect "no app" up-front: createChooser wraps the intent in the system
+        // chooser Activity which always resolves, so we'd otherwise never see
+        // ActivityNotFoundException. An empty chooser is a confusing dead-end.
+        if (baseIntent.resolveActivity(context.packageManager) == null) {
+            logger.warn(
+                tag = TAG,
+                message = "no external app for action=$action mimeType=$mimeType (fileId=$fileId)",
             )
-            // Editor runs in its own task; needed when launching from a
+            return EditLaunchResult.NO_APP
+        }
+
+        val chooser = Intent.createChooser(baseIntent, chooserTitle).apply {
+            // Chooser runs in its own task; needed when launching from a
             // non-Activity context fallback below.
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
@@ -51,21 +113,17 @@ internal class AndroidExternalEditor(
         val activity = activityHolder.current()
         return try {
             if (activity != null) {
-                activity.startActivity(intent)
+                activity.startActivity(chooser)
             } else {
-                // No foregrounded Activity (edge case — app backgrounded between
-                // tap and launch). Fall back to the application context; the
-                // NEW_TASK flag above makes this valid.
-                context.startActivity(intent)
+                context.startActivity(chooser)
             }
             EditLaunchResult.LAUNCHED
         } catch (e: android.content.ActivityNotFoundException) {
-            // No installed app handles this MIME type for editing. The version
-            // pipeline is never touched (no document was opened). The call site
-            // turns NO_APP into the external_edit_no_app snackbar (review S2).
+            // Defensive — the up-front resolveActivity check already covers the
+            // common no-app case; the chooser itself effectively never throws this.
             logger.warn(
                 tag = TAG,
-                message = "no external editor for mimeType=$mimeType (fileId=$fileId)",
+                message = "no external app for action=$action mimeType=$mimeType (fileId=$fileId)",
                 throwable = e,
             )
             EditLaunchResult.NO_APP
@@ -74,10 +132,10 @@ internal class AndroidExternalEditor(
         } catch (e: Exception) {
             // Any other launch failure (e.g. SecurityException on the grant).
             // No document opened → no version. Call site shows the generic
-            // edit-failed snackbar.
+            // failed snackbar.
             logger.warn(
                 tag = TAG,
-                message = "edit launch failed for fileId=$fileId",
+                message = "launch failed for action=$action fileId=$fileId",
                 throwable = e,
             )
             EditLaunchResult.FAILED

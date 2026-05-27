@@ -1,6 +1,7 @@
 package com.plcoding.foldio.downloads.presentation.offline
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,6 +24,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -74,9 +76,11 @@ fun OfflineFilesScreen(
     state: OfflineFilesState,
     onAction: (OfflineFilesAction) -> Unit,
     modifier: Modifier = Modifier,
+    snackbarHostState: SnackbarHostState? = null,
 ) {
     FoldioScaffold(
         modifier = modifier,
+        snackbarHostState = snackbarHostState,
         topBar = {
             FoldioBrowseTopBar(
                 title = stringResource(Res.string.offline_files_title),
@@ -149,6 +153,9 @@ private fun OfflineFileItem(
             .padding(horizontal = 16.dp)
             .clip(RoundedCornerShape(12.dp))
             .background(MaterialTheme.colorScheme.surfaceContainer)
+            // ADR-020: tap a cached row to open it read-only with another app
+            // (no download-gating — the row is already a COMPLETED download).
+            .clickable { onAction(OfflineFilesAction.OnFileClick(row.fileId)) }
             .heightIn(min = 72.dp)
             .padding(horizontal = 16.dp, vertical = 12.dp)
             .testTag("offline-file-row")
