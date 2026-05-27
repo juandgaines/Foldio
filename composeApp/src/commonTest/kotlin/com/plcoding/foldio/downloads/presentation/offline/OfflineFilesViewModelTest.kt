@@ -4,6 +4,8 @@ import app.cash.turbine.test
 import com.plcoding.foldio.downloads.domain.DownloadState
 import com.plcoding.foldio.downloads.domain.DownloadStatus
 import com.plcoding.foldio.downloads.presentation.fakes.FakeDownloadRepository
+import com.plcoding.foldio.externaledit.domain.EditLaunchResult
+import com.plcoding.foldio.externaledit.fakes.FakeExternalEditor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -33,7 +35,8 @@ class OfflineFilesViewModelTest {
 
     private fun viewModel(
         downloadRepository: FakeDownloadRepository = FakeDownloadRepository(),
-    ) = OfflineFilesViewModel(downloadRepository)
+        externalEditor: FakeExternalEditor = FakeExternalEditor(),
+    ) = OfflineFilesViewModel(downloadRepository, externalEditor)
 
     @Test
     fun `only completed downloads surface on the offline files screen`() = runTest {
@@ -82,6 +85,64 @@ class OfflineFilesViewModelTest {
             cancelAndIgnoreRemainingEvents()
         }
         assertEquals(listOf("f1"), downloads.evicted)
+    }
+
+    @Test
+    fun `OnFileClick opens the cached file read-only via view`() = runTest {
+        val downloads = FakeDownloadRepository()
+        val editor = FakeExternalEditor()
+        val vm = viewModel(downloadRepository = downloads, externalEditor = editor)
+
+        vm.state.test {
+            awaitItem()
+            downloads.emit(listOf(status("done1", DownloadState.COMPLETED)))
+            expectMostRecentItem()
+            vm.onAction(OfflineFilesAction.OnFileClick("done1"))
+            cancelAndIgnoreRemainingEvents()
+        }
+
+        // view() called with the row's identifiers; no download was queued
+        // (the row is already a COMPLETED download).
+        assertEquals(1, editor.viewed.size)
+        val call = editor.viewed.single()
+        assertEquals("done1", call.fileId)
+        assertEquals("v-done1", call.versionId)
+        assertEquals("done1.pdf", call.displayName)
+        assertTrue(downloads.queued.isEmpty())
+        assertTrue(editor.edited.isEmpty())
+    }
+
+    @Test
+    fun `OnFileClick surfaces a snackbar when no viewer app is installed`() = runTest {
+        val downloads = FakeDownloadRepository()
+        val editor = FakeExternalEditor().apply { viewResult = EditLaunchResult.NO_APP }
+        val vm = viewModel(downloadRepository = downloads, externalEditor = editor)
+
+        vm.state.test {
+            awaitItem()
+            downloads.emit(listOf(status("done1", DownloadState.COMPLETED)))
+            expectMostRecentItem()
+            cancelAndIgnoreRemainingEvents()
+        }
+
+        vm.events.test {
+            vm.onAction(OfflineFilesAction.OnFileClick("done1"))
+            assertTrue(awaitItem() is OfflineFilesEvent.ShowMessage)
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `OnFileClick is a no-op for an unknown file id`() = runTest {
+        val editor = FakeExternalEditor()
+        val vm = viewModel(externalEditor = editor)
+
+        vm.state.test {
+            awaitItem()
+            vm.onAction(OfflineFilesAction.OnFileClick("missing"))
+            cancelAndIgnoreRemainingEvents()
+        }
+        assertTrue(editor.viewed.isEmpty())
     }
 
     @Test

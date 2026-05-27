@@ -55,6 +55,35 @@ interface ExternalEditor {
         mimeType: String,
         plaintextSize: Long,
     ): EditLaunchResult
+
+    /**
+     * Opens [fileId]'s [versionId] in an external app **read-only** ("Open
+     * with…"). Mirrors [edit] but grants only a read URI permission — no write
+     * — so the document is never modified and NO new version is minted on
+     * close (the provider's close-listener writes a version only on a write-mode
+     * open with no error; a read-only open is already covered by
+     * `ExternalEditInstrumentedTest.readOnly_close_writes_no_version`).
+     *
+     * The Android impl wraps the launch in an `Intent.createChooser` so the user
+     * always picks the viewing app. Returns once the OS has handed the document
+     * off (or immediately on the iOS no-op); it does NOT block until the viewer
+     * closes.
+     *
+     * Parameters match [edit]; [versionId] is forwarded to the provider so the
+     * right version's ciphertext is decrypted, but it is never used as an upload
+     * `baseVersionId` because viewing produces no upload.
+     *
+     * @return how the launch resolved — [EditLaunchResult]. The call site reacts
+     *   to a non-[EditLaunchResult.LAUNCHED] result with a snackbar; a successful
+     *   launch shows nothing.
+     */
+    suspend fun view(
+        fileId: String,
+        versionId: String,
+        displayName: String,
+        mimeType: String,
+        plaintextSize: Long,
+    ): EditLaunchResult
 }
 
 /**

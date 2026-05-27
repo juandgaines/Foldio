@@ -28,6 +28,22 @@ internal class IosExternalEditor(
         return EditLaunchResult.FAILED
     }
 
+    override suspend fun view(
+        fileId: String,
+        versionId: String,
+        displayName: String,
+        mimeType: String,
+        plaintextSize: Long,
+    ): EditLaunchResult {
+        logger.warn(
+            tag = TAG,
+            message = "external view unsupported on iOS (ADR-020) — ignoring view request",
+        )
+        // Mirror [edit]: no app chooser can be launched on iOS in v1. The
+        // Open-with action isn't exposed on iOS, so this is defensive only.
+        return EditLaunchResult.FAILED
+    }
+
     private companion object {
         const val TAG = "ExternalEditor"
     }

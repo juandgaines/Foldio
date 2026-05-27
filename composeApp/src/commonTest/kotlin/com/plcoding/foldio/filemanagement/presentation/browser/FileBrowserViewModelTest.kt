@@ -511,6 +511,183 @@ class FileBrowserViewModelTest {
         job.cancel()
     }
 
+    // --- Track D (ADR-020): "Open with…" read-only view ----------------------
+
+    @Test
+    fun `open-with when already downloaded views the file without queueing`() = runTest {
+        val item = sampleItems(1).first()
+        val downloads = FakeDownloadRepository(
+            initial = listOf(
+                DownloadStatus(
+                    fileId = item.id,
+                    versionId = item.currentVersionId!!,
+                    displayName = item.name,
+                    state = DownloadState.COMPLETED,
+                ),
+            ),
+        )
+        val editor = FakeExternalEditor()
+        val viewModel = createViewModel(downloadRepository = downloads, externalEditor = editor)
+
+        viewModel.onAction(FileBrowserAction.OnOpenWithClick(item))
+        runCurrent()
+
+        assertTrue(downloads.queued.isEmpty(), "already-downloaded file must not be re-queued")
+        assertEquals(1, editor.viewed.size)
+        val call = editor.viewed.single()
+        assertEquals(item.id, call.fileId)
+        assertEquals(item.currentVersionId, call.versionId)
+        // view() is read-only — edit() must never be invoked by the open-with path.
+        assertTrue(editor.edited.isEmpty())
+        assertNull(viewModel.state.value.editGatingItemId)
+    }
+
+    @Test
+    fun `open-with when not downloaded queues then views once it completes`() = runTest {
+        val item = sampleItems(1).first()
+        val downloads = FakeDownloadRepository() // empty feed → not downloaded
+        val editor = FakeExternalEditor()
+        val viewModel = createViewModel(downloadRepository = downloads, externalEditor = editor)
+
+        viewModel.onAction(FileBrowserAction.OnOpenWithClick(item))
+        runCurrent()
+
+        assertEquals(1, downloads.queued.size)
+        assertTrue(editor.viewed.isEmpty(), "must not view before the download completes")
+        assertEquals(item.id, viewModel.state.value.editGatingItemId)
+
+        downloads.emit(
+            listOf(
+                DownloadStatus(
+                    fileId = item.id,
+                    versionId = item.currentVersionId!!,
+                    displayName = item.name,
+                    state = DownloadState.COMPLETED,
+                ),
+            ),
+        )
+        runCurrent()
+
+        assertEquals(1, editor.viewed.size)
+        assertNull(viewModel.state.value.editGatingItemId)
+    }
+
+    @Test
+    fun `open-with while offline still views an already-cached file`() = runTest {
+        // Viewing is read-only — a cached file needs no network, so the offline
+        // block that edit enforces does NOT apply here.
+        val item = sampleItems(1).first()
+        val downloads = FakeDownloadRepository(
+            initial = listOf(
+                DownloadStatus(
+                    fileId = item.id,
+                    versionId = item.currentVersionId!!,
+                    displayName = item.name,
+                    state = DownloadState.COMPLETED,
+                ),
+            ),
+        )
+        val editor = FakeExternalEditor()
+        val viewModel = createViewModel(
+            networkObserver = FakeNetworkObserver(initial = false),
+            downloadRepository = downloads,
+            externalEditor = editor,
+        )
+        runCurrent()
+        assertTrue(viewModel.state.value.isOffline, "precondition: VM must be offline")
+
+        viewModel.onAction(FileBrowserAction.OnOpenWithClick(item))
+        runCurrent()
+
+        assertTrue(downloads.queued.isEmpty())
+        assertEquals(1, editor.viewed.size)
+        assertNull(viewModel.state.value.editGatingItemId)
+    }
+
+    @Test
+    fun `open-with while offline and not cached surfaces an error and never views`() = runTest {
+        val item = sampleItems(1).first()
+        val downloads = FakeDownloadRepository() // not cached
+        val editor = FakeExternalEditor()
+        val viewModel = createViewModel(
+            networkObserver = FakeNetworkObserver(initial = false),
+            downloadRepository = downloads,
+            externalEditor = editor,
+        )
+        runCurrent()
+        assertTrue(viewModel.state.value.isOffline)
+
+        val events = mutableListOf<FileBrowserEvent>()
+        val job = launch { viewModel.events.toList(events) }
+
+        viewModel.onAction(FileBrowserAction.OnOpenWithClick(item))
+        runCurrent()
+
+        assertTrue(downloads.queued.isEmpty())
+        assertTrue(editor.viewed.isEmpty())
+        assertTrue(events.any { it is FileBrowserEvent.ShowError }, "expected an offline ShowError")
+        assertNull(viewModel.state.value.editGatingItemId)
+        job.cancel()
+    }
+
+    @Test
+    fun `open-with is a no-op for a folder`() = runTest {
+        val folder = sampleItems(1).first().copy(type = FileType.FOLDER, currentVersionId = null)
+        val downloads = FakeDownloadRepository()
+        val editor = FakeExternalEditor()
+        val viewModel = createViewModel(downloadRepository = downloads, externalEditor = editor)
+
+        viewModel.onAction(FileBrowserAction.OnOpenWithClick(folder))
+        runCurrent()
+
+        assertTrue(downloads.queued.isEmpty())
+        assertTrue(editor.viewed.isEmpty())
+        assertNull(viewModel.state.value.editGatingItemId)
+    }
+
+    @Test
+    fun `open-with is a no-op for a file with no current version`() = runTest {
+        val versionless = sampleItems(1).first().copy(currentVersionId = null)
+        val downloads = FakeDownloadRepository()
+        val editor = FakeExternalEditor()
+        val viewModel = createViewModel(downloadRepository = downloads, externalEditor = editor)
+
+        viewModel.onAction(FileBrowserAction.OnOpenWithClick(versionless))
+        runCurrent()
+
+        assertTrue(downloads.queued.isEmpty())
+        assertTrue(editor.viewed.isEmpty())
+        assertNull(viewModel.state.value.editGatingItemId)
+    }
+
+    @Test
+    fun `open-with fires a no-app error when no viewer is installed`() = runTest {
+        val item = sampleItems(1).first()
+        val downloads = FakeDownloadRepository(
+            initial = listOf(
+                DownloadStatus(
+                    fileId = item.id,
+                    versionId = item.currentVersionId!!,
+                    displayName = item.name,
+                    state = DownloadState.COMPLETED,
+                ),
+            ),
+        )
+        val editor = FakeExternalEditor().apply { viewResult = EditLaunchResult.NO_APP }
+        val viewModel = createViewModel(downloadRepository = downloads, externalEditor = editor)
+
+        val events = mutableListOf<FileBrowserEvent>()
+        val job = launch { viewModel.events.toList(events) }
+
+        viewModel.onAction(FileBrowserAction.OnOpenWithClick(item))
+        runCurrent()
+
+        assertEquals(1, editor.viewed.size)
+        assertTrue(events.any { it is FileBrowserEvent.ShowError }, "expected a ShowError for NO_APP")
+        assertNull(viewModel.state.value.editGatingItemId)
+        job.cancel()
+    }
+
     // --- helpers --------------------------------------------------------------
 
     private fun enterSelectionWith(viewModel: FileBrowserViewModel, items: List<Item>) {

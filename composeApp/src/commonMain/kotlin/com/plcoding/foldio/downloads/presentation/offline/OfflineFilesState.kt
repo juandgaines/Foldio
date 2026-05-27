@@ -22,14 +22,22 @@ data class OfflineFilesState(
  * One completed-download row. Carries only what the row renders + the id needed
  * to evict it — never the cached bytes or any key.
  *
- *  - [fileId] — the downloaded item's id; the row key + the id passed to
- *    `DownloadRepository.evictDownload`.
+ *  - [fileId] — the downloaded item's id; the row key, the id passed to
+ *    `DownloadRepository.evictDownload`, and the SAF document id for the
+ *    read-only "Open with…" tap (ADR-020).
+ *  - [versionId] — the cached version; forwarded to `ExternalEditor.view` so the
+ *    provider decrypts the right version's ciphertext.
  *  - [displayName] — file name for the row label + the file-type icon's extension.
  *  - [sizeBytes] — plaintext byte size for the "{size} · Available offline" line;
  *    `null` → the size segment is omitted.
+ *
+ * `DownloadStatus` carries no MIME type, so the row has none either; the
+ * Open-with launch defaults to `application/octet-stream` and lets the OS chooser
+ * resolve a viewer (ADR-020).
  */
 data class OfflineFileRow(
     val fileId: String,
+    val versionId: String,
     val displayName: String,
     val sizeBytes: Long?,
 )

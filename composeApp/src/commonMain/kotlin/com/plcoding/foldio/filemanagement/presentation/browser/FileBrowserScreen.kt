@@ -28,6 +28,7 @@ import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.automirrored.filled.DriveFileMove
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.FolderOpen
@@ -80,6 +81,7 @@ import foldio.composeapp.generated.resources.cancel_button
 import foldio.composeapp.generated.resources.cd_new_folder
 import foldio.composeapp.generated.resources.cd_upload_fab
 import foldio.composeapp.generated.resources.delete_file_body
+import foldio.composeapp.generated.resources.external_edit_open_with
 import foldio.composeapp.generated.resources.external_edit_preparing
 import foldio.composeapp.generated.resources.file_action_edit
 import foldio.composeapp.generated.resources.delete_folder_body
@@ -481,6 +483,7 @@ fun FileBrowserScreen(
             onDelete = { onAction(FileBrowserAction.ShowDeleteDialog(state.selectedItem)) },
             onDownload = { onAction(FileBrowserAction.OnDownloadClick(state.selectedItem)) },
             onEdit = { onAction(FileBrowserAction.OnEditClick(state.selectedItem)) },
+            onOpenWith = { onAction(FileBrowserAction.OnOpenWithClick(state.selectedItem)) },
         )
     }
 
@@ -1748,6 +1751,7 @@ private fun FileContextMenu(
     onDelete: () -> Unit,
     onDownload: () -> Unit,
     onEdit: () -> Unit,
+    onOpenWith: () -> Unit,
 ) {
     // Track D (ADR-020): while the VM is download-gating this item the Edit row
     // shows a "Preparing…/Downloading…" label and is non-tappable so the user
@@ -1761,6 +1765,10 @@ private fun FileContextMenu(
     // A file with a current version is editable; folders + version-less items
     // are not (matches the Download enablement rule).
     val canEdit = item.type != FileType.FOLDER && item.currentVersionId != null
+    // "Open with…" (read-only) has the same enablement as Edit EXCEPT it stays
+    // enabled offline: a cached file opens with no network, and an offline +
+    // not-cached tap surfaces a snackbar from the VM gate rather than a dead row.
+    val canOpenWith = item.type != FileType.FOLDER && item.currentVersionId != null
     FoldioBottomSheet(
         onDismiss = onDismiss,
         header = {
@@ -1824,6 +1832,15 @@ private fun FileContextMenu(
                 // and while offline (the new version can't be uploaded offline).
                 enabled = canEdit && !isOffline && !isEditGating,
                 onClick = onEdit,
+            ),
+            BottomSheetAction(
+                icon = Icons.AutoMirrored.Default.OpenInNew,
+                label = stringResource(Res.string.external_edit_open_with),
+                // ADR-020: read-only "Open with…" — files with a version only.
+                // Unlike Edit this is allowed offline (the gate falls through for
+                // an already-cached file); disabled only while download-gating.
+                enabled = canOpenWith && !isEditGating,
+                onClick = onOpenWith,
             ),
             BottomSheetAction(
                 icon = Icons.Default.Share,

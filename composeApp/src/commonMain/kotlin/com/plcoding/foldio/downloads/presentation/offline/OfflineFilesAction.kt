@@ -16,4 +16,13 @@ sealed interface OfflineFilesAction {
      * disappears from the next `observeDownloads()` emission.
      */
     data class OnRemoveClick(val fileId: String) : OfflineFilesAction
+
+    /**
+     * User tapped a row to open the file read-only with an external app
+     * ("Open with…", ADR-020). The file is already cached (every row is a
+     * COMPLETED download), so the VM calls `ExternalEditor.view` directly with no
+     * download-gating. NO_APP / FAILED surface a snackbar via
+     * [OfflineFilesEvent.ShowMessage].
+     */
+    data class OnFileClick(val fileId: String) : OfflineFilesAction
 }
