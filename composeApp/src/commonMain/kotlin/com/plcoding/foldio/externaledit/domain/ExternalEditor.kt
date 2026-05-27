@@ -44,6 +44,9 @@ interface ExternalEditor {
      * @param plaintextSize cleartext byte count, needed to split the ciphertext
      *   envelope on the upload chunk boundary during decrypt (no decryption
      *   happens until the editor opens the document).
+     * @return how the launch resolved — [EditLaunchResult]. The call site reacts
+     *   to a non-[EditLaunchResult.LAUNCHED] result with a snackbar (review S2);
+     *   a successful launch shows nothing (the new version arrives async).
      */
     suspend fun edit(
         fileId: String,
@@ -51,5 +54,20 @@ interface ExternalEditor {
         displayName: String,
         mimeType: String,
         plaintextSize: Long,
-    )
+    ): EditLaunchResult
 }
+
+/**
+ * Outcome of an [ExternalEditor.edit] launch (review S2). The editor running +
+ * the new version being minted on close are asynchronous and out of band — this
+ * only reports whether the OS handed the document to an editor.
+ *
+ *  - [LAUNCHED] — an editor accepted the `ACTION_EDIT` intent. No user-facing
+ *    message; the new version arrives via the normal Room/SSE refresh on close.
+ *  - [NO_APP] — no installed app can edit this MIME type
+ *    (`ActivityNotFoundException`). The call site shows "no app to edit".
+ *  - [FAILED] — any other launch failure (no foreground Activity, SecurityException,
+ *    or the iOS no-op which cannot launch an editor). The call site shows a
+ *    generic edit-failed message.
+ */
+enum class EditLaunchResult { LAUNCHED, NO_APP, FAILED }

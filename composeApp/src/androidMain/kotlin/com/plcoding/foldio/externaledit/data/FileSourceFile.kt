@@ -27,6 +27,10 @@ internal class FileSourceFile(
     private val dispatchers: DispatcherProvider,
 ) : SourceFile {
 
+    // Captured at construction. Load-bearing: this becomes the new version's
+    // plaintextSize, so it must reflect the editor's WRITTEN bytes. Safe because
+    // the editor closes the file (flushing its writes) BEFORE the close-listener
+    // constructs this source in captureNewVersion — the file is final by then.
     override val length: Long = file.length()
 
     private val raf: RandomAccessFile = RandomAccessFile(file, "r")

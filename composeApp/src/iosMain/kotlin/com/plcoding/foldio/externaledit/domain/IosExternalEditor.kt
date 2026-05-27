@@ -18,11 +18,14 @@ internal class IosExternalEditor(
         displayName: String,
         mimeType: String,
         plaintextSize: Long,
-    ) {
+    ): EditLaunchResult {
         logger.warn(
             tag = TAG,
             message = "external edit unsupported on iOS (ADR-020) — ignoring edit request",
         )
+        // No editor can be launched on iOS in v1; report FAILED. The Edit action
+        // isn't exposed on iOS, so this path is defensive only.
+        return EditLaunchResult.FAILED
     }
 
     private companion object {
