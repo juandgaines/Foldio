@@ -107,6 +107,29 @@ sealed interface FileBrowserAction {
     data object RetrySyncConnection : FileBrowserAction
     data object HideSyncPill : FileBrowserAction
 
+    // -----------------------------------------------------------------
+    // Program scaffold (ADR-018/019/020) — file-actions-sheet entries the
+    // Downloads (C) and External-Edit (D) features each fill. Pre-added so
+    // both features land disjoint VM branches instead of colliding on the
+    // exhaustive `when`. The sheet already shows a Download affordance
+    // (FileBrowserScreen.kt); Edit is net-new.
+    // -----------------------------------------------------------------
+
+    /**
+     * Download [item] for offline access (ADR-019). Filled by the Downloads
+     * feature → `DownloadRepository.queueDownload(item.id, item.currentVersionId)`.
+     * Progress surfaces in the Sync feed (ADR-018). No-op until W5b lands.
+     */
+    data class OnDownloadClick(val item: Item) : FileBrowserAction
+
+    /**
+     * Edit [item] with an external app (ADR-020). Filled by the External-Edit
+     * feature: download-gate (download first if not offline-available) then
+     * fire the SAF edit round-trip; the edited result returns as a new version.
+     * No-op until the External-Edit feature lands.
+     */
+    data class OnEditClick(val item: Item) : FileBrowserAction
+
     // UPG-002 R3: sort + filter (AC UPG-002-016, UPG-002-019..021)
 
     /**
