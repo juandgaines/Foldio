@@ -229,7 +229,18 @@ internal class ExternalEditCoordinator(
                         val r = uploadRepository.upload(
                             source = source,
                             parentId = item.parentId,
+                            // OCC: pinned open-time versionId (#134) — detect a
+                            // mid-edit conflict if SSE advanced currentVersionId
+                            // between open and close.
                             baseVersionId = baseVersionId,
+                            // ZK §10: a new version MUST be sealed against the
+                            // file's EXISTING id (the server keeps it for an
+                            // existing (owner,parent,name); only the version id
+                            // changes). Generating a fresh fileId here would
+                            // make the saved version undecryptable on the next
+                            // open. Forward-port from 7b89ff4 on
+                            // test/download-and-openwith.
+                            existingFileId = item.id,
                         )
                     ) {
                         is Result.Success ->
