@@ -11,7 +11,10 @@ import com.plcoding.foldio.upload.domain.UploadProgressObserver
 import com.plcoding.foldio.upload.domain.UploadError
 import com.plcoding.foldio.upload.domain.UploadRepository
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 
 /**
@@ -56,6 +59,17 @@ class GlobalBatchUploadSheetViewModel(
 ) : ViewModel() {
 
     val state: StateFlow<BatchUploadState> = aggregator.state
+
+    /**
+     * One-shot navigation events. The ops pill is a UI affordance whose only
+     * action is "drill into the transfers surface" — but the VM must not know
+     * `SyncRoute` exists (navigation types never leak into presentation). So
+     * the tap is funnelled through this Channel and `App.kt` maps it to
+     * `navController.navigate(SyncRoute)` at the host call site. Mirrors the
+     * `Channel` + `receiveAsFlow` event pattern used across the app.
+     */
+    private val _events = Channel<BatchUploadHostEvent>(Channel.BUFFERED)
+    val events: Flow<BatchUploadHostEvent> = _events.receiveAsFlow()
 
     init {
         logger.info(tag = TAG, message = "Feed init — subscribing to observer + runningProgress")
@@ -127,7 +141,21 @@ class GlobalBatchUploadSheetViewModel(
     /** Re-surface a previously-dismissed sheet via the re-open chip. */
     fun onShow() = aggregator.show()
 
+    /**
+     * The ongoing-operations pill was tapped. Emit a one-shot navigation
+     * event; `App.kt` translates it into `navController.navigate(SyncRoute)`.
+     */
+    fun onPillTapped() {
+        viewModelScope.launch { _events.send(BatchUploadHostEvent.NavigateToSync) }
+    }
+
     private companion object {
         const val TAG = "BatchUploadFeed"
     }
+}
+
+/** One-shot events emitted by [GlobalBatchUploadSheetViewModel]. */
+sealed interface BatchUploadHostEvent {
+    /** User tapped the ops pill — drill into the Sync transfers screen. */
+    data object NavigateToSync : BatchUploadHostEvent
 }

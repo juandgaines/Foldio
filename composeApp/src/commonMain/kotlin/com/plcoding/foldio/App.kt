@@ -411,15 +411,26 @@ fun App() {
                         )
                     }
 
-                    // R5.2d fix-loop — global mount for the batch-upload
-                    // progress sheet. Sits above NavHost so the user can
-                    // see in-flight batch progress (and per-row Retry /
-                    // Cancel-All) from Home / Files / Recents / Sync /
-                    // Settings — not just the Files screen where the batch
-                    // was kicked off. The [BatchUploadAggregator] is a
-                    // Koin singleton so state survives navigation. Renders
-                    // nothing when `state.isVisible` is false.
-                    GlobalBatchUploadSheetHost()
+                    // W5a-5 (ADR-015) — global mount for the ongoing
+                    // batch-upload ops pill. Sits above NavHost so the user
+                    // can see in-flight batch progress from Home / Files /
+                    // Recents / Sync / Settings — not just the Files screen
+                    // where the batch was kicked off. The [BatchUploadAggregator]
+                    // is a Koin singleton so state survives navigation. Renders
+                    // nothing when there is no live/failed work to summarise.
+                    //
+                    // The pill's only action is "drill into transfers": the
+                    // host emits a one-shot NavigateToSync event which we map
+                    // to SyncRoute here, so the ViewModel never learns nav
+                    // types exist. launchSingleTop avoids stacking duplicate
+                    // Sync entries on repeated taps.
+                    GlobalBatchUploadSheetHost(
+                        onNavigateToSync = {
+                            navController.navigate(SyncRoute) {
+                                launchSingleTop = true
+                            }
+                        },
+                    )
                 }
             }
         }

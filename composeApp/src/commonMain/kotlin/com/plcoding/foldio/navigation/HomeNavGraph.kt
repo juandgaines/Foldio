@@ -38,7 +38,6 @@ import foldio.composeapp.generated.resources.snackbar_upload_success
 import org.jetbrains.compose.resources.getString
 import com.plcoding.foldio.core.designsystem.components.FoldioSnackbarKind
 import com.plcoding.foldio.core.designsystem.components.FoldioSnackbarVisuals
-import com.plcoding.foldio.core.designsystem.components.BatchUploadProgressSheet
 import com.plcoding.foldio.core.presentation.filepicker.rememberMultiFilePickerLauncher
 import com.plcoding.foldio.upload.presentation.rememberPostNotificationsPermissionRequester
 import com.plcoding.foldio.filemanagement.presentation.browser.FileBrowserAction
