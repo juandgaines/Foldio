@@ -25,6 +25,17 @@ import io.ktor.client.statement.HttpResponse
 const val BASE_URL_HTTP: String = "https://poetastrical-anisa-vasoconstrictive.ngrok-free.dev/api/v1"
 
 /**
+ * Request marker header that opts a request OUT of Ktor body logging. The
+ * Logging plugin's `filter` (see `HttpClientFactory`) returns `false` for any
+ * request carrying this header, so its (potentially multi-MB) body is never
+ * drained into a log String — which would OOM. Used by the decrypt-on-access
+ * ciphertext fetch (R5.4), whose presigned S3 URL has an unpredictable host so
+ * a path-based exclusion can't catch it. The value is irrelevant; presence is
+ * the signal.
+ */
+const val NO_BODY_LOG_HEADER: String = "X-Foldio-No-Body-Log"
+
+/**
  * Platform-specific wrapper around an HTTP call that translates network exceptions into
  * [DataError.Remote] failures.
  *

@@ -120,13 +120,18 @@ fun createHttpClient(
             //   • the SSE stream (`/sync/events`, text/event-stream) → draining the
             //     body kills streaming (KTOR-7160) — this is why SSE was broken in
             //     debug builds.
+            //   • the decrypt-on-access ciphertext fetch (R5.4) → a presigned S3
+            //     URL with an unpredictable host, so it can't be excluded by path;
+            //     it carries `NO_BODY_LOG_HEADER` instead.
             // `filter` is inclusive: when present, only requests for which the
-            // predicate returns true are logged. We return false for those two so
+            // predicate returns true are logged. We return false for those so
             // they're skipped, while every other (small JSON) request still logs
             // normally at the build-conditional level above.
             filter { request ->
                 val url = request.url.buildString()
-                "/chunks/" !in url && "/sync/events" !in url
+                "/chunks/" !in url &&
+                    "/sync/events" !in url &&
+                    request.headers[NO_BODY_LOG_HEADER] == null
             }
         }
         defaultRequest {
