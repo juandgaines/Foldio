@@ -13,6 +13,7 @@ import com.plcoding.foldio.core.domain.util.onFailure
 import com.plcoding.foldio.core.domain.util.onSuccess
 import com.plcoding.foldio.core.presentation.filepicker.PickResult
 import com.plcoding.foldio.core.presentation.filepicker.PickedFile
+import com.plcoding.foldio.downloads.domain.DownloadRepository
 import com.plcoding.foldio.filemanagement.domain.FileKind
 import com.plcoding.foldio.filemanagement.domain.FileRepository
 import com.plcoding.foldio.filemanagement.domain.Item
@@ -76,6 +77,13 @@ class FileBrowserViewModel(
      * default factory resolution.
      */
     private val batchUploadAggregator: BatchUploadAggregator,
+    /**
+     * W5b / ADR-018/019: queues a file for offline download from the file-actions
+     * sheet. Progress then surfaces in the unified Sync feed (this VM does not
+     * track download progress itself). Domain interface only — the impl + its
+     * Koin binding belong to the Downloads feature.
+     */
+    private val downloadRepository: DownloadRepository,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(FileBrowserState())
@@ -307,10 +315,11 @@ class FileBrowserViewModel(
             }
             is FileBrowserAction.PickerResult -> onPickerResult(action.result)
             FileBrowserAction.RetryUpload -> retryLastUpload()
-            // Program scaffold (ADR-018/019/020): no-op stubs. Downloads (C)
-            // fills OnDownloadClick → queueDownload; External-Edit (D) fills
-            // OnEditClick → download-gated SAF edit round-trip.
-            is FileBrowserAction.OnDownloadClick -> Unit
+            // W5b / ADR-018/019: queue the file for offline download. Progress
+            // surfaces in the unified Sync feed (this VM does not track it).
+            is FileBrowserAction.OnDownloadClick -> onDownloadClick(action.item)
+            // Program scaffold (ADR-020): External-Edit (D) fills OnEditClick →
+            // download-gated SAF edit round-trip. No-op until that feature lands.
             is FileBrowserAction.OnEditClick -> Unit
             FileBrowserAction.CancelAllBatchUploads -> cancelAllBatchUploads()
             is FileBrowserAction.CancelBatchUploadRow -> cancelBatchUploadRow(action.uploadId)
@@ -1156,6 +1165,29 @@ class FileBrowserViewModel(
                 isDialogLoading = false,
                 pendingCreateFolderParentId = null,
             )
+        }
+    }
+
+    /**
+     * W5b / ADR-018/019: queue [item] for offline download (file-actions sheet →
+     * Download). Closes the context sheet first, then idempotently queues via
+     * [DownloadRepository.queueDownload]. Progress + failure surface in the unified
+     * Sync feed (ADR-018), not here — so a `Result.Failure` is swallowed rather
+     * than raised as a browser snackbar (the Sync feed shows the failed row with a
+     * Retry). A folder or an item with no current version (`currentVersionId ==
+     * null`) is not downloadable, so the call is skipped (the sheet still closes).
+     * `CancellationException` propagates so VM teardown cancels cleanly.
+     */
+    private fun onDownloadClick(item: Item) {
+        dismissDialogs()
+        val versionId = item.currentVersionId ?: return
+        viewModelScope.launch {
+            try {
+                downloadRepository.queueDownload(item.id, versionId)
+            } catch (e: Throwable) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                // Best-effort — the Sync feed surfaces a failed download row.
+            }
         }
     }
 

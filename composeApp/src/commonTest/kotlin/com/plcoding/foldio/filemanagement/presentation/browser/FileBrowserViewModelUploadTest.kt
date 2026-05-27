@@ -8,6 +8,7 @@ import app.cash.turbine.test
 import com.plcoding.foldio.auth.test.FakeNetworkObserver
 import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.Result
+import com.plcoding.foldio.downloads.presentation.fakes.FakeDownloadRepository
 import com.plcoding.foldio.core.presentation.filepicker.PickResult
 import com.plcoding.foldio.core.presentation.filepicker.PickedFile
 import com.plcoding.foldio.upload.domain.UploadError
@@ -58,6 +59,7 @@ class FileBrowserViewModelUploadTest {
         uploadRepository: FakeUploadRepository = FakeUploadRepository(),
         sourceFileFactory: FakeSourceFileFactory = FakeSourceFileFactory(),
         uploadProgressObserver: FakeUploadProgressObserver = FakeUploadProgressObserver(),
+        downloadRepository: FakeDownloadRepository = FakeDownloadRepository(),
     ) = FileBrowserViewModel(
         fileRepository = FakeFileRepository(),
         networkObserver = FakeNetworkObserver(initial = true),
@@ -66,6 +68,7 @@ class FileBrowserViewModelUploadTest {
         sourceFileFactory = sourceFileFactory,
         uploadProgressObserver = uploadProgressObserver.asObserver(),
         batchUploadAggregator = BatchUploadAggregator(),
+        downloadRepository = downloadRepository,
     )
 
     @Test
@@ -364,4 +367,49 @@ class FileBrowserViewModelUploadTest {
             createdAt = kotlin.time.Instant.fromEpochMilliseconds(0),
             updatedAt = kotlin.time.Instant.fromEpochMilliseconds(0),
         )
+
+    private fun fileItem(
+        id: String,
+        currentVersionId: String? = "v-$id",
+    ) = com.plcoding.foldio.filemanagement.domain.Item(
+        id = id,
+        name = "$id.pdf",
+        type = com.plcoding.foldio.filemanagement.domain.FileType.REGULAR,
+        parentId = null,
+        mimeType = "application/pdf",
+        sizeBytes = 1_024L,
+        currentVersionId = currentVersionId,
+        createdAt = kotlin.time.Instant.fromEpochMilliseconds(0),
+        updatedAt = kotlin.time.Instant.fromEpochMilliseconds(0),
+    )
+
+    // --- W5b / ADR-018/019: file-actions Download trigger --------------------
+
+    @Test
+    fun `OnDownloadClick queues the file at its current version`() = runTest {
+        val downloads = FakeDownloadRepository()
+        val viewModel = createViewModel(downloadRepository = downloads)
+        runCurrent()
+
+        viewModel.onAction(
+            FileBrowserAction.OnDownloadClick(fileItem("doc", currentVersionId = "v7")),
+        )
+        runCurrent()
+
+        assertEquals(listOf("doc" to "v7"), downloads.queued)
+    }
+
+    @Test
+    fun `OnDownloadClick on an item without a version does not queue`() = runTest {
+        val downloads = FakeDownloadRepository()
+        val viewModel = createViewModel(downloadRepository = downloads)
+        runCurrent()
+
+        viewModel.onAction(
+            FileBrowserAction.OnDownloadClick(fileItem("doc", currentVersionId = null)),
+        )
+        runCurrent()
+
+        assertTrue(downloads.queued.isEmpty())
+    }
 }

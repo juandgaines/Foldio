@@ -261,3 +261,54 @@ enum class SyncTransferStatus {
     /** Upload failed. Terminal — surfaced in the W5a Failed section, retryable. */
     Failed,
 }
+
+/**
+ * W5b per-download row in the Sync tab "Transferring" section (ADR-018 unified
+ * transfers). A download is the mirror image of an upload row: same card chrome,
+ * a ⬇ direction icon/label instead of ⬆. Projected from
+ * `DownloadRepository.observeDownloads()` — a SECOND source feeding the Sync feed
+ * alongside the durable upload feed (ADR-017), kept separate so the upload
+ * aggregator (a pure projection of `pending_uploads`) is untouched.
+ *
+ * Unlike uploads, downloads carry their OWN lifecycle on the row
+ * ([DownloadState]) rather than splitting Failed into a separate section: the
+ * download feed is small (foreground, v1) and a failed download is shown inline
+ * with a Retry affordance. A COMPLETED download leaves the IN-FLIGHT feed (it
+ * surfaces on the Offline Files screen instead), so the Sync feed only ever
+ * renders QUEUED / DOWNLOADING / PAUSED / FAILED download rows.
+ *
+ *  - [fileId] — the downloaded item's id; the row key + the id passed to
+ *    `DownloadRepository.cancelDownload` / `retry` (queueDownload).
+ *  - [versionId] — the version being fetched; carried so a Retry re-queues the
+ *    same version.
+ *  - [displayName] — file name for the row label.
+ *  - [state] — the download lifecycle stage (drives icon / progress / actions).
+ *  - [progressFraction] — `0f..1f`; the live value while DOWNLOADING, `0f` otherwise.
+ *  - [sizeBytes] — plaintext byte count for the metadata line; nullable → omitted.
+ */
+data class SyncDownloadRow(
+    val fileId: String,
+    val versionId: String,
+    val displayName: String,
+    val state: SyncDownloadState,
+    val progressFraction: Float,
+    val sizeBytes: Long? = null,
+)
+
+/**
+ * Presentation mirror of `downloads.domain.DownloadState`, minus `COMPLETED`
+ * (completed downloads leave the in-flight Sync feed for the Offline Files
+ * screen). Closed enum so the row renderer `when` is exhaustive. Kept in the
+ * presentation package so the Sync UI never imports the downloads domain enum
+ * directly — the VM maps domain → this at the projection boundary.
+ */
+enum class SyncDownloadState {
+    /** Queued, not yet started — no progress. */
+    Queued,
+    /** Bytes are flowing; [SyncDownloadRow.progressFraction] is live. */
+    Downloading,
+    /** Paused by the user; resumable. No active progress. */
+    Paused,
+    /** Download failed. Terminal until retried (re-queued). */
+    Failed,
+}

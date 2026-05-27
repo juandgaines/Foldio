@@ -7,6 +7,7 @@ import com.plcoding.foldio.auth.test.FakeNetworkObserver
 import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.EmptyResult
 import com.plcoding.foldio.core.domain.util.Result
+import com.plcoding.foldio.downloads.presentation.fakes.FakeDownloadRepository
 import com.plcoding.foldio.filemanagement.domain.BatchOperationHandle
 import com.plcoding.foldio.filemanagement.domain.BatchOperationStatus
 import com.plcoding.foldio.filemanagement.domain.FileKind
@@ -82,6 +83,7 @@ class FileBrowserViewModelTest {
         sourceFileFactory = sourceFileFactory,
         uploadProgressObserver = uploadProgressObserver.asObserver(),
         batchUploadAggregator = BatchUploadAggregator(),
+        downloadRepository = FakeDownloadRepository(),
     )
 
     // --- UPG-002-015 / UPG-002-016: Sort state transitions -------------------

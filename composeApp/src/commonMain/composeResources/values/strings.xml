@@ -607,6 +607,25 @@
     <!-- ===== settings ===== (feature B appends here; bare apostrophes only) -->
 
     <!-- ===== downloads ===== (feature C appends here; bare apostrophes only) -->
+    <!-- Unified Sync-feed download rows (ADR-018). -->
+    <string name="sync_download_row_metadata">%1$d%</string>
+    <string name="sync_download_status_downloading">Downloading</string>
+    <string name="sync_download_status_queued">Queued to download</string>
+    <string name="sync_download_status_paused">Paused</string>
+    <string name="sync_download_status_failed">Download failed</string>
+    <string name="sync_download_row_a11y">Downloading %1$s, %2$d percent</string>
+    <string name="sync_download_state_row_a11y">%1$s, %2$s</string>
+    <string name="sync_download_cancel_a11y">Cancel download of %1$s</string>
+
+    <!-- Offline Files screen (Settings → Manage offline files; Figma 1650:10319). -->
+    <string name="offline_files_title">Offline files</string>
+    <string name="offline_files_available">Available offline</string>
+    <string name="offline_files_badge_a11y">Downloaded and available offline</string>
+    <string name="offline_files_row_a11y">%1$s, %2$s, available offline</string>
+    <string name="offline_files_remove">Remove download</string>
+    <string name="offline_files_remove_a11y">Remove offline copy of %1$s</string>
+    <string name="offline_files_empty_title">No offline files</string>
+    <string name="offline_files_empty_subtitle">Files you download for offline access will appear here.</string>
 
     <!-- ===== external-edit ===== (feature D appends here; bare apostrophes only) -->
 </resources>

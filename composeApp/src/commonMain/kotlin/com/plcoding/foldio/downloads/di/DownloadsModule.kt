@@ -8,7 +8,9 @@ import com.plcoding.foldio.downloads.data.DownloadApiService
 import com.plcoding.foldio.downloads.data.DownloadRepositoryImpl
 import com.plcoding.foldio.downloads.data.FileContentResolver
 import com.plcoding.foldio.downloads.domain.DownloadRepository
+import com.plcoding.foldio.downloads.presentation.offline.OfflineFilesViewModel
 import org.koin.core.module.Module
+import org.koin.core.module.dsl.viewModelOf
 import org.koin.dsl.module
 
 /**
@@ -55,4 +57,9 @@ val downloadsModule: Module = module {
             dispatchers = get(),
         )
     }
+
+    // W5b presentation — Offline Files screen VM (Settings → Manage offline
+    // files). Consumes DownloadRepository only; navigation Route types never
+    // reach it (the route carries no args).
+    viewModelOf(::OfflineFilesViewModel)
 }

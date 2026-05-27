@@ -6,6 +6,9 @@ import com.plcoding.foldio.conflicts.domain.ConflictRecord
 import com.plcoding.foldio.conflicts.domain.ConflictRepository
 import com.plcoding.foldio.core.domain.util.Result
 import com.plcoding.foldio.core.presentation.util.UiText
+import com.plcoding.foldio.downloads.domain.DownloadRepository
+import com.plcoding.foldio.downloads.domain.DownloadState
+import com.plcoding.foldio.downloads.domain.DownloadStatus
 import com.plcoding.foldio.filemanagement.domain.FileRepository
 import com.plcoding.foldio.sync.domain.SyncPreferences
 import com.plcoding.foldio.sync.domain.SyncRepository
@@ -85,6 +88,7 @@ class SyncViewModel(
     private val uploadRepository: UploadRepository,
     private val fileRepository: FileRepository,
     private val conflictRepository: ConflictRepository,
+    private val downloadRepository: DownloadRepository,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(
@@ -150,6 +154,7 @@ class SyncViewModel(
                 observeActivity()
                 observeAggregate()
                 observeConflicts()
+                observeDownloads()
                 hasLoadedInitialData = true
             }
         }
@@ -179,6 +184,59 @@ class SyncViewModel(
                 // W5a-4 STUB no-op: the row looks tappable because it is a future
                 // deep-link to the W5' conflict-resolution screen. No navigation
                 // event is emitted until that screen lands (AC-W5a-4-009 / OOS-006).
+            }
+            is SyncAction.OnCancelDownload -> cancelDownload(action.fileId)
+            is SyncAction.OnRetryDownload -> retryDownload(action.fileId, action.versionId)
+        }
+    }
+
+    /**
+     * Cancel the in-flight download for [fileId] (the row's × affordance). Routes
+     * to [DownloadRepository.cancelDownload], which aborts the transfer and drops
+     * partial bytes — the row disappears from the next `observeDownloads()`
+     * emission (no optimistic view-side removal; the feed is the single source of
+     * truth). `cancelDownload` is best-effort and does not return a result, so
+     * there is no failure path to surface. `CancellationException` propagates so
+     * VM teardown cancels cleanly.
+     */
+    private fun cancelDownload(fileId: String) {
+        viewModelScope.launch {
+            try {
+                downloadRepository.cancelDownload(fileId)
+            } catch (e: Throwable) {
+                coroutineContext.ensureActive()
+                // Best-effort — the durable feed reconciles on the next emission.
+            }
+        }
+    }
+
+    /**
+     * Retry a FAILED download by re-queuing it for the same version
+     * ([DownloadRepository.queueDownload] is idempotent). The row reclassifies
+     * Failed→Queued/Downloading via the next `observeDownloads()` emission, so no
+     * optimistic mutation is needed. On a `Result.Failure` a one-time
+     * [SyncEvent.ShowError] is emitted so the failure is visible rather than
+     * silently swallowed (mirrors the upload-retry path). `CancellationException`
+     * propagates so VM teardown cancels cleanly.
+     */
+    private fun retryDownload(fileId: String, versionId: String) {
+        viewModelScope.launch {
+            try {
+                val result = downloadRepository.queueDownload(fileId, versionId)
+                if (result is Result.Failure) {
+                    eventChannel.send(
+                        SyncEvent.ShowError(
+                            UiText.Resource(Res.string.sync_retry_enqueue_failed),
+                        ),
+                    )
+                }
+            } catch (e: Throwable) {
+                coroutineContext.ensureActive()
+                eventChannel.send(
+                    SyncEvent.ShowError(
+                        UiText.Resource(Res.string.sync_retry_enqueue_failed),
+                    ),
+                )
             }
         }
     }
@@ -489,6 +547,31 @@ class SyncViewModel(
             .launchIn(viewModelScope)
 
     /**
+     * Projects `DownloadRepository.observeDownloads()` into [SyncState.downloads]
+     * (W5b / ADR-018 unified transfers). The durable download feed re-emits the
+     * full list on every change (and on cold start), so a single projection fully
+     * describes the download rows. COMPLETED downloads are filtered out here — a
+     * finished download leaves the IN-FLIGHT Sync feed for the Offline Files
+     * screen; only QUEUED / DOWNLOADING / PAUSED / FAILED rows remain.
+     *
+     * The domain [DownloadState] is mapped to the presentation [SyncDownloadState]
+     * at this boundary so the Sync UI never imports the downloads domain enum.
+     *
+     * REL: a feed error must NOT blank the screen — `.catch {}` swallows upstream
+     * failures so the download rows simply fall away while the rest of the Sync
+     * screen keeps rendering (mirrors the upload/conflict collectors).
+     */
+    private fun observeDownloads(): Job =
+        downloadRepository.observeDownloads()
+            .catch { /* REL — feed failure must not blank the screen. */ }
+            .onEach { statuses ->
+                val rows = statuses
+                    .mapNotNull { it.toSyncDownloadRowOrNull() }
+                _state.update { it.copy(downloads = rows) }
+            }
+            .launchIn(viewModelScope)
+
+    /**
      * Resolve the file display name for every still-unresolved `fileId` via
      * `FileRepository.getCachedItem` — a ROOM-ONLY lookup (the conflicting file is
      * already cached because the device synced it). A miss is left unresolved (the
@@ -545,4 +628,28 @@ class SyncViewModel(
          */
         const val SESSION_EXPIRED_CODE = "SESSION_EXPIRED"
     }
+}
+
+/**
+ * Map a domain [DownloadStatus] to its in-flight [SyncDownloadRow], or `null` for
+ * a COMPLETED download (which leaves the Sync feed for the Offline Files screen —
+ * ADR-018). The presentation [SyncDownloadState] mirror keeps the downloads
+ * domain enum out of the Sync UI. The fraction is coerced to `0f..1f` for safety.
+ */
+private fun DownloadStatus.toSyncDownloadRowOrNull(): SyncDownloadRow? {
+    val mapped = when (state) {
+        DownloadState.QUEUED -> SyncDownloadState.Queued
+        DownloadState.DOWNLOADING -> SyncDownloadState.Downloading
+        DownloadState.PAUSED -> SyncDownloadState.Paused
+        DownloadState.FAILED -> SyncDownloadState.Failed
+        DownloadState.COMPLETED -> return null
+    }
+    return SyncDownloadRow(
+        fileId = fileId,
+        versionId = versionId,
+        displayName = displayName,
+        state = mapped,
+        progressFraction = progressFraction.coerceIn(0f, 1f),
+        sizeBytes = sizeBytes,
+    )
 }

@@ -7,6 +7,9 @@ import com.plcoding.foldio.core.domain.crypto.MasterKey
 import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.EmptyResult
 import com.plcoding.foldio.core.domain.util.Result
+import com.plcoding.foldio.downloads.domain.DownloadState
+import com.plcoding.foldio.downloads.domain.DownloadStatus
+import com.plcoding.foldio.downloads.presentation.fakes.FakeDownloadRepository
 import com.plcoding.foldio.filemanagement.domain.BatchOperationHandle
 import com.plcoding.foldio.filemanagement.domain.BatchOperationStatus
 import com.plcoding.foldio.filemanagement.domain.FileKind
@@ -101,6 +104,7 @@ class SyncViewModelTest {
         uploadRepository: FakeUploadRepository = FakeUploadRepository(),
         fileRepository: FakeFileRepository = FakeFileRepository(),
         conflictRepository: FakeConflictRepository = FakeConflictRepository(),
+        downloadRepository: FakeDownloadRepository = FakeDownloadRepository(),
     ) = SyncViewModel(
         repository,
         preferences,
@@ -110,6 +114,7 @@ class SyncViewModelTest {
         uploadRepository,
         fileRepository,
         conflictRepository,
+        downloadRepository,
     )
 
     // region AC-006-100..104 / AC-W5a-1-005 — status → state mapping
@@ -1065,6 +1070,160 @@ class SyncViewModelTest {
             cancelAndIgnoreRemainingEvents()
         }
     }
+
+    // endregion
+
+    // region W5b / ADR-018 — unified download rows in the Sync feed
+
+    @Test
+    fun `downloading download projects into transferring bucket and counts`() = runTest {
+        // ADR-018 — a DOWNLOADING DownloadStatus becomes a SyncDownloadRow in the
+        // active bucket; it contributes to the combined Transferring count.
+        val downloads = FakeDownloadRepository()
+        val vm = viewModel(downloadRepository = downloads)
+
+        vm.state.test {
+            awaitItem()
+            downloads.emit(
+                listOf(downloadStatus("f1", DownloadState.DOWNLOADING, fraction = 0.4f)),
+            )
+            val latest = expectMostRecentItem()
+            assertEquals(1, latest.downloads.size)
+            assertEquals(SyncDownloadState.Downloading, latest.downloads.first().state)
+            assertEquals(1, latest.downloadingCount)
+            assertEquals(1, latest.combinedTransferringCount)
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `queued and paused downloads land in the queued bucket`() = runTest {
+        val downloads = FakeDownloadRepository()
+        val vm = viewModel(downloadRepository = downloads)
+
+        vm.state.test {
+            awaitItem()
+            downloads.emit(
+                listOf(
+                    downloadStatus("f1", DownloadState.QUEUED),
+                    downloadStatus("f2", DownloadState.PAUSED),
+                ),
+            )
+            val latest = expectMostRecentItem()
+            assertEquals(2, latest.downloadQueuedCount)
+            assertEquals(2, latest.combinedQueuedCount)
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `completed downloads are filtered out of the in-flight feed`() = runTest {
+        // ADR-018 — a COMPLETED download leaves the Sync feed for Offline Files.
+        val downloads = FakeDownloadRepository()
+        val vm = viewModel(downloadRepository = downloads)
+
+        vm.state.test {
+            awaitItem()
+            downloads.emit(
+                listOf(
+                    downloadStatus("done", DownloadState.COMPLETED),
+                    downloadStatus("active", DownloadState.DOWNLOADING),
+                ),
+            )
+            val latest = expectMostRecentItem()
+            assertEquals(listOf("active"), latest.downloads.map { it.fileId })
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `failed download contributes to the combined failed count`() = runTest {
+        val downloads = FakeDownloadRepository()
+        val vm = viewModel(downloadRepository = downloads)
+
+        vm.state.test {
+            awaitItem()
+            downloads.emit(listOf(downloadStatus("f1", DownloadState.FAILED)))
+            val latest = expectMostRecentItem()
+            assertEquals(1, latest.downloadFailedCount)
+            assertEquals(1, latest.combinedFailedCount)
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `OnCancelDownload forwards the fileId to the repository`() = runTest {
+        val downloads = FakeDownloadRepository()
+        val vm = viewModel(downloadRepository = downloads)
+
+        vm.state.test {
+            awaitItem()
+            vm.onAction(SyncAction.OnCancelDownload("f1"))
+            cancelAndIgnoreRemainingEvents()
+        }
+        assertEquals(listOf("f1"), downloads.cancelled)
+    }
+
+    @Test
+    fun `OnRetryDownload re-queues the same file and version`() = runTest {
+        val downloads = FakeDownloadRepository()
+        val vm = viewModel(downloadRepository = downloads)
+
+        vm.state.test {
+            awaitItem()
+            vm.onAction(SyncAction.OnRetryDownload("f1", "v9"))
+            cancelAndIgnoreRemainingEvents()
+        }
+        assertEquals(listOf("f1" to "v9"), downloads.queued)
+    }
+
+    @Test
+    fun `OnRetryDownload failure emits a one-time error event`() = runTest {
+        // Mirrors the upload-retry path: a Result.Failure surfaces a snackbar.
+        val downloads = FakeDownloadRepository().apply {
+            queueResult = Result.Failure(DataError.Remote.NO_INTERNET)
+        }
+        val vm = viewModel(downloadRepository = downloads)
+
+        vm.state.test {
+            awaitItem()
+            vm.events.test {
+                vm.onAction(SyncAction.OnRetryDownload("f1", "v1"))
+                assertTrue(awaitItem() is SyncEvent.ShowError)
+                cancelAndIgnoreRemainingEvents()
+            }
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `download feed error does not blank the screen`() = runTest {
+        val downloads = FakeDownloadRepository()
+        val vm = viewModel(
+            repository = FakeSyncRepository(initialStatus = SyncStatus.SYNCED),
+            downloadRepository = downloads,
+        )
+
+        vm.state.test {
+            val latest = expectMostRecentItem()
+            assertEquals(SyncStatus.SYNCED, latest.status)
+            assertTrue(latest.downloads.isEmpty())
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    private fun downloadStatus(
+        fileId: String,
+        state: DownloadState,
+        fraction: Float = 0f,
+    ) = DownloadStatus(
+        fileId = fileId,
+        versionId = "v-$fileId",
+        displayName = "$fileId.pdf",
+        state = state,
+        progressFraction = fraction,
+        sizeBytes = 1_024L,
+    )
 
     // endregion
 }
