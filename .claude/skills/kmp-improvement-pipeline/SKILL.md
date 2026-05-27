@@ -36,7 +36,9 @@ The canonical flow for improving an already-shipped app via the 8-agent team. Sa
 5. TEST        dev agent(s)                        → regression test (mandatory in Bugfix)
 6. REVIEW      code-reviewer [+ designer]          → track determines designer peer requirement
 6b. FIX LOOP 1                                     → back to dev if internal findings (skipped in Hotfix)
-6c. EXT REVIEW external-review intake              → solo (optional — skipped if no PR; skipped in Hotfix entirely)
+6c. EXT REVIEW external-review intake              → solo (optional — skipped if no PR; skipped in Hotfix
+                                                     entirely). WAIT for the server review signal, then
+                                                     fetch/classify — same wait gate as the feature pipeline (rule 9)
 6d. FIX LOOP 1b                                    → back to dev if external critical findings
 7. ACCEPTANCE  acceptance-verifier                 → track-specific acceptance shape
 7b. FIX LOOP 2                                     → back to dev if gaps

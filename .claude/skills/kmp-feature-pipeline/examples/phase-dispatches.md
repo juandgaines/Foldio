@@ -361,9 +361,24 @@ Output: docs/design-cache/<feature>-pixel-delta-reaudit.md with summary (X/Y fix
 
 ## Phase 6c — EXTERNAL REVIEW INTAKE (single agent, no team)
 
-**Runs when:** Internal Phase 6 + fix-loop-1 are clean AND a PR is open AND at least one external reviewer has submitted (GitHub Copilot ~2 min after push; humans async). Skip this phase silently if `gh pr view` returns "no pull requests found" — this is a hard rule 9 guard, not a failure.
+**Runs when:** Internal Phase 6 + fix-loop-1 are clean AND a PR is open. Skip this phase silently if `gh pr view` returns "no pull requests found" — this is a hard rule 9 guard, not a failure.
 
 **Runs as:** direct team-lead orchestration (no sub-agent) — the classifier is simple enough to run inline, and we want the team lead's context for the veto decision. Alternatively, dispatch a solo `spec-analyzer` instance if the PR is very large and the classifier benefits from an isolated context window.
+
+> **This is a WAIT GATE (hard rule 9).** The external review is produced by a SERVER-side workflow (the fork's `claude-review` CI — see the `project_claude_review_ci` memory), not by the team lead. Do NOT scrape comments the instant the PR opens — the review may not have run yet, and you'd classify an empty set and skip straight to Phase 7, defeating the gate. Instead, do Step 0 first.
+
+### Step 0 — Wait for the server's review signal
+
+1. Confirm the PR exists, and that the external review is actually expected to run (the workflow lives on the fork / `mirror` remote; if this PR is only on a remote with no review CI, there is no signal to wait for → treat as "no external review" and skip to Phase 7).
+2. Post a one-line PR/working note that you're awaiting the external review, then **END THE TURN.** The GitHub webhook channel will re-invoke the session when the signal lands — watch for any of:
+   - `<channel source="github" event="pull_request_review" action="submitted">` — a review was submitted (the Claude reviewer or a human).
+   - `<channel source="github" event="workflow_run" action="completed">` where the workflow is the review workflow — the CI finished; its review comments are now fetchable.
+   - `<channel source="github" event="pull_request_review_comment">` / `event="issue_comment"` from the reviewer bot — inline/PR-level findings posted.
+3. **Always arm a `ScheduleWakeup` fallback (~1200s)** before ending the turn, in case the webhook is dropped or the CI never fires. On that wake, poll `gh pr view --json reviews,comments` ONCE:
+   - review present → proceed to Step 1.
+   - still absent and within a sane bound (e.g. < ~3 fallback cycles) → re-arm the fallback, end the turn again.
+   - still absent past the bound → proceed to Phase 7, recording in the report that the external review was not received in time (do not block the pipeline indefinitely on a silent server).
+4. When a qualifying signal arrives, proceed to Step 1 (fetch the now-available payloads).
 
 ### Step 1 — Guard + fetch
 
