@@ -210,6 +210,12 @@ internal class ExternalEditCoordinator(
                             source = source,
                             parentId = item.parentId,
                             baseVersionId = item.currentVersionId,
+                            // ZK §10: a new version MUST be sealed against the
+                            // file's EXISTING id (the server keeps it for an
+                            // existing (owner,parent,name); only the version id
+                            // changes). Generating a fresh fileId here would make
+                            // the saved version undecryptable.
+                            existingFileId = item.id,
                         )
                     ) {
                         is Result.Success ->

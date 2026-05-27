@@ -137,6 +137,7 @@ internal class UploadRepositoryImpl(
         parentId: String?,
         baseVersionId: String?,
         keepBothToken: String?,
+        existingFileId: String?,
     ): Result<String, UploadError> = withContext(dispatchers.default) {
         val masterKey = masterKeyVault.get()
             ?: return@withContext Result.Failure(UploadError.VaultLocked)
@@ -158,7 +159,11 @@ internal class UploadRepositoryImpl(
             return@withContext Result.Failure(UploadError.PayloadOverflow)
         }
 
-        val fileId = uuidFactory()
+        // ZK §10: a NEW VERSION of an existing file must be sealed against that
+        // file's EXISTING id (the server keeps it; only the version id changes).
+        // `existingFileId` is non-null only on the edit/new-version path; a fresh
+        // upload generates a brand-new file id.
+        val fileId = existingFileId ?: uuidFactory()
         val versionId = uuidFactory()
         val fileIdBytes = uuidBytes(fileId)
         val versionIdBytes = uuidBytes(versionId)

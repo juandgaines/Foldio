@@ -1330,6 +1330,7 @@ private class FakeUploadRepository : UploadRepository {
         parentId: String?,
         baseVersionId: String?,
         keepBothToken: String?,
+        existingFileId: String?,
     ): Result<String, UploadError> = Result.Success("upload-id")
 
     override suspend fun uploadBatch(

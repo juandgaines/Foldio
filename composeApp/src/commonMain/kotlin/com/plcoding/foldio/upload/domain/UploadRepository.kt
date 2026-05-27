@@ -82,6 +82,15 @@ interface UploadRepository {
         parentId: String?,
         baseVersionId: String? = null,
         keepBothToken: String? = null,
+        /**
+         * ZK §10: when uploading a NEW VERSION of an existing file, the chunk
+         * nonce/AAD must be sealed against that file's EXISTING `fileId` (the
+         * server keeps it; only the version id changes). Pass `item.id` here.
+         * `null` (default) ⇒ brand-new file ⇒ a fresh `fileId` is generated.
+         * Sealing a new version with a fresh fileId would make it undecryptable
+         * (the server stores it under the existing file's id).
+         */
+        existingFileId: String? = null,
     ): Result<String, UploadError>
 
     /**
