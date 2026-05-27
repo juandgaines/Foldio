@@ -70,7 +70,6 @@ fun GlobalBatchUploadSheetHost(
     // (well before any batch can be enqueued). See the VM KDoc for why this
     // avoids the fast-Worker / first-emission-flush race.
 
-    val activeCount = state.inProgressCount
     val failedCount = state.failedCount
     val totalCount = state.totalCount
 
