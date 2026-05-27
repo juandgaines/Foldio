@@ -200,6 +200,16 @@ kotlin {
             implementation(libs.androidx.testExt.junit.ktx)
             implementation(libs.androidx.work.testing)
             implementation(libs.kotlinx.coroutines.test)
+
+            // Real on-device Room: the bundled SQLite driver lets an
+            // instrumented test open a plain (non-SQLCipher) FoldioDatabase via
+            // `setDriver(BundledSQLiteDriver())`, and MigrationTestHelper
+            // (room-testing) drives a real schema upgrade on a real DB file.
+            implementation(libs.androidx.sqlite.bundled)
+            implementation(libs.androidx.room.testing)
+
+            // Real DataStore IO in the Settings integration test.
+            implementation(libs.androidx.datastore.preferences.core)
         }
     }
 }
