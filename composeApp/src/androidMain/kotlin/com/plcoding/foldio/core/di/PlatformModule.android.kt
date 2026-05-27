@@ -24,6 +24,8 @@ import com.plcoding.foldio.core.domain.crypto.AndroidMasterKeyStore
 import com.plcoding.foldio.core.domain.crypto.MasterKeyStore
 import com.plcoding.foldio.core.preferences.OnboardingPreferences
 import com.plcoding.foldio.core.preferences.OnboardingPreferencesImpl
+import com.plcoding.foldio.downloads.data.AndroidFileDownloadCacheStore
+import com.plcoding.foldio.downloads.data.DownloadCacheStore
 import com.plcoding.foldio.upload.data.AndroidBackgroundUploadScheduler
 import com.plcoding.foldio.upload.data.AndroidFileTempCipherStore
 import com.plcoding.foldio.upload.data.AndroidSourceFileFactory
@@ -134,6 +136,11 @@ actual val platformModule: Module = module {
     // `unknown handle: mem://...` and `Result.failure()` on Worker resume
     // (observed in PR #105 user testing).
     single<TempCipherStore> { AndroidFileTempCipherStore(androidContext(), get()) }
+
+    // R5.4 (ADR-019) — DownloadCacheStore Android binding. File-backed under
+    // filesDir/download_cipher_cache (NOT cacheDir — an offline file must not
+    // be OS-reclaimable). Stores the encrypted-at-rest download envelope.
+    single<DownloadCacheStore> { AndroidFileDownloadCacheStore(androidContext(), get()) }
 
     // R5.2c — Worker terminal-state observer. ViewModel collects this in
     // onStart() to fire the post-Worker terminal snackbars
