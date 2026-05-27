@@ -33,4 +33,12 @@ sealed interface SyncAction {
     /** "Clear all" section action — destructive: cancels and deletes every durable
      *  failed-row record (ADR-017), not a view-only removal (AC-W5a-3-042). */
     data object OnClearAllFailed : SyncAction
+
+    /**
+     * User tapped a Conflicts-section row (AC-W5a-4-009). The row looks tappable
+     * because it is a future deep-link to the W5' conflict-resolution screen; the
+     * VM handler is a no-op until then. Exists now so W5' can replace the no-op
+     * without changing the screen contract.
+     */
+    data class OnConflictClick(val fileId: String) : SyncAction
 }

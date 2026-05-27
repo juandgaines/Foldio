@@ -2,6 +2,8 @@ package com.plcoding.foldio.sync.presentation
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.plcoding.foldio.conflicts.domain.ConflictRecord
+import com.plcoding.foldio.conflicts.domain.ConflictRepository
 import com.plcoding.foldio.core.domain.util.Result
 import com.plcoding.foldio.core.presentation.util.UiText
 import com.plcoding.foldio.filemanagement.domain.FileRepository
@@ -82,6 +84,7 @@ class SyncViewModel(
     private val uploadScheduler: BackgroundUploadScheduler,
     private val uploadRepository: UploadRepository,
     private val fileRepository: FileRepository,
+    private val conflictRepository: ConflictRepository,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(
@@ -106,6 +109,29 @@ class SyncViewModel(
     private val resolvingParentIds = mutableSetOf<String>()
 
     /**
+     * In-VM cache mapping a conflict's `fileId` → its resolved file display name
+     * (W5a-4). Filled lazily by [resolveConflictFileNames] via
+     * `FileRepository.getCachedItem`; read by [republishConflicts] when projecting
+     * the conflict feed into [SyncState]. Separate from [folderNameCache] because
+     * conflicts key on the FILE id (the conflicting file itself), whereas transfer
+     * rows key on the destination FOLDER id. Same single-threaded-Main discipline:
+     * never caches `null`, so a miss always re-attempts.
+     */
+    private val fileNameCache = mutableMapOf<String, String>()
+
+    /** fileIds with an in-flight [resolveConflictFileNames] request (de-dup). */
+    private val resolvingFileIds = mutableSetOf<String>()
+
+    /**
+     * Latest open-conflict snapshot from `observeConflicts()`, held so a folder/
+     * file-name resolution that lands AFTER the feed tick can re-stamp the same
+     * set without re-reading the feed. Only `STATUS_DETECTED` / `STATUS_RESOLVING`
+     * records reach here — [observeConflicts] filters out `STATUS_RESOLVED`
+     * (AC-W5a-4-006). The list is the single source of truth for [SyncState.conflicts].
+     */
+    private var latestConflicts: List<ConflictRecord> = emptyList()
+
+    /**
      * Guards against launching a SECOND set of collectors on screen re-entry.
      * The observation collectors are rooted in `viewModelScope` (via `.launchIn`),
      * NOT in the `stateIn` upstream — so when `WhileSubscribed(5s)` cancels the
@@ -123,6 +149,7 @@ class SyncViewModel(
                 observeWifiOnly()
                 observeActivity()
                 observeAggregate()
+                observeConflicts()
                 hasLoadedInitialData = true
             }
         }
@@ -148,6 +175,11 @@ class SyncViewModel(
                 retryFailed(_state.value.failed.map { it.uploadId })
             SyncAction.OnClearAllFailed ->
                 clearFailed(_state.value.failed.map { it.uploadId })
+            is SyncAction.OnConflictClick -> {
+                // W5a-4 STUB no-op: the row looks tappable because it is a future
+                // deep-link to the W5' conflict-resolution screen. No navigation
+                // event is emitted until that screen lands (AC-W5a-4-009 / OOS-006).
+            }
         }
     }
 
@@ -417,6 +449,85 @@ class SyncViewModel(
                 }
             }
             .launchIn(viewModelScope)
+
+    /**
+     * Projects `ConflictRepository.observeConflicts()` into [SyncState.conflicts]
+     * (W5a-4). The durable Room feed re-emits the full conflict list on every
+     * change (and on cold start), so a single projection fully describes the
+     * Conflicts section. Only OPEN conflicts (`STATUS_DETECTED` / `STATUS_RESOLVING`)
+     * are surfaced — `STATUS_RESOLVED` rows are filtered out so a resolved conflict
+     * does not increment the count or render a stale row (AC-W5a-4-006/017). Upsert
+     * semantics in the data layer guarantee one record per `fileId`, so the section
+     * never double-counts a re-detected file (ERR-W5a-4-002).
+     *
+     * Each conflict's FILE display name is resolved from
+     * `FileRepository.getCachedItem(fileId)` via the [fileNameCache] (same lazy,
+     * fire-and-forget, never-block pattern as the folder-name resolution). A cache
+     * miss renders the row with an empty name (the UI substitutes a generic
+     * fallback) but never blocks the row.
+     *
+     * REL-W5a-4-001/016: a feed error must NOT blank the screen — `.catch {}`
+     * swallows upstream failures so the Conflicts section simply falls back to
+     * absent / the empty state, and the header + chips keep rendering. SEC-W5a-4-002:
+     * `mineVersionId` / `theirsVersionId` are never read here — only `fileId`.
+     */
+    private fun observeConflicts(): Job =
+        conflictRepository.observeConflicts()
+            .catch { /* REL-W5a-4-016 — feed failure must not blank the screen. */ }
+            .onEach { records ->
+                latestConflicts = records.filter {
+                    it.status == ConflictRecord.STATUS_DETECTED ||
+                        it.status == ConflictRecord.STATUS_RESOLVING
+                }
+                republishConflicts()
+                // Fire-and-forget resolution for any fileId we haven't resolved yet.
+                val unresolved = latestConflicts.map { it.fileId }.toSet()
+                if (unresolved.isNotEmpty()) {
+                    resolveConflictFileNames(unresolved)
+                }
+            }
+            .launchIn(viewModelScope)
+
+    /**
+     * Resolve the file display name for every still-unresolved `fileId` via
+     * `FileRepository.getCachedItem` — a ROOM-ONLY lookup (the conflicting file is
+     * already cached because the device synced it). A miss is left unresolved (the
+     * row keeps showing the generic fallback). De-duped via [resolvingFileIds].
+     * Confined to [viewModelScope]'s Main dispatcher, so the cache/set mutations
+     * need no extra synchronisation.
+     */
+    private fun resolveConflictFileNames(fileIds: Set<String>) {
+        val pending = fileIds.filter {
+            it.isNotEmpty() && it !in fileNameCache && it !in resolvingFileIds
+        }
+        if (pending.isEmpty()) return
+        resolvingFileIds += pending
+        viewModelScope.launch {
+            for (fileId in pending) {
+                fileRepository.getCachedItem(fileId)?.let { item ->
+                    fileNameCache[fileId] = item.name
+                }
+                resolvingFileIds -= fileId
+            }
+            republishConflicts()
+        }
+    }
+
+    /**
+     * Re-project [latestConflicts] into [SyncState.conflicts], stamping each row's
+     * display name from [fileNameCache]. A `fileId` not yet cached projects an
+     * empty [SyncConflictRow.displayName] — the row is shown IMMEDIATELY with the
+     * UI's generic fallback, never blocked on the lookup.
+     */
+    private fun republishConflicts() {
+        val rows = latestConflicts.map { record ->
+            SyncConflictRow(
+                fileId = record.fileId,
+                displayName = fileNameCache[record.fileId] ?: "",
+            )
+        }
+        _state.update { it.copy(conflicts = rows) }
+    }
 
     companion object {
         const val SUBSCRIPTION_TIMEOUT_MS = 5_000L

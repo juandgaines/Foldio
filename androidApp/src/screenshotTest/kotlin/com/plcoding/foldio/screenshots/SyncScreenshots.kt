@@ -6,12 +6,13 @@ import androidx.compose.ui.tooling.preview.Preview
 import com.android.tools.screenshot.PreviewTest
 import com.plcoding.foldio.core.designsystem.theme.FoldioTheme
 import com.plcoding.foldio.sync.domain.SyncStatus
+import com.plcoding.foldio.sync.presentation.SyncConflictRow
 import com.plcoding.foldio.sync.presentation.SyncScopeChip
-import com.plcoding.foldio.sync.presentation.SyncScreen
+import com.plcoding.foldio.sync.presentation.SyncScreenContent
 import com.plcoding.foldio.sync.presentation.SyncState
 import com.plcoding.foldio.sync.presentation.SyncActivityState
-import com.plcoding.foldio.upload.data.UploadActivity
-import com.plcoding.foldio.upload.data.UploadActivityStatus
+import com.plcoding.foldio.upload.domain.UploadActivity
+import com.plcoding.foldio.upload.domain.UploadActivityStatus
 
 /**
  * Screenshot coverage for the W5a Sync tab. Captures the key status-driven
@@ -36,11 +37,12 @@ import com.plcoding.foldio.upload.data.UploadActivityStatus
 @Composable
 fun SyncSyncedEmptyDarkPreview() {
     FoldioTheme(darkTheme = true) {
-        SyncScreen(
+        SyncScreenContent(
             state = SyncState(
                 status = SyncStatus.SYNCED,
                 hasSyncedAtLeastOnce = true,
             ),
+            isWideScreen = false,
             onAction = {},
         )
     }
@@ -55,8 +57,9 @@ fun SyncSyncedEmptyDarkPreview() {
 @Composable
 fun SyncNothingYetDarkPreview() {
     FoldioTheme(darkTheme = true) {
-        SyncScreen(
+        SyncScreenContent(
             state = SyncState(status = SyncStatus.CONNECTING),
+            isWideScreen = false,
             onAction = {},
         )
     }
@@ -71,12 +74,13 @@ fun SyncNothingYetDarkPreview() {
 @Composable
 fun SyncPausedWifiOnlyDarkPreview() {
     FoldioTheme(darkTheme = true) {
-        SyncScreen(
+        SyncScreenContent(
             state = SyncState(
                 status = SyncStatus.PAUSED,
                 wifiOnly = true,
                 hasSyncedAtLeastOnce = true,
             ),
+            isWideScreen = false,
             onAction = {},
         )
     }
@@ -91,11 +95,12 @@ fun SyncPausedWifiOnlyDarkPreview() {
 @Composable
 fun SyncOfflineDarkPreview() {
     FoldioTheme(darkTheme = true) {
-        SyncScreen(
+        SyncScreenContent(
             state = SyncState(
                 status = SyncStatus.OFFLINE,
                 hasSyncedAtLeastOnce = true,
             ),
+            isWideScreen = false,
             onAction = {},
         )
     }
@@ -110,11 +115,12 @@ fun SyncOfflineDarkPreview() {
 @Composable
 fun SyncErrorDarkPreview() {
     FoldioTheme(darkTheme = true) {
-        SyncScreen(
+        SyncScreenContent(
             state = SyncState(
                 status = SyncStatus.ERROR,
                 hasSyncedAtLeastOnce = true,
             ),
+            isWideScreen = false,
             onAction = {},
         )
     }
@@ -129,12 +135,13 @@ fun SyncErrorDarkPreview() {
 @Composable
 fun SyncConflictsEmptyDarkPreview() {
     FoldioTheme(darkTheme = true) {
-        SyncScreen(
+        SyncScreenContent(
             state = SyncState(
                 status = SyncStatus.SYNCED,
                 hasSyncedAtLeastOnce = true,
                 selectedChip = SyncScopeChip.CONFLICTS,
             ),
+            isWideScreen = false,
             onAction = {},
         )
     }
@@ -175,11 +182,12 @@ fun SyncActiveTransfersDarkPreview() {
         ),
     )
     FoldioTheme(darkTheme = true) {
-        SyncScreen(
+        SyncScreenContent(
             state = syncFeedState(
                 activity = activity,
                 folderNames = mapOf("p-design" to "Design", "p-rec" to "Recordings"),
             ),
+            isWideScreen = false,
             onAction = {},
         )
     }
@@ -218,12 +226,13 @@ fun SyncQueuedDarkPreview() {
         ),
     )
     FoldioTheme(darkTheme = true) {
-        SyncScreen(
+        SyncScreenContent(
             state = syncFeedState(
                 activity = activity,
                 folderNames = mapOf("p-docs" to "Documents", "p-archives" to "Archives"),
                 selectedChip = SyncScopeChip.QUEUED,
             ),
+            isWideScreen = false,
             onAction = {},
         )
     }
@@ -265,13 +274,14 @@ fun SyncRestoredFailedDarkPreview() {
         ),
     )
     FoldioTheme(darkTheme = true) {
-        SyncScreen(
+        SyncScreenContent(
             state = syncFeedState(
                 activity = activity,
                 folderNames = mapOf("p-videos" to "Videos", "p-clips" to "Clips"),
                 status = SyncStatus.SYNCED,
                 hasSyncedAtLeastOnce = true,
             ),
+            isWideScreen = false,
             onAction = {},
         )
     }
@@ -304,14 +314,18 @@ fun SyncChipAttentionDotsDarkPreview() {
         ),
     )
     FoldioTheme(darkTheme = true) {
-        SyncScreen(
+        SyncScreenContent(
             state = syncFeedState(
                 activity = activity,
                 folderNames = mapOf("p-videos" to "Videos"),
                 status = SyncStatus.SYNCED,
                 hasSyncedAtLeastOnce = true,
                 selectedChip = SyncScopeChip.CONFLICTS,
-            ).copy(conflictsCount = 1),
+                // conflictsCount is now derived from `conflicts.size`; seed one
+                // conflict so the Conflicts chip shows its amber dot.
+                conflicts = listOf(SyncConflictRow(fileId = "c1", displayName = "proposal_v2.docx")),
+            ),
+            isWideScreen = false,
             onAction = {},
         )
     }
@@ -351,11 +365,12 @@ fun SyncTransferringAndFailedDarkPreview() {
         ),
     )
     FoldioTheme(darkTheme = true) {
-        SyncScreen(
+        SyncScreenContent(
             state = syncFeedState(
                 activity = activity,
                 folderNames = mapOf("p-archives" to "Archives", "p-reports" to "Reports"),
             ),
+            isWideScreen = false,
             onAction = {},
         )
     }
@@ -372,6 +387,7 @@ private fun syncFeedState(
     status: SyncStatus = SyncStatus.CONNECTING,
     hasSyncedAtLeastOnce: Boolean = false,
     selectedChip: SyncScopeChip = SyncScopeChip.ALL,
+    conflicts: List<SyncConflictRow> = emptyList(),
 ): SyncState = SyncState(
     status = status,
     hasSyncedAtLeastOnce = hasSyncedAtLeastOnce,
@@ -382,9 +398,131 @@ private fun syncFeedState(
     failed = activity.failed.map { row ->
         row.parentId?.let { folderNames[it] }?.let { row.copy(folderName = it) } ?: row
     },
+    conflicts = conflicts,
     transferringCount = activity.activeCount,
     queuedCount = activity.queuedCount,
     transfersFailedCount = activity.failedCount,
     transfersTotalCount = activity.totalCount,
     transfersAggregateFraction = activity.aggregateFraction,
 )
+
+/** Two open-conflict fixtures used by the conflict + tablet previews. */
+private val conflictFixtures = listOf(
+    SyncConflictRow(fileId = "c1", displayName = "proposal_v2.docx"),
+    SyncConflictRow(fileId = "c2", displayName = "budget_2026.xlsx"),
+)
+
+/**
+ * W5a-4 — phone Conflicts section under the CONFLICTS chip: a "Conflicts (2)"
+ * header (amber attention dot) with two read-only conflict rows. Each row shows
+ * the file-type icon, the file name, the amber "2 versions · tap to resolve"
+ * supporting line, and the amber conflict badge.
+ */
+@PreviewTest
+@Preview(
+    name = "Sync - Conflicts populated - Dark",
+    showBackground = true,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+)
+@Composable
+fun SyncConflictsPopulatedDarkPreview() {
+    FoldioTheme(darkTheme = true) {
+        SyncScreenContent(
+            state = SyncState(
+                status = SyncStatus.SYNCED,
+                hasSyncedAtLeastOnce = true,
+                selectedChip = SyncScopeChip.CONFLICTS,
+                conflicts = conflictFixtures,
+            ),
+            isWideScreen = false,
+            onAction = {},
+        )
+    }
+}
+
+/**
+ * W5a-4 — TABLET two-column body (TAB-001, `isWideScreen = true`). LEFT pane =
+ * Transferring + Queued; RIGHT pane = Conflicts + Failed, split 50/50 by an
+ * outlineVariant divider. The footer pill docks bottom-right (wrap-content), NOT
+ * full width. Banner + chips span the full width above the two columns. Sized to a
+ * landscape-tablet canvas so the two-column Row has room.
+ */
+@PreviewTest
+@Preview(
+    name = "Sync - Tablet two-column - Dark",
+    showBackground = true,
+    widthDp = 1280,
+    heightDp = 800,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+)
+@Composable
+fun SyncTabletTwoColumnDarkPreview() {
+    val activity = SyncActivityState.fromActivities(
+        listOf(
+            UploadActivity(
+                uploadId = "u1",
+                displayName = "banner_final.png",
+                sizeBytes = 2_202_009L,
+                parentId = "p-design",
+                status = UploadActivityStatus.Uploading,
+                fraction = 0.49f,
+            ),
+            UploadActivity(
+                uploadId = "q1",
+                displayName = "tax_documents.pdf",
+                sizeBytes = 4_718_592L,
+                parentId = "p-docs",
+                status = UploadActivityStatus.Queued,
+            ),
+            UploadActivity(
+                uploadId = "f1",
+                displayName = "quarterly_report.pdf",
+                sizeBytes = 18_874_368L,
+                parentId = "p-reports",
+                status = UploadActivityStatus.Failed,
+                errorCode = "CHECKSUM_MISMATCH",
+            ),
+        ),
+    )
+    FoldioTheme(darkTheme = true) {
+        SyncScreenContent(
+            state = syncFeedState(
+                activity = activity,
+                folderNames = mapOf(
+                    "p-design" to "Design",
+                    "p-docs" to "Documents",
+                    "p-reports" to "Reports",
+                ),
+                conflicts = conflictFixtures,
+            ),
+            isWideScreen = true,
+            onAction = {},
+        )
+    }
+}
+
+/**
+ * W5a-4 — TABLET both panes empty (all-synced): the two-column body falls back to
+ * a single centred empty state spanning the full content width (AC-W5a-4-019).
+ */
+@PreviewTest
+@Preview(
+    name = "Sync - Tablet all-synced - Dark",
+    showBackground = true,
+    widthDp = 1280,
+    heightDp = 800,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+)
+@Composable
+fun SyncTabletAllSyncedDarkPreview() {
+    FoldioTheme(darkTheme = true) {
+        SyncScreenContent(
+            state = SyncState(
+                status = SyncStatus.SYNCED,
+                hasSyncedAtLeastOnce = true,
+            ),
+            isWideScreen = true,
+            onAction = {},
+        )
+    }
+}

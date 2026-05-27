@@ -305,6 +305,14 @@
     <!-- WARN-2: shown when a retry re-enqueue throws; the failed row is kept. -->
     <string name="sync_retry_enqueue_failed">Couldn't restart the upload. Please try again.</string>
 
+    <!-- W5a-4 Conflicts section (read-only; tap deep-links in W5'). -->
+    <string name="sync_conflicts_section">Conflicts</string>
+    <string name="sync_conflicts_section_count">%1$d items</string>
+    <string name="sync_conflict_supporting">2 versions · tap to resolve</string>
+    <!-- Fallback row title when the conflicting file is not yet in the local cache. -->
+    <string name="sync_conflict_unknown_file">Conflicted file</string>
+    <string name="sync_conflict_row_a11y">Conflict: %1$s, 2 versions, tap to resolve</string>
+
     <!-- Storage indicator (AC-002-070/071) -->
     <string name="storage_label">Storage</string>
     <string name="storage_used_of">%1$s of %2$s</string>

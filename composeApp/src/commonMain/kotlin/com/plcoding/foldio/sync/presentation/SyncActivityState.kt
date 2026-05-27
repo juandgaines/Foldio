@@ -198,6 +198,31 @@ data class SyncFailedRow(
 )
 
 /**
+ * W5a-4 per-conflict row in the Sync tab "Conflicts" section. A single open file-
+ * version conflict projected from `ConflictRepository.observeConflicts()`
+ * (`status == ConflictRecord.STATUS_DETECTED` / `STATUS_RESOLVING`).
+ *
+ * Read-only this wave: the row LOOKS tappable (a future W5' deep-link to the
+ * resolution screen) but its tap is a stubbed no-op. A conflict is always exactly
+ * two versions (`ConflictRecord.mineVersionId` + `theirsVersionId`), so the
+ * supporting copy hardcodes "2 versions · tap to resolve" — there is no count
+ * field to derive (AMBIGUOUS-001 ruling).
+ *
+ * SEC-W5a-4-001/002: carries only [fileId] (the row key + future deep-link
+ * target) and the resolved [displayName] — never `mineVersionId` / `theirsVersionId`
+ * / file content / keys.
+ *
+ *  - [fileId] — the conflicting file's id; the row key and the future deep-link arg.
+ *  - [displayName] — resolved file name for the row label. Falls back to a generic
+ *    name when the file is not yet in the local cache (the row is never blocked on
+ *    the lookup — mirrors the folder-name resolution pattern).
+ */
+data class SyncConflictRow(
+    val fileId: String,
+    val displayName: String,
+)
+
+/**
  * W5a per-transfer row in the Sync tab "Transferring" section. Every row is one
  * of THIS device's surviving `pending_uploads` rows projected from the durable
  * feed (`observeActivity()`).

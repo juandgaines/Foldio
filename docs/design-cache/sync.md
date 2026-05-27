@@ -13,6 +13,11 @@
 > **DS source of truth.** When this cache and a DS component disagree, the DS node wins. See
 > `docs/design-cache/ds-components-inventory.md` and `ds-components-summary.md` for component
 > definitions. This cache references components by name + node ID; it does not redefine them.
+>
+> **W5a-4 (2026-05-26):** the read-only Conflict row + the tablet two-column ruling live in a
+> focused cache: `docs/design-cache/w5a-4-conflicts-tablet.md`. NOTE the conflict badge is
+> **amber `extended.warning`**, NOT red — red is the Failed row. The two-column ruling there
+> overrides Row 4's "transferring | recently-synced" labels (Recent never existed).
 
 ---
 
