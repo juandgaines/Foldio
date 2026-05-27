@@ -10,6 +10,7 @@ import com.plcoding.foldio.core.domain.util.Result
 import com.plcoding.foldio.downloads.domain.DownloadState
 import com.plcoding.foldio.downloads.domain.DownloadStatus
 import com.plcoding.foldio.downloads.presentation.fakes.FakeDownloadRepository
+import com.plcoding.foldio.externaledit.domain.EditLaunchResult
 import com.plcoding.foldio.externaledit.fakes.FakeExternalEditor
 import com.plcoding.foldio.filemanagement.domain.BatchOperationHandle
 import com.plcoding.foldio.filemanagement.domain.BatchOperationStatus
@@ -447,6 +448,67 @@ class FileBrowserViewModelTest {
         assertTrue(downloads.queued.isEmpty())
         assertTrue(editor.edited.isEmpty())
         assertNull(viewModel.state.value.editGatingItemId)
+    }
+
+    @Test
+    fun `edit fires a no-app error when no editor is installed`() = runTest {
+        // Review S2: the editor reports NO_APP (no installed app handles the MIME)
+        // → VM emits a ShowError so the user isn't left with a silent no-op.
+        val item = sampleItems(1).first()
+        val downloads = FakeDownloadRepository(
+            initial = listOf(
+                DownloadStatus(
+                    fileId = item.id,
+                    versionId = item.currentVersionId!!,
+                    displayName = item.name,
+                    state = DownloadState.COMPLETED,
+                ),
+            ),
+        )
+        val editor = FakeExternalEditor().apply { result = EditLaunchResult.NO_APP }
+        val viewModel = createViewModel(downloadRepository = downloads, externalEditor = editor)
+
+        val events = mutableListOf<FileBrowserEvent>()
+        val job = launch { viewModel.events.toList(events) }
+
+        viewModel.onAction(FileBrowserAction.OnEditClick(item))
+        runCurrent()
+
+        // The editor WAS invoked (gating passed) but reported NO_APP.
+        assertEquals(1, editor.edited.size)
+        assertTrue(events.any { it is FileBrowserEvent.ShowError }, "expected a ShowError for NO_APP")
+        assertNull(viewModel.state.value.editGatingItemId)
+        job.cancel()
+    }
+
+    @Test
+    fun `edit fires a generic error when the launch fails`() = runTest {
+        // Review S2: EditLaunchResult.FAILED (e.g. SecurityException on the
+        // grant) → VM emits a ShowError carrying the generic edit-failed copy.
+        val item = sampleItems(1).first()
+        val downloads = FakeDownloadRepository(
+            initial = listOf(
+                DownloadStatus(
+                    fileId = item.id,
+                    versionId = item.currentVersionId!!,
+                    displayName = item.name,
+                    state = DownloadState.COMPLETED,
+                ),
+            ),
+        )
+        val editor = FakeExternalEditor().apply { result = EditLaunchResult.FAILED }
+        val viewModel = createViewModel(downloadRepository = downloads, externalEditor = editor)
+
+        val events = mutableListOf<FileBrowserEvent>()
+        val job = launch { viewModel.events.toList(events) }
+
+        viewModel.onAction(FileBrowserAction.OnEditClick(item))
+        runCurrent()
+
+        assertEquals(1, editor.edited.size)
+        assertTrue(events.any { it is FileBrowserEvent.ShowError }, "expected a ShowError for FAILED")
+        assertNull(viewModel.state.value.editGatingItemId)
+        job.cancel()
     }
 
     // --- helpers --------------------------------------------------------------
