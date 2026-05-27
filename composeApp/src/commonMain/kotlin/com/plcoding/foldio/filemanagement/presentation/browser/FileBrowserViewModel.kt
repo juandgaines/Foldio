@@ -14,6 +14,8 @@ import com.plcoding.foldio.core.domain.util.onSuccess
 import com.plcoding.foldio.core.presentation.filepicker.PickResult
 import com.plcoding.foldio.core.presentation.filepicker.PickedFile
 import com.plcoding.foldio.downloads.domain.DownloadRepository
+import com.plcoding.foldio.downloads.domain.DownloadState
+import com.plcoding.foldio.externaledit.domain.ExternalEditor
 import com.plcoding.foldio.filemanagement.domain.FileKind
 import com.plcoding.foldio.filemanagement.domain.FileRepository
 import com.plcoding.foldio.filemanagement.domain.Item
@@ -35,6 +37,9 @@ import com.plcoding.foldio.upload.domain.UploadRepository
 import com.plcoding.foldio.upload.presentation.toUploadUiText
 import foldio.composeapp.generated.resources.Res
 import foldio.composeapp.generated.resources.batch_upload_too_large_template
+import foldio.composeapp.generated.resources.external_edit_download_failed
+import foldio.composeapp.generated.resources.external_edit_failed
+import foldio.composeapp.generated.resources.external_edit_offline_unavailable
 import foldio.composeapp.generated.resources.files_batch_failed
 import foldio.composeapp.generated.resources.files_batch_move_target_fallback
 import foldio.composeapp.generated.resources.files_batch_move_target_root
@@ -50,8 +55,10 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.onStart
@@ -84,6 +91,15 @@ class FileBrowserViewModel(
      * Koin binding belong to the Downloads feature.
      */
     private val downloadRepository: DownloadRepository,
+    /**
+     * Track D / ADR-020: hands a vault file to an external Android editor; the
+     * edited result returns as a new encrypted version on CLOSE. The VM only
+     * download-gates (ensure the ciphertext is cached, then call [edit]) — the
+     * SAF round-trip + version capture live in the editor's Android impl.
+     * Domain interface only; the impl + its Koin binding belong to the
+     * External-Edit feature (androidMain real impl / iosMain no-op).
+     */
+    private val externalEditor: ExternalEditor,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(FileBrowserState())
@@ -318,9 +334,8 @@ class FileBrowserViewModel(
             // W5b / ADR-018/019: queue the file for offline download. Progress
             // surfaces in the unified Sync feed (this VM does not track it).
             is FileBrowserAction.OnDownloadClick -> onDownloadClick(action.item)
-            // Program scaffold (ADR-020): External-Edit (D) fills OnEditClick →
-            // download-gated SAF edit round-trip. No-op until that feature lands.
-            is FileBrowserAction.OnEditClick -> Unit
+            // Track D (ADR-020): download-gated SAF external-edit round-trip.
+            is FileBrowserAction.OnEditClick -> onEditClick(action.item)
             FileBrowserAction.CancelAllBatchUploads -> cancelAllBatchUploads()
             is FileBrowserAction.CancelBatchUploadRow -> cancelBatchUploadRow(action.uploadId)
             is FileBrowserAction.RetryBatchUploadRow -> retryBatchUploadRow(action.uploadId)
@@ -1195,6 +1210,135 @@ class FileBrowserViewModel(
     }
 
     /**
+     * Track D (ADR-020): download-gated external edit. Invoked from the
+     * file-actions sheet's Edit row.
+     *
+     * Flow:
+     *  1. Folders / items with no current version aren't editable — bail (the
+     *     sheet already disables the row, this is belt-and-braces).
+     *  2. Offline → surface a snackbar and bail: editing needs a fresh
+     *     ciphertext if it isn't already cached, and the new version can't be
+     *     uploaded offline (CLAUDE.md §Offline blocks all writes).
+     *  3. If the file is already offline-available (a COMPLETED row in the
+     *     downloads feed), go straight to [ExternalEditor.edit].
+     *  4. Otherwise `queueDownload` and AWAIT completion (the progress already
+     *     shows in the Sync feed per ADR-018) before editing. A FAILED row
+     *     surfaces a download-failed snackbar and ends the gating.
+     *
+     * The whole flow runs in a single launched coroutine; `_state.update {}`
+     * stays pure (only flips `editGatingItemId`). `CancellationException`
+     * propagates so VM teardown cancels cleanly.
+     */
+    private fun onEditClick(item: Item) {
+        if (item.type == FileType.FOLDER) return
+        val versionId = item.currentVersionId ?: return
+        if (_state.value.isOffline) {
+            dismissDialogs()
+            viewModelScope.launch {
+                eventChannel.send(
+                    FileBrowserEvent.ShowError(
+                        UiText.Resource(Res.string.external_edit_offline_unavailable),
+                    ),
+                )
+            }
+            return
+        }
+        // Guard against a double-tap firing two concurrent gating coroutines.
+        if (_state.value.editGatingItemId == item.id) return
+        _state.update { it.copy(editGatingItemId = item.id) }
+        viewModelScope.launch {
+            try {
+                if (!isDownloaded(item.id)) {
+                    val queued = downloadRepository.queueDownload(item.id, versionId, item.name)
+                    if (queued is Result.Failure) {
+                        eventChannel.send(
+                            FileBrowserEvent.ShowError(
+                                UiText.Resource(
+                                    Res.string.external_edit_download_failed,
+                                    arrayOf(item.name),
+                                ),
+                            ),
+                        )
+                        return@launch
+                    }
+                    // AWAIT the download: the feed already renders progress
+                    // (ADR-018), so we just wait for a terminal row. A FAILED
+                    // row ends the gating with a download-failed snackbar.
+                    val ok = awaitDownloadTerminal(item.id)
+                    if (!ok) {
+                        eventChannel.send(
+                            FileBrowserEvent.ShowError(
+                                UiText.Resource(
+                                    Res.string.external_edit_download_failed,
+                                    arrayOf(item.name),
+                                ),
+                            ),
+                        )
+                        return@launch
+                    }
+                }
+                // mimeType / sizeBytes can be null on the Item; the editor needs
+                // concrete values to resolve an app + split the ciphertext.
+                // Fall back to an opaque binary type + 0 (the provider reads the
+                // real plaintext size off the cached envelope when it opens).
+                externalEditor.edit(
+                    fileId = item.id,
+                    versionId = versionId,
+                    displayName = item.name,
+                    mimeType = item.mimeType ?: DEFAULT_EDIT_MIME_TYPE,
+                    plaintextSize = item.sizeBytes ?: 0L,
+                )
+            } catch (e: Throwable) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                eventChannel.send(
+                    FileBrowserEvent.ShowError(
+                        UiText.Resource(Res.string.external_edit_failed, arrayOf(item.name)),
+                    ),
+                )
+            } finally {
+                // Close the gating affordance and the file-actions sheet: on
+                // success the editor is now foreground; on failure the snackbar
+                // carries the outcome. Guard on identity so a different item
+                // selected during the await isn't clobbered.
+                _state.update {
+                    if (it.editGatingItemId == item.id) {
+                        it.copy(editGatingItemId = null, selectedItem = null)
+                    } else {
+                        it
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Track D: true when [fileId] has a COMPLETED row in the downloads feed
+     * right now (offline-available, no fresh fetch needed). A single snapshot
+     * read — the caller decides whether to queue + await.
+     */
+    private suspend fun isDownloaded(fileId: String): Boolean =
+        downloadRepository.observeDownloads().first()
+            .any { it.fileId == fileId && it.state == DownloadState.COMPLETED }
+
+    /**
+     * Track D: suspend until [fileId] reaches a terminal download state.
+     * Returns `true` on COMPLETED, `false` on FAILED. Reads the durable
+     * downloads feed (ADR-018/019) which survives process death, so a download
+     * that finished while we were suspended is observed on the next emission.
+     */
+    private suspend fun awaitDownloadTerminal(fileId: String): Boolean =
+        downloadRepository.observeDownloads()
+            .mapNotNull { statuses ->
+                val row = statuses.firstOrNull { it.fileId == fileId }
+                when (row?.state) {
+                    DownloadState.COMPLETED -> true
+                    DownloadState.FAILED -> false
+                    else -> null
+                }
+            }
+            .first()
+
+    /**
      * UPG-002-027 + external-review (fix-loop-1b): route by selection size.
      * At-or-below [FileRepository.BATCH_SYNC_THRESHOLD] (= 100) we block-and-refresh
      * via the sync endpoint, which the server hard-caps at 100 via `@Valid`.
@@ -1788,6 +1932,11 @@ class FileBrowserViewModel(
         // changes) without re-running `onStart` and re-issuing the storage-usage
         // fetch. Matches the canonical kmp-screen pattern.
         const val SUBSCRIPTION_TIMEOUT_MS = 5_000L
+
+        // Track D (ADR-020): editor MIME fallback when the Item carries no type
+        // (e.g. an item synced before metadata was populated). The OS resolves
+        // an ACTION_EDIT chooser against this opaque binary type.
+        const val DEFAULT_EDIT_MIME_TYPE = "application/octet-stream"
     }
 }
 

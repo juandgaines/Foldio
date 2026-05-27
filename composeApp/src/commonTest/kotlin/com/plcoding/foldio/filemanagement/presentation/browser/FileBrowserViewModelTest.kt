@@ -7,7 +7,10 @@ import com.plcoding.foldio.auth.test.FakeNetworkObserver
 import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.EmptyResult
 import com.plcoding.foldio.core.domain.util.Result
+import com.plcoding.foldio.downloads.domain.DownloadState
+import com.plcoding.foldio.downloads.domain.DownloadStatus
 import com.plcoding.foldio.downloads.presentation.fakes.FakeDownloadRepository
+import com.plcoding.foldio.externaledit.fakes.FakeExternalEditor
 import com.plcoding.foldio.filemanagement.domain.BatchOperationHandle
 import com.plcoding.foldio.filemanagement.domain.BatchOperationStatus
 import com.plcoding.foldio.filemanagement.domain.FileKind
@@ -75,6 +78,8 @@ class FileBrowserViewModelTest {
         uploadRepository: FakeUploadRepository = FakeUploadRepository(),
         sourceFileFactory: FakeSourceFileFactory = FakeSourceFileFactory(),
         uploadProgressObserver: FakeUploadProgressObserver = FakeUploadProgressObserver(),
+        downloadRepository: FakeDownloadRepository = FakeDownloadRepository(),
+        externalEditor: FakeExternalEditor = FakeExternalEditor(),
     ) = FileBrowserViewModel(
         fileRepository = fileRepository,
         networkObserver = networkObserver,
@@ -83,7 +88,8 @@ class FileBrowserViewModelTest {
         sourceFileFactory = sourceFileFactory,
         uploadProgressObserver = uploadProgressObserver.asObserver(),
         batchUploadAggregator = BatchUploadAggregator(),
-        downloadRepository = FakeDownloadRepository(),
+        downloadRepository = downloadRepository,
+        externalEditor = externalEditor,
     )
 
     // --- UPG-002-015 / UPG-002-016: Sort state transitions -------------------
@@ -296,6 +302,151 @@ class FileBrowserViewModelTest {
         assertEquals("op-mv-1", progress?.operationId)
         assertEquals(BatchKind.MOVE, progress?.kind)
         assertEquals(250, progress?.totalItems)
+    }
+
+    // --- Track D (ADR-020): external-edit download-gating --------------------
+
+    @Test
+    fun `edit when already downloaded goes straight to the editor without queueing`() = runTest {
+        val item = sampleItems(1).first() // id=item-0, version=v-0
+        val downloads = FakeDownloadRepository(
+            initial = listOf(
+                DownloadStatus(
+                    fileId = item.id,
+                    versionId = item.currentVersionId!!,
+                    displayName = item.name,
+                    state = DownloadState.COMPLETED,
+                ),
+            ),
+        )
+        val editor = FakeExternalEditor()
+        val viewModel = createViewModel(downloadRepository = downloads, externalEditor = editor)
+
+        viewModel.onAction(FileBrowserAction.OnEditClick(item))
+        runCurrent()
+
+        assertTrue(downloads.queued.isEmpty(), "already-downloaded file must not be re-queued")
+        assertEquals(1, editor.edited.size)
+        val call = editor.edited.single()
+        assertEquals(item.id, call.fileId)
+        assertEquals(item.currentVersionId, call.versionId)
+        assertEquals(item.name, call.displayName)
+        // Gating cleared after launch.
+        assertNull(viewModel.state.value.editGatingItemId)
+    }
+
+    @Test
+    fun `edit when not downloaded queues the download then edits once it completes`() = runTest {
+        val item = sampleItems(1).first()
+        val downloads = FakeDownloadRepository() // empty feed → not downloaded
+        val editor = FakeExternalEditor()
+        val viewModel = createViewModel(downloadRepository = downloads, externalEditor = editor)
+
+        viewModel.onAction(FileBrowserAction.OnEditClick(item))
+        runCurrent()
+
+        // Queued, awaiting a terminal row — editor not invoked yet.
+        assertEquals(1, downloads.queued.size)
+        assertEquals(Triple(item.id, item.currentVersionId!!, item.name), downloads.queued.single())
+        assertTrue(editor.edited.isEmpty(), "must not edit before the download completes")
+        assertEquals(item.id, viewModel.state.value.editGatingItemId)
+
+        // Download completes — gating resolves and the editor fires.
+        downloads.emit(
+            listOf(
+                DownloadStatus(
+                    fileId = item.id,
+                    versionId = item.currentVersionId!!,
+                    displayName = item.name,
+                    state = DownloadState.COMPLETED,
+                ),
+            ),
+        )
+        runCurrent()
+
+        assertEquals(1, editor.edited.size)
+        assertEquals(item.id, editor.edited.single().fileId)
+        assertNull(viewModel.state.value.editGatingItemId)
+    }
+
+    @Test
+    fun `edit aborts and clears gating when the queued download fails`() = runTest {
+        val item = sampleItems(1).first()
+        val downloads = FakeDownloadRepository()
+        val editor = FakeExternalEditor()
+        val viewModel = createViewModel(downloadRepository = downloads, externalEditor = editor)
+
+        viewModel.onAction(FileBrowserAction.OnEditClick(item))
+        runCurrent()
+
+        // The download terminates FAILED — gating must abort without editing.
+        downloads.emit(
+            listOf(
+                DownloadStatus(
+                    fileId = item.id,
+                    versionId = item.currentVersionId!!,
+                    displayName = item.name,
+                    state = DownloadState.FAILED,
+                ),
+            ),
+        )
+        runCurrent()
+
+        assertTrue(editor.edited.isEmpty(), "a failed download must not reach the editor")
+        assertNull(viewModel.state.value.editGatingItemId)
+    }
+
+    @Test
+    fun `edit is a no-op for a folder`() = runTest {
+        val folder = sampleItems(1).first().copy(type = FileType.FOLDER, currentVersionId = null)
+        val downloads = FakeDownloadRepository()
+        val editor = FakeExternalEditor()
+        val viewModel = createViewModel(downloadRepository = downloads, externalEditor = editor)
+
+        viewModel.onAction(FileBrowserAction.OnEditClick(folder))
+        runCurrent()
+
+        assertTrue(downloads.queued.isEmpty())
+        assertTrue(editor.edited.isEmpty())
+        assertNull(viewModel.state.value.editGatingItemId)
+    }
+
+    @Test
+    fun `edit is a no-op for a file with no current version`() = runTest {
+        val versionless = sampleItems(1).first().copy(currentVersionId = null)
+        val downloads = FakeDownloadRepository()
+        val editor = FakeExternalEditor()
+        val viewModel = createViewModel(downloadRepository = downloads, externalEditor = editor)
+
+        viewModel.onAction(FileBrowserAction.OnEditClick(versionless))
+        runCurrent()
+
+        assertTrue(downloads.queued.isEmpty())
+        assertTrue(editor.edited.isEmpty())
+        assertNull(viewModel.state.value.editGatingItemId)
+    }
+
+    @Test
+    fun `edit while offline surfaces an error and never queues or edits`() = runTest {
+        val item = sampleItems(1).first()
+        val downloads = FakeDownloadRepository()
+        val editor = FakeExternalEditor()
+        val viewModel = createViewModel(
+            networkObserver = FakeNetworkObserver(initial = false),
+            downloadRepository = downloads,
+            externalEditor = editor,
+        )
+        // `runCurrent()` lets the onStart network observer mirror isOffline into
+        // state (same pattern as the UPG-010-017 offline-gate test).
+        runCurrent()
+        assertTrue(viewModel.state.value.isOffline, "precondition: VM must be offline")
+
+        viewModel.onAction(FileBrowserAction.OnEditClick(item))
+        runCurrent()
+
+        assertTrue(downloads.queued.isEmpty())
+        assertTrue(editor.edited.isEmpty())
+        assertNull(viewModel.state.value.editGatingItemId)
     }
 
     // --- helpers --------------------------------------------------------------

@@ -198,6 +198,16 @@ data class FileBrowserState(
      * returned; the upload pipeline re-opens it via [SourceFileFactory].
      */
     val lastUploadAttempt: UploadAttempt? = null,
+    /**
+     * Track D (ADR-020): the file currently being prepared for external edit,
+     * or `null` when no edit is gating. While non-null the file-actions sheet's
+     * Edit row shows a "Preparing…/Downloading…" affordance and is non-tappable
+     * so the user can't fire a second edit on the same item. Set the moment the
+     * user taps Edit, cleared once the editor has been launched (or on failure).
+     * Holds the [Item.id] only — the row metadata is already rendered from the
+     * selected item.
+     */
+    val editGatingItemId: String? = null,
 )
 
 /**
