@@ -25,15 +25,14 @@ interface FileContentResolver {
      * Fetches and decrypts the [versionId] envelope of [fileId] to plaintext.
      *
      * Handles the 15-minute presigned-URL TTL by re-requesting the URL once if
-     * the S3 fetch reports it expired (403/404), then retrying the fetch.
-     *
-     * @param plaintextSize Cleartext byte count (from `FileVersionDto`),
-     *   required to split the envelope on the upload chunk boundary.
+     * the S3 fetch reports it expired (403/404), then retrying the fetch. The
+     * plaintext size is derived from the envelope by [FileDecryptor] — callers
+     * do NOT pass it (the item's stored size is the encrypted size, not the
+     * cleartext length).
      */
     suspend fun loadPlaintext(
         fileId: String,
         versionId: String,
-        plaintextSize: Long,
     ): Result<ByteArray, DataError>
 }
 
@@ -46,7 +45,6 @@ internal class DefaultFileContentResolver(
     override suspend fun loadPlaintext(
         fileId: String,
         versionId: String,
-        plaintextSize: Long,
     ): Result<ByteArray, DataError> {
         val ciphertext = when (val fetched = fetchWithUrlRefresh(fileId, versionId)) {
             is Result.Success -> fetched.data
@@ -54,13 +52,13 @@ internal class DefaultFileContentResolver(
         }
         logger.info(
             tag = TAG,
-            message = "loadPlaintext: fetched envelope=${ciphertext.size} bytes, " +
-                "decrypting with plaintextSize=$plaintextSize (fileId=$fileId versionId=$versionId)",
+            message = "loadPlaintext: fetched envelope=${ciphertext.size} bytes, decrypting " +
+                "(fileId=$fileId versionId=$versionId)",
         )
 
         return try {
             Result.Success(
-                fileDecryptor.decrypt(fileId, versionId, plaintextSize, ciphertext),
+                fileDecryptor.decrypt(fileId, versionId, ciphertext),
             )
         } catch (e: CancellationException) {
             throw e
@@ -75,7 +73,7 @@ internal class DefaultFileContentResolver(
             logger.warn(
                 tag = TAG,
                 message = "loadPlaintext: decrypt FAILED reason=${e.reason} — ${e.message} " +
-                    "(envelope=${ciphertext.size}, plaintextSize=$plaintextSize, fileId=$fileId)",
+                    "(envelope=${ciphertext.size}, fileId=$fileId)",
             )
             when (e.reason) {
                 DecryptionException.Reason.VAULT_LOCKED ->

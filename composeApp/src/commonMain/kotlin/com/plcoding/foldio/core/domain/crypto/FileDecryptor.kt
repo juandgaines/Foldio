@@ -54,21 +54,26 @@ interface FileDecryptor {
      * Decrypts the full assembled [ciphertext] envelope of a file version back
      * to its original plaintext bytes.
      *
+     * The plaintext size is **derived from the envelope itself**, not supplied
+     * by the caller. The envelope is self-describing: every wire chunk is
+     * `plaintextChunk + OVERHEAD_BYTES` and every chunk but the last is a full
+     * `CHUNK_SIZE_BYTES`, so `chunkCount = ceil(envelope / (CHUNK_SIZE + OVERHEAD))`
+     * and `plaintextSize = envelope − chunkCount·OVERHEAD`. We do NOT trust a
+     * caller-supplied size because the item's stored `sizeBytes` is the
+     * ENCRYPTED (envelope) byte count, not the cleartext length — passing it
+     * made every decrypt fail `MALFORMED_ENVELOPE`.
+     *
      * @param fileId Canonical UUID string of the file (stable across versions).
      * @param versionId Canonical UUID string of the version being decrypted.
-     * @param plaintextSize Cleartext byte count of the file (from
-     *   `FileVersionDto.plaintextSize`). Determines the chunk boundary and the
-     *   expected output length.
      * @param ciphertext The complete encrypted envelope (every chunk's
      *   `nonce ‖ ciphertext ‖ tag` concatenated in order).
-     * @return The decrypted plaintext, exactly [plaintextSize] bytes.
-     * @throws DecryptionException on any AEAD integrity failure, a malformed
-     *   envelope (size mismatch), or a locked vault.
+     * @return The decrypted plaintext.
+     * @throws DecryptionException on any AEAD integrity failure, a degenerate
+     *   envelope (smaller than one chunk's overhead), or a locked vault.
      */
     suspend fun decrypt(
         fileId: String,
         versionId: String,
-        plaintextSize: Long,
         ciphertext: ByteArray,
     ): ByteArray
 }
@@ -111,7 +116,6 @@ internal class DefaultFileDecryptor(
     override suspend fun decrypt(
         fileId: String,
         versionId: String,
-        plaintextSize: Long,
         ciphertext: ByteArray,
     ): ByteArray = withContext(dispatchers.default) {
         val masterKey = masterKeyVault.get()
@@ -120,32 +124,28 @@ internal class DefaultFileDecryptor(
                 "master key not in memory",
             )
 
-        require(plaintextSize >= 0) { "plaintextSize must be >= 0, was $plaintextSize" }
-
         val fileIdBytes = uuidToBytes(fileId)
         val versionIdBytes = uuidToBytes(versionId)
         val chunkSize = ChunkCipher.CHUNK_SIZE_BYTES
+        val overhead = ChunkCipher.OVERHEAD_BYTES
 
-        // Empty file: zero chunks, zero bytes. Validate the envelope is empty too.
-        if (plaintextSize == 0L) {
-            if (ciphertext.isNotEmpty()) {
-                throw DecryptionException(
-                    DecryptionException.Reason.MALFORMED_ENVELOPE,
-                    "expected empty envelope for 0-byte plaintext, was ${ciphertext.size}",
-                )
-            }
+        // Empty envelope → empty file.
+        if (ciphertext.isEmpty()) {
             return@withContext ByteArray(0)
         }
 
-        val chunkCount = ((plaintextSize + chunkSize - 1) / chunkSize).toInt()
-        val expectedEnvelopeSize =
-            plaintextSize + chunkCount.toLong() * ChunkCipher.OVERHEAD_BYTES
-        if (ciphertext.size.toLong() != expectedEnvelopeSize) {
-            // Truncated / padded transfer, or wrong plaintextSize for this blob.
+        // Derive the chunk count + plaintext size FROM the envelope (see the
+        // interface KDoc): each wire chunk is `plaintextChunk + overhead` with
+        // every chunk but the last a full CHUNK_SIZE, so the envelope size alone
+        // determines both. Long math so a ~2 GB envelope can't overflow the ceil.
+        val wireChunkMax = (chunkSize + overhead).toLong()
+        val chunkCount = ((ciphertext.size.toLong() + wireChunkMax - 1) / wireChunkMax).toInt()
+        val plaintextSize = ciphertext.size.toLong() - chunkCount.toLong() * overhead
+        if (plaintextSize < 0) {
+            // Envelope can't even hold its chunks' nonce+tag overhead → corrupt.
             throw DecryptionException(
                 DecryptionException.Reason.MALFORMED_ENVELOPE,
-                "envelope size ${ciphertext.size} != expected $expectedEnvelopeSize " +
-                    "(plaintextSize=$plaintextSize, chunkCount=$chunkCount)",
+                "envelope ${ciphertext.size} too small for $chunkCount chunk(s) of $overhead-byte overhead",
             )
         }
 
