@@ -1,13 +1,40 @@
 package com.plcoding.foldio.downloads.di
 
+import com.plcoding.foldio.core.domain.crypto.DefaultFileDecryptor
+import com.plcoding.foldio.core.domain.crypto.FileDecryptor
+import com.plcoding.foldio.downloads.data.DefaultFileContentResolver
+import com.plcoding.foldio.downloads.data.DownloadApiService
+import com.plcoding.foldio.downloads.data.FileContentResolver
 import org.koin.core.module.Module
 import org.koin.dsl.module
 
 /**
- * Program-scaffold stub. The Downloads feature (C) fills this with
- * `DownloadRepository` impl, the v6 `downloads` DAO, the downloader, and
- * `DownloadsViewModel` / Offline Files VM. Registered in
- * [com.plcoding.foldio.core.di.initKoin] up front so C only edits this file.
+ * Decrypt-on-access foundation (R5.4 / ADR-019) lives here rather than in
+ * `coreModule` because every binding below is part of the download data path
+ * the Downloads (W5b) and External-Edit (D) features consume — `coreModule`
+ * stays limited to cross-feature infrastructure (HttpClient, DB, dispatchers).
+ * The scaffold registers this empty module up front, so Downloads (C) only
+ * extends this file (DownloadRepository impl, v6 DAO, ViewModels) without
+ * touching `initKoin`.
+ *
+ * [FileDecryptor] itself is a `core/domain/crypto` type (it's master-key crypto,
+ * symmetric with the upload-side `ChunkCipher`), but its binding belongs to the
+ * download flow that introduced the need — keeping core's module free of
+ * download-specific wiring.
  */
 val downloadsModule: Module = module {
+    single<FileDecryptor> {
+        DefaultFileDecryptor(
+            chunkCipher = get(),
+            masterKeyVault = get(),
+            dispatchers = get(),
+        )
+    }
+    single { DownloadApiService(httpClient = get()) }
+    single<FileContentResolver> {
+        DefaultFileContentResolver(
+            apiService = get(),
+            fileDecryptor = get(),
+        )
+    }
 }

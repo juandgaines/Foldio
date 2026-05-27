@@ -952,7 +952,7 @@ class SyncViewModelTest {
     }
 
     @Test
-    fun `only DETECTED and RESOLVING conflicts surface; RESOLVED is filtered`() = runTest {
+    fun `only DETECTED and RESOLVING conflicts surface and RESOLVED is filtered`() = runTest {
         // AC-W5a-4-006 — a RESOLVED record never counts as an open conflict.
         val conflicts = FakeConflictRepository()
         val vm = viewModel(conflictRepository = conflicts)
