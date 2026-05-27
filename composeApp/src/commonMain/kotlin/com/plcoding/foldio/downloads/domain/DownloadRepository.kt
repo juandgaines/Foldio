@@ -24,10 +24,21 @@ interface DownloadRepository {
 
     /**
      * Queue [fileId] (at [versionId]) for offline download. Idempotent: a file
-     * already downloading/completed is a no-op success. Fetches ciphertext and
-     * stores it at rest (ADR-019); progress surfaces in the Sync feed.
+     * already queued/downloading/completed is a no-op success. Fetches
+     * ciphertext and stores it at rest (ADR-019); progress surfaces in the
+     * Sync feed.
+     *
+     * @param displayName the file's name, supplied by the caller (which already
+     *   has the [com.plcoding.foldio.filemanagement.domain.Item]). Persisted on
+     *   the durable row so the feed / Offline Files render the real name and it
+     *   survives process death — without the downloads layer reaching into the
+     *   file-management data layer to resolve it.
      */
-    suspend fun queueDownload(fileId: String, versionId: String): Result<Unit, DataError>
+    suspend fun queueDownload(
+        fileId: String,
+        versionId: String,
+        displayName: String,
+    ): Result<Unit, DataError>
 
     /** Pause an in-flight download; resumable later. */
     suspend fun pauseDownload(fileId: String): Result<Unit, DataError>

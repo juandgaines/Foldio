@@ -56,6 +56,14 @@ data class SyncState(
      */
     val conflicts: List<SyncConflictRow> = emptyList(),
     /**
+     * Live in-flight download rows from `DownloadRepository.observeDownloads()`
+     * (W5b / ADR-018 unified transfers). Only QUEUED / DOWNLOADING / PAUSED /
+     * FAILED downloads reach here — a COMPLETED download leaves the feed for the
+     * Offline Files screen. Rendered in the Transferring / Queued sections
+     * alongside upload rows, direction-aware (⬇ download vs ⬆ upload).
+     */
+    val downloads: List<SyncDownloadRow> = emptyList(),
+    /**
      * Aggregate fill for the footer pill — mean of every row's fraction
      * (PERF-003). Threaded straight from [SyncActivityState.aggregateFraction]
      * (the aggregator is the single source of truth) rather than re-derived
@@ -76,4 +84,38 @@ data class SyncState(
      * reach this list (the VM filters out `STATUS_RESOLVED` before projecting).
      */
     val conflictsCount: Int get() = conflicts.size
+
+    // --- Unified-transfer counts (ADR-018) -------------------------------------
+    // Downloads are a SECOND in-flight source. Each download row contributes to
+    // the same Transferring / Queued / Failed buckets as an upload row, so the
+    // chip badges + footer pill summarise BOTH directions. Derived from
+    // [downloads] so they can never drift from the rendered download rows.
+
+    /** DOWNLOADING rows — added to the "Transferring" bucket alongside uploads. */
+    val downloadingCount: Int get() = downloads.count { it.state == SyncDownloadState.Downloading }
+
+    /** QUEUED + PAUSED download rows — added to the "Queued" bucket. */
+    val downloadQueuedCount: Int
+        get() = downloads.count {
+            it.state == SyncDownloadState.Queued || it.state == SyncDownloadState.Paused
+        }
+
+    /** FAILED download rows — added to the "Failed" bucket. */
+    val downloadFailedCount: Int get() = downloads.count { it.state == SyncDownloadState.Failed }
+
+    /** Combined Transferring count (uploads + active downloads) for the chip + pill. */
+    val combinedTransferringCount: Int get() = transferringCount + downloadingCount
+
+    /** Combined Queued count (uploads + queued/paused downloads) for the chip. */
+    val combinedQueuedCount: Int get() = queuedCount + downloadQueuedCount
+
+    /** Combined Failed count (uploads + failed downloads) for the chip. */
+    val combinedFailedCount: Int get() = failedCount + downloadFailedCount
+
+    /**
+     * Combined "All" total: every in-flight upload + every download row + open
+     * conflicts. The three feeds are disjoint sets, so summing never
+     * double-counts. Drives the "All" chip badge.
+     */
+    val combinedTotalCount: Int get() = transfersTotalCount + downloads.size + conflictsCount
 }

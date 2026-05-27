@@ -5,6 +5,7 @@ import com.plcoding.foldio.upload.domain.UploadProgressObserver
 import app.cash.turbine.test
 import com.plcoding.foldio.auth.test.FakeNetworkObserver
 import com.plcoding.foldio.core.domain.util.Result
+import com.plcoding.foldio.downloads.presentation.fakes.FakeDownloadRepository
 import com.plcoding.foldio.core.presentation.filepicker.PickResult
 import com.plcoding.foldio.core.presentation.filepicker.PickedFile
 import com.plcoding.foldio.upload.domain.UploadError
@@ -81,6 +82,7 @@ class FileBrowserViewModelBatchUploadTest {
             sourceFileFactory = sourceFileFactory,
             uploadProgressObserver = uploadProgressObserver.asObserver(),
             batchUploadAggregator = aggregator,
+            downloadRepository = FakeDownloadRepository(),
         ),
         aggregator = aggregator,
     )

@@ -69,6 +69,9 @@ import com.plcoding.foldio.core.domain.crypto.MasterKeyStore
 import com.plcoding.foldio.core.domain.crypto.MasterKeyVault
 import kotlinx.coroutines.launch
 import org.koin.compose.koinInject
+import com.plcoding.foldio.downloads.presentation.offline.OfflineFilesEvent
+import com.plcoding.foldio.downloads.presentation.offline.OfflineFilesScreen
+import com.plcoding.foldio.downloads.presentation.offline.OfflineFilesViewModel
 import org.koin.compose.viewmodel.koinViewModel
 import org.koin.core.parameter.parametersOf
 
@@ -522,16 +525,25 @@ fun NavGraphBuilder.homeNavGraph(navController: NavController) {
             )
         }
 
-        // Program scaffold (ADR-018): Offline / downloaded files list, pushed
-        // from Settings → "Manage offline files". Placeholder; the Downloads
-        // feature (W5b) fills the real OfflineFilesScreen + back-nav here.
+        // W5b / ADR-018: Offline / downloaded files list, pushed from Settings →
+        // "Manage offline files" (Figma 1650:10319). Lists COMPLETED downloads
+        // with a per-row evict affordance; back-nav pops to Settings.
         composable<OfflineFilesRoute> {
-            Box(
-                modifier = Modifier.fillMaxSize(),
-                contentAlignment = Alignment.Center
-            ) {
-                Text("Offline Files")
+            val viewModel = koinViewModel<OfflineFilesViewModel>()
+            // Observation bootstraps on first collection via the VM's
+            // `.onStart {}` operator — no imperative onStart() call.
+            val state by viewModel.state.collectAsStateWithLifecycle()
+
+            ObserveAsEvents(viewModel.events) { event ->
+                when (event) {
+                    OfflineFilesEvent.NavigateBack -> navController.popBackStack()
+                }
             }
+
+            OfflineFilesScreen(
+                state = state,
+                onAction = viewModel::onAction,
+            )
         }
 
         // W5a-1 — Sync tab shell: status header + connectivity banners +

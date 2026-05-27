@@ -41,4 +41,26 @@ sealed interface SyncAction {
      * without changing the screen contract.
      */
     data class OnConflictClick(val fileId: String) : SyncAction
+
+    /**
+     * User tapped the × on an in-flight download row (W5b / ADR-018). Aborts the
+     * download and drops partial bytes (`DownloadRepository.cancelDownload`). The
+     * row disappears on the next `observeDownloads()` emission — no optimistic
+     * removal (the feed is the single source of truth).
+     */
+    data class OnCancelDownload(val fileId: String) : SyncAction
+
+    /**
+     * User tapped Retry on a FAILED download row (W5b / ADR-018). Re-queues the
+     * download for the same version (`DownloadRepository.queueDownload`); the row
+     * reclassifies Failed→Queued/Downloading via the next feed emission. Carries
+     * the row's resolved [displayName] so the re-queue passes it straight back
+     * (ARCH-001: the caller supplies the name; the downloads layer never resolves
+     * it from the file-management data layer).
+     */
+    data class OnRetryDownload(
+        val fileId: String,
+        val versionId: String,
+        val displayName: String,
+    ) : SyncAction
 }
