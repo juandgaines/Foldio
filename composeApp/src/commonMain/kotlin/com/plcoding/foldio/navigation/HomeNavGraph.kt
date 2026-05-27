@@ -438,6 +438,18 @@ fun NavGraphBuilder.homeNavGraph(navController: NavController) {
             }
         }
 
+        // Program scaffold (ADR-018): Offline / downloaded files list, pushed
+        // from Settings → "Manage offline files". Placeholder; the Downloads
+        // feature (W5b) fills the real OfflineFilesScreen + back-nav here.
+        composable<OfflineFilesRoute> {
+            Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.Center
+            ) {
+                Text("Offline Files")
+            }
+        }
+
         // W5a-1 — Sync tab shell: status header + connectivity banners +
         // scope chips + empty states. The VM is a pure consumer of
         // SyncRepository.status; it does not own the SSE lifecycle. Active

@@ -307,6 +307,11 @@ class FileBrowserViewModel(
             }
             is FileBrowserAction.PickerResult -> onPickerResult(action.result)
             FileBrowserAction.RetryUpload -> retryLastUpload()
+            // Program scaffold (ADR-018/019/020): no-op stubs. Downloads (C)
+            // fills OnDownloadClick → queueDownload; External-Edit (D) fills
+            // OnEditClick → download-gated SAF edit round-trip.
+            is FileBrowserAction.OnDownloadClick -> Unit
+            is FileBrowserAction.OnEditClick -> Unit
             FileBrowserAction.CancelAllBatchUploads -> cancelAllBatchUploads()
             is FileBrowserAction.CancelBatchUploadRow -> cancelBatchUploadRow(action.uploadId)
             is FileBrowserAction.RetryBatchUploadRow -> retryBatchUploadRow(action.uploadId)

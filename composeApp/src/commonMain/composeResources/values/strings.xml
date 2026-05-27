@@ -601,4 +601,12 @@
     <string name="batch_upload_action_cancel">Cancel</string>
     <!-- AC-R5-2d-044 snackbar copy for over-cap selection. -->
     <string name="batch_upload_too_large_template">You selected %1$d files — maximum is %2$d. Please select fewer files.</string>
+
+    <!-- ===== W5a-5 ops pill ===== (feature A appends here; bare apostrophes only) -->
+
+    <!-- ===== settings ===== (feature B appends here; bare apostrophes only) -->
+
+    <!-- ===== downloads ===== (feature C appends here; bare apostrophes only) -->
+
+    <!-- ===== external-edit ===== (feature D appends here; bare apostrophes only) -->
 </resources>

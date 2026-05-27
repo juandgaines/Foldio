@@ -5,8 +5,11 @@ import com.plcoding.foldio.conflicts.di.conflictsModule
 import com.plcoding.foldio.core.data.network.DeviceIdProvider
 import com.plcoding.foldio.core.logging.FoldioLogger
 import com.plcoding.foldio.deviceinfo.di.deviceInfoModule
+import com.plcoding.foldio.downloads.di.downloadsModule
+import com.plcoding.foldio.externaledit.di.externalEditModule
 import com.plcoding.foldio.filemanagement.di.fileManagementModule
 import com.plcoding.foldio.home.di.homeModule
+import com.plcoding.foldio.settings.di.settingsModule
 import com.plcoding.foldio.sync.di.syncModule
 import com.plcoding.foldio.upload.di.uploadModule
 import org.koin.core.context.startKoin
@@ -58,6 +61,10 @@ fun initKoin(
             conflictsModule,
             syncModule,
             uploadModule,
+            // Program scaffold (ADR-018/019/020) — empty until each feature fills it.
+            settingsModule,
+            downloadsModule,
+            externalEditModule,
         )
     }
     // Wave 3: the SSE event dispatcher binds `SyncRepository.events` to cache

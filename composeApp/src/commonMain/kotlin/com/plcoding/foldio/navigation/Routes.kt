@@ -91,6 +91,15 @@ data object SyncRoute
 data object SettingsRoute
 
 /**
+ * Offline / downloaded files list (ADR-018). A sub-screen pushed from
+ * Settings → "Manage offline files" — NOT a bottom-bar tab. The screen body
+ * is filled by the Downloads feature (W5b); this route + a placeholder
+ * composable are scaffolded up front so Settings can link to it in parallel.
+ */
+@Serializable
+data object OfflineFilesRoute
+
+/**
  * Search route.
  *
  * [currentFolderId] — folder the user was browsing when they tapped Search.
