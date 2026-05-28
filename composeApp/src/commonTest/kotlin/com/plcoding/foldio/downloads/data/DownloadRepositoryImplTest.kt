@@ -235,6 +235,12 @@ private class FakeDownloadDao : DownloadDao {
         }
     }
 
+    override suspend fun updateDisplayNameIfPresent(fileId: String, displayName: String) {
+        rows.update { current ->
+            current.map { if (it.fileId == fileId) it.copy(displayName = displayName) else it }
+        }
+    }
+
     override suspend fun delete(fileId: String) {
         rows.update { current -> current.filterNot { it.fileId == fileId } }
     }

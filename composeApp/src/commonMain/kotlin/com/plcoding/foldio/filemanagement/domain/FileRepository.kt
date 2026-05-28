@@ -185,15 +185,34 @@ interface FileRepository {
     /**
      * Drops the single cached row for [itemId] plus its remote-keys entry.
      *
-     * Called from SSE `ITEM_CREATED` / `ITEM_UPDATED` / `ITEM_DELETED` handlers in
-     * `SyncEventDispatcher`. Because Room auto-invalidates any `PagingSource` whose
-     * underlying query result changed, deleting the row is enough to make the paged
-     * browser re-query; the `FilesRemoteMediator` will then re-fetch the affected
-     * parent's page on the next load.
+     * Called from SSE `ITEM_DELETED` handlers in `SyncEventDispatcher` (and
+     * `FULL_SYNC_REQUIRED` via [invalidateAll]). The DELETE path is the only
+     * one that should drop the row outright — for CREATED / UPDATED use
+     * [refreshItem] instead, which keeps the row alive across the swap so
+     * Paging never observes a delete-then-reappear flicker (issue #155).
      *
      * Silently no-ops if [itemId] is not in the cache.
      */
     suspend fun invalidateItem(itemId: String)
+
+    /**
+     * Fetches the canonical state of [itemId] from the server and **upserts**
+     * it into the local Room cache. Used for SSE `ITEM_CREATED` /
+     * `ITEM_UPDATED` instead of the older delete-then-refetch path: an upsert
+     * is a single atomic Room emission that Paging observes as the same row
+     * with updated fields (e.g. `currentVersionId`, `parentId`, `name`,
+     * `updatedAt`), so the UI does **not** dip to "row absent" between events.
+     *
+     * Returns the fresh [Item] so callers can react to derived state (e.g.
+     * the downloads aligner updating `downloads.displayName` on rename). On
+     * 404 the server says the item is genuinely gone — the impl falls back
+     * to [invalidateItem] and returns `Result.Failure(DataError.Remote.NOT_FOUND)`
+     * so the caller can decide whether to surface it.
+     *
+     * (Phase 6c device triage, issue #155 — file briefly disappears during
+     * edit save-back because [invalidateItem] was being used for UPDATED.)
+     */
+    suspend fun refreshItem(itemId: String): Result<Item, DataError>
 
     /**
      * Drops every cached item plus every remote-keys row. Called from SSE

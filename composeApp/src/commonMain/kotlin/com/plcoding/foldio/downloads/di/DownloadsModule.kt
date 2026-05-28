@@ -63,4 +63,13 @@ val downloadsModule: Module = module {
     // files). Consumes DownloadRepository only; navigation Route types never
     // reach it (the route carries no args).
     viewModelOf(::OfflineFilesViewModel)
+
+    // Phase 6c device triage (issue #150) — keeps the `downloads` table aligned
+    // with item-lifecycle SSE events. Injected into SyncEventDispatcher.
+    single {
+        com.plcoding.foldio.downloads.data.DownloadsAligner(
+            downloadDao = get(),
+            downloadRepository = get(),
+        )
+    }
 }

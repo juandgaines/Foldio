@@ -355,6 +355,33 @@ internal class FileRepositoryImpl(
         remoteKeysDao.deleteById(itemId)
     }
 
+    /**
+     * Refetch-then-upsert path used by SSE ITEM_CREATED / ITEM_UPDATED so
+     * Paging observes the change as a single in-place row update instead of
+     * the older delete-then-reappear flicker (issue #155).
+     *
+     * Fall-throughs:
+     * - **404** → server says the item is gone. Fall back to [invalidateItem]
+     *   so local state matches; return `Result.Failure(NOT_FOUND)`.
+     * - **Network / other** → do NOT touch the local row; surface the failure
+     *   to the caller. The next REFRESH will reconcile.
+     */
+    override suspend fun refreshItem(itemId: String): Result<Item, DataError> {
+        return when (val apiResult = filesApiService.getItem(itemId)) {
+            is Result.Success -> {
+                val item = apiResult.data.toDomain()
+                itemDao.upsert(item.toEntity())
+                Result.Success(item)
+            }
+            is Result.Failure -> {
+                if (apiResult.error == DataError.Remote.NOT_FOUND) {
+                    invalidateItem(itemId)
+                }
+                Result.Failure(apiResult.error)
+            }
+        }
+    }
+
     override suspend fun invalidateAll() {
         itemDao.clearAll()
         remoteKeysDao.clearAll()
