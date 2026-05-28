@@ -34,6 +34,21 @@ class HomeViewModel(
     private val _state = MutableStateFlow(HomeState())
 
     /**
+     * Idempotency guard for the `.onStart {}` block below. Without it, every
+     * `.stateIn(WhileSubscribed)` re-subscription (e.g. user navigates away
+     * from Home and back inside the 5s grace window, or just past it on a
+     * normal re-entry) re-runs `onStart {}` and re-launches every observer
+     * with `.launchIn(viewModelScope)` — they're tied to VM lifetime, not the
+     * StateFlow subscription, so they pile up. After N navigations there are
+     * N collectors on each observed flow, and a single upstream emission
+     * triggers N state updates / N one-shot loads. Matches the existing
+     * `FileBrowserViewModel.observersStarted` pattern (see its KDoc).
+     * (Phase 6c device triage, issue #3 — the user reported duplicate
+     * snackbars from event paths that share this VM antipattern.)
+     */
+    private var observersStarted = false
+
+    /**
      * State exposed to the UI. PR #63 fix-loop-2 — supersedes the imperative
      * `fun onStart()` pattern: subscription itself bootstraps the network
      * observer, sync observer, session-info hydration, and the initial
@@ -44,6 +59,8 @@ class HomeViewModel(
      */
     val state: StateFlow<HomeState> = _state
         .onStart {
+            if (observersStarted) return@onStart
+            observersStarted = true
             observeNetworkStatus()
             observeSyncStatus()
             hydrateUserInitial()

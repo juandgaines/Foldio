@@ -24,6 +24,7 @@ import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
@@ -240,6 +241,62 @@ class HomeViewModelTest {
         assertNull(vm.state.value.userInitial)
         job.cancel()
     }
+
+    // --- Phase 6c device triage — issue #3 ----------------------------------
+    //
+    // REGRESSION: HomeViewModel's `_state.onStart {}` block was unguarded
+    // (no `observersStarted` flag like FileBrowserViewModel uses), so every
+    // re-subscription past the `WhileSubscribed(5s)` grace window re-launched
+    // every observer with `.launchIn(viewModelScope)` and re-ran the one-shot
+    // loads. After N navigations there were N collectors stacked on each
+    // observed flow, N one-shot getStorageSummary/getRecentFiles calls, and
+    // a single upstream emission would trigger N state updates. The fix adds
+    // the canonical observersStarted guard (matches FileBrowserViewModel).
+
+    @Test
+    fun `re-subscribing to state does not re-run onStart observers or one-shot loads`() = runTest {
+        val repo = FakeHomeRepository(
+            storageResult = Result.Success(sampleStorage()),
+            recentsResult = Result.Success(listOf(sampleItem())),
+        )
+        val vm = HomeViewModel(
+            homeRepository = repo,
+            networkObserver = FakeNetworkObserver(connected = true),
+            syncRepository = FakeSyncRepository(SyncStatus.SYNCED),
+            sessionManager = FakeSessionManager(email = "jane@example.com"),
+        )
+
+        // First subscription: onStart fires, observers launch, loads run.
+        val first = subscribe(vm, this)
+        advanceUntilIdle()
+        val firstStorageCalls = repo.storageCallCount
+        val firstRecentsCalls = repo.recentsCallCount
+        assertEquals(1, firstStorageCalls, "getStorageSummary must be called exactly once after first subscribe")
+        assertEquals(1, firstRecentsCalls, "getRecentFiles must be called exactly once after first subscribe")
+        first.cancel()
+        advanceUntilIdle()
+
+        // Wait past the WhileSubscribed grace window (5_000ms in HomeViewModel)
+        // so the stateIn pipeline tears down its upstream and the next subscribe
+        // re-runs onStart.
+        advanceTimeBy(6_000L)
+
+        // Second subscription: onStart fires again — but the guard must prevent
+        // re-launching observers and re-issuing the one-shot loads.
+        val second = subscribe(vm, this)
+        advanceUntilIdle()
+        assertEquals(
+            firstStorageCalls,
+            repo.storageCallCount,
+            "getStorageSummary must NOT be called a second time on re-subscribe (observersStarted guard)",
+        )
+        assertEquals(
+            firstRecentsCalls,
+            repo.recentsCallCount,
+            "getRecentFiles must NOT be called a second time on re-subscribe (observersStarted guard)",
+        )
+        second.cancel()
+    }
 }
 
 private fun sampleStorage(): StorageUsage = StorageUsage(
@@ -269,8 +326,18 @@ private class FakeHomeRepository(
     private val storageResult: Result<StorageUsage, DataError>,
     private val recentsResult: Result<List<Item>, DataError>,
 ) : HomeRepository {
-    override suspend fun getStorageSummary(): Result<StorageUsage, DataError> = storageResult
-    override suspend fun getRecentFiles(limit: Int): Result<List<Item>, DataError> = recentsResult
+    var storageCallCount = 0
+        private set
+    var recentsCallCount = 0
+        private set
+    override suspend fun getStorageSummary(): Result<StorageUsage, DataError> {
+        storageCallCount++
+        return storageResult
+    }
+    override suspend fun getRecentFiles(limit: Int): Result<List<Item>, DataError> {
+        recentsCallCount++
+        return recentsResult
+    }
 }
 
 private class FakeNetworkObserver(connected: Boolean) : NetworkObserver {
