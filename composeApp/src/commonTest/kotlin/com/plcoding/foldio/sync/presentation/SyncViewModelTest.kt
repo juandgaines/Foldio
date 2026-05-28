@@ -19,7 +19,7 @@ import com.plcoding.foldio.filemanagement.domain.Item
 import com.plcoding.foldio.filemanagement.domain.PaginatedItems
 import com.plcoding.foldio.filemanagement.domain.SortBy
 import com.plcoding.foldio.filemanagement.domain.SortOrder
-import com.plcoding.foldio.filemanagement.domain.StorageUsage
+import com.plcoding.foldio.core.domain.storage.StorageUsage
 import com.plcoding.foldio.sync.domain.SyncEvent
 import com.plcoding.foldio.sync.domain.SyncPreferences
 import com.plcoding.foldio.sync.domain.SyncRepository

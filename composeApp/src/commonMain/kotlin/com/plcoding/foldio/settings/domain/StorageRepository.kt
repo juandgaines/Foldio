@@ -2,7 +2,7 @@ package com.plcoding.foldio.settings.domain
 
 import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.Result
-import com.plcoding.foldio.filemanagement.domain.StorageUsage
+import com.plcoding.foldio.core.domain.storage.StorageUsage
 
 /**
  * Reads the user's server-side storage quota + usage for the Settings →

@@ -1,6 +1,7 @@
 package com.plcoding.foldio.filemanagement.domain
 
 import androidx.paging.PagingData
+import com.plcoding.foldio.core.domain.storage.StorageUsage
 import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.EmptyResult
 import com.plcoding.foldio.core.domain.util.Result

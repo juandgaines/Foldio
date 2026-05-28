@@ -16,7 +16,7 @@ import com.plcoding.foldio.filemanagement.domain.RecentSearch
 import com.plcoding.foldio.filemanagement.domain.RecentSearchesRepository
 import com.plcoding.foldio.filemanagement.domain.SortBy
 import com.plcoding.foldio.filemanagement.domain.SortOrder
-import com.plcoding.foldio.filemanagement.domain.StorageUsage
+import com.plcoding.foldio.core.domain.storage.StorageUsage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow

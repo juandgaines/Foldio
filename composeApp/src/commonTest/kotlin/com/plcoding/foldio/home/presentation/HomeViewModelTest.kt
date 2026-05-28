@@ -8,7 +8,7 @@ import com.plcoding.foldio.core.domain.util.Result
 import com.plcoding.foldio.filemanagement.domain.FileKind
 import com.plcoding.foldio.filemanagement.domain.FileType
 import com.plcoding.foldio.filemanagement.domain.Item
-import com.plcoding.foldio.filemanagement.domain.StorageUsage
+import com.plcoding.foldio.core.domain.storage.StorageUsage
 import com.plcoding.foldio.home.domain.HomeRepository
 import com.plcoding.foldio.sync.domain.SyncEvent
 import com.plcoding.foldio.sync.domain.SyncRepository
@@ -247,9 +247,11 @@ private fun sampleStorage(): StorageUsage = StorageUsage(
     usedBytes = 4_000_000_000L,
     versionHistoryBytes = 100_000_000L,
     breakdown = mapOf(
-        FileKind.IMAGE to 2_000_000_000L,
-        FileKind.VIDEO to 1_500_000_000L,
-        FileKind.DOCUMENT to 500_000_000L,
+        // Wire-keyed (Phase 6c — StorageUsage moved to core/domain, so the
+        // breakdown is now Map<String, Long> keyed by FileKind.wire).
+        FileKind.IMAGE.wire to 2_000_000_000L,
+        FileKind.VIDEO.wire to 1_500_000_000L,
+        FileKind.DOCUMENT.wire to 500_000_000L,
     ),
 )
 
