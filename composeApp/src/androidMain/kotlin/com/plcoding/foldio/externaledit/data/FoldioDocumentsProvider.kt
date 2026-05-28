@@ -9,7 +9,11 @@ import android.os.ParcelFileDescriptor
 import android.provider.DocumentsContract.Document
 import android.provider.DocumentsContract.Root
 import android.provider.DocumentsProvider
+import com.plcoding.foldio.auth.di.ApplicationScopeQualifier
+import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
 import com.plcoding.foldio.core.logging.FoldioLogger
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
@@ -40,9 +44,17 @@ internal class FoldioDocumentsProvider : DocumentsProvider(), KoinComponent {
 
     private val coordinator: ExternalEditCoordinator by inject()
     private val logger: FoldioLogger by inject()
+    private val dispatchers: DispatcherProvider by inject()
+    // App-lifetime scope (same one AuthRepositoryImpl, SessionManagerImpl, the
+    // sync dispatcher, and EditTempSweeper use). The CLOSE-listener's
+    // version-mint is fire-and-forget — launched here so it does NOT block the
+    // callbackHandler thread for the duration of the chunked-upload pipeline
+    // and never tears down with a caller scope. (Phase 6c review finding on
+    // PR #127 — FoldioDocumentsProvider.kt:109.)
+    private val applicationScope: CoroutineScope by inject(qualifier = ApplicationScopeQualifier)
 
-    // Dedicated thread for the close-listener so the version-mint work never
-    // runs on a binder thread holding the editor's file descriptor.
+    // Dedicated thread for the close-listener so the version-mint dispatch
+    // never runs on a binder thread holding the editor's file descriptor.
     private val callbackThread = HandlerThread("foldio-edit-close").apply { start() }
     private val callbackHandler = Handler(callbackThread.looper)
 
@@ -106,7 +118,15 @@ internal class FoldioDocumentsProvider : DocumentsProvider(), KoinComponent {
                 }
                 coordinator.discard(documentId)
             } else {
-                runBlocking { coordinator.captureNewVersion(documentId) }
+                // Fire-and-forget: launch on the application scope (IO
+                // dispatcher) so the callbackHandler thread is released
+                // immediately rather than pinned for the upload pipeline's
+                // duration. Cancellation is owned by the app scope — never the
+                // SAF callback. notifyChange runs after the launch returns
+                // (it just signals observers; the actual mint is in flight).
+                applicationScope.launch(dispatchers.io) {
+                    coordinator.captureNewVersion(documentId)
+                }
                 runCatching {
                     context?.contentResolver?.notifyChange(buildDocumentUri(documentId), null)
                 }

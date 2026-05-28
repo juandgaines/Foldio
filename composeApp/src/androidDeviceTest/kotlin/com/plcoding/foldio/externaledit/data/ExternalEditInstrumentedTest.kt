@@ -78,6 +78,17 @@ class ExternalEditInstrumentedTest {
                 module {
                     single { coordinator }
                     single<FoldioLogger> { silentLogger }
+                    // FoldioDocumentsProvider now also resolves DispatcherProvider
+                    // and the app-lifetime scope (Phase 6c — replaces runBlocking
+                    // in the close-listener with a fire-and-forget launch).
+                    single<com.plcoding.foldio.core.domain.coroutines.DispatcherProvider> { dispatchers }
+                    single<kotlinx.coroutines.CoroutineScope>(
+                        qualifier = com.plcoding.foldio.auth.di.ApplicationScopeQualifier,
+                    ) {
+                        kotlinx.coroutines.CoroutineScope(
+                            kotlinx.coroutines.SupervisorJob() + dispatchers.io,
+                        )
+                    }
                 },
             )
         }
