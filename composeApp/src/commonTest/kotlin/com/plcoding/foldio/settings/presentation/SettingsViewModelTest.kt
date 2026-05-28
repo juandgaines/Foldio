@@ -108,20 +108,10 @@ class SettingsViewModelTest {
         job.cancel()
     }
 
-    @Test
-    fun background_sync_toggle_writes_setting() = runTest {
-        val prefs = FakeSettingsPreferences()
-        val vm = buildVm(settingsPreferences = prefs)
-        val job = subscribe(vm, this)
-        advanceUntilIdle()
-
-        vm.onAction(SettingsAction.OnBackgroundSyncChange(false))
-        advanceUntilIdle()
-
-        assertFalse(prefs.backgroundSync.value)
-        assertFalse(vm.state.value.backgroundSyncEnabled)
-        job.cancel()
-    }
+    // background_sync_toggle_writes_setting deleted in Phase 6c (issue #6) —
+    // the toggle it covered is gone from Settings. Per kmp-improvement-pipeline
+    // Upgrade-track rule 11, deleting a test is allowed when the underlying
+    // contract intentionally changes.
 
     @Test
     fun theme_select_writes_preference_and_closes_picker() = runTest {
@@ -299,15 +289,12 @@ class SettingsViewModelTest {
     private class FakeSettingsPreferences : SettingsPreferences {
         val theme = MutableStateFlow(ThemeMode.SYSTEM)
         val autoLock = MutableStateFlow(AutoLockTimeout.DEFAULT)
-        val backgroundSync = MutableStateFlow(true)
         val biometricOptedOut = MutableStateFlow(false)
         override val themeMode: Flow<ThemeMode> = theme
         override val autoLockTimeout: Flow<AutoLockTimeout> = autoLock
-        override val backgroundSyncEnabled: Flow<Boolean> = backgroundSync
         override val userOptedOutOfBiometric: Flow<Boolean> = biometricOptedOut
         override suspend fun setThemeMode(mode: ThemeMode) { theme.value = mode }
         override suspend fun setAutoLockTimeout(timeout: AutoLockTimeout) { autoLock.value = timeout }
-        override suspend fun setBackgroundSyncEnabled(enabled: Boolean) { backgroundSync.value = enabled }
         override suspend fun setUserOptedOutOfBiometric(optedOut: Boolean) { biometricOptedOut.value = optedOut }
     }
 

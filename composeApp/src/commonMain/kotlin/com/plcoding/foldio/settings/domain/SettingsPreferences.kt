@@ -31,13 +31,9 @@ interface SettingsPreferences {
      */
     val autoLockTimeout: Flow<AutoLockTimeout>
 
-    /**
-     * When `true`, sync + uploads may continue while the app is backgrounded.
-     * Defaults to `true` so background sync works out of the box. Distinct from
-     * `SyncPreferences.syncWifiOnly`, which constrains the *network* used; this
-     * gates whether background work runs at all.
-     */
-    val backgroundSyncEnabled: Flow<Boolean>
+    // `backgroundSyncEnabled` preference removed in Phase 6c (issue #6) — the
+    // toggle it backed is gone from Settings until Figma specs a real
+    // cadence/behavior. See docs/pending/figma-impl-gaps.md.
 
     /**
      * `true` when the user has explicitly disabled biometric unlock in Settings.
@@ -60,9 +56,6 @@ interface SettingsPreferences {
 
     /** Persists the auto-lock window. */
     suspend fun setAutoLockTimeout(timeout: AutoLockTimeout)
-
-    /** Persists the background-sync toggle. */
-    suspend fun setBackgroundSyncEnabled(enabled: Boolean)
 
     /** Persists the user's explicit biometric opt-out flag. See [userOptedOutOfBiometric]. */
     suspend fun setUserOptedOutOfBiometric(optedOut: Boolean)
