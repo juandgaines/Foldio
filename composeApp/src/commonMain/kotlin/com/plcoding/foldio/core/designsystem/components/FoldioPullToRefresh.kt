@@ -92,12 +92,21 @@ fun FoldioPullToRefresh(
             state = state,
             contentAlignment = Alignment.TopCenter,
             indicator = {
-                PullToRefreshDefaults.Indicator(
-                    state = state,
-                    isRefreshing = isRefreshing,
-                    modifier = Modifier.align(Alignment.TopCenter),
-                    color = MaterialTheme.colorScheme.primary,
-                )
+                // Phase 6c device triage (issue #8): pre-fix, the M3 indicator
+                // rendered alongside the DS caption pill during refresh and the
+                // user saw TWO spinners. The fix gates Material's indicator on
+                // `!isRefreshing` — M3 still owns the PULL affordance (gesture
+                // arrow + threshold animation while the user drags) but yields
+                // to the DS caption pill once the refresh actually fires, so
+                // only ONE spinner is visible at any moment.
+                if (!isRefreshing) {
+                    PullToRefreshDefaults.Indicator(
+                        state = state,
+                        isRefreshing = isRefreshing,
+                        modifier = Modifier.align(Alignment.TopCenter),
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
             },
             content = { content() },
         )
