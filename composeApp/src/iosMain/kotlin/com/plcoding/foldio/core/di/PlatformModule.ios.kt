@@ -22,6 +22,8 @@ import com.plcoding.foldio.core.preferences.OnboardingPreferences
 import com.plcoding.foldio.core.preferences.OnboardingPreferencesImpl
 import com.plcoding.foldio.settings.data.IosCacheManager
 import com.plcoding.foldio.settings.domain.CacheManager
+import com.plcoding.foldio.downloads.data.DownloadCacheStore
+import com.plcoding.foldio.downloads.data.IosFileDownloadCacheStore
 import com.plcoding.foldio.upload.domain.BackgroundUploadScheduler
 import com.plcoding.foldio.upload.data.IosBackgroundUploadScheduler
 import com.plcoding.foldio.upload.data.IosFileTempCipherStore
@@ -140,4 +142,10 @@ actual val platformModule: Module = module {
     // decrypt-on-access cache under NSCachesDirectory. Bound here for symmetry
     // with the Android binding and because it touches platform directories.
     single<CacheManager> { IosCacheManager(get()) }
+
+    // R5.4 (ADR-019) — DownloadCacheStore iOS binding. File-backed under
+    // NSDocumentDirectory/download_cipher_cache (NOT caches/temp — an offline
+    // file must survive storage-pressure reclamation). Same file:// handle
+    // shape as Android so DownloadRepositoryImpl stays platform-agnostic.
+    single<DownloadCacheStore> { IosFileDownloadCacheStore(get()) }
 }

@@ -475,6 +475,7 @@ fun FileBrowserScreen(
             onRename = { onAction(FileBrowserAction.ShowRenameDialog(state.selectedItem)) },
             onMove = { onAction(FileBrowserAction.ShowMovePicker(state.selectedItem)) },
             onDelete = { onAction(FileBrowserAction.ShowDeleteDialog(state.selectedItem)) },
+            onDownload = { onAction(FileBrowserAction.OnDownloadClick(state.selectedItem)) },
         )
     }
 
@@ -1739,6 +1740,7 @@ private fun FileContextMenu(
     onRename: () -> Unit,
     onMove: () -> Unit,
     onDelete: () -> Unit,
+    onDownload: () -> Unit,
 ) {
     FoldioBottomSheet(
         onDismiss = onDismiss,
@@ -1791,7 +1793,10 @@ private fun FileContextMenu(
             BottomSheetAction(
                 icon = Icons.Default.Download,
                 label = "Download",
-                onClick = { /* Future wave */ },
+                // W5b / ADR-018/019: queue for offline access. Only a regular file
+                // with a current version is downloadable — disabled for folders.
+                enabled = item.type != FileType.FOLDER && item.currentVersionId != null,
+                onClick = onDownload,
             ),
             BottomSheetAction(
                 icon = Icons.Default.Share,

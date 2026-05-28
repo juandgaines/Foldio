@@ -29,6 +29,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudQueue
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Upload
@@ -125,6 +126,14 @@ import foldio.composeapp.generated.resources.sync_status_uploading
 import foldio.composeapp.generated.resources.sync_status_queued
 import foldio.composeapp.generated.resources.sync_status_item_error
 import foldio.composeapp.generated.resources.sync_queued_row_a11y
+import foldio.composeapp.generated.resources.sync_download_row_metadata
+import foldio.composeapp.generated.resources.sync_download_status_downloading
+import foldio.composeapp.generated.resources.sync_download_status_queued
+import foldio.composeapp.generated.resources.sync_download_status_paused
+import foldio.composeapp.generated.resources.sync_download_status_failed
+import foldio.composeapp.generated.resources.sync_download_row_a11y
+import foldio.composeapp.generated.resources.sync_download_state_row_a11y
+import foldio.composeapp.generated.resources.sync_download_cancel_a11y
 import org.jetbrains.compose.resources.stringResource
 import kotlin.math.roundToInt
 
@@ -206,12 +215,35 @@ fun SyncScreenContent(
             state.transfers.filter { it.status == SyncTransferStatus.Queued }
         else -> emptyList()
     }
+    // ADR-018 unified transfers: download rows join the same Transferring /
+    // Queued / Failed buckets as uploads. DOWNLOADING → Transferring;
+    // QUEUED + PAUSED → Queued; FAILED → Failed. The chip filter mirrors the
+    // upload split above so a chip narrows BOTH directions identically.
+    val downloadingRows = when (state.selectedChip) {
+        SyncScopeChip.ALL, SyncScopeChip.TRANSFERRING ->
+            state.downloads.filter { it.state == SyncDownloadState.Downloading }
+        else -> emptyList()
+    }
+    val queuedDownloadRows = when (state.selectedChip) {
+        SyncScopeChip.ALL, SyncScopeChip.QUEUED ->
+            state.downloads.filter {
+                it.state == SyncDownloadState.Queued || it.state == SyncDownloadState.Paused
+            }
+        else -> emptyList()
+    }
     // AC-W5a-3-023: the FAILED chip filters the body to the Failed section only.
     // ALL stacks it below the other sections. Any other chip hides it.
     val failedRows = if (
         state.selectedChip == SyncScopeChip.ALL || state.selectedChip == SyncScopeChip.FAILED
     ) {
         state.failed
+    } else {
+        emptyList()
+    }
+    val failedDownloadRows = if (
+        state.selectedChip == SyncScopeChip.ALL || state.selectedChip == SyncScopeChip.FAILED
+    ) {
+        state.downloads.filter { it.state == SyncDownloadState.Failed }
     } else {
         emptyList()
     }
@@ -226,7 +258,9 @@ fun SyncScreenContent(
         emptyList()
     }
     val showBody = uploadingRows.isNotEmpty() || queuedRows.isNotEmpty() ||
-        failedRows.isNotEmpty() || conflictRows.isNotEmpty()
+        failedRows.isNotEmpty() || conflictRows.isNotEmpty() ||
+        downloadingRows.isNotEmpty() || queuedDownloadRows.isNotEmpty() ||
+        failedDownloadRows.isNotEmpty()
 
     FoldioScaffold(
         modifier = modifier,
@@ -273,7 +307,8 @@ fun SyncScreenContent(
             // sync-rows-spec §9 + designer Ruling 2: the pill summarizes work that
             // is ACTIVELY in progress or has FAILED. Queued-but-not-started is NOT
             // "in progress" — an all-queued state (active=0) must hide the pill.
-            val pillVisible = state.transferringCount > 0 || state.transfersFailedCount > 0
+            val pillVisible = state.combinedTransferringCount > 0 ||
+                state.combinedFailedCount > 0
 
             // The body region fills the remaining height below the full-width
             // banner + chips. On wide screens it splits into two columns; the pill
@@ -293,6 +328,9 @@ fun SyncScreenContent(
                         queued = queuedRows,
                         failed = failedRows,
                         conflicts = conflictRows,
+                        downloading = downloadingRows,
+                        queuedDownloads = queuedDownloadRows,
+                        failedDownloads = failedDownloadRows,
                         emptyState = { SyncEmptyBody(state = state) },
                         onAction = onAction,
                         modifier = Modifier.fillMaxSize(),
@@ -321,6 +359,9 @@ fun SyncScreenContent(
                             queued = queuedRows,
                             failed = failedRows,
                             conflicts = conflictRows,
+                            downloading = downloadingRows,
+                            queuedDownloads = queuedDownloadRows,
+                            failedDownloads = failedDownloadRows,
                             // Phone bottom padding leaves room for the docked pill so
                             // the last row isn't occluded when transfers are active.
                             contentBottomPadding = if (pillVisible) 72.dp else 8.dp,
@@ -369,20 +410,25 @@ private fun SyncActivityBody(
     queued: List<SyncTransferRow>,
     failed: List<SyncFailedRow>,
     conflicts: List<SyncConflictRow>,
+    downloading: List<SyncDownloadRow>,
+    queuedDownloads: List<SyncDownloadRow>,
+    failedDownloads: List<SyncDownloadRow>,
     onAction: (SyncAction) -> Unit,
     modifier: Modifier = Modifier,
     contentBottomPadding: Dp = 8.dp,
 ) {
     // sync-rows-spec §1: body has 8dp top padding; cards are siblings with an
-    // 8dp inter-row gap (`flex flex-col gap-8`).
+    // 8dp inter-row gap (`flex flex-col gap-8`). ADR-018: download rows interleave
+    // into the SAME Transferring / Queued / Failed sections as uploads, rendered
+    // after the upload rows of each bucket (direction-aware chrome per row).
     LazyColumn(
         modifier = modifier,
         contentPadding = PaddingValues(top = 8.dp, bottom = contentBottomPadding),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        transferringSection(uploading, onAction)
-        queuedSection(queued, onAction)
-        failedSection(failed, onAction)
+        transferringSection(uploading, downloading, onAction)
+        queuedSection(queued, queuedDownloads, onAction)
+        failedSection(failed, failedDownloads, onAction)
         conflictsSection(conflicts, onAction)
     }
 }
@@ -402,12 +448,16 @@ private fun SyncTwoPaneBody(
     queued: List<SyncTransferRow>,
     failed: List<SyncFailedRow>,
     conflicts: List<SyncConflictRow>,
+    downloading: List<SyncDownloadRow>,
+    queuedDownloads: List<SyncDownloadRow>,
+    failedDownloads: List<SyncDownloadRow>,
     emptyState: @Composable () -> Unit,
     onAction: (SyncAction) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val leftEmpty = uploading.isEmpty() && queued.isEmpty()
-    val rightEmpty = conflicts.isEmpty() && failed.isEmpty()
+    val leftEmpty = uploading.isEmpty() && queued.isEmpty() &&
+        downloading.isEmpty() && queuedDownloads.isEmpty()
+    val rightEmpty = conflicts.isEmpty() && failed.isEmpty() && failedDownloads.isEmpty()
     if (leftEmpty && rightEmpty) {
         // AC-W5a-4-019 empty-pane behaviour: both panes empty → one centred
         // all-synced empty state spanning the full content width.
@@ -426,8 +476,8 @@ private fun SyncTwoPaneBody(
             contentPadding = PaddingValues(top = 8.dp, bottom = 8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            transferringSection(uploading, onAction)
-            queuedSection(queued, onAction)
+            transferringSection(uploading, downloading, onAction)
+            queuedSection(queued, queuedDownloads, onAction)
         }
         // 1dp outlineVariant vertical divider, full body height (matches the
         // file-browser two-pane divider).
@@ -447,25 +497,37 @@ private fun SyncTwoPaneBody(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             conflictsSection(conflicts, onAction)
-            failedSection(failed, onAction)
+            failedSection(failed, failedDownloads, onAction)
         }
     }
 }
 
-/** Transferring section — header bound to the Uploading bucket. */
+/**
+ * Transferring section — header bound to the active (Uploading + Downloading)
+ * bucket (ADR-018). Upload rows render first, then download rows, each with
+ * direction-aware chrome. Present only when at least one row exists in either
+ * direction.
+ */
 private fun LazyListScope.transferringSection(
     uploading: List<SyncTransferRow>,
+    downloading: List<SyncDownloadRow>,
     onAction: (SyncAction) -> Unit,
 ) {
-    if (uploading.isEmpty()) return
+    if (uploading.isEmpty() && downloading.isEmpty()) return
     item(key = "transferring-header") {
         SyncSectionHeader(
             label = stringResource(Res.string.sync_transferring_section),
-            count = stringResource(Res.string.sync_transferring_section_count, uploading.size),
+            count = stringResource(
+                Res.string.sync_transferring_section_count,
+                uploading.size + downloading.size,
+            ),
         )
     }
     items(items = uploading, key = { "transfer-${it.uploadId}" }) { row ->
         SyncTransferItem(row = row, onAction = onAction)
+    }
+    items(items = downloading, key = { "download-${it.fileId}" }) { row ->
+        SyncDownloadItem(row = row, onAction = onAction)
     }
 }
 
@@ -475,17 +537,24 @@ private fun LazyListScope.transferringSection(
  */
 private fun LazyListScope.queuedSection(
     queued: List<SyncTransferRow>,
+    queuedDownloads: List<SyncDownloadRow>,
     onAction: (SyncAction) -> Unit,
 ) {
-    if (queued.isEmpty()) return
+    if (queued.isEmpty() && queuedDownloads.isEmpty()) return
     item(key = "queued-header") {
         SyncSectionHeader(
             label = stringResource(Res.string.sync_queued_section),
-            count = stringResource(Res.string.sync_queued_section_count, queued.size),
+            count = stringResource(
+                Res.string.sync_queued_section_count,
+                queued.size + queuedDownloads.size,
+            ),
         )
     }
     items(items = queued, key = { "queued-${it.uploadId}" }) { row ->
         SyncTransferItem(row = row, onAction = onAction)
+    }
+    items(items = queuedDownloads, key = { "queued-download-${it.fileId}" }) { row ->
+        SyncDownloadItem(row = row, onAction = onAction)
     }
 }
 
@@ -500,40 +569,53 @@ private fun LazyListScope.queuedSection(
  */
 private fun LazyListScope.failedSection(
     failed: List<SyncFailedRow>,
+    failedDownloads: List<SyncDownloadRow>,
     onAction: (SyncAction) -> Unit,
 ) {
-    if (failed.isEmpty()) return
+    if (failed.isEmpty() && failedDownloads.isEmpty()) return
     item(key = "failed-header") {
         SyncSectionHeader(
             label = stringResource(Res.string.sync_failed_section),
-            count = stringResource(Res.string.sync_failed_section_count, failed.size),
+            count = stringResource(
+                Res.string.sync_failed_section_count,
+                failed.size + failedDownloads.size,
+            ),
         )
     }
     // AC-W5a-3-013: "Retry all" + "Clear all" action chips below the header.
-    item(key = "failed-actions") {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 8.dp),
-        ) {
-            FoldioGhostButton(
-                text = stringResource(Res.string.sync_failed_retry_all),
-                onClick = { onAction(SyncAction.OnRetryAllFailed) },
-                size = FoldioButtonSize.XS,
-            )
-            HorizontalSpacer(width = 8.dp)
-            // Designer polish: "Clear all" is destructive-intent — render its ghost
-            // label in colorScheme.error (red), not neutral.
-            FoldioGhostButton(
-                text = stringResource(Res.string.sync_failed_clear_all),
-                onClick = { onAction(SyncAction.OnClearAllFailed) },
-                size = FoldioButtonSize.XS,
-                contentColor = MaterialTheme.colorScheme.error,
-            )
+    // These operate on the failed UPLOAD rows (the durable pending_uploads
+    // records). Failed downloads retry per-row (re-queue) and have no bulk
+    // "clear" — they evict naturally — so the section chips stay upload-scoped;
+    // shown only when there is at least one failed upload to act on.
+    if (failed.isNotEmpty()) {
+        item(key = "failed-actions") {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp),
+            ) {
+                FoldioGhostButton(
+                    text = stringResource(Res.string.sync_failed_retry_all),
+                    onClick = { onAction(SyncAction.OnRetryAllFailed) },
+                    size = FoldioButtonSize.XS,
+                )
+                HorizontalSpacer(width = 8.dp)
+                // Designer polish: "Clear all" is destructive-intent — render its ghost
+                // label in colorScheme.error (red), not neutral.
+                FoldioGhostButton(
+                    text = stringResource(Res.string.sync_failed_clear_all),
+                    onClick = { onAction(SyncAction.OnClearAllFailed) },
+                    size = FoldioButtonSize.XS,
+                    contentColor = MaterialTheme.colorScheme.error,
+                )
+            }
         }
     }
     items(items = failed, key = { "failed-${it.uploadId}" }) { row ->
         SyncFailedItem(row = row, onAction = onAction)
+    }
+    items(items = failedDownloads, key = { "failed-download-${it.fileId}" }) { row ->
+        SyncDownloadItem(row = row, onAction = onAction)
     }
 }
 
@@ -785,6 +867,120 @@ private fun SyncTransferItem(
 }
 
 /**
+ * A single Download card (ADR-018 unified transfers — the ⬇ mirror of
+ * [SyncTransferItem]). Same card chrome; the only direction-aware differences are
+ * the badge glyph (a download arrow), the status tail, and the per-state
+ * affordances:
+ *
+ *  - **Downloading** — `{size} · {percent}%` tail, blue download badge, × cancel,
+ *    and a 3dp determinate progress bar flush to the card bottom.
+ *  - **Queued / Paused** — `{size} · Queued|Paused` tail, neutral badge, × cancel,
+ *    no progress bar (no active fraction).
+ *  - **Failed** — `{size} · Download failed` tail, red error badge, an outlined
+ *    `↻ Retry` chip (re-queues the same version), and a × clear.
+ *
+ * Downloads have no folder context in [SyncDownloadRow] (they originate from a
+ * file id, not a destination folder), so the metadata line drops the folder
+ * segment. `COMPLETED` never reaches here — the VM filters it out (it surfaces on
+ * the Offline Files screen instead).
+ */
+@Composable
+private fun SyncDownloadItem(
+    row: SyncDownloadRow,
+    onAction: (SyncAction) -> Unit,
+) {
+    val isDownloading = row.state == SyncDownloadState.Downloading
+    val isFailed = row.state == SyncDownloadState.Failed
+    val percent = (row.progressFraction * 100).roundToInt().coerceIn(0, 100)
+    val tail = when (row.state) {
+        SyncDownloadState.Downloading ->
+            stringResource(Res.string.sync_download_row_metadata, percent)
+        SyncDownloadState.Queued -> stringResource(Res.string.sync_download_status_queued)
+        SyncDownloadState.Paused -> stringResource(Res.string.sync_download_status_paused)
+        SyncDownloadState.Failed -> stringResource(Res.string.sync_download_status_failed)
+    }
+    val metadata = syncRowMetadata(
+        folderName = null,
+        sizeBytes = row.sizeBytes,
+        tail = tail,
+    )
+    val rowDescription = if (isDownloading) {
+        stringResource(Res.string.sync_download_row_a11y, row.displayName, percent)
+    } else {
+        stringResource(Res.string.sync_download_state_row_a11y, row.displayName, tail)
+    }
+    val cancelDescription =
+        stringResource(Res.string.sync_download_cancel_a11y, row.displayName)
+
+    SyncRowCard(
+        // Downloading rows pin the progress bar to the bottom edge; every other
+        // state has no active fraction and gets no bar.
+        bottomBar = if (isDownloading) {
+            { SyncRowProgressBar(fraction = row.progressFraction) }
+        } else {
+            null
+        },
+        modifier = Modifier
+            .testTag("sync-download-row")
+            .semantics { contentDescription = rowDescription },
+    ) {
+        SyncFileTypeIcon(displayName = row.displayName)
+        HorizontalSpacer(width = 12.dp)
+        SyncRowTextColumn(
+            name = row.displayName,
+            metadata = metadata,
+            metadataColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(1f),
+        )
+        HorizontalSpacer(width = 8.dp)
+        if (isFailed) {
+            // Re-queue the same version. Mirrors the upload retry chip.
+            SyncRetryChip(
+                onClick = {
+                    onAction(
+                        SyncAction.OnRetryDownload(row.fileId, row.versionId, row.displayName),
+                    )
+                },
+            )
+            HorizontalSpacer(width = 8.dp)
+            SyncBadge(
+                icon = Icons.Default.ErrorOutline,
+                background = MaterialTheme.colorScheme.error,
+                contentDescription = stringResource(Res.string.sync_download_status_failed),
+            )
+        } else if (isDownloading) {
+            // Blue download badge — STATUS, no tap (mirrors the upload badge).
+            SyncBadge(
+                icon = Icons.Default.Download,
+                background = MaterialTheme.colorScheme.primary,
+                contentDescription = stringResource(Res.string.sync_download_status_downloading),
+            )
+        } else {
+            // Queued / Paused — neutral waiting badge.
+            SyncBadge(
+                icon = Icons.Default.CloudQueue,
+                background = MaterialTheme.colorScheme.onSurfaceVariant,
+                contentDescription = tail,
+            )
+        }
+        // × cancel (Downloading / Queued / Paused) or × clear (Failed) — both route
+        // to cancelDownload, which aborts + drops partial bytes. The row leaves on
+        // the next observeDownloads() emission.
+        IconButton(
+            onClick = { onAction(SyncAction.OnCancelDownload(row.fileId)) },
+            modifier = Modifier.size(24.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Default.Close,
+                contentDescription = cancelDescription,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp),
+            )
+        }
+    }
+}
+
+/**
  * Shared sync-row card chrome (sync-rows-spec §1): a 12dp-radius
  * `surfaceContainer` card, 72dp tall, with 16dp horizontal / 12dp vertical inner
  * padding. [content] is laid out in a center-aligned `Row` (the icon + text +
@@ -995,15 +1191,22 @@ private fun SyncTransfersPill(
     state: SyncState,
     modifier: Modifier = Modifier,
 ) {
+    // ADR-018: the pill summarises BOTH directions (uploads + downloads) via the
+    // combined counts, so "Syncing N items" / the failure copy reflects all
+    // in-flight transfers, not just uploads.
     val pillState = when {
-        state.transfersFailedCount > 0 && state.transferringCount == 0 ->
+        state.combinedFailedCount > 0 && state.combinedTransferringCount == 0 ->
             OperationsPillState.HAS_FAILURES
-        state.transfersFailedCount > 0 -> OperationsPillState.PARTIAL_FAILURE
+        state.combinedFailedCount > 0 -> OperationsPillState.PARTIAL_FAILURE
         else -> OperationsPillState.ACTIVE
     }
+    // The pill's total counts every surviving in-flight transfer row in both
+    // directions (uploads' total + the download rows). Conflicts are NOT a
+    // transfer, so they stay out of the pill's denominator.
+    val pillTotal = state.transfersTotalCount + state.downloads.size
     FoldioOperationsPill(
         state = pillState,
-        activeCount = state.transferringCount,
+        activeCount = state.combinedTransferringCount,
         onClick = {},
         // ADR-017 retired the Done state: a completed upload deletes its durable
         // row and leaves the feed, so there is no surviving "done" count to show.
@@ -1012,8 +1215,8 @@ private fun SyncTransfersPill(
         // rows are counted. (FLAG for team-lead: the §9 failure copy assumed a
         // done count that the durable model no longer tracks.)
         doneCount = 0,
-        totalCount = state.transfersTotalCount,
-        failedCount = state.transfersFailedCount,
+        totalCount = pillTotal,
+        failedCount = state.combinedFailedCount,
         modifier = modifier,
     )
 }
@@ -1155,7 +1358,7 @@ private fun SyncScopeChipsRow(
                     SyncScopeChip.CONFLICTS ->
                         if (state.conflictsCount > 0) MaterialTheme.colorScheme.extended.warning else null
                     SyncScopeChip.FAILED ->
-                        if (state.failedCount > 0) MaterialTheme.colorScheme.error else null
+                        if (state.combinedFailedCount > 0) MaterialTheme.colorScheme.error else null
                     else -> null
                 },
                 onClick = { onChipSelected(chip) },
@@ -1227,15 +1430,16 @@ private fun chipLabel(chip: SyncScopeChip): String = when (chip) {
 }
 
 private fun chipCount(chip: SyncScopeChip, state: SyncState): Int = when (chip) {
-    // "All" = every tracked item across both live feeds: the durable upload feed
-    // (uploading + queued + failed, all covered by transfersTotalCount) PLUS the
-    // open conflicts (W5a-4). The two feeds are disjoint sets, so summing never
-    // double-counts. The badge renders the zero when both are empty (spec §7c).
-    SyncScopeChip.ALL -> state.transfersTotalCount + state.conflictsCount
-    SyncScopeChip.TRANSFERRING -> state.transferringCount
-    SyncScopeChip.QUEUED -> state.queuedCount
+    // "All" = every tracked item across the live feeds: the durable upload feed
+    // (uploading + queued + failed, covered by transfersTotalCount), the download
+    // feed (ADR-018), and the open conflicts (W5a-4). All three feeds are disjoint
+    // sets, so summing never double-counts. The badge renders the zero when all
+    // are empty (spec §7c).
+    SyncScopeChip.ALL -> state.combinedTotalCount
+    SyncScopeChip.TRANSFERRING -> state.combinedTransferringCount
+    SyncScopeChip.QUEUED -> state.combinedQueuedCount
     SyncScopeChip.CONFLICTS -> state.conflictsCount
-    SyncScopeChip.FAILED -> state.failedCount
+    SyncScopeChip.FAILED -> state.combinedFailedCount
 }
 
 /**

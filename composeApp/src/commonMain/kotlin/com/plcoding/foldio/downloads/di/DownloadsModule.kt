@@ -1,11 +1,16 @@
 package com.plcoding.foldio.downloads.di
 
+import com.plcoding.foldio.core.database.FoldioDatabase
 import com.plcoding.foldio.core.domain.crypto.DefaultFileDecryptor
 import com.plcoding.foldio.core.domain.crypto.FileDecryptor
 import com.plcoding.foldio.downloads.data.DefaultFileContentResolver
 import com.plcoding.foldio.downloads.data.DownloadApiService
+import com.plcoding.foldio.downloads.data.DownloadRepositoryImpl
 import com.plcoding.foldio.downloads.data.FileContentResolver
+import com.plcoding.foldio.downloads.domain.DownloadRepository
+import com.plcoding.foldio.downloads.presentation.offline.OfflineFilesViewModel
 import org.koin.core.module.Module
+import org.koin.core.module.dsl.viewModelOf
 import org.koin.dsl.module
 
 /**
@@ -37,4 +42,24 @@ val downloadsModule: Module = module {
             fileDecryptor = get(),
         )
     }
+
+    // W5b — DownloadDao surfaced from the shared FoldioDatabase (Room v6).
+    single { get<FoldioDatabase>().downloadDao() }
+
+    // W5b — foreground offline-download repository. DownloadCacheStore is bound
+    // platform-side (AndroidFileDownloadCacheStore / IosFileDownloadCacheStore)
+    // since the actuals need Context / NSDocumentDirectory.
+    single<DownloadRepository> {
+        DownloadRepositoryImpl(
+            apiService = get(),
+            downloadDao = get(),
+            cacheStore = get(),
+            dispatchers = get(),
+        )
+    }
+
+    // W5b presentation — Offline Files screen VM (Settings → Manage offline
+    // files). Consumes DownloadRepository only; navigation Route types never
+    // reach it (the route carries no args).
+    viewModelOf(::OfflineFilesViewModel)
 }

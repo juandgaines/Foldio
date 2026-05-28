@@ -1,0 +1,98 @@
+package com.plcoding.foldio.downloads.data
+
+import android.content.Context
+import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
+import java.io.File
+
+/**
+ * Android file-backed [DownloadCacheStore] (R5.4 / ADR-019). Mirrors
+ * [com.plcoding.foldio.upload.data.AndroidFileTempCipherStore] but persists
+ * completed downloads rather than transient upload buffers.
+ *
+ * ## Location
+ *
+ * `context.filesDir/download_cipher_cache/<fileId>_<versionId>.bin`.
+ *
+ * `filesDir` (NOT `cacheDir`) because `cacheDir` is reclaimable by the OS
+ * under storage pressure — that would silently evict a user's offline file,
+ * violating CLAUDE.md §Offline. App-private; excluded from cloud backup via
+ * the production manifest's `android:allowBackup="false"`. Only [delete]
+ * (user eviction) or uninstall removes content.
+ *
+ * ## Thread + cancellation model
+ *
+ * All file IO is dispatched onto [DispatcherProvider.io] with cooperative
+ * [ensureActive] checks. [delete] runs in [NonCancellable] so eviction cleanup
+ * completes even if the caller's coroutine is already cancelled. No
+ * `runCatching` around blocking IO — `try/catch (CancellationException) { throw e }`
+ * is the structured-cancellation-respecting form.
+ */
+internal class AndroidFileDownloadCacheStore(
+    private val context: Context,
+    private val dispatchers: DispatcherProvider,
+) : DownloadCacheStore {
+
+    override suspend fun write(
+        fileId: String,
+        versionId: String,
+        envelope: ByteArray,
+    ): String = withContext(dispatchers.io) {
+        currentCoroutineContext().ensureActive()
+        val file = fileFor(fileId, versionId)
+        // Atomic-ish replace: write to a temp sibling then rename, so a crash
+        // mid-write can never leave a truncated envelope masquerading as a
+        // complete cached file.
+        val tmp = File(file.parentFile, "${file.name}.tmp")
+        if (tmp.exists()) tmp.delete()
+        tmp.writeBytes(envelope)
+        currentCoroutineContext().ensureActive()
+        if (file.exists()) file.delete()
+        require(tmp.renameTo(file)) { "could not finalize download cache file: ${file.absolutePath}" }
+        "$SCHEME${file.absolutePath}"
+    }
+
+    override suspend fun read(fileId: String, versionId: String): ByteArray? =
+        withContext(dispatchers.io) {
+            currentCoroutineContext().ensureActive()
+            val file = fileFor(fileId, versionId)
+            if (!file.exists()) null else file.readBytes()
+        }
+
+    override suspend fun size(fileId: String, versionId: String): Long? =
+        withContext(dispatchers.io) {
+            val file = fileFor(fileId, versionId)
+            if (!file.exists()) null else file.length()
+        }
+
+    override suspend fun delete(fileId: String, versionId: String): Unit =
+        withContext(dispatchers.io + NonCancellable) {
+            fileFor(fileId, versionId).delete()
+            Unit
+        }
+
+    private fun fileFor(fileId: String, versionId: String): File {
+        val dir = File(context.filesDir, DIR_NAME)
+        if (!dir.exists()) dir.mkdirs()
+        return File(dir, cacheFileName(fileId, versionId))
+    }
+
+    private companion object {
+        const val DIR_NAME = "download_cipher_cache"
+        const val SCHEME = "file://"
+    }
+}
+
+/**
+ * Builds the on-disk file name for a `(fileId, versionId)` pair. Both are
+ * canonical UUID strings (hex + hyphens), so they are filesystem-safe as-is
+ * and the `_` separator can't collide. Shared by both platform stores via the
+ * `commonMain`-visible expect/actual seam is unnecessary — each actual keeps
+ * its own copy to avoid an `expect`-fun ceremony for one line.
+ */
+internal fun cacheFileName(fileId: String, versionId: String): String =
+    "${fileId}_$versionId.bin"

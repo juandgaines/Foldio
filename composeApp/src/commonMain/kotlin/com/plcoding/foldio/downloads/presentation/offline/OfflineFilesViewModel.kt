@@ -1,0 +1,118 @@
+package com.plcoding.foldio.downloads.presentation.offline
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.plcoding.foldio.downloads.domain.DownloadRepository
+import com.plcoding.foldio.downloads.domain.DownloadState
+import com.plcoding.foldio.downloads.domain.DownloadStatus
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.onStart
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlin.coroutines.coroutineContext
+
+/**
+ * ViewModel for the Offline Files screen (W5b / ADR-018). Projects the COMPLETED
+ * subset of `DownloadRepository.observeDownloads()` into [OfflineFilesState] — the
+ * files whose ciphertext is cached at rest and openable offline. In-flight
+ * downloads (QUEUED / DOWNLOADING / PAUSED / FAILED) are filtered out; they live
+ * on the Sync feed.
+ *
+ * Observation bootstraps on the FIRST collection of [state] via the `.onStart {}`
+ * operator (guarded by [hasLoaded] so a screen re-entry past the
+ * `WhileSubscribed` grace window does not stack a second collector — the
+ * collector is rooted in `viewModelScope`, not the `stateIn` upstream). Pattern
+ * per the `SyncViewModel` reference.
+ *
+ * Depends only on the [DownloadRepository] domain interface — no navigation Route
+ * type, no data-layer class.
+ */
+class OfflineFilesViewModel(
+    private val downloadRepository: DownloadRepository,
+) : ViewModel() {
+
+    private val _state = MutableStateFlow(OfflineFilesState())
+
+    /** One-shot guard: see [SyncViewModel]'s `hasLoadedInitialData` rationale. */
+    private var hasLoaded = false
+
+    val state: StateFlow<OfflineFilesState> = _state
+        .onStart {
+            if (!hasLoaded) {
+                observeDownloads()
+                hasLoaded = true
+            }
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(SUBSCRIPTION_TIMEOUT_MS),
+            initialValue = _state.value,
+        )
+
+    private val eventChannel = Channel<OfflineFilesEvent>()
+    val events = eventChannel.receiveAsFlow()
+
+    fun onAction(action: OfflineFilesAction) {
+        when (action) {
+            OfflineFilesAction.OnBackClick -> viewModelScope.launch {
+                eventChannel.send(OfflineFilesEvent.NavigateBack)
+            }
+            is OfflineFilesAction.OnRemoveClick -> evict(action.fileId)
+        }
+    }
+
+    /**
+     * Project the COMPLETED downloads into [OfflineFilesState.files] and clear
+     * [OfflineFilesState.isLoading] on the first emission. A feed error must not
+     * blank the screen — `.catch {}` swallows upstream failures (the list falls
+     * back to the empty state). The full list re-emits on every change, so a
+     * single projection fully describes the screen.
+     */
+    private fun observeDownloads(): Job =
+        downloadRepository.observeDownloads()
+            .catch { /* REL — feed failure must not blank the screen. */ }
+            .onEach { statuses ->
+                val rows = statuses
+                    .filter { it.state == DownloadState.COMPLETED }
+                    .map { it.toOfflineFileRow() }
+                _state.update { it.copy(files = rows, isLoading = false) }
+            }
+            .launchIn(viewModelScope)
+
+    /**
+     * Evict [fileId]'s cached ciphertext (free space). Best-effort + idempotent;
+     * the row vanishes from the next `observeDownloads()` emission (no optimistic
+     * removal — the feed is the single source of truth). `CancellationException`
+     * propagates so VM teardown cancels cleanly.
+     */
+    private fun evict(fileId: String) {
+        viewModelScope.launch {
+            try {
+                downloadRepository.evictDownload(fileId)
+            } catch (e: Throwable) {
+                coroutineContext.ensureActive()
+                // Best-effort — the feed reconciles on the next emission.
+            }
+        }
+    }
+
+    companion object {
+        const val SUBSCRIPTION_TIMEOUT_MS = 5_000L
+    }
+}
+
+private fun DownloadStatus.toOfflineFileRow(): OfflineFileRow = OfflineFileRow(
+    fileId = fileId,
+    displayName = displayName,
+    sizeBytes = sizeBytes,
+)

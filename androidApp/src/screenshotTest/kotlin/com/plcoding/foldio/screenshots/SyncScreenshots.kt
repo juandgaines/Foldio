@@ -7,6 +7,8 @@ import com.android.tools.screenshot.PreviewTest
 import com.plcoding.foldio.core.designsystem.theme.FoldioTheme
 import com.plcoding.foldio.sync.domain.SyncStatus
 import com.plcoding.foldio.sync.presentation.SyncConflictRow
+import com.plcoding.foldio.sync.presentation.SyncDownloadRow
+import com.plcoding.foldio.sync.presentation.SyncDownloadState
 import com.plcoding.foldio.sync.presentation.SyncScopeChip
 import com.plcoding.foldio.sync.presentation.SyncScreenContent
 import com.plcoding.foldio.sync.presentation.SyncState
@@ -377,6 +379,98 @@ fun SyncTransferringAndFailedDarkPreview() {
 }
 
 /**
+ * W5b / ADR-018 — unified transfers: an uploading row above a downloading row
+ * (with its determinate bar) plus a queued download, all under the ALL chip.
+ * Proves upload + download rows interleave in the same Transferring / Queued
+ * sections with direction-aware chrome (⬆ upload badge vs ⬇ download badge).
+ */
+@PreviewTest
+@Preview(
+    name = "Sync - Unified upload and download - Dark",
+    showBackground = true,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+)
+@Composable
+fun SyncUnifiedTransfersDarkPreview() {
+    val activity = SyncActivityState.fromActivities(
+        listOf(
+            UploadActivity(
+                uploadId = "u1",
+                displayName = "banner_final.png",
+                sizeBytes = 2_202_009L,
+                parentId = "p-design",
+                status = UploadActivityStatus.Uploading,
+                fraction = 0.49f,
+            ),
+        ),
+    )
+    FoldioTheme(darkTheme = true) {
+        SyncScreenContent(
+            state = syncFeedState(
+                activity = activity,
+                folderNames = mapOf("p-design" to "Design"),
+                downloads = listOf(
+                    SyncDownloadRow(
+                        fileId = "d1",
+                        versionId = "v1",
+                        displayName = "annual_review.pdf",
+                        state = SyncDownloadState.Downloading,
+                        progressFraction = 0.71f,
+                        sizeBytes = 6_291_456L,
+                    ),
+                    SyncDownloadRow(
+                        fileId = "d2",
+                        versionId = "v2",
+                        displayName = "design_assets.zip",
+                        state = SyncDownloadState.Queued,
+                        progressFraction = 0f,
+                        sizeBytes = 41_943_040L,
+                    ),
+                ),
+            ),
+            isWideScreen = false,
+            onAction = {},
+        )
+    }
+}
+
+/**
+ * W5b / ADR-018 — a FAILED download under the FAILED chip: red error badge, an
+ * outlined ↻ Retry chip (re-queues the same version), and a × clear. Proves the
+ * download direction lands in the Failed section alongside failed uploads.
+ */
+@PreviewTest
+@Preview(
+    name = "Sync - Failed download - Dark",
+    showBackground = true,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+)
+@Composable
+fun SyncFailedDownloadDarkPreview() {
+    FoldioTheme(darkTheme = true) {
+        SyncScreenContent(
+            state = SyncState(
+                status = SyncStatus.SYNCED,
+                hasSyncedAtLeastOnce = true,
+                selectedChip = SyncScopeChip.FAILED,
+                downloads = listOf(
+                    SyncDownloadRow(
+                        fileId = "d1",
+                        versionId = "v1",
+                        displayName = "training_video.mp4",
+                        state = SyncDownloadState.Failed,
+                        progressFraction = 0f,
+                        sizeBytes = 524_288_000L,
+                    ),
+                ),
+            ),
+            isWideScreen = false,
+            onAction = {},
+        )
+    }
+}
+
+/**
  * Build a [SyncState] from a projected [SyncActivityState], stamping resolved
  * folder names onto the rows (the VM's `withResolvedFolders` overlay) so the
  * `{folder} · {size} · {tail}` metadata line renders fully in the preview.
@@ -388,6 +482,7 @@ private fun syncFeedState(
     hasSyncedAtLeastOnce: Boolean = false,
     selectedChip: SyncScopeChip = SyncScopeChip.ALL,
     conflicts: List<SyncConflictRow> = emptyList(),
+    downloads: List<SyncDownloadRow> = emptyList(),
 ): SyncState = SyncState(
     status = status,
     hasSyncedAtLeastOnce = hasSyncedAtLeastOnce,
@@ -399,6 +494,7 @@ private fun syncFeedState(
         row.parentId?.let { folderNames[it] }?.let { row.copy(folderName = it) } ?: row
     },
     conflicts = conflicts,
+    downloads = downloads,
     transferringCount = activity.activeCount,
     queuedCount = activity.queuedCount,
     transfersFailedCount = activity.failedCount,
