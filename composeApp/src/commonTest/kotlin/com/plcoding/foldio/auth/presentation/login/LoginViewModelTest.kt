@@ -6,12 +6,17 @@ import com.plcoding.foldio.auth.test.FakeNetworkObserver
 import com.plcoding.foldio.auth.test.assertResourceEquals
 import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.Result
+import com.plcoding.foldio.settings.domain.AutoLockTimeout
+import com.plcoding.foldio.settings.domain.SettingsPreferences
+import com.plcoding.foldio.settings.domain.ThemeMode
 import foldio.composeapp.generated.resources.Res
 import foldio.composeapp.generated.resources.error_invalid_credentials
 import foldio.composeapp.generated.resources.error_invalid_email
 import foldio.composeapp.generated.resources.error_password_requirements
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -57,13 +62,36 @@ class LoginViewModelTest {
                 masterKeyStore,
                 com.plcoding.foldio.core.logging.KermitFoldioLogger(),
             ),
+        settingsPreferences: SettingsPreferences = FakeSettingsPreferencesForLogin(),
     ) = LoginViewModel(
         authRepository = authRepository,
         masterKeyStore = masterKeyStore,
         masterKeyVault = masterKeyVault,
         biometricEnrolmentSignal = biometricEnrolmentSignal,
+        settingsPreferences = settingsPreferences,
         networkObserver = networkObserver,
     )
+
+    /**
+     * Minimal in-test [SettingsPreferences] — only the `userOptedOutOfBiometric`
+     * flow is exercised by the LoginViewModel under test; the other fields are
+     * stubbed to their defaults to keep the fake co-located with the test.
+     */
+    private class FakeSettingsPreferencesForLogin(
+        biometricOptedOut: Boolean = false,
+    ) : SettingsPreferences {
+        private val biometricOptedOutFlow = MutableStateFlow(biometricOptedOut)
+        override val themeMode: Flow<ThemeMode> = MutableStateFlow(ThemeMode.SYSTEM)
+        override val autoLockTimeout: Flow<AutoLockTimeout> = MutableStateFlow(AutoLockTimeout.DEFAULT)
+        override val backgroundSyncEnabled: Flow<Boolean> = MutableStateFlow(true)
+        override val userOptedOutOfBiometric: Flow<Boolean> = biometricOptedOutFlow
+        override suspend fun setThemeMode(mode: ThemeMode) = Unit
+        override suspend fun setAutoLockTimeout(timeout: AutoLockTimeout) = Unit
+        override suspend fun setBackgroundSyncEnabled(enabled: Boolean) = Unit
+        override suspend fun setUserOptedOutOfBiometric(optedOut: Boolean) {
+            biometricOptedOutFlow.value = optedOut
+        }
+    }
 
     // --- Initial state -------------------------------------------------------
 
@@ -485,6 +513,115 @@ class LoginViewModelTest {
         runCurrent()
 
         assertFalse(signal.pending.value, "signal must NOT be pending without biometric hw")
+        assertTrue(emitted.any { it is LoginEvent.LoginSuccess })
+
+        job.cancel()
+    }
+
+    // --- Phase 6c device triage — issue #1 ----------------------------------
+    //
+    // REGRESSION: before the fix, disabling biometric in Settings re-enrolled
+    // the user as DEVICE_CREDENTIAL. The existing canOfferBiometric check
+    // (`enrolledKind != BIOMETRIC`) then evaluated TRUE on the next login, so
+    // the biometric prompt fired AGAIN despite the user's explicit "no" in
+    // Settings. The fix added a `userOptedOutOfBiometric` preference; the
+    // LoginViewModel must consult it before requesting the offer.
+
+    @Test
+    fun `successful login with biometric available but user opted out in settings does NOT request offer`() = runTest {
+        val repository = FakeAuthRepository().apply {
+            nextLoginResult = Result.Success(AuthInfo("acc", "ref", "u1"))
+        }
+        // Mirrors the post-Settings-disable state: BIOMETRIC hardware exists,
+        // the persisted enrolment was flipped from BIOMETRIC → DEVICE_CREDENTIAL
+        // so `enrolledKind != BIOMETRIC` is TRUE — the OLD `canOfferBiometric`
+        // would have requested the offer in this configuration.
+        val store = com.plcoding.foldio.auth.test.FakeMasterKeyStore(
+            biometricAvailable = true,
+            // Persisted enrolment kind after the user disables biometric in
+            // Settings — re-enrolment as DEVICE_CREDENTIAL is what created the
+            // bug, since `enrolledKind != BIOMETRIC` then evaluated TRUE.
+            enrolledKindValue = com.plcoding.foldio.core.domain.crypto.EnrolmentKind.DEVICE_CREDENTIAL,
+        )
+        val vault = com.plcoding.foldio.auth.test.FakeMasterKeyVault(
+            initial = com.plcoding.foldio.core.domain.crypto.MasterKey(
+                ByteArray(com.plcoding.foldio.core.domain.crypto.MasterKey.BYTES) { 7 },
+            ),
+        )
+        val signal = com.plcoding.foldio.auth.domain.BiometricEnrolmentSignal(
+            vault,
+            store,
+            com.plcoding.foldio.core.logging.KermitFoldioLogger(),
+        )
+        val prefs = FakeSettingsPreferencesForLogin(biometricOptedOut = true)
+        val viewModel = createViewModel(
+            authRepository = repository,
+            masterKeyStore = store,
+            masterKeyVault = vault,
+            biometricEnrolmentSignal = signal,
+            settingsPreferences = prefs,
+        )
+        val emitted = mutableListOf<LoginEvent>()
+        val job = launch { viewModel.events.toList(emitted) }
+
+        viewModel.onAction(LoginAction.OnEmailChange(validEmail))
+        viewModel.onAction(LoginAction.OnPasswordChange(validPassword))
+        viewModel.onAction(LoginAction.OnLoginClick)
+        runCurrent()
+
+        // The decisive assertion: the signal must NOT be pending, because the
+        // user has opted out in Settings. Without the fix this would be true.
+        assertFalse(
+            signal.pending.value,
+            "biometric offer must NOT fire when the user opted out in Settings",
+        )
+        assertTrue(emitted.any { it is LoginEvent.LoginSuccess })
+
+        job.cancel()
+    }
+
+    @Test
+    fun `successful login with biometric available and user NOT opted out still requests offer`() = runTest {
+        // Coverage for the happy path AFTER the fix — verifies that adding
+        // the opt-out preference didn't suppress the offer for users who
+        // never disabled it.
+        val repository = FakeAuthRepository().apply {
+            nextLoginResult = Result.Success(AuthInfo("acc", "ref", "u1"))
+        }
+        val store = com.plcoding.foldio.auth.test.FakeMasterKeyStore(
+            biometricAvailable = true,
+            enrolled = null,
+        )
+        val vault = com.plcoding.foldio.auth.test.FakeMasterKeyVault(
+            initial = com.plcoding.foldio.core.domain.crypto.MasterKey(
+                ByteArray(com.plcoding.foldio.core.domain.crypto.MasterKey.BYTES) { 7 },
+            ),
+        )
+        val signal = com.plcoding.foldio.auth.domain.BiometricEnrolmentSignal(
+            vault,
+            store,
+            com.plcoding.foldio.core.logging.KermitFoldioLogger(),
+        )
+        val prefs = FakeSettingsPreferencesForLogin(biometricOptedOut = false)
+        val viewModel = createViewModel(
+            authRepository = repository,
+            masterKeyStore = store,
+            masterKeyVault = vault,
+            biometricEnrolmentSignal = signal,
+            settingsPreferences = prefs,
+        )
+        val emitted = mutableListOf<LoginEvent>()
+        val job = launch { viewModel.events.toList(emitted) }
+
+        viewModel.onAction(LoginAction.OnEmailChange(validEmail))
+        viewModel.onAction(LoginAction.OnPasswordChange(validPassword))
+        viewModel.onAction(LoginAction.OnLoginClick)
+        runCurrent()
+
+        assertTrue(
+            signal.pending.value,
+            "biometric offer must still fire when biometric is available and not opted out",
+        )
         assertTrue(emitted.any { it is LoginEvent.LoginSuccess })
 
         job.cancel()

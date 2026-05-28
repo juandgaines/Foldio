@@ -39,6 +39,22 @@ interface SettingsPreferences {
      */
     val backgroundSyncEnabled: Flow<Boolean>
 
+    /**
+     * `true` when the user has explicitly disabled biometric unlock in Settings.
+     * The Login flow uses this to suppress the post-login biometric enrolment
+     * offer for users who said no — without it, the offer fires on every login
+     * because the persisted enrolment kind is `DEVICE_CREDENTIAL` (not
+     * `BIOMETRIC`), so the existing `enrolledKind != BIOMETRIC` check alone
+     * cannot distinguish "user never chose" from "user said no."
+     *
+     * Defaults to `false` so first-launch / never-touched users still see the
+     * offer once. Flipped to `true` by `SettingsViewModel.setBiometricUnlock(false)`
+     * and back to `false` by either a successful enrolment (toggle ON) or the
+     * settings host completing `RequestBiometricEnrolment`. (Phase 6c device
+     * triage, issue #1.)
+     */
+    val userOptedOutOfBiometric: Flow<Boolean>
+
     /** Persists the appearance preference. */
     suspend fun setThemeMode(mode: ThemeMode)
 
@@ -47,4 +63,7 @@ interface SettingsPreferences {
 
     /** Persists the background-sync toggle. */
     suspend fun setBackgroundSyncEnabled(enabled: Boolean)
+
+    /** Persists the user's explicit biometric opt-out flag. See [userOptedOutOfBiometric]. */
+    suspend fun setUserOptedOutOfBiometric(optedOut: Boolean)
 }
