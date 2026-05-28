@@ -9,6 +9,7 @@ import com.plcoding.foldio.downloads.data.database.DownloadEntity
 import com.plcoding.foldio.downloads.domain.DownloadRepository
 import com.plcoding.foldio.downloads.domain.DownloadState
 import com.plcoding.foldio.downloads.domain.DownloadStatus
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlin.time.Clock
@@ -99,25 +100,50 @@ internal class DownloadRepositoryImpl(
             }
         }
 
-        val handle = cacheStore.write(fileId, versionId, envelope)
+        // Mirror the fetchWithUrlRefresh error path: route any non-cancellation
+        // throwable from the cipher-store write (Android: `tmp.renameTo(file)`
+        // failure, iOS: short fwrite, plus any IOException) and the subsequent
+        // COMPLETED upsert through markFailed. Otherwise the row stays in
+        // DOWNLOADING forever and the idempotency guard at the top of this
+        // method silently returns Success on every retry, making the stuck row
+        // unretryable except via cancelDownload. (Phase 6c review finding on
+        // PR #126 — DownloadRepositoryImpl.kt:103.)
+        val handle = try {
+            cacheStore.write(fileId, versionId, envelope)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            markFailed(downloadId, fileId, versionId, displayName, now, DataError.Local.DISK_FULL)
+            return Result.Failure(DataError.Local.DISK_FULL)
+        }
         val plaintextSize = plaintextSizeFromEnvelope(envelope.size.toLong())
 
-        downloadDao.upsert(
-            DownloadEntity(
-                downloadId = downloadId,
-                fileId = fileId,
-                versionId = versionId,
-                displayName = displayName,
-                state = DownloadState.COMPLETED.name,
-                bytesDownloaded = envelope.size.toLong(),
-                totalBytes = envelope.size.toLong(),
-                localCiphertextPath = handle,
-                sizeBytes = plaintextSize,
-                createdAt = existing?.createdAt ?: now,
-                lastAccessedAt = existing?.lastAccessedAt,
-                errorReason = null,
+        try {
+            downloadDao.upsert(
+                DownloadEntity(
+                    downloadId = downloadId,
+                    fileId = fileId,
+                    versionId = versionId,
+                    displayName = displayName,
+                    state = DownloadState.COMPLETED.name,
+                    bytesDownloaded = envelope.size.toLong(),
+                    totalBytes = envelope.size.toLong(),
+                    localCiphertextPath = handle,
+                    sizeBytes = plaintextSize,
+                    createdAt = existing?.createdAt ?: now,
+                    lastAccessedAt = existing?.lastAccessedAt,
+                    errorReason = null,
+                )
             )
-        )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            // The bytes landed on disk but the DAO upsert failed — keep the
+            // file orphan-collectable rather than leaving the row stuck in
+            // DOWNLOADING. (Same Phase 6c finding.)
+            markFailed(downloadId, fileId, versionId, displayName, now, DataError.Local.UNKNOWN)
+            return Result.Failure(DataError.Local.UNKNOWN)
+        }
         return Result.Success(Unit)
     }
 

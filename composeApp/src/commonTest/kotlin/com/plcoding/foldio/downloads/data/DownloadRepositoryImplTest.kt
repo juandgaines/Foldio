@@ -133,6 +133,36 @@ class DownloadRepositoryImplTest {
         assertEquals(DownloadState.FAILED, statuses.single().state)
         assertNull(cache.read(fileId, versionId))
     }
+
+    @Test
+    fun `queueDownload marks FAILED when cache write throws so no stuck DOWNLOADING`() = runTest {
+        // Phase 6c review finding on PR #126 (DownloadRepositoryImpl.kt:103):
+        // before the fix, cacheStore.write throwing left the row in DOWNLOADING
+        // forever; the idempotency guard at the top of queueDownload then
+        // returned Success on every retry. After the fix, any throwable from
+        // write routes through markFailed.
+        cache.writeError = IllegalStateException("rename failed (disk full)")
+        val api = FakeDownloadApiService(envelope = ByteArray(40))
+        val repo = repo(api)
+
+        val first = repo.queueDownload(fileId, versionId, displayName)
+
+        assertIs<Result.Failure<DataError>>(first, "first attempt must surface the failure")
+        val after = repo.observeDownloads().first()
+        assertEquals(
+            DownloadState.FAILED,
+            after.single().state,
+            "row must NOT be stuck in DOWNLOADING — it must transition to FAILED so retry can proceed",
+        )
+
+        // Now clear the injected error and prove the row is unstuck: a fresh
+        // queueDownload (e.g. user tapping Retry) is no longer short-circuited
+        // by the idempotency guard.
+        cache.writeError = null
+        val second = repo.queueDownload(fileId, versionId, displayName)
+        assertIs<Result.Success<Unit>>(second, "retry must proceed after the row transitioned to FAILED")
+        assertEquals(DownloadState.COMPLETED, repo.observeDownloads().first().single().state)
+    }
 }
 
 private class FakeDownloadApiService(
@@ -164,7 +194,12 @@ private class FakeDownloadCacheStore : DownloadCacheStore {
     private val store = mutableMapOf<String, ByteArray>()
     private fun key(fileId: String, versionId: String) = "$fileId|$versionId"
 
+    /** When set, the next [write] throws this — used to drive the Phase 6c
+     *  "row must transition to FAILED on cache-write failure" test. */
+    var writeError: Throwable? = null
+
     override suspend fun write(fileId: String, versionId: String, envelope: ByteArray): String {
+        writeError?.let { throw it }
         store[key(fileId, versionId)] = envelope
         return "file://test/$fileId-$versionId"
     }

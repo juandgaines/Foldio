@@ -20,6 +20,7 @@ import platform.posix.fseek
 import platform.posix.ftell
 import platform.posix.fwrite
 import platform.posix.remove
+import platform.posix.rename
 import platform.posix.size_t
 
 /**
@@ -50,14 +51,23 @@ internal class IosFileDownloadCacheStore(
         versionId: String,
         envelope: ByteArray,
     ): String = withContext(dispatchers.io) {
+        // Atomic write — mirrors AndroidFileDownloadCacheStore (Phase 6c review
+        // finding on PR #126: a crash, OOM, or jetsam between in-place truncate
+        // and final close would leave either no file or a truncated file at
+        // `path`, while the `downloads` Room row still references it as
+        // COMPLETED → next decrypt-on-access hits an AES-GCM tag mismatch on a
+        // file marked "Available offline". Write to a `.tmp` sibling, fsync via
+        // fclose, then POSIX-rename — atomic on the same filesystem.
         val path = pathFor(fileId, versionId)
+        val tmp = "$path.tmp"
         val manager = NSFileManager.defaultManager
-        if (manager.fileExistsAtPath(path)) {
-            manager.removeItemAtPath(path, null)
+        // Clean any leftover .tmp from a prior crashed write.
+        if (manager.fileExistsAtPath(tmp)) {
+            manager.removeItemAtPath(tmp, null)
         }
-        manager.createFileAtPath(path, contents = null, attributes = null)
+        manager.createFileAtPath(tmp, contents = null, attributes = null)
         if (envelope.isNotEmpty()) {
-            val file = fopen(path, "wb") ?: error("Could not open for write: $path")
+            val file = fopen(tmp, "wb") ?: error("Could not open for write: $tmp")
             try {
                 envelope.usePinned { pinned ->
                     val written = fwrite(
@@ -67,12 +77,17 @@ internal class IosFileDownloadCacheStore(
                         file,
                     )
                     require(written.toInt() == envelope.size) {
-                        "short write to $path: wrote $written of ${envelope.size}"
+                        "short write to $tmp: wrote $written of ${envelope.size}"
                     }
                 }
             } finally {
                 fclose(file)
             }
+        }
+        // Atomic publish: rename(tmp, path) overwrites any existing file at
+        // `path` on POSIX systems, so we don't need a separate remove first.
+        require(rename(tmp, path) == 0) {
+            "atomic rename failed: $tmp → $path"
         }
         // Exclude from iCloud backup — per-device offline cache, must not sync.
         NSURL.fileURLWithPath(path)
@@ -89,20 +104,30 @@ internal class IosFileDownloadCacheStore(
             val file = fopen(path, "rb") ?: return@withContext null
             try {
                 fseek(file, 0L.convert(), SEEK_END)
-                val length = ftell(file).toInt()
+                // ftell returns Long (POSIX `long`, 64-bit on iOS/LP64). Keep it
+                // Long and bounds-check before allocating; .toInt() would
+                // silently wrap for files ≥ 2 GiB and either throw
+                // NegativeArraySizeException (2-4 GiB) or silently truncate
+                // (≥ 4 GiB) — a Phase 6c review finding on PR #126.
+                val length = ftell(file)
                 fseek(file, 0L.convert(), platform.posix.SEEK_SET)
-                if (length == 0) return@withContext ByteArray(0)
-                val out = ByteArray(length)
+                if (length < 0L) error("ftell failed for $path")
+                require(length <= Int.MAX_VALUE.toLong()) {
+                    "envelope too large for single-read: $length bytes at $path"
+                }
+                val intLength = length.toInt()
+                if (intLength == 0) return@withContext ByteArray(0)
+                val out = ByteArray(intLength)
                 val read = out.usePinned { pinned ->
                     fread(
                         pinned.addressOf(0),
                         1.convert<size_t>(),
-                        length.convert<size_t>(),
+                        intLength.convert<size_t>(),
                         file,
                     )
                 }
-                require(read.toInt() == length) {
-                    "short read from $path: got $read, expected $length"
+                require(read.toInt() == intLength) {
+                    "short read from $path: got $read, expected $intLength"
                 }
                 out
             } finally {
