@@ -430,23 +430,37 @@ fun App() {
                     // W5a-5 (ADR-015) — global mount for the ongoing
                     // batch-upload ops pill. Sits above NavHost so the user
                     // can see in-flight batch progress from Home / Files /
-                    // Recents / Sync / Settings — not just the Files screen
-                    // where the batch was kicked off. The [BatchUploadAggregator]
+                    // Recents / Settings — not just the Files screen where
+                    // the batch was kicked off. The [BatchUploadAggregator]
                     // is a Koin singleton so state survives navigation. Renders
                     // nothing when there is no live/failed work to summarise.
                     //
-                    // The pill's only action is "drill into transfers": the
-                    // host emits a one-shot NavigateToSync event which we map
-                    // to SyncRoute here, so the ViewModel never learns nav
+                    // Phase 6c device triage (issue #7): the global pill is
+                    // HIDDEN on SyncRoute. The Sync screen renders its own
+                    // SyncTransfersPill in the same bottom-end slot — pre-fix,
+                    // both pills stacked at the same location and the user saw
+                    // two overlapping sheets/pills. The Sync screen's
+                    // pill is the canonical surface on that route (it has the
+                    // full feed below); the global pill's "drill in" affordance
+                    // is redundant when the user is already there.
+                    //
+                    // The pill's only action elsewhere is "drill into transfers":
+                    // the host emits a one-shot NavigateToSync event which we
+                    // map to SyncRoute here, so the ViewModel never learns nav
                     // types exist. launchSingleTop avoids stacking duplicate
                     // Sync entries on repeated taps.
-                    GlobalBatchUploadSheetHost(
-                        onNavigateToSync = {
-                            navController.navigate(SyncRoute) {
-                                launchSingleTop = true
-                            }
-                        },
-                    )
+                    val onSyncRoute = currentDestination?.hierarchy?.any {
+                        it.hasRoute(SyncRoute::class)
+                    } == true
+                    if (!onSyncRoute) {
+                        GlobalBatchUploadSheetHost(
+                            onNavigateToSync = {
+                                navController.navigate(SyncRoute) {
+                                    launchSingleTop = true
+                                }
+                            },
+                        )
+                    }
                 }
             }
         }
