@@ -8,7 +8,6 @@ import com.plcoding.foldio.filemanagement.data.FileRepositoryImpl
 import com.plcoding.foldio.filemanagement.data.FilesApiService
 import com.plcoding.foldio.filemanagement.data.ItemPathResolverImpl
 import com.plcoding.foldio.filemanagement.data.RecentSearchesRepositoryImpl
-import com.plcoding.foldio.filemanagement.data.StorageApiService
 import com.plcoding.foldio.filemanagement.domain.FileRepository
 import com.plcoding.foldio.filemanagement.domain.ItemPathResolver
 import com.plcoding.foldio.filemanagement.domain.RecentSearchesRepository
@@ -26,7 +25,8 @@ import org.koin.dsl.module
 
 val fileManagementModule = module {
     singleOf(::FilesApiService)
-    singleOf(::StorageApiService)
+    // StorageApiService is bound in CoreModule (shared with Settings + Home —
+    // Phase 6c, PR #125 cross-feature-coupling fix).
     singleOf(::FileRepositoryImpl) bind FileRepository::class
     singleOf(::ItemPathResolverImpl) bind ItemPathResolver::class
     single<RecentSearchesRepository> { RecentSearchesRepositoryImpl(recentSearchesDao = get()) }

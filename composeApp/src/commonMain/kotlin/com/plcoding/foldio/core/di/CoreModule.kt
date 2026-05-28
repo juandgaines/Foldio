@@ -98,6 +98,13 @@ val coreModule = module {
 
     single { get<FoldioDatabase>().remoteKeysDao() }
 
+    // Shared core storage API (Phase 6c, PR #125): single Ktor client for
+    // GET /storage/usage used by Settings + Home + File Management. Replaces
+    // the per-feature `singleOf(::StorageApiService)` that used to live in
+    // FileManagementModule and forced Settings to import a sibling feature's
+    // FileRepository to read storage usage.
+    single { com.plcoding.foldio.core.data.storage.StorageApiService(httpClient = get()) }
+
     single<CoroutineScope> {
         val dispatchers = get<DispatcherProvider>()
         CoroutineScope(SupervisorJob() + dispatchers.io)

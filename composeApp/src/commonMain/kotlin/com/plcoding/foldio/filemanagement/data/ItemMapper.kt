@@ -8,7 +8,6 @@ import com.plcoding.foldio.filemanagement.data.dto.BatchMoveAcceptedDto
 import com.plcoding.foldio.filemanagement.data.dto.BatchMoveStatusDto
 import com.plcoding.foldio.filemanagement.data.dto.ContentItemDto
 import com.plcoding.foldio.filemanagement.data.dto.PaginatedItemsDto
-import com.plcoding.foldio.filemanagement.data.dto.StorageUsageDto
 import com.plcoding.foldio.filemanagement.domain.BatchFailedItem
 import com.plcoding.foldio.filemanagement.domain.BatchFailureKind
 import com.plcoding.foldio.filemanagement.domain.BatchOperationHandle
@@ -18,7 +17,6 @@ import com.plcoding.foldio.filemanagement.domain.FileKind
 import com.plcoding.foldio.filemanagement.domain.FileType
 import com.plcoding.foldio.filemanagement.domain.Item
 import com.plcoding.foldio.filemanagement.domain.PaginatedItems
-import com.plcoding.foldio.filemanagement.domain.StorageUsage
 import kotlin.time.Instant
 
 internal fun ContentItemDto.toDomain(): Item = Item(
@@ -82,14 +80,9 @@ private fun parseFileType(raw: String): FileType {
     return runCatching { FileType.valueOf(raw) }.getOrDefault(FileType.REGULAR)
 }
 
-internal fun StorageUsageDto.toDomain(): StorageUsage = StorageUsage(
-    totalBytes = totalBytes,
-    usedBytes = usedBytes,
-    versionHistoryBytes = versionHistoryBytes,
-    breakdown = breakdown.mapNotNull { (rawKind, bytes) ->
-        runCatching { FileKind.valueOf(rawKind) }.getOrNull()?.let { it to bytes }
-    }.toMap(),
-)
+// StorageUsageDto.toDomain() now lives next to the DTO in
+// com.plcoding.foldio.core.data.storage (Phase 6c — moved out of this
+// feature-mapper to break the cross-feature coupling).
 
 internal fun BatchDeleteAcceptedDto.toDomain(): BatchOperationHandle =
     BatchOperationHandle(operationId = operationId, totalItems = totalItems)

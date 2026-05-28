@@ -4,7 +4,7 @@ import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.Result
 import com.plcoding.foldio.filemanagement.domain.FileRepository
 import com.plcoding.foldio.filemanagement.domain.Item
-import com.plcoding.foldio.filemanagement.domain.StorageUsage
+import com.plcoding.foldio.core.domain.storage.StorageUsage
 import com.plcoding.foldio.home.domain.HomeRepository
 
 internal class HomeRepositoryImpl(

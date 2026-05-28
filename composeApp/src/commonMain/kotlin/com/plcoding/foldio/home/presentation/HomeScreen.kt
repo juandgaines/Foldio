@@ -57,7 +57,7 @@ import com.plcoding.foldio.core.designsystem.util.DeviceConfiguration
 import com.plcoding.foldio.core.designsystem.util.currentDeviceConfiguration
 import com.plcoding.foldio.filemanagement.domain.FileKind
 import com.plcoding.foldio.filemanagement.domain.FileType
-import com.plcoding.foldio.filemanagement.domain.StorageUsage
+import com.plcoding.foldio.core.domain.storage.StorageUsage
 import com.plcoding.foldio.filemanagement.presentation.util.formatRelativeTime
 import com.plcoding.foldio.sync.domain.SyncStatus
 import foldio.composeapp.generated.resources.Res
@@ -513,7 +513,12 @@ internal fun StorageUsage.toSegments(): List<StorageSegment> {
     if (totalBytes <= 0L) return emptyList()
     return breakdown
         .filter { it.value > 0L }
-        .map { (kind, bytes) ->
+        .mapNotNull { (wireKind, bytes) ->
+            // breakdown is now wire-keyed (Phase 6c, PR #125 — StorageUsage
+            // moved to core/domain so it can't depend on the file-management
+            // FileKind enum). Decode each wire string locally; drop unknown.
+            val kind = runCatching { FileKind.valueOf(wireKind) }.getOrNull()
+                ?: return@mapNotNull null
             StorageSegment(
                 kind = kind.toFoldioFileKind(),
                 fraction = bytes.toFloat() / totalBytes.toFloat(),
@@ -538,7 +543,11 @@ internal fun StorageUsage.toBreakdownRows(): List<FoldioStorageBreakdownItem> {
         FoldioFileKind.OTHER,
     )
     val byKind: Map<FoldioFileKind, Long> = breakdown
-        .mapKeys { it.key.toFoldioFileKind() }
+        .mapNotNull { (wireKind, bytes) ->
+            runCatching { FileKind.valueOf(wireKind) }.getOrNull()
+                ?.let { it.toFoldioFileKind() to bytes }
+        }
+        .toMap()
     return visualOrder.map { kind ->
         val bytes = byKind[kind] ?: 0L
         FoldioStorageBreakdownItem(

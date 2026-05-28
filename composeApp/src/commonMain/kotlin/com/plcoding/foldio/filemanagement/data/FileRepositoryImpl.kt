@@ -5,6 +5,7 @@ import androidx.paging.Pager
 import androidx.paging.PagingConfig
 import androidx.paging.PagingData
 import androidx.paging.map
+import com.plcoding.foldio.core.data.storage.StorageApiService
 import com.plcoding.foldio.core.database.FoldioDatabase
 import com.plcoding.foldio.core.database.pagination.RemoteKeysDao
 import com.plcoding.foldio.core.domain.util.DataError
@@ -23,7 +24,7 @@ import com.plcoding.foldio.filemanagement.domain.Item
 import com.plcoding.foldio.filemanagement.domain.PaginatedItems
 import com.plcoding.foldio.filemanagement.domain.SortBy
 import com.plcoding.foldio.filemanagement.domain.SortOrder
-import com.plcoding.foldio.filemanagement.domain.StorageUsage
+import com.plcoding.foldio.core.domain.storage.StorageUsage
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -201,7 +202,10 @@ internal class FileRepositoryImpl(
     }
 
     override suspend fun getStorageUsage(): Result<StorageUsage, DataError> {
-        return storageApiService.getStorageUsage().map { it.toDomain() }
+        // The core StorageApiService maps DTO → StorageUsage internally now;
+        // no `.toDomain()` needed at this site (Phase 6c — moved out of the
+        // feature data layer to break the cross-feature coupling on PR #125).
+        return storageApiService.getStorageUsage()
     }
 
     // --- Write operations ---
