@@ -2,9 +2,13 @@ package com.plcoding.foldio.downloads.presentation.offline
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.plcoding.foldio.core.presentation.util.UiText
 import com.plcoding.foldio.downloads.domain.DownloadRepository
 import com.plcoding.foldio.downloads.domain.DownloadState
 import com.plcoding.foldio.downloads.domain.DownloadStatus
+import foldio.composeapp.generated.resources.Res
+import foldio.composeapp.generated.resources.offline_files_feed_error
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.ensureActive
@@ -73,14 +77,28 @@ class OfflineFilesViewModel(
 
     /**
      * Project the COMPLETED downloads into [OfflineFilesState.files] and clear
-     * [OfflineFilesState.isLoading] on the first emission. A feed error must not
-     * blank the screen — `.catch {}` swallows upstream failures (the list falls
-     * back to the empty state). The full list re-emits on every change, so a
-     * single projection fully describes the screen.
+     * [OfflineFilesState.isLoading] on the first emission. On a feed-level
+     * throwable (Room exception, vault unavailable, ...) we MUST:
+     *
+     *  - clear the spinner so the screen does not sit on the loading skeleton
+     *    forever, and
+     *  - emit [OfflineFilesEvent.ShowError] so the user sees an actionable
+     *    snackbar (CLAUDE.md "Surface failures with actionable recovery" /
+     *    Phase 6c review finding on PR #126).
+     *
+     * `CancellationException` is rethrown so VM teardown cancels cleanly. The
+     * full list re-emits on every upstream change, so a single projection
+     * fully describes the screen.
      */
     private fun observeDownloads(): Job =
         downloadRepository.observeDownloads()
-            .catch { /* REL — feed failure must not blank the screen. */ }
+            .catch { e ->
+                if (e is CancellationException) throw e
+                _state.update { it.copy(isLoading = false) }
+                eventChannel.send(
+                    OfflineFilesEvent.ShowError(UiText.Resource(Res.string.offline_files_feed_error)),
+                )
+            }
             .onEach { statuses ->
                 val rows = statuses
                     .filter { it.state == DownloadState.COMPLETED }

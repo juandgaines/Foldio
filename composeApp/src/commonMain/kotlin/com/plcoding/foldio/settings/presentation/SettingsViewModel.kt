@@ -29,6 +29,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import foldio.composeapp.generated.resources.Res
+import foldio.composeapp.generated.resources.settings_biometric_disable_failed
 import foldio.composeapp.generated.resources.settings_clear_cache_error
 
 /**
@@ -295,6 +296,23 @@ class SettingsViewModel(
 
     private fun sendEvent(event: SettingsEvent) {
         viewModelScope.launch { eventChannel.send(event) }
+    }
+
+    /**
+     * Called by [com.plcoding.foldio.navigation.HomeNavGraph] when a
+     * [SettingsEvent.RequestBiometricDisable] reaches the host but
+     * `masterKeyVault.get()` returns `null` — meaning the on-disk
+     * `EnrolmentKind.BIOMETRIC` cannot be flipped to `DEVICE_CREDENTIAL`. Without
+     * an explicit error signal, [refreshBiometricState] re-reads the unchanged
+     * persisted kind, the toggle snaps back to ON, and the user has no idea
+     * why. Phase 6c review finding on PR #125 (HomeNavGraph.kt:505).
+     */
+    fun notifyBiometricDisableFailed() {
+        sendEvent(
+            SettingsEvent.ShowError(
+                UiText.Resource(Res.string.settings_biometric_disable_failed),
+            ),
+        )
     }
 
     companion object {

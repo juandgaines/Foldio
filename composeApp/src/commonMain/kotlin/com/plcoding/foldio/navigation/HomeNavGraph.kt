@@ -496,13 +496,18 @@ fun NavGraphBuilder.homeNavGraph(navController: NavController) {
                             if (key != null) {
                                 // Re-enrol silently so cold-start remember-me survives.
                                 masterKeyStore.enroll(key, EnrolmentKind.DEVICE_CREDENTIAL)
+                            } else {
+                                // Empty vault is an unlikely mid-session edge (the
+                                // gate routes to Login first if the session is gone).
+                                // We do NOT re-enrol — the old EnrolmentKind.BIOMETRIC
+                                // stays — so refreshBiometricState() will snap the
+                                // toggle back to ON. Surface that as an error so the
+                                // user can actually diagnose it (Phase 6c review
+                                // finding on PR #125 — HomeNavGraph.kt:505). Without
+                                // this signal, the unexplained snap-back is
+                                // indistinguishable from a UI bug.
+                                viewModel.notifyBiometricDisableFailed()
                             }
-                            // Empty vault is an unlikely mid-session edge (the gate
-                            // routes to Login first if the session is gone). We do
-                            // NOT re-enrol in that case — the old kind stays — and
-                            // refreshBiometricState() re-reads the real persisted
-                            // kind so the toggle reflects reality rather than a
-                            // silent no-op the user can't diagnose.
                             viewModel.refreshBiometricState()
                         }
                     }
@@ -533,16 +538,30 @@ fun NavGraphBuilder.homeNavGraph(navController: NavController) {
             // Observation bootstraps on first collection via the VM's
             // `.onStart {}` operator — no imperative onStart() call.
             val state by viewModel.state.collectAsStateWithLifecycle()
+            // Phase 6c (PR #126-4): own snackbar host so feed-failure events
+            // can be surfaced via the screen's FoldioScaffold instead of
+            // silently sitting on the loading skeleton forever.
+            val offlineSnackbarHostState = remember { SnackbarHostState() }
 
             ObserveAsEvents(viewModel.events) { event ->
                 when (event) {
                     OfflineFilesEvent.NavigateBack -> navController.popBackStack()
+                    is OfflineFilesEvent.ShowError -> {
+                        offlineSnackbarHostState.currentSnackbarData?.dismiss()
+                        offlineSnackbarHostState.showSnackbar(
+                            FoldioSnackbarVisuals(
+                                message = event.message.asStringAsync(),
+                                kind = FoldioSnackbarKind.ERROR,
+                            ),
+                        )
+                    }
                 }
             }
 
             OfflineFilesScreen(
                 state = state,
                 onAction = viewModel::onAction,
+                snackbarHostState = offlineSnackbarHostState,
             )
         }
 

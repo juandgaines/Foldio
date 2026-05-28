@@ -23,6 +23,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -74,9 +75,13 @@ fun OfflineFilesScreen(
     state: OfflineFilesState,
     onAction: (OfflineFilesAction) -> Unit,
     modifier: Modifier = Modifier,
+    // Phase 6c (PR #126-4): caller-provided snackbar host so the route can
+    // surface OfflineFilesEvent.ShowError snackbars in this screen's scaffold.
+    snackbarHostState: SnackbarHostState? = null,
 ) {
     FoldioScaffold(
         modifier = modifier,
+        snackbarHostState = snackbarHostState,
         topBar = {
             FoldioBrowseTopBar(
                 title = stringResource(Res.string.offline_files_title),
