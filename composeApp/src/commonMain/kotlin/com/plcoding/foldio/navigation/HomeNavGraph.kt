@@ -72,6 +72,8 @@ import org.koin.compose.koinInject
 import com.plcoding.foldio.downloads.presentation.offline.OfflineFilesEvent
 import com.plcoding.foldio.downloads.presentation.offline.OfflineFilesScreen
 import com.plcoding.foldio.downloads.presentation.offline.OfflineFilesViewModel
+import com.plcoding.foldio.versioning.presentation.FileVersionsScreenRoot
+import com.plcoding.foldio.versioning.presentation.FileVersionsViewModel
 import org.koin.compose.viewmodel.koinViewModel
 import org.koin.core.parameter.parametersOf
 
@@ -660,5 +662,17 @@ fun NavGraphBuilder.homeNavGraph(navController: NavController) {
         // UPG-014: MovePickerRoute + BatchMovePickerRoute composable
         // destinations removed. The Move picker is now a dialog hosted from
         // FileBrowserScreen.
+
+        // [FUTURE-PHASE] STUB — file versions destination. Renders a
+        // placeholder until the Versioning feature pipeline run wires the
+        // real list / restore / pin / cleanup flows. See
+        // `docs/plans/file-versioning.md`.
+        composable<FileVersionsRoute> { backStackEntry ->
+            val route = backStackEntry.toRoute<FileVersionsRoute>()
+            val viewModel = koinViewModel<FileVersionsViewModel>(
+                parameters = { parametersOf(route.fileId, route.fileName) },
+            )
+            FileVersionsScreenRoot(viewModel = viewModel)
+        }
     }
 }
