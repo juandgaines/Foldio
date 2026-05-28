@@ -28,6 +28,11 @@ import com.plcoding.foldio.settings.data.AndroidCacheManager
 import com.plcoding.foldio.settings.domain.CacheManager
 import com.plcoding.foldio.downloads.data.AndroidFileDownloadCacheStore
 import com.plcoding.foldio.downloads.data.DownloadCacheStore
+import com.plcoding.foldio.externaledit.data.EditTempStore
+import com.plcoding.foldio.externaledit.data.EditTempSweeper
+import com.plcoding.foldio.externaledit.data.ExternalEditCoordinator
+import com.plcoding.foldio.externaledit.domain.AndroidExternalEditor
+import com.plcoding.foldio.externaledit.domain.ExternalEditor
 import com.plcoding.foldio.upload.data.AndroidBackgroundUploadScheduler
 import com.plcoding.foldio.upload.data.AndroidFileTempCipherStore
 import com.plcoding.foldio.upload.data.AndroidSourceFileFactory
@@ -157,4 +162,26 @@ actual val platformModule: Module = module {
     // settingsModule) because the actual takes the Android Context to reach
     // `cacheDir`. Operates only on the evictable decrypt-on-access cache.
     single<CacheManager> { AndroidCacheManager(androidContext(), get()) }
+
+    // External-Edit (track D, ADR-020). The DocumentsProvider is OS-instantiated
+    // and pulls these from the global Koin context; the ExternalEditor impl
+    // takes the Context + the shared BiometricActivityHolder to reach the
+    // foreground Activity.
+    single { EditTempStore(androidContext(), get()) }
+    single {
+        ExternalEditCoordinator(
+            fileRepository = get(),
+            fileContentResolver = get(),
+            uploadRepository = get(),
+            editTempStore = get(),
+            dispatchers = get<DispatcherProvider>(),
+            logger = get(),
+        )
+    }
+    single<ExternalEditor> { AndroidExternalEditor(androidContext(), get<BiometricActivityHolder>(), get()) }
+
+    // Orphan-temp sweep runs at boot: createdAtStart constructs the sweeper
+    // during initKoin, whose init launches the directory walk off the main
+    // thread. Keeps EditTempStore internal to this module (no androidApp ref).
+    single(createdAtStart = true) { EditTempSweeper(get(), get<DispatcherProvider>()) }
 }

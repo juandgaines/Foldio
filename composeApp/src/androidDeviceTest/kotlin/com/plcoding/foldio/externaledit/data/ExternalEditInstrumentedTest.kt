@@ -1,0 +1,131 @@
+package com.plcoding.foldio.externaledit.data
+
+import android.content.Context
+import android.provider.DocumentsContract.Document
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.plcoding.foldio.core.logging.FoldioLogger
+import com.plcoding.foldio.filemanagement.domain.FileRepository
+import kotlinx.coroutines.test.runTest
+import org.junit.After
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.koin.core.context.startKoin
+import org.koin.core.context.stopKoin
+import org.koin.dsl.module
+import org.koin.mp.KoinPlatformTools
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+
+/**
+ * Instrumented tests for the External-Edit provider + coordinator (track D,
+ * ADR-020). They assert the two security-critical contract points:
+ *
+ *  1. `queryDocument` / metadata reads source from the cache ONLY — the
+ *     ciphertext resolver is never touched (no decryption during a query).
+ *  2. A read-only / error CLOSE writes NO new version (the upload pipeline is
+ *     never invoked); only a clean write-mode CLOSE mints one.
+ *
+ * The upload pipeline and content resolver are stubbed (see
+ * [ExternalEditTestFakes]) so the test exercises the coordinator's branching,
+ * not the real S3 / crypto round-trip.
+ */
+@RunWith(AndroidJUnit4::class)
+class ExternalEditInstrumentedTest {
+
+    private val context: Context get() = ApplicationProvider.getApplicationContext()
+
+    private val silentLogger = object : FoldioLogger {
+        override fun debug(tag: String, message: String, throwable: Throwable?) = Unit
+        override fun info(tag: String, message: String, throwable: Throwable?) = Unit
+        override fun warn(tag: String, message: String, throwable: Throwable?) = Unit
+        override fun error(tag: String, message: String, throwable: Throwable?) = Unit
+    }
+
+    private lateinit var resolver: RecordingFileContentResolver
+    private lateinit var uploads: RecordingUploadRepository
+    private lateinit var coordinator: ExternalEditCoordinator
+
+    @Before
+    fun setUp() {
+        if (KoinPlatformTools.defaultContext().getOrNull() != null) stopKoin()
+
+        val item = stubItem(id = "doc-1")
+        resolver = RecordingFileContentResolver()
+        uploads = RecordingUploadRepository()
+        val dispatchers = TestDispatchers()
+        val editTempStore = EditTempStore(context, silentLogger)
+        coordinator = ExternalEditCoordinator(
+            fileRepository = FakeFileRepository(mapOf("doc-1" to item)),
+            fileContentResolver = resolver,
+            uploadRepository = uploads,
+            editTempStore = editTempStore,
+            dispatchers = dispatchers,
+            logger = silentLogger,
+        )
+
+        // The OS-instantiated provider resolves these from the global Koin context.
+        startKoin {
+            modules(
+                module {
+                    single { coordinator }
+                    single<FoldioLogger> { silentLogger }
+                },
+            )
+        }
+    }
+
+    @After
+    fun tearDown() {
+        stopKoin()
+    }
+
+    @Test
+    fun queryDocument_returns_metadata_without_decrypting() {
+        // queryDocument reads cached metadata only; it does not touch the
+        // provider's Context, so a bare instance is sufficient here.
+        val provider = FoldioDocumentsProvider()
+
+        val cursor = provider.queryDocument("doc-1", null)
+        assertTrue(cursor.moveToFirst(), "expected one metadata row")
+
+        fun col(name: String) = cursor.getColumnIndex(name)
+        assertEquals("doc-1", cursor.getString(col(Document.COLUMN_DOCUMENT_ID)))
+        assertEquals("notes.txt", cursor.getString(col(Document.COLUMN_DISPLAY_NAME)))
+        assertEquals("text/plain", cursor.getString(col(Document.COLUMN_MIME_TYPE)))
+        assertEquals(42L, cursor.getLong(col(Document.COLUMN_SIZE)))
+        // FLAG_SUPPORTS_WRITE must be set so the editor opens R/W.
+        val flags = cursor.getInt(col(Document.COLUMN_FLAGS))
+        assertTrue(flags and Document.FLAG_SUPPORTS_WRITE != 0, "FLAG_SUPPORTS_WRITE missing")
+        cursor.close()
+
+        // The decisive assertion: a metadata query NEVER decrypts.
+        assertEquals(0, resolver.loadCount, "metadata query must not decrypt")
+    }
+
+    @Test
+    fun readOnly_close_writes_no_version() = runTest {
+        // Simulate the editor having opened the document (decrypt-to-temp) then
+        // closing read-only / with error — the provider routes that to discard.
+        val temp = coordinator.decryptToTemp("doc-1")
+        assertNotNull(temp, "decrypt-to-temp should succeed for a cached item")
+        assertTrue(temp.exists())
+
+        coordinator.discard("doc-1")
+
+        assertEquals(0, uploads.uploadCount, "read-only/error close must not upload a version")
+        assertTrue(!temp.exists(), "edit temp must be wiped on discard")
+    }
+
+    @Test
+    fun writeMode_close_mints_one_version_then_wipes_temp() = runTest {
+        coordinator.decryptToTemp("doc-1")
+        coordinator.captureNewVersion("doc-1")
+
+        assertEquals(1, uploads.uploadCount, "clean write close must mint exactly one version")
+        val temp = EditTempStore(context, silentLogger).tempFileFor("doc-1")
+        assertTrue(!temp.exists(), "edit temp must be wiped after capture")
+    }
+}

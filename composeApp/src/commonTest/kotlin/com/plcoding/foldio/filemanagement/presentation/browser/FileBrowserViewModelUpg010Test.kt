@@ -8,6 +8,7 @@ import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.EmptyResult
 import com.plcoding.foldio.core.domain.util.Result
 import com.plcoding.foldio.downloads.presentation.fakes.FakeDownloadRepository
+import com.plcoding.foldio.externaledit.fakes.FakeExternalEditor
 import com.plcoding.foldio.filemanagement.domain.BatchOperationHandle
 import com.plcoding.foldio.filemanagement.domain.BatchOperationStatus
 import com.plcoding.foldio.filemanagement.domain.FileKind
@@ -85,6 +86,7 @@ class FileBrowserViewModelUpg010Test {
         uploadProgressObserver = uploadProgressObserver.asObserver(),
         batchUploadAggregator = BatchUploadAggregator(),
         downloadRepository = FakeDownloadRepository(),
+        externalEditor = FakeExternalEditor(),
     )
 
     // -------------------------------------------------------------------------

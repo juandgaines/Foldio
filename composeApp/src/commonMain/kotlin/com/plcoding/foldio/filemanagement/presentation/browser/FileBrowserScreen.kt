@@ -29,6 +29,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.automirrored.filled.DriveFileMove
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Search
@@ -79,6 +80,8 @@ import foldio.composeapp.generated.resources.cancel_button
 import foldio.composeapp.generated.resources.cd_new_folder
 import foldio.composeapp.generated.resources.cd_upload_fab
 import foldio.composeapp.generated.resources.delete_file_body
+import foldio.composeapp.generated.resources.external_edit_preparing
+import foldio.composeapp.generated.resources.file_action_edit
 import foldio.composeapp.generated.resources.delete_folder_body
 import foldio.composeapp.generated.resources.delete_folder_empty_body
 import foldio.composeapp.generated.resources.ds_filter_chip_all
@@ -471,11 +474,13 @@ fun FileBrowserScreen(
         FileContextMenu(
             item = state.selectedItem,
             isOffline = state.isOffline,
+            isEditGating = state.editGatingItemId == state.selectedItem.id,
             onDismiss = { onAction(FileBrowserAction.DismissDialog) },
             onRename = { onAction(FileBrowserAction.ShowRenameDialog(state.selectedItem)) },
             onMove = { onAction(FileBrowserAction.ShowMovePicker(state.selectedItem)) },
             onDelete = { onAction(FileBrowserAction.ShowDeleteDialog(state.selectedItem)) },
             onDownload = { onAction(FileBrowserAction.OnDownloadClick(state.selectedItem)) },
+            onEdit = { onAction(FileBrowserAction.OnEditClick(state.selectedItem)) },
         )
     }
 
@@ -1736,12 +1741,26 @@ private fun paginationFooterStateFor(
 private fun FileContextMenu(
     item: Item,
     isOffline: Boolean,
+    isEditGating: Boolean,
     onDismiss: () -> Unit,
     onRename: () -> Unit,
     onMove: () -> Unit,
     onDelete: () -> Unit,
     onDownload: () -> Unit,
+    onEdit: () -> Unit,
 ) {
+    // Track D (ADR-020): while the VM is download-gating this item the Edit row
+    // shows a "Preparing…/Downloading…" label and is non-tappable so the user
+    // can't fire a second edit. The full transfer progress shows in the Sync
+    // feed (ADR-018); this is just the in-sheet affordance.
+    val editLabel = if (isEditGating) {
+        stringResource(Res.string.external_edit_preparing, item.name)
+    } else {
+        stringResource(Res.string.file_action_edit)
+    }
+    // A file with a current version is editable; folders + version-less items
+    // are not (matches the Download enablement rule).
+    val canEdit = item.type != FileType.FOLDER && item.currentVersionId != null
     FoldioBottomSheet(
         onDismiss = onDismiss,
         header = {
@@ -1797,6 +1816,14 @@ private fun FileContextMenu(
                 // with a current version is downloadable — disabled for folders.
                 enabled = item.type != FileType.FOLDER && item.currentVersionId != null,
                 onClick = onDownload,
+            ),
+            BottomSheetAction(
+                icon = Icons.Default.EditNote,
+                label = editLabel,
+                // ADR-020: editable files only; disabled while download-gating
+                // and while offline (the new version can't be uploaded offline).
+                enabled = canEdit && !isOffline && !isEditGating,
+                onClick = onEdit,
             ),
             BottomSheetAction(
                 icon = Icons.Default.Share,
