@@ -137,6 +137,12 @@ internal class RecordingUploadRepository : UploadRepository {
     var uploadCount = 0
         private set
 
+    /** The `baseVersionId` the most recent upload() was called with — used by
+     *  the OCC test to assert the version pinned at edit-open time (not the
+     *  one that the cache may have advanced to mid-edit) is what gets sent. */
+    var lastBaseVersionId: String? = null
+        private set
+
     override suspend fun upload(
         source: SourceFile,
         parentId: String?,
@@ -144,6 +150,7 @@ internal class RecordingUploadRepository : UploadRepository {
         keepBothToken: String?,
     ): Result<String, UploadError> {
         uploadCount++
+        lastBaseVersionId = baseVersionId
         return Result.Success("upload-1")
     }
 
@@ -168,9 +175,11 @@ internal class RecordingUploadRepository : UploadRepository {
     override fun observeProgress(correlationId: String): Flow<UploadProgress> = emptyFlow()
 }
 
-/** Cache-only fake — only [getCachedItem] is exercised by External-Edit. */
+/** Cache-only fake — only [getCachedItem] is exercised by External-Edit.
+ *  Backing map is exposed mutable so OCC tests can simulate an SSE-driven cache
+ *  update happening between [decryptToTemp] and [captureNewVersion]. */
 internal class FakeFileRepository(
-    private val cached: Map<String, Item>,
+    val cached: MutableMap<String, Item>,
 ) : FileRepository {
 
     override suspend fun getCachedItem(id: String): Item? = cached[id]

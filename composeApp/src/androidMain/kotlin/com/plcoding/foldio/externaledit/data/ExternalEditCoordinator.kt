@@ -47,6 +47,18 @@ internal class ExternalEditCoordinator(
     // and reset on process death. Correctness beats reclaiming a few Mutex objects.
     private val docLocks = ConcurrentHashMap<String, Mutex>()
 
+    // The versionId the plaintext was DERIVED from at edit-open time, keyed by
+    // docId. Read back at close time as the OCC `baseVersionId` so the server
+    // can detect a between-open-and-close conflict (e.g. another device uploaded
+    // a new version mid-edit via SSE-driven local cache mutation). Re-fetching
+    // `currentVersionId` from the cache at close time would silently mask that
+    // conflict and overwrite the other device's version. See spec 007.
+    //
+    // Same never-removed pattern as [docLocks]: each new [decryptToTemp]
+    // overwrites the entry, so an immediate re-open uses the latest open-time
+    // version. Negligible footprint.
+    private val pinnedVersionIds = ConcurrentHashMap<String, String>()
+
     private fun lockFor(docId: String): Mutex =
         docLocks.getOrPut(docId) { Mutex() }
 
@@ -101,6 +113,11 @@ internal class ExternalEditCoordinator(
             editTempStore.wipe(temp)
             return null
         }
+        // Pin the open-time versionId so [captureNewVersion] can supply it as
+        // `baseVersionId` instead of re-reading `currentVersionId` from the
+        // cache (which an SSE-driven update could have advanced mid-edit,
+        // silently masking a multi-device conflict). See spec 007 / OCC.
+        pinnedVersionIds[docId] = versionId
         temp
     }
 
@@ -181,6 +198,17 @@ internal class ExternalEditCoordinator(
                     logger.warn(tag = TAG, message = "edit close: item $docId vanished, discarding edit")
                     return@withLock
                 }
+                // OCC baseVersionId is the version we DECRYPTED at edit-open
+                // time, not what `currentVersionId` reads at close time. The
+                // latter could have been advanced by SSE while the editor was
+                // open and would silently mask a multi-device conflict — the
+                // server's OCC check (`baseVersionId == file.currentVersionId`)
+                // would pass on a stale base, overwriting the other device's
+                // version. Falling back to `currentVersionId` only covers the
+                // defensive case where no entry was pinned (no prior
+                // [decryptToTemp] succeeded), which shouldn't happen on the
+                // normal close-after-edit path. See spec 007.
+                val baseVersionId = pinnedVersionIds[docId] ?: item.currentVersionId
                 val source = FileSourceFile(
                     file = temp,
                     displayName = item.name,
@@ -192,7 +220,7 @@ internal class ExternalEditCoordinator(
                         val r = uploadRepository.upload(
                             source = source,
                             parentId = item.parentId,
-                            baseVersionId = item.currentVersionId,
+                            baseVersionId = baseVersionId,
                         )
                     ) {
                         is Result.Success ->

@@ -49,6 +49,7 @@ class ExternalEditInstrumentedTest {
     private lateinit var cacheStore: FakeDownloadCacheStore
     private lateinit var decryptor: RecordingFileDecryptor
     private lateinit var coordinator: ExternalEditCoordinator
+    private lateinit var fakeFiles: FakeFileRepository
 
     @Before
     fun setUp() {
@@ -61,8 +62,9 @@ class ExternalEditInstrumentedTest {
         decryptor = RecordingFileDecryptor()
         val dispatchers = TestDispatchers()
         val editTempStore = EditTempStore(context, silentLogger)
+        fakeFiles = FakeFileRepository(mutableMapOf("doc-1" to item))
         coordinator = ExternalEditCoordinator(
-            fileRepository = FakeFileRepository(mapOf("doc-1" to item)),
+            fileRepository = fakeFiles,
             downloadCacheStore = cacheStore,
             fileDecryptor = decryptor,
             fileContentResolver = resolver,
@@ -133,6 +135,36 @@ class ExternalEditInstrumentedTest {
         assertEquals(1, uploads.uploadCount, "clean write close must mint exactly one version")
         val temp = EditTempStore(context, silentLogger).tempFileFor("doc-1")
         assertTrue(!temp.exists(), "edit temp must be wiped after capture")
+    }
+
+    @Test
+    fun writeMode_close_pins_open_time_versionId_against_mid_edit_cache_update() = runTest {
+        // OCC contract (spec 007): baseVersionId on the new-version upload must
+        // be the version we DECRYPTED at open, not whatever `currentVersionId`
+        // reads at close — otherwise an SSE-driven mid-edit cache update silently
+        // masks a multi-device conflict.
+        //
+        // Setup: open at "v-1" (stubItem default).
+        coordinator.decryptToTemp("doc-1")
+
+        // While the editor is open, Device B uploads a new version → local SSE
+        // sync advances `currentVersionId` to "v-2-from-other-device". The
+        // coordinator's per-doc Mutex does NOT serialize this — it only
+        // serialises [decryptToTemp]/[captureNewVersion] entry points.
+        val openTimeItem = fakeFiles.cached.getValue("doc-1")
+        fakeFiles.cached["doc-1"] = openTimeItem.copy(currentVersionId = "v-2-from-other-device")
+
+        coordinator.captureNewVersion("doc-1")
+
+        assertEquals(1, uploads.uploadCount, "write close should still mint a version")
+        assertEquals(
+            "v-1",
+            uploads.lastBaseVersionId,
+            "baseVersionId must be the open-time versionId so the server's OCC " +
+                "check (baseVersionId == file.currentVersionId) returns 409 — not " +
+                "the cache-advanced v-2-from-other-device which would silently " +
+                "overwrite the other device's version.",
+        )
     }
 
     @Test
