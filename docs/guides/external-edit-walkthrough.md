@@ -28,7 +28,7 @@ Here is the whole journey, step by step.
 | **Foldio app** | Starts the edit, builds the intent, owns the master key. |
 | **The Android system** | The trusted middle-man. It mediates the file hand-off so the editor and Foldio never touch directly. |
 | **`FoldioDocumentsProvider`** | Foldio's SAF *provider*. The system calls into it to read metadata and to open the document. This is where decrypt-out / encrypt-back-in happens. |
-| **The editor app** (QuickEdit, Acode, …) | The third party. Receives a plain file handle, edits it, closes it. |
+| **The editor app** (QuickEdit; see §11 for the verified-editors table) | The third party. Receives a plain file handle, edits it, closes it. |
 | **`ExternalEditCoordinator`** | The brain behind the provider — does the actual decrypt-to-temp and the new-version upload. |
 | **The Foldio server** | Stores ciphertext + version metadata. Adopts the ids the client generates (it can't make its own — see step 8). |
 
@@ -139,14 +139,15 @@ The editor now does its thing. The user types, the editor saves. A **write-capab
 
 A **read-only** editor (it opened `"r"`) can't do that. Its "Save" can only write a *copy* somewhere else, because it never asked us for write access. That's not a bug in Foldio — it's the editor's choice, and there's nothing we can do from our side.
 
-This is the real-world constraint we proved on device:
+This is the real-world constraint we proved on device. Only editors that have been **device-verified** in this session are listed; assumptions about other editors are explicitly out — when someone tests a new one, add a row with the date.
 
-| Editor | Opened | Result |
-|---|---|---|
-| QuickEdit (`com.rhmsoft.edit`), Acode | `rwt` | edits our temp → **new version** ✅ |
-| `com.adeeteya.markdown_editor` | `r` | "Save a copy" only → no version ❌ |
+| Editor | Opened | Result | Verified |
+|---|---|---|---|
+| QuickEdit (`com.rhmsoft.edit`) | `rwt` | edits our temp → **new version** ✅ | 2026-05-27, 2026-05-28 |
+| Acode (`com.foxdebug.acodefree`) | `r` | "Save a copy" only → no version ❌ | 2026-05-28 |
+| Markdown Editor (`com.adeeteya.markdown_editor`) | `r` | "Save a copy" only → no version ❌ | 2026-05-27 |
 
-**Takeaway for users:** use the **Edit** action *and* a write-capable editor. The read-only "Open with…" path (and tapping a file in Offline Files) is for *viewing* — it grants read only, so even a write-capable editor will fail its own save there with `permission denied`.
+**Takeaway for users:** use the **Edit** action *and* a write-capable editor — **QuickEdit is currently the only verified-write-capable editor.** Acode was previously assumed to be write-capable (it's a code editor) but device testing confirmed it opens `mode='r'` for handed `ACTION_EDIT` content URIs, same as Markdown Editor. The read-only "Open with…" path (and tapping a file in Offline Files) is for *viewing* — it grants read only, so even QuickEdit will fail its own save there with `permission denied`.
 
 ---
 
@@ -221,7 +222,7 @@ That asymmetry is *exactly* why step 7 passes `existingFileId = item.id`. A file
 
 ## 10. How to try it yourself
 
-1. Install a **write-capable** editor — **QuickEdit** (`com.rhmsoft.edit`), **Acode**, or **Fossify Text Editor**.
+1. Install a **write-capable** editor — currently the only one device-verified is **QuickEdit** (`com.rhmsoft.edit`). Fossify Text Editor and others are untested; if you try one and it works (or doesn't), update the editor-compatibility table in §11 below with the date.
 2. In Foldio, open a `.txt` file's action sheet → **Edit** (not "Open with…").
 3. Pick the editor, change the text, **Save**, then back out.
 4. Watch the log: `adb logcat -s ExternalEdit:* FileContentResolver:*`
