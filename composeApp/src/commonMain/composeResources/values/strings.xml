@@ -619,6 +619,10 @@
     <string name="settings_clear_cache_error">Could not clear the cache. Please try again.</string>
     <!-- Security -->
     <string name="settings_biometric_unlock">Unlock with biometrics</string>
+    <!-- Phase 6c (PR #125-3): the biometric disable toggle silently no-ops when
+         the master-key vault is empty mid-session. Surface that so the toggle
+         snap-back isn't an unexplained UI bug. -->
+    <string name="settings_biometric_disable_failed">Could not turn off biometric unlock right now. Please try again.</string>
     <string name="settings_auto_lock">Auto-lock</string>
     <string name="settings_auto_lock_dialog_title">Auto-lock after</string>
     <string name="settings_auto_lock_immediately">Immediately</string>
@@ -654,6 +658,9 @@
     <string name="offline_files_row_a11y">%1$s, %2$s, available offline</string>
     <string name="offline_files_remove">Remove download</string>
     <string name="offline_files_remove_a11y">Remove offline copy of %1$s</string>
+    <!-- Phase 6c (PR #126-4): feed-level failure snackbar so the screen doesn't
+         silently hang on the loading skeleton when the downloads flow throws. -->
+    <string name="offline_files_feed_error">Couldn\'t load offline files. Please try again.</string>
     <string name="offline_files_empty_title">No offline files</string>
     <string name="offline_files_empty_subtitle">Files you download for offline access will appear here.</string>
 
