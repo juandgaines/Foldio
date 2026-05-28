@@ -46,6 +46,11 @@ internal class DataStoreSettingsPreferences(
             prefs[BACKGROUND_SYNC_KEY] ?: DEFAULT_BACKGROUND_SYNC
         }
 
+    override val userOptedOutOfBiometric: Flow<Boolean> =
+        dataStore.data.map { prefs ->
+            prefs[BIOMETRIC_OPTED_OUT_KEY] ?: DEFAULT_BIOMETRIC_OPTED_OUT
+        }
+
     override suspend fun setThemeMode(mode: ThemeMode) {
         dataStore.edit { prefs -> prefs[THEME_MODE_KEY] = mode.name }
     }
@@ -58,6 +63,10 @@ internal class DataStoreSettingsPreferences(
         dataStore.edit { prefs -> prefs[BACKGROUND_SYNC_KEY] = enabled }
     }
 
+    override suspend fun setUserOptedOutOfBiometric(optedOut: Boolean) {
+        dataStore.edit { prefs -> prefs[BIOMETRIC_OPTED_OUT_KEY] = optedOut }
+    }
+
     private fun String?.toThemeModeOrDefault(): ThemeMode =
         ThemeMode.entries.firstOrNull { it.name == this } ?: ThemeMode.SYSTEM
 
@@ -66,9 +75,11 @@ internal class DataStoreSettingsPreferences(
 
     private companion object {
         const val DEFAULT_BACKGROUND_SYNC = true
+        const val DEFAULT_BIOMETRIC_OPTED_OUT = false
 
         val THEME_MODE_KEY = stringPreferencesKey("settings_theme_mode")
         val AUTO_LOCK_KEY = stringPreferencesKey("settings_auto_lock_timeout")
         val BACKGROUND_SYNC_KEY = booleanPreferencesKey("settings_background_sync_enabled")
+        val BIOMETRIC_OPTED_OUT_KEY = booleanPreferencesKey("settings_user_opted_out_of_biometric")
     }
 }

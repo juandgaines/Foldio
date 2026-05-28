@@ -215,10 +215,26 @@ class SettingsViewModel(
      * actually changed, so a cancelled prompt leaves it where it was.
      */
     private fun setBiometricUnlock(enabled: Boolean) {
-        if (enabled) {
-            sendEvent(SettingsEvent.RequestBiometricEnrolment)
-        } else {
-            sendEvent(SettingsEvent.RequestBiometricDisable)
+        // Persist the user's explicit choice so the post-login biometric offer
+        // (LoginViewModel.canOfferBiometric) can suppress itself for users who
+        // said NO. Without this flag, the offer fires on every login because
+        // disabling biometric re-enrols as DEVICE_CREDENTIAL — `enrolledKind`
+        // alone can't distinguish "user said no" from "user never chose".
+        // (Phase 6c device triage, issue #1.)
+        //
+        // Write → emit ordering matters: the host runs the platform prompt the
+        // emitted event triggers, and if that round-trip is fast enough the
+        // next LoginViewModel observation could race the DataStore write. Doing
+        // the suspend write FIRST inside the same launch block makes the flag
+        // durable before the event is sent. `sendEvent` itself launches on
+        // viewModelScope so there's no deadlock risk in calling it here.
+        viewModelScope.launch {
+            settingsPreferences.setUserOptedOutOfBiometric(optedOut = !enabled)
+            if (enabled) {
+                sendEvent(SettingsEvent.RequestBiometricEnrolment)
+            } else {
+                sendEvent(SettingsEvent.RequestBiometricDisable)
+            }
         }
     }
 

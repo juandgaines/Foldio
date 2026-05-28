@@ -16,6 +16,7 @@ import com.plcoding.foldio.core.domain.util.onFailure
 import com.plcoding.foldio.core.domain.util.onSuccess
 import com.plcoding.foldio.core.presentation.util.UiText
 import com.plcoding.foldio.core.presentation.util.isRetryable
+import com.plcoding.foldio.settings.domain.SettingsPreferences
 import foldio.composeapp.generated.resources.Res
 import foldio.composeapp.generated.resources.error_invalid_credentials
 import foldio.composeapp.generated.resources.error_invalid_email
@@ -24,6 +25,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.receiveAsFlow
@@ -35,6 +37,7 @@ class LoginViewModel(
     private val masterKeyStore: MasterKeyStore,
     private val masterKeyVault: MasterKeyVault,
     private val biometricEnrolmentSignal: BiometricEnrolmentSignal,
+    private val settingsPreferences: SettingsPreferences,
     networkObserver: NetworkObserver,
 ) : ViewModel() {
 
@@ -162,7 +165,14 @@ class LoginViewModel(
         // the dialog overlays whatever screen the user lands on.
         val canOfferBiometric = try {
             masterKeyStore.isBiometricAvailable() &&
-                masterKeyStore.enrolledKind() != EnrolmentKind.BIOMETRIC
+                masterKeyStore.enrolledKind() != EnrolmentKind.BIOMETRIC &&
+                // Phase 6c device triage (issue #1): respect the user's explicit
+                // "no biometric" choice from Settings. Without this check the
+                // offer fires on every login for users who said no, because
+                // disabling biometric in Settings re-enrols as DEVICE_CREDENTIAL
+                // and the `enrolledKind != BIOMETRIC` check above is no longer
+                // sufficient to distinguish "user never chose" from "user opted out".
+                !settingsPreferences.userOptedOutOfBiometric.first()
         } catch (e: CancellationException) {
             throw e
         } catch (_: Throwable) {

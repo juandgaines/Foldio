@@ -300,12 +300,15 @@ class SettingsViewModelTest {
         val theme = MutableStateFlow(ThemeMode.SYSTEM)
         val autoLock = MutableStateFlow(AutoLockTimeout.DEFAULT)
         val backgroundSync = MutableStateFlow(true)
+        val biometricOptedOut = MutableStateFlow(false)
         override val themeMode: Flow<ThemeMode> = theme
         override val autoLockTimeout: Flow<AutoLockTimeout> = autoLock
         override val backgroundSyncEnabled: Flow<Boolean> = backgroundSync
+        override val userOptedOutOfBiometric: Flow<Boolean> = biometricOptedOut
         override suspend fun setThemeMode(mode: ThemeMode) { theme.value = mode }
         override suspend fun setAutoLockTimeout(timeout: AutoLockTimeout) { autoLock.value = timeout }
         override suspend fun setBackgroundSyncEnabled(enabled: Boolean) { backgroundSync.value = enabled }
+        override suspend fun setUserOptedOutOfBiometric(optedOut: Boolean) { biometricOptedOut.value = optedOut }
     }
 
     private class FakeSyncPreferences : SyncPreferences {
