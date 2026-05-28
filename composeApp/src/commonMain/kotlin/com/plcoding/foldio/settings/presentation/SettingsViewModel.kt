@@ -104,7 +104,6 @@ class SettingsViewModel(
             SettingsAction.OnConfirmSignOut -> signOut()
 
             is SettingsAction.OnSyncWifiOnlyChange -> setSyncWifiOnly(action.enabled)
-            is SettingsAction.OnBackgroundSyncChange -> setBackgroundSync(action.enabled)
 
             SettingsAction.OnManageOfflineFilesClick ->
                 sendEvent(SettingsEvent.NavigateToOfflineFiles)
@@ -169,9 +168,7 @@ class SettingsViewModel(
         viewModelScope.launch { syncPreferences.setSyncWifiOnly(enabled) }
     }
 
-    private fun setBackgroundSync(enabled: Boolean) {
-        viewModelScope.launch { settingsPreferences.setBackgroundSyncEnabled(enabled) }
-    }
+    // setBackgroundSync(...) removed in Phase 6c (issue #6).
 
     // ---------------- Storage ----------------
 
@@ -283,9 +280,7 @@ class SettingsViewModel(
             .launchIn(viewModelScope)
 
     private fun observeSettingsPreferences() {
-        settingsPreferences.backgroundSyncEnabled
-            .onEach { enabled -> _state.update { it.copy(backgroundSyncEnabled = enabled) } }
-            .launchIn(viewModelScope)
+        // backgroundSyncEnabled observer removed in Phase 6c (issue #6).
         settingsPreferences.autoLockTimeout
             .onEach { timeout -> _state.update { it.copy(autoLockTimeout = timeout) } }
             .launchIn(viewModelScope)

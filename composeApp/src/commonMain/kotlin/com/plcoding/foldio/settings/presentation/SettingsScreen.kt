@@ -64,7 +64,6 @@ import foldio.composeapp.generated.resources.settings_auto_lock_1_minute
 import foldio.composeapp.generated.resources.settings_auto_lock_5_minutes
 import foldio.composeapp.generated.resources.settings_auto_lock_immediately
 import foldio.composeapp.generated.resources.settings_auto_lock_never
-import foldio.composeapp.generated.resources.settings_background_sync
 import foldio.composeapp.generated.resources.settings_biometric_unlock
 import foldio.composeapp.generated.resources.settings_change_master_password
 import foldio.composeapp.generated.resources.settings_clear_cache
@@ -299,12 +298,11 @@ private fun SyncSection(state: SettingsState, onAction: (SettingsAction) -> Unit
         onCheckedChange = { onAction(SettingsAction.OnSyncWifiOnlyChange(it)) },
         testTag = "settings-wifi-only-toggle",
     )
-    SettingsToggleRow(
-        label = stringResource(Res.string.settings_background_sync),
-        checked = state.backgroundSyncEnabled,
-        onCheckedChange = { onAction(SettingsAction.OnBackgroundSyncChange(it)) },
-        testTag = "settings-background-sync-toggle",
-    )
+    // Phase 6c device triage (issue #6): the "Background sync" toggle was
+    // dropped — the cadence/behavior it implied isn't designed yet and
+    // shipping a toggle that doesn't do anything specific was misleading.
+    // When Figma adds a real spec the toggle will come back; tracked in
+    // docs/pending/figma-impl-gaps.md.
 }
 
 @Composable

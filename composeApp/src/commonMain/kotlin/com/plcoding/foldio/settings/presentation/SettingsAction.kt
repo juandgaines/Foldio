@@ -18,7 +18,8 @@ sealed interface SettingsAction {
 
     // Sync
     data class OnSyncWifiOnlyChange(val enabled: Boolean) : SettingsAction
-    data class OnBackgroundSyncChange(val enabled: Boolean) : SettingsAction
+    // OnBackgroundSyncChange removed in Phase 6c (issue #6) — see SettingsScreen
+    // comment + docs/pending/figma-impl-gaps.md.
 
     // Storage
     data object OnManageOfflineFilesClick : SettingsAction

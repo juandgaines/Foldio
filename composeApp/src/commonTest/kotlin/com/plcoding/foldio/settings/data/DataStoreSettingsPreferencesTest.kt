@@ -21,10 +21,7 @@ class DataStoreSettingsPreferencesTest {
         assertEquals(AutoLockTimeout.DEFAULT, prefs().autoLockTimeout.first())
     }
 
-    @Test
-    fun backgroundSync_defaults_to_true_when_unset() = runTest {
-        assertEquals(true, prefs().backgroundSyncEnabled.first())
-    }
+    // backgroundSync_defaults_to_true_when_unset deleted in Phase 6c (issue #6).
 
     @Test
     fun themeMode_round_trips() = runTest {
@@ -46,25 +43,15 @@ class DataStoreSettingsPreferencesTest {
         assertEquals(AutoLockTimeout.NEVER, prefs.autoLockTimeout.first())
     }
 
-    @Test
-    fun backgroundSync_round_trips() = runTest {
-        val prefs = prefs()
-        prefs.setBackgroundSyncEnabled(false)
-        assertEquals(false, prefs.backgroundSyncEnabled.first())
-
-        prefs.setBackgroundSyncEnabled(true)
-        assertEquals(true, prefs.backgroundSyncEnabled.first())
-    }
+    // backgroundSync_round_trips deleted in Phase 6c (issue #6).
 
     @Test
     fun independent_keys_do_not_clobber_each_other() = runTest {
         val prefs = prefs()
         prefs.setThemeMode(ThemeMode.DARK)
         prefs.setAutoLockTimeout(AutoLockTimeout.FIVE_MINUTES)
-        prefs.setBackgroundSyncEnabled(false)
 
         assertEquals(ThemeMode.DARK, prefs.themeMode.first())
         assertEquals(AutoLockTimeout.FIVE_MINUTES, prefs.autoLockTimeout.first())
-        assertEquals(false, prefs.backgroundSyncEnabled.first())
     }
 }

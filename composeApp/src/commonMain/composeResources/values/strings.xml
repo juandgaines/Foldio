@@ -609,7 +609,8 @@
     <string name="settings_sign_out_dialog_confirm">Sign out</string>
     <!-- Sync -->
     <string name="settings_sync_wifi_only">Sync on Wi-Fi only</string>
-    <string name="settings_background_sync">Background sync</string>
+    <!-- settings_background_sync removed in Phase 6c (issue #6) — see
+         docs/pending/figma-impl-gaps.md for the design follow-up. -->
     <!-- Storage -->
     <string name="settings_manage_offline_files">Manage offline files</string>
     <string name="settings_clear_cache">Clear cache</string>

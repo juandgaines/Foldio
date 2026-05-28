@@ -83,11 +83,9 @@ class LoginViewModelTest {
         private val biometricOptedOutFlow = MutableStateFlow(biometricOptedOut)
         override val themeMode: Flow<ThemeMode> = MutableStateFlow(ThemeMode.SYSTEM)
         override val autoLockTimeout: Flow<AutoLockTimeout> = MutableStateFlow(AutoLockTimeout.DEFAULT)
-        override val backgroundSyncEnabled: Flow<Boolean> = MutableStateFlow(true)
         override val userOptedOutOfBiometric: Flow<Boolean> = biometricOptedOutFlow
         override suspend fun setThemeMode(mode: ThemeMode) = Unit
         override suspend fun setAutoLockTimeout(timeout: AutoLockTimeout) = Unit
-        override suspend fun setBackgroundSyncEnabled(enabled: Boolean) = Unit
         override suspend fun setUserOptedOutOfBiometric(optedOut: Boolean) {
             biometricOptedOutFlow.value = optedOut
         }

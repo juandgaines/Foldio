@@ -16,8 +16,8 @@ import com.plcoding.foldio.settings.domain.ThemeMode
  * Storage/cache bytes default to 0 until their sources resolve. [clearingCache]
  * gates the Clear-cache row while the wipe runs.
  *
- * The toggles ([syncWifiOnly], [backgroundSyncEnabled]) and pickers ([themeMode],
- * [autoLockTimeout]) mirror the durable preferences; flipping one dispatches an
+ * The toggles ([syncWifiOnly]) and pickers ([themeMode], [autoLockTimeout])
+ * mirror the durable preferences; flipping one dispatches an
  * Action and the new value lands back here via the preference Flow (no optimistic
  * local state — the DataStore Flow is the single source of truth).
  *
@@ -33,7 +33,7 @@ data class SettingsState(
     val accountError: Boolean = false,
     // Sync
     val syncWifiOnly: Boolean = false,
-    val backgroundSyncEnabled: Boolean = true,
+    // backgroundSyncEnabled removed in Phase 6c (issue #6).
     // Storage
     val usedBytes: Long = 0L,
     val totalBytes: Long = 0L,
