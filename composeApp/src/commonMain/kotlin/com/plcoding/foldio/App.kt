@@ -1,5 +1,6 @@
 package com.plcoding.foldio
 
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -56,6 +57,8 @@ import com.plcoding.foldio.navigation.SyncDot
 import com.plcoding.foldio.navigation.SyncRoute
 import com.plcoding.foldio.navigation.authNavGraph
 import com.plcoding.foldio.navigation.homeNavGraph
+import com.plcoding.foldio.settings.domain.SettingsPreferences
+import com.plcoding.foldio.settings.domain.ThemeMode
 import com.plcoding.foldio.sync.domain.SyncRepository
 import com.plcoding.foldio.sync.domain.SyncStatus
 import foldio.composeapp.generated.resources.Res
@@ -73,7 +76,20 @@ import org.koin.compose.viewmodel.koinViewModel
 
 @Composable
 fun App() {
-    FoldioTheme {
+    // AC-W6-appearance: the theme preference (System/Light/Dark) drives the whole
+    // app's color scheme. Read it here — above FoldioTheme — so flipping it in
+    // Settings re-themes everything live (SettingsPreferences.themeMode is a durable
+    // DataStore Flow). SYSTEM defers to isSystemInDarkTheme(); LIGHT/DARK force it.
+    val settingsPreferences = koinInject<SettingsPreferences>()
+    val themeMode by settingsPreferences.themeMode
+        .collectAsStateWithLifecycle(initialValue = ThemeMode.SYSTEM)
+    val darkTheme = when (themeMode) {
+        ThemeMode.SYSTEM -> isSystemInDarkTheme()
+        ThemeMode.LIGHT -> false
+        ThemeMode.DARK -> true
+    }
+
+    FoldioTheme(darkTheme = darkTheme) {
         // Root session gate (BUG-001). [MainViewModel] owns the single source of truth
         // for "which graph is the user currently allowed to see" by combining:
         //   1. SessionManager.isLoggedIn — hydrated asynchronously from encrypted

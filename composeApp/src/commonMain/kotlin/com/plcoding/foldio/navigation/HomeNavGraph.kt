@@ -8,6 +8,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -59,6 +60,15 @@ import com.plcoding.foldio.home.presentation.HomeViewModel
 import com.plcoding.foldio.sync.presentation.SyncEvent
 import com.plcoding.foldio.sync.presentation.SyncScreen
 import com.plcoding.foldio.sync.presentation.SyncViewModel
+import com.plcoding.foldio.settings.presentation.SettingsEvent
+import com.plcoding.foldio.settings.presentation.SettingsScreen
+import com.plcoding.foldio.settings.presentation.SettingsViewModel
+import com.plcoding.foldio.auth.domain.BiometricEnrolmentSignal
+import com.plcoding.foldio.core.domain.crypto.EnrolmentKind
+import com.plcoding.foldio.core.domain.crypto.MasterKeyStore
+import com.plcoding.foldio.core.domain.crypto.MasterKeyVault
+import kotlinx.coroutines.launch
+import org.koin.compose.koinInject
 import org.koin.compose.viewmodel.koinViewModel
 import org.koin.core.parameter.parametersOf
 
@@ -429,12 +439,87 @@ fun NavGraphBuilder.homeNavGraph(navController: NavController) {
         }
 
         composable<SettingsRoute> {
-            Box(
-                modifier = Modifier.fillMaxSize(),
-                contentAlignment = Alignment.Center
-            ) {
-                Text("Settings")
+            val viewModel = koinViewModel<SettingsViewModel>()
+            // Subscribing here triggers the VM's `_state.onStart {}` bootstrap
+            // (account / storage / cache / preferences) on first collection.
+            val state by viewModel.state.collectAsStateWithLifecycle()
+            val snackbarHostState = remember { SnackbarHostState() }
+
+            // Biometric enrol/disable needs the platform prompt + the master key
+            // in memory — both owned outside the VM. The enable path reuses the
+            // existing root BiometricEnrolmentSignal (reads the vault → enrols
+            // BIOMETRIC under the OS prompt), the disable path re-enrols
+            // DEVICE_CREDENTIAL so cold start still auto-unlocks silently.
+            val biometricEnrolmentSignal = koinInject<BiometricEnrolmentSignal>()
+            val masterKeyVault = koinInject<MasterKeyVault>()
+            val masterKeyStore = koinInject<MasterKeyStore>()
+            val biometricScope = rememberCoroutineScope()
+
+            // ARCH-001: the ENABLE arm must NOT refresh synchronously after
+            // requestOffer() — that only flips `pending = true`; the root dialog
+            // hasn't shown, let alone been accepted, so a synchronous read would
+            // see the OLD enrolment and snap the toggle back to OFF. Instead we
+            // watch `pending` flip back to `false` (the user accepted/cancelled
+            // the root BiometricEnrolmentDialog, which awaits enroll() before
+            // clearing the signal) and refresh THEN, so the toggle settles on the
+            // true persisted kind. The initial `false` on screen entry also
+            // refreshes — harmless and equivalent to the VM's own onStart read.
+            val biometricPending by biometricEnrolmentSignal.pending
+                .collectAsStateWithLifecycle()
+            LaunchedEffect(biometricPending) {
+                if (!biometricPending) viewModel.refreshBiometricState()
             }
+
+            ObserveAsEvents(viewModel.events) { event ->
+                when (event) {
+                    SettingsEvent.NavigateToChangePassword ->
+                        navController.navigate(PasswordChangeRoute)
+                    SettingsEvent.NavigateToOfflineFiles ->
+                        navController.navigate(OfflineFilesRoute)
+                    SettingsEvent.SignedOut -> {
+                        // The root session gate observes the cleared session and
+                        // routes back to Login; nothing to do here.
+                    }
+                    SettingsEvent.RequestBiometricEnrolment -> {
+                        // Fire the root enrolment offer. The toggle is refreshed by
+                        // the LaunchedEffect above once `pending` clears — NOT here
+                        // (ARCH-001), because the enroll happens asynchronously
+                        // inside the root dialog's confirm().
+                        biometricEnrolmentSignal.requestOffer()
+                    }
+                    SettingsEvent.RequestBiometricDisable -> {
+                        biometricScope.launch {
+                            val key = masterKeyVault.get()
+                            if (key != null) {
+                                // Re-enrol silently so cold-start remember-me survives.
+                                masterKeyStore.enroll(key, EnrolmentKind.DEVICE_CREDENTIAL)
+                            }
+                            // Empty vault is an unlikely mid-session edge (the gate
+                            // routes to Login first if the session is gone). We do
+                            // NOT re-enrol in that case — the old kind stays — and
+                            // refreshBiometricState() re-reads the real persisted
+                            // kind so the toggle reflects reality rather than a
+                            // silent no-op the user can't diagnose.
+                            viewModel.refreshBiometricState()
+                        }
+                    }
+                    is SettingsEvent.ShowError -> {
+                        snackbarHostState.currentSnackbarData?.dismiss()
+                        snackbarHostState.showSnackbar(
+                            FoldioSnackbarVisuals(
+                                message = event.message.asStringAsync(),
+                                kind = FoldioSnackbarKind.ERROR,
+                            ),
+                        )
+                    }
+                }
+            }
+
+            SettingsScreen(
+                state = state,
+                onAction = viewModel::onAction,
+                snackbarHostState = snackbarHostState,
+            )
         }
 
         // Program scaffold (ADR-018): Offline / downloaded files list, pushed
