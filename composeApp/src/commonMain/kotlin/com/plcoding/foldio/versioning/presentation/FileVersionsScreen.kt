@@ -129,14 +129,19 @@ private fun FileVersionsScreen(
         )
     }
 
+    // EXT-1 (Phase 6d fix-loop): rememberModalBottomSheetState() MUST live in
+    // an unconditional scope. Compose tracks `remember` slots by invocation
+    // order; gating the call inside `if (selected != null)` desynchronises the
+    // slot table when the sheet dismisses (selected transitions non-null → null)
+    // and subsequent `remember` slots in this composable can crash with
+    // `Slot table inconsistency` or silently corrupt state. Hoisted here.
+    val sheetState = rememberModalBottomSheetState()
     val selected = state.selectedVersion
     if (selected != null) {
         // F-2: resolve the device-name fallback at the composable layer so the
         // ViewModel stays locale-agnostic.
         val unknownDeviceFallback = stringResource(Res.string.versions_unknown_device)
         val selectedRow = state.rows.firstOrNull { it.version.id == selected.id }
-        // F-1: hoist the sheet state to the caller — DS atoms are stateless.
-        val sheetState = rememberModalBottomSheetState()
         FoldioVersionActionsSheet(
             versionLabel = "v${selected.versionNumber}",
             nextVersionLabel = "v${nextVersionNumber(state.rows.map { it.version })}",
