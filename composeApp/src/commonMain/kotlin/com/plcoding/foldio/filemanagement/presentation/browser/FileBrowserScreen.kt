@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.automirrored.filled.ViewList
@@ -119,6 +120,7 @@ import foldio.composeapp.generated.resources.files_batch_move
 import foldio.composeapp.generated.resources.files_batch_progress_delete
 import foldio.composeapp.generated.resources.files_batch_progress_move
 import foldio.composeapp.generated.resources.files_batch_selected_count
+import foldio.composeapp.generated.resources.versions_action_versions
 import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
 import androidx.paging.compose.collectAsLazyPagingItems
@@ -481,6 +483,7 @@ fun FileBrowserScreen(
             onDelete = { onAction(FileBrowserAction.ShowDeleteDialog(state.selectedItem)) },
             onDownload = { onAction(FileBrowserAction.OnDownloadClick(state.selectedItem)) },
             onEdit = { onAction(FileBrowserAction.OnEditClick(state.selectedItem)) },
+            onShowVersions = { onAction(FileBrowserAction.OnShowVersionsClick(state.selectedItem)) },
         )
     }
 
@@ -1748,6 +1751,7 @@ private fun FileContextMenu(
     onDelete: () -> Unit,
     onDownload: () -> Unit,
     onEdit: () -> Unit,
+    onShowVersions: () -> Unit,
 ) {
     // Track D (ADR-020): while the VM is download-gating this item the Edit row
     // shows a "Preparing…/Downloading…" label and is non-tappable so the user
@@ -1790,54 +1794,79 @@ private fun FileContextMenu(
                 }
             }
         },
-        actions = listOf(
-            BottomSheetAction(
-                icon = Icons.Default.Edit,
-                label = "Rename",
-                enabled = !isOffline,
-                onClick = onRename,
-            ),
-            BottomSheetAction(
-                icon = Icons.AutoMirrored.Default.DriveFileMove,
-                label = "Move",
-                enabled = !isOffline,
-                onClick = onMove,
-            ),
-            BottomSheetAction(
-                icon = Icons.Default.ContentCopy,
-                label = "Copy",
-                enabled = !isOffline,
-                onClick = { /* Future wave */ },
-            ),
-            BottomSheetAction(
-                icon = Icons.Default.Download,
-                label = "Download",
-                // W5b / ADR-018/019: queue for offline access. Only a regular file
-                // with a current version is downloadable — disabled for folders.
-                enabled = item.type != FileType.FOLDER && item.currentVersionId != null,
-                onClick = onDownload,
-            ),
-            BottomSheetAction(
-                icon = Icons.Default.EditNote,
-                label = editLabel,
-                // ADR-020: editable files only; disabled while download-gating
-                // and while offline (the new version can't be uploaded offline).
-                enabled = canEdit && !isOffline && !isEditGating,
-                onClick = onEdit,
-            ),
-            BottomSheetAction(
-                icon = Icons.Default.Share,
-                label = "Share",
-                onClick = { /* Future wave */ },
-            ),
-            BottomSheetAction(
-                icon = Icons.Default.Delete,
-                label = "Delete",
-                isDestructive = true,
-                enabled = !isOffline,
-                onClick = onDelete,
-            ),
-        ),
+        actions = buildList {
+            add(
+                BottomSheetAction(
+                    icon = Icons.Default.Edit,
+                    label = "Rename",
+                    enabled = !isOffline,
+                    onClick = onRename,
+                ),
+            )
+            add(
+                BottomSheetAction(
+                    icon = Icons.AutoMirrored.Default.DriveFileMove,
+                    label = "Move",
+                    enabled = !isOffline,
+                    onClick = onMove,
+                ),
+            )
+            add(
+                BottomSheetAction(
+                    icon = Icons.Default.ContentCopy,
+                    label = "Copy",
+                    enabled = !isOffline,
+                    onClick = { /* Future wave */ },
+                ),
+            )
+            add(
+                BottomSheetAction(
+                    icon = Icons.Default.Download,
+                    label = "Download",
+                    // W5b / ADR-018/019: queue for offline access. Only a regular file
+                    // with a current version is downloadable — disabled for folders.
+                    enabled = item.type != FileType.FOLDER && item.currentVersionId != null,
+                    onClick = onDownload,
+                ),
+            )
+            add(
+                BottomSheetAction(
+                    icon = Icons.Default.EditNote,
+                    label = editLabel,
+                    // ADR-020: editable files only; disabled while download-gating
+                    // and while offline (the new version can't be uploaded offline).
+                    enabled = canEdit && !isOffline && !isEditGating,
+                    onClick = onEdit,
+                ),
+            )
+            add(
+                BottomSheetAction(
+                    icon = Icons.Default.Share,
+                    label = "Share",
+                    onClick = { /* Future wave */ },
+                ),
+            )
+            // AC-005-003 / design-cache §7 — "Versions" inserted between Share
+            // and Delete for FILE rows only. Folders have no version history.
+            if (item.type != FileType.FOLDER) {
+                add(
+                    BottomSheetAction(
+                        icon = Icons.Default.History,
+                        label = stringResource(Res.string.versions_action_versions),
+                        onClick = onShowVersions,
+                    ),
+                )
+            }
+            add(
+                BottomSheetAction(
+                    icon = Icons.Default.Delete,
+                    label = "Delete",
+                    isDestructive = true,
+                    enabled = !isOffline,
+                    onClick = onDelete,
+                ),
+            )
+        },
     )
 }
 

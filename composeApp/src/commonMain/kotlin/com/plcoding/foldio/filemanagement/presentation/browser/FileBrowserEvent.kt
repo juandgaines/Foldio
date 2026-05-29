@@ -79,4 +79,14 @@ sealed interface FileBrowserEvent {
         val count: Int,
         val targetFolderName: UiText,
     ) : FileBrowserEvent
+
+    /**
+     * AC-005-003: navigate to the per-file Version History screen. Emitted
+     * by the VM when the file actions sheet "Versions" entry is tapped.
+     * The host NavGraph dispatches `FileVersionsRoute(itemId, itemName)`.
+     */
+    data class NavigateToVersions(
+        val itemId: String,
+        val itemName: String,
+    ) : FileBrowserEvent
 }

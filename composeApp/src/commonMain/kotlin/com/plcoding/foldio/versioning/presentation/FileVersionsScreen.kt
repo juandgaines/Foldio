@@ -3,57 +3,332 @@ package com.plcoding.foldio.versioning.presentation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.plcoding.foldio.core.designsystem.components.BrowseTopBarVariant
+import com.plcoding.foldio.core.designsystem.components.FoldioBrowseTopBar
+import com.plcoding.foldio.core.designsystem.components.FoldioDialog
+import com.plcoding.foldio.core.designsystem.components.FoldioDialogKind
+import com.plcoding.foldio.core.designsystem.components.FoldioInlineCard
 import com.plcoding.foldio.core.designsystem.components.FoldioScaffold
+import com.plcoding.foldio.core.designsystem.components.FoldioSkeletonRow
+import com.plcoding.foldio.core.designsystem.components.FoldioSnackbar
+import com.plcoding.foldio.core.designsystem.components.FoldioSnackbarKind
+import com.plcoding.foldio.core.designsystem.components.FoldioSnackbarVisuals
+import com.plcoding.foldio.core.designsystem.components.FoldioErrorState
+import com.plcoding.foldio.core.designsystem.components.FoldioVersionActionsSheet
+import com.plcoding.foldio.core.designsystem.components.FoldioVersionRow
+import com.plcoding.foldio.core.designsystem.components.InlineCardKind
+import com.plcoding.foldio.core.presentation.util.ObserveAsEvents
+import com.plcoding.foldio.versioning.domain.Version
+import foldio.composeapp.generated.resources.Res
+import foldio.composeapp.generated.resources.versions_cleanup_dialog_body
+import foldio.composeapp.generated.resources.versions_cleanup_dialog_cancel
+import foldio.composeapp.generated.resources.versions_cleanup_dialog_confirm
+import foldio.composeapp.generated.resources.versions_cleanup_dialog_title
+import foldio.composeapp.generated.resources.versions_error_load_failed
+import foldio.composeapp.generated.resources.versions_error_load_failed_with_cache
+import foldio.composeapp.generated.resources.versions_error_retry
+import foldio.composeapp.generated.resources.versions_offline_read_only_banner
+import foldio.composeapp.generated.resources.versions_overflow_cleanup
+import foldio.composeapp.generated.resources.versions_screen_title
+import org.jetbrains.compose.resources.stringResource
 
 /**
- * [FUTURE-PHASE] STUB — not for end-user use.
+ * Root composable for the per-file Version History screen (AC-005).
  *
- * Placeholder Versions screen — renders the file name in the header and a
- * single line of body copy. The real list / actions sheet / restore +
- * pin + cleanup flows ship in the Versioning feature pipeline run, against
- * the three Figma atoms (`version-row` 1819:11221,
- * `version-actions-sheet` 1819:11261, `version-cell` 1535:8723).
+ * Wires the ViewModel state to [FileVersionsScreen] and consumes the
+ * one-time event stream via [ObserveAsEvents] so navigation / snackbar
+ * dispatch doesn't replay across recompositions.
+ *
+ * @param onNavigateBack Pop the back stack. Wired in the host NavGraph.
+ * @param onOpenPreview Navigate to the read-only preview surface for the
+ *   given `(fileId, versionId)`. The route does not yet exist as a
+ *   composable destination — the NavGraph handles this as a no-op until
+ *   the viewer feature lands. The presentation contract is complete.
  */
 @Composable
-internal fun FileVersionsScreenRoot(viewModel: FileVersionsViewModel) {
+internal fun FileVersionsScreenRoot(
+    viewModel: FileVersionsViewModel,
+    onNavigateBack: () -> Unit = {},
+    onOpenPreview: (fileId: String, versionId: String) -> Unit = { _, _ -> },
+) {
     val state by viewModel.state.collectAsStateWithLifecycle()
-    FileVersionsScreen(state = state)
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    ObserveAsEvents(viewModel.events) { event ->
+        when (event) {
+            FileVersionsEvent.NavigateBack -> onNavigateBack()
+            is FileVersionsEvent.OpenPreview -> onOpenPreview(event.fileId, event.versionId)
+            is FileVersionsEvent.ShowSnackbar -> {
+                snackbarHostState.currentSnackbarData?.dismiss()
+                snackbarHostState.showSnackbar(message = event.message.asStringAsync())
+            }
+        }
+    }
+
+    FileVersionsScreen(
+        state = state,
+        snackbarHostState = snackbarHostState,
+        onAction = viewModel::onAction,
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun FileVersionsScreen(
+    state: FileVersionsState,
+    snackbarHostState: SnackbarHostState,
+    onAction: (FileVersionsAction) -> Unit,
+) {
+    FoldioScaffold(
+        topBar = {
+            FileVersionsTopBar(
+                fileName = state.fileName,
+                canBulkCleanup = state.canBulkCleanup,
+                onBackClick = { onAction(FileVersionsAction.OnBackClick) },
+                onBulkCleanupClick = { onAction(FileVersionsAction.OnBulkCleanupClick) },
+            )
+        },
+        snackbarHostState = snackbarHostState,
+        snackbarContent = { data ->
+            val kind = (data.visuals as? FoldioSnackbarVisuals)?.kind ?: FoldioSnackbarKind.INFO
+            FoldioSnackbar(message = data.visuals.message, kind = kind)
+        },
+    ) { innerPadding ->
+        FileVersionsBody(
+            state = state,
+            innerPadding = innerPadding,
+            onAction = onAction,
+        )
+    }
+
+    val selected = state.selectedVersion
+    if (selected != null) {
+        FoldioVersionActionsSheet(
+            versionLabel = "v${selected.versionNumber}",
+            nextVersionLabel = "v${nextVersionNumber(state.rows.map { it.version })}",
+            timestamp = state.rows.firstOrNull { it.version.id == selected.id }?.timestamp.orEmpty(),
+            deviceName = state.rows.firstOrNull { it.version.id == selected.id }?.deviceName.orEmpty(),
+            sizeLabel = state.rows.firstOrNull { it.version.id == selected.id }?.sizeLabel.orEmpty(),
+            deviceKind = state.rows.firstOrNull { it.version.id == selected.id }
+                ?.deviceKind
+                ?: com.plcoding.foldio.core.designsystem.components.VersionDeviceKind.OTHER,
+            isPinned = selected.isPinned,
+            isCurrent = selected.isCurrent,
+            isOnline = !state.isOffline,
+            canDelete = !selected.isPinned && !selected.isCurrent,
+            onView = { onAction(FileVersionsAction.OnViewVersion(selected)) },
+            onDownload = { onAction(FileVersionsAction.OnDownloadVersion(selected)) },
+            onRestore = { onAction(FileVersionsAction.OnRestoreVersion(selected)) },
+            onTogglePin = { onAction(FileVersionsAction.OnTogglePin(selected)) },
+            onDelete = { onAction(FileVersionsAction.OnDeleteVersion(selected)) },
+            onDismiss = { onAction(FileVersionsAction.DismissSheet) },
+        )
+    }
+
+    if (state.showCleanupConfirm) {
+        FoldioDialog(
+            title = stringResource(Res.string.versions_cleanup_dialog_title),
+            body = stringResource(Res.string.versions_cleanup_dialog_body),
+            confirmText = stringResource(Res.string.versions_cleanup_dialog_confirm),
+            cancelText = stringResource(Res.string.versions_cleanup_dialog_cancel),
+            kind = FoldioDialogKind.DESTRUCTIVE,
+            isConfirmLoading = state.isCleanupInflight,
+            onConfirm = { onAction(FileVersionsAction.ConfirmBulkCleanup) },
+            onCancel = { onAction(FileVersionsAction.DismissCleanupConfirm) },
+        )
+    }
 }
 
 @Composable
-private fun FileVersionsScreen(state: FileVersionsState) {
-    FoldioScaffold { innerPadding ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .padding(24.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            Column(
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
+private fun FileVersionsTopBar(
+    fileName: String,
+    canBulkCleanup: Boolean,
+    onBackClick: () -> Unit,
+    onBulkCleanupClick: () -> Unit,
+) {
+    var menuOpen by remember { mutableStateOf(false) }
+    FoldioBrowseTopBar(
+        title = stringResource(Res.string.versions_screen_title, fileName),
+        variant = BrowseTopBarVariant.DEFAULT_LIST,
+        onNavBack = onBackClick,
+        actions = {
+            IconButton(
+                onClick = { menuOpen = true },
+                enabled = canBulkCleanup,
+                modifier = Modifier.testTag(TAG_OVERFLOW),
             ) {
-                Text(
-                    text = "Versions for ${state.fileName}",
-                    style = MaterialTheme.typography.titleMedium,
+                Icon(
+                    imageVector = Icons.Filled.MoreVert,
+                    contentDescription = null,
                 )
-                Text(
-                    text = "Scaffold only — the real list ships with the Versioning feature pipeline.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+            }
+            DropdownMenu(
+                expanded = menuOpen,
+                onDismissRequest = { menuOpen = false },
+            ) {
+                DropdownMenuItem(
+                    text = { Text(stringResource(Res.string.versions_overflow_cleanup)) },
+                    onClick = {
+                        menuOpen = false
+                        onBulkCleanupClick()
+                    },
+                    leadingIcon = {
+                        Icon(imageVector = Icons.Filled.History, contentDescription = null)
+                    },
+                )
+            }
+        },
+    )
+}
+
+@Composable
+private fun FileVersionsBody(
+    state: FileVersionsState,
+    innerPadding: PaddingValues,
+    onAction: (FileVersionsAction) -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(innerPadding),
+    ) {
+        if (state.isOffline) {
+            FoldioInlineCard(
+                text = stringResource(Res.string.versions_offline_read_only_banner),
+                kind = InlineCardKind.WARNING,
+                modifier = Modifier
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
+                    .testTag(TAG_OFFLINE_BANNER),
+            )
+        }
+        if (state.errorBanner != null) {
+            FoldioInlineCard(
+                text = stringResource(Res.string.versions_error_load_failed_with_cache),
+                kind = InlineCardKind.ERROR,
+                modifier = Modifier
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
+                    .testTag(TAG_ERROR_BANNER),
+                onDismiss = { onAction(FileVersionsAction.Refresh) },
+            )
+        }
+        Box(modifier = Modifier.fillMaxSize()) {
+            when {
+                state.isLoading && state.rows.isEmpty() -> SkeletonList()
+                state.errorFullScreen != null && state.rows.isEmpty() -> {
+                    FoldioErrorState(
+                        message = stringResource(Res.string.versions_error_load_failed),
+                        onRetry = { onAction(FileVersionsAction.Refresh) },
+                        primaryActionText = stringResource(Res.string.versions_error_retry),
+                        modifier = Modifier.testTag(TAG_ERROR_FULL),
+                    )
+                }
+                else -> VersionsList(
+                    rows = state.rows,
+                    enabled = !state.isOffline,
+                    onAction = onAction,
                 )
             }
         }
     }
 }
+
+@Composable
+private fun SkeletonList() {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 16.dp, vertical = 8.dp)
+            .testTag(TAG_LOADING),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        repeat(3) {
+            FoldioSkeletonRow()
+        }
+    }
+}
+
+@Composable
+private fun VersionsList(
+    rows: List<VersionRowState>,
+    enabled: Boolean,
+    onAction: (FileVersionsAction) -> Unit,
+) {
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .testTag(TAG_VERSIONS_LIST),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        items(rows, key = { it.version.id }) { row ->
+            FoldioVersionRow(
+                versionLabel = row.versionLabel,
+                timestamp = row.timestamp,
+                deviceName = row.deviceName,
+                sizeLabel = row.sizeLabel,
+                deviceKind = row.deviceKind,
+                state = row.state,
+                isPinned = row.isPinned,
+                enabled = enabled,
+                onClick = { onAction(FileVersionsAction.OnRowClick(row.version)) },
+                onTogglePin = { onAction(FileVersionsAction.OnTogglePin(row.version)) },
+                onOpenActions = { onAction(FileVersionsAction.OnOpenActions(row.version)) },
+                modifier = Modifier.testTag("version-row-${row.version.id}"),
+            )
+        }
+    }
+
+    // LazyColumn keys force a stable identity; no LaunchedEffect needed here
+    // for first-paint scroll restoration. AC-005-004 (current-at-top) is a
+    // data contract — the repo returns DESC by versionNumber.
+    LaunchedEffect(rows.size) {
+        // No-op placeholder for future scroll-to-top hooks (e.g. after
+        // restore). Keeping the effect so reviewers see the intentional
+        // gap.
+    }
+}
+
+/**
+ * Compute the next version number (n+1 where n is the max currentVersion in
+ * the list). Used for the Restore action's trailing "→ v{N+1}" hint per
+ * Figma `version-actions-sheet` row 3.
+ */
+private fun nextVersionNumber(versions: List<Version>): Int {
+    val maxNumber = versions.maxOfOrNull { it.versionNumber } ?: 0
+    return maxNumber + 1
+}
+
+// testTag constants kept in one place for the audit's structural-diff path
+// (`feedback_visual_loop_three_way_gate`).
+private const val TAG_OVERFLOW = "FileVersions-overflow"
+private const val TAG_OFFLINE_BANNER = "FileVersions-offline-banner"
+private const val TAG_ERROR_BANNER = "FileVersions-error-banner"
+private const val TAG_ERROR_FULL = "FileVersions-error-full"
+private const val TAG_LOADING = "FileVersions-loading"
+private const val TAG_VERSIONS_LIST = "FileVersions-list"

@@ -1,42 +1,405 @@
 package com.plcoding.foldio.versioning.presentation
 
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.plcoding.foldio.core.data.network.NetworkObserver
+import com.plcoding.foldio.core.designsystem.components.FoldioVersionState
+import com.plcoding.foldio.core.designsystem.components.VersionDeviceKind
+import com.plcoding.foldio.core.domain.util.DataError
+import com.plcoding.foldio.core.domain.util.Result
+import com.plcoding.foldio.core.presentation.util.UiText
+import com.plcoding.foldio.core.presentation.util.toUiText
+import com.plcoding.foldio.filemanagement.presentation.util.formatFileSize
+import com.plcoding.foldio.filemanagement.presentation.util.formatRelativeTime
 import com.plcoding.foldio.versioning.domain.Version
+import com.plcoding.foldio.versioning.domain.VersionError
 import com.plcoding.foldio.versioning.domain.VersionRepository
+import foldio.composeapp.generated.resources.Res
+import foldio.composeapp.generated.resources.versions_snackbar_cleanup_done
+import foldio.composeapp.generated.resources.versions_snackbar_cleanup_done_one
+import foldio.composeapp.generated.resources.versions_snackbar_cleanup_none
+import foldio.composeapp.generated.resources.versions_snackbar_delete_current_blocked
+import foldio.composeapp.generated.resources.versions_snackbar_delete_pinned_blocked
+import foldio.composeapp.generated.resources.versions_snackbar_deleted
+import foldio.composeapp.generated.resources.versions_snackbar_pinned
+import foldio.composeapp.generated.resources.versions_snackbar_preview_offline
+import foldio.composeapp.generated.resources.versions_snackbar_restored
+import foldio.composeapp.generated.resources.versions_snackbar_unpinned
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.onStart
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 
 /**
- * [FUTURE-PHASE] STUB — not for end-user use.
+ * ViewModel for the per-file Version History screen (AC-005 — see
+ * `docs/acceptance-criteria/AC-005-file-versioning.md`).
  *
- * Scaffold-only ViewModel for the Versions screen. Holds the file id +
- * file name passed by the navigator and exposes an empty list of
- * versions; the Versioning pipeline run wires the real Paging/Flow
- * collector, actions, and one-shot events.
+ * Observes the cache-first [VersionRepository.observeVersions] flow, maps
+ * each [Version] to a pre-formatted [VersionRowState] for the row atom, and
+ * dispatches pin/restore/delete/cleanup actions with optimistic UI (pin) and
+ * pre-flight guards (delete blocked when isCurrent/isPinned per AC-005-023
+ * / 024).
  *
- * The construction parameters mirror the eventual shape so the
- * pipeline can fill in implementations without changing the Koin
- * factory or the navigator's `koinViewModel(parameters = ...)` block.
+ * State pattern matches the corrected `feedback_vm_onstart_pattern`
+ * (`HomeViewModel` reference): observation is wired inside the
+ * `_state.onStart {}` flow operator and the StateFlow is `stateIn` with
+ * `WhileSubscribed(5s)` so observers don't pile up on re-entry.
  */
 internal class FileVersionsViewModel(
     private val fileId: String,
     private val fileName: String,
-    @Suppress("unused") private val versionRepository: VersionRepository,
+    private val versionRepository: VersionRepository,
+    private val networkObserver: NetworkObserver,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(
-        FileVersionsState(
-            fileId = fileId,
-            fileName = fileName,
-            versions = emptyList(),
-        ),
+        FileVersionsState(fileId = fileId, fileName = fileName),
     )
-    val state: StateFlow<FileVersionsState> = _state.asStateFlow()
+
+    /**
+     * Idempotency guard mirroring [com.plcoding.foldio.home.presentation.HomeViewModel] —
+     * keeps the onStart observers single-instance across `WhileSubscribed`
+     * grace re-subscriptions.
+     */
+    private var observersStarted = false
+
+    val state: StateFlow<FileVersionsState> = _state
+        .onStart {
+            if (observersStarted) return@onStart
+            observersStarted = true
+            observeVersions()
+            observeNetwork()
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(SUBSCRIPTION_TIMEOUT_MS),
+            initialValue = _state.value,
+        )
+
+    private val eventChannel = Channel<FileVersionsEvent>(capacity = Channel.BUFFERED)
+    val events = eventChannel.receiveAsFlow()
+
+    fun onAction(action: FileVersionsAction) {
+        when (action) {
+            FileVersionsAction.OnBackClick -> dispatch(FileVersionsEvent.NavigateBack)
+            FileVersionsAction.Refresh -> refresh()
+            is FileVersionsAction.OnRowClick -> onRowClick(action.version)
+            is FileVersionsAction.OnTogglePin -> togglePin(action.version)
+            is FileVersionsAction.OnOpenActions ->
+                _state.update { it.copy(selectedVersion = action.version) }
+            FileVersionsAction.DismissSheet ->
+                _state.update { it.copy(selectedVersion = null) }
+            is FileVersionsAction.OnViewVersion -> onViewVersion(action.version)
+            is FileVersionsAction.OnDownloadVersion -> onDownloadVersion(action.version)
+            is FileVersionsAction.OnRestoreVersion -> onRestoreVersion(action.version)
+            is FileVersionsAction.OnDeleteVersion -> onDeleteVersion(action.version)
+            FileVersionsAction.OnBulkCleanupClick ->
+                _state.update { it.copy(showCleanupConfirm = true) }
+            FileVersionsAction.ConfirmBulkCleanup -> confirmBulkCleanup()
+            FileVersionsAction.DismissCleanupConfirm ->
+                _state.update { it.copy(showCleanupConfirm = false) }
+        }
+    }
+
+    // ------------------------------------------------------------------------
+    // Observers
+    // ------------------------------------------------------------------------
+
+    private fun observeVersions() {
+        versionRepository.observeVersions(fileId)
+            .onEach { versions ->
+                _state.update { current ->
+                    current.copy(
+                        rows = versions.map { it.toRowState() },
+                        isLoading = false,
+                        // First successful emission with rows clears any prior
+                        // full-screen error (REL-003 → REL-001 path).
+                        errorFullScreen = if (versions.isNotEmpty()) null else current.errorFullScreen,
+                    )
+                }
+            }
+            .launchIn(viewModelScope)
+        // Prime an initial refresh so revalidate-on-subscribe surfaces a
+        // network error if the device is online but the request fails.
+        refresh(showSnackbarOnFailure = false)
+    }
+
+    private fun observeNetwork() {
+        networkObserver.isConnected
+            .onEach { connected ->
+                _state.update { it.copy(isOffline = !connected) }
+            }
+            .launchIn(viewModelScope)
+    }
+
+    private fun refresh(showSnackbarOnFailure: Boolean = false) {
+        viewModelScope.launch {
+            when (val result = versionRepository.refreshVersions(fileId)) {
+                is Result.Success -> {
+                    _state.update { it.copy(errorBanner = null, errorFullScreen = null) }
+                }
+                is Result.Failure -> {
+                    val message = result.error.toUiText()
+                    _state.update { current ->
+                        if (current.rows.isNotEmpty()) {
+                            current.copy(errorBanner = message, isLoading = false)
+                        } else {
+                            current.copy(errorFullScreen = message, isLoading = false)
+                        }
+                    }
+                    if (showSnackbarOnFailure) {
+                        dispatch(FileVersionsEvent.ShowSnackbar(message))
+                    }
+                }
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------------
+    // Row interactions
+    // ------------------------------------------------------------------------
+
+    private fun onRowClick(version: Version) {
+        // Tapping the current version row is a no-op (current bytes are
+        // accessible via the file browser viewer). Past versions go through
+        // the read-only preview surface per AC-005-010.
+        if (version.isCurrent) return
+        if (_state.value.isOffline) {
+            // OFF-003: preview is only available offline if bytes are cached.
+            // The cache-presence probe is part of the viewer flow; surface the
+            // offline rationale conservatively until that lands.
+            dispatch(
+                FileVersionsEvent.ShowSnackbar(
+                    UiText.Resource(Res.string.versions_snackbar_preview_offline),
+                ),
+            )
+            return
+        }
+        dispatch(FileVersionsEvent.OpenPreview(fileId = fileId, versionId = version.id))
+    }
+
+    private fun togglePin(version: Version) {
+        // ERR-007: debounce rapid pin taps by gating on an in-flight set keyed
+        // on versionId. A second tap while the first PATCH is in flight is a
+        // no-op.
+        if (version.id in _state.value.pendingPinSwitchIds) return
+        if (_state.value.isOffline) return
+        _state.update { it.copy(pendingPinSwitchIds = it.pendingPinSwitchIds + version.id) }
+        viewModelScope.launch {
+            val targetPinned = !version.isPinned
+            val result = versionRepository.setPinned(
+                fileId = fileId,
+                versionId = version.id,
+                pinned = targetPinned,
+            )
+            _state.update { it.copy(pendingPinSwitchIds = it.pendingPinSwitchIds - version.id) }
+            when (result) {
+                is Result.Success -> {
+                    val message = if (targetPinned) {
+                        UiText.Resource(
+                            Res.string.versions_snackbar_pinned,
+                            arrayOf(versionLabelFor(version)),
+                        )
+                    } else {
+                        UiText.Resource(
+                            Res.string.versions_snackbar_unpinned,
+                            arrayOf(versionLabelFor(version)),
+                        )
+                    }
+                    dispatch(FileVersionsEvent.ShowSnackbar(message))
+                }
+                is Result.Failure -> dispatch(
+                    FileVersionsEvent.ShowSnackbar(result.error.toUiText()),
+                )
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------------
+    // Sheet actions
+    // ------------------------------------------------------------------------
+
+    private fun onViewVersion(version: Version) {
+        _state.update { it.copy(selectedVersion = null) }
+        onRowClick(version)
+    }
+
+    private fun onDownloadVersion(version: Version) {
+        // Surfaced per design cache §5.2 row 2 — Figma includes the action,
+        // and the backend reuses the same /download-url endpoint as preview.
+        // The Downloads queue (W5b) consumes this; until that pipe is wired,
+        // route through the same preview event. The design-cache flag this
+        // as an open question (§11 row 3); we ship the dispatch path now.
+        _state.update { it.copy(selectedVersion = null) }
+        if (_state.value.isOffline) {
+            dispatch(
+                FileVersionsEvent.ShowSnackbar(
+                    UiText.Resource(Res.string.versions_snackbar_preview_offline),
+                ),
+            )
+            return
+        }
+        dispatch(FileVersionsEvent.OpenPreview(fileId = fileId, versionId = version.id))
+    }
+
+    private fun onRestoreVersion(version: Version) {
+        _state.update { it.copy(selectedVersion = null) }
+        if (_state.value.isOffline) return
+        viewModelScope.launch {
+            when (val result = versionRepository.restoreVersion(fileId, version.id)) {
+                is Result.Success -> dispatch(
+                    FileVersionsEvent.ShowSnackbar(
+                        UiText.Resource(
+                            Res.string.versions_snackbar_restored,
+                            arrayOf(versionLabelFor(version)),
+                        ),
+                    ),
+                )
+                is Result.Failure -> dispatch(
+                    FileVersionsEvent.ShowSnackbar(result.error.toUiText()),
+                )
+            }
+        }
+    }
+
+    private fun onDeleteVersion(version: Version) {
+        _state.update { it.copy(selectedVersion = null) }
+        // AC-005-023 / AC-005-024 — pre-flight before any network call.
+        if (version.isCurrent) {
+            dispatch(
+                FileVersionsEvent.ShowSnackbar(
+                    UiText.Resource(Res.string.versions_snackbar_delete_current_blocked),
+                ),
+            )
+            return
+        }
+        if (version.isPinned) {
+            dispatch(
+                FileVersionsEvent.ShowSnackbar(
+                    UiText.Resource(Res.string.versions_snackbar_delete_pinned_blocked),
+                ),
+            )
+            return
+        }
+        if (_state.value.isOffline) return
+        viewModelScope.launch {
+            when (val result = versionRepository.deleteVersion(fileId, version.id)) {
+                is Result.Success -> dispatch(
+                    FileVersionsEvent.ShowSnackbar(
+                        UiText.Resource(
+                            Res.string.versions_snackbar_deleted,
+                            arrayOf(versionLabelFor(version)),
+                        ),
+                    ),
+                )
+                is Result.Failure -> {
+                    val message = when (result.error) {
+                        VersionError.VersionIsCurrent -> UiText.Resource(
+                            Res.string.versions_snackbar_delete_current_blocked,
+                        )
+                        VersionError.VersionIsPinned -> UiText.Resource(
+                            Res.string.versions_snackbar_delete_pinned_blocked,
+                        )
+                        else -> result.error.toUiText()
+                    }
+                    dispatch(FileVersionsEvent.ShowSnackbar(message))
+                }
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------------
+    // Bulk cleanup
+    // ------------------------------------------------------------------------
+
+    private fun confirmBulkCleanup() {
+        if (_state.value.isOffline) return
+        _state.update { it.copy(isCleanupInflight = true) }
+        viewModelScope.launch {
+            val result = versionRepository.cleanupNonPinnedVersions(fileId)
+            _state.update { it.copy(isCleanupInflight = false, showCleanupConfirm = false) }
+            when (result) {
+                is Result.Success -> {
+                    val count = result.data
+                    val message: UiText = when (count) {
+                        0 -> UiText.Resource(Res.string.versions_snackbar_cleanup_none)
+                        1 -> UiText.Resource(Res.string.versions_snackbar_cleanup_done_one)
+                        else -> UiText.Resource(
+                            Res.string.versions_snackbar_cleanup_done,
+                            arrayOf(count),
+                        )
+                    }
+                    dispatch(FileVersionsEvent.ShowSnackbar(message))
+                }
+                is Result.Failure -> dispatch(
+                    FileVersionsEvent.ShowSnackbar(result.error.toUiText()),
+                )
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------------
+    // Mapping helpers
+    // ------------------------------------------------------------------------
+
+    private fun Version.toRowState(): VersionRowState {
+        val state = when {
+            isCurrent -> FoldioVersionState.CURRENT
+            isPinned -> FoldioVersionState.PINNED
+            else -> FoldioVersionState.DEFAULT
+        }
+        return VersionRowState(
+            version = this,
+            versionLabel = versionLabelFor(this),
+            timestamp = formatRelativeTime(createdAt),
+            // ERR-001: server-nullable deviceName → stable fallback.
+            deviceName = deviceName?.takeIf { it.isNotBlank() } ?: UNKNOWN_DEVICE,
+            sizeLabel = formatFileSize(plaintextSize),
+            deviceKind = deviceKindFor(deviceName),
+            state = state,
+            isPinned = isPinned,
+        )
+    }
+
+    private companion object {
+        private const val SUBSCRIPTION_TIMEOUT_MS = 5_000L
+        // Fallback rendered when [Version.deviceName] is null/blank. The
+        // ViewModel uses a literal that resolves at first emission since the
+        // mapping happens outside a @Composable; the row's accessibility
+        // string still pulls localised copy.
+        private const val UNKNOWN_DEVICE = "Unknown device"
+
+        /** Format `Version.versionNumber` into `"v5"` via the localised pattern. */
+        private fun versionLabelFor(version: Version): String = "v${version.versionNumber}"
+
+        /**
+         * Derive a [VersionDeviceKind] from the server-provided device name.
+         * Pure heuristic — the backend doesn't yet expose a device-class
+         * field, so we match common substrings. Falls back to OTHER for any
+         * unrecognised name (also for `null`).
+         */
+        private fun deviceKindFor(deviceName: String?): VersionDeviceKind {
+            val lower = deviceName?.lowercase() ?: return VersionDeviceKind.OTHER
+            return when {
+                "mac" in lower || "book" in lower || "laptop" in lower || "windows" in lower || "linux" in lower ->
+                    VersionDeviceKind.LAPTOP
+                "ipad" in lower || "tablet" in lower -> VersionDeviceKind.TABLET
+                "iphone" in lower || "pixel" in lower || "phone" in lower ||
+                    "android" in lower || "galaxy" in lower -> VersionDeviceKind.PHONE
+                else -> VersionDeviceKind.OTHER
+            }
+        }
+    }
+
+    private fun dispatch(event: FileVersionsEvent) {
+        viewModelScope.launch { eventChannel.send(event) }
+    }
 }
 
-internal data class FileVersionsState(
-    val fileId: String,
-    val fileName: String,
-    val versions: List<Version>,
-)

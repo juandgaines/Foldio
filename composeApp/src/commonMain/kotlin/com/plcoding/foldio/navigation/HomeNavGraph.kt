@@ -165,6 +165,14 @@ fun NavGraphBuilder.homeNavGraph(navController: NavController) {
                     is FileBrowserEvent.NavigateToFileDetail -> {
                         // File detail screen is a future wave
                     }
+                    is FileBrowserEvent.NavigateToVersions -> {
+                        navController.navigate(
+                            FileVersionsRoute(
+                                fileId = event.itemId,
+                                fileName = event.itemName,
+                            ),
+                        )
+                    }
                     is FileBrowserEvent.NavigateToSearch -> {
                         navController.navigate(
                             SearchRoute(
@@ -663,16 +671,28 @@ fun NavGraphBuilder.homeNavGraph(navController: NavController) {
         // destinations removed. The Move picker is now a dialog hosted from
         // FileBrowserScreen.
 
-        // [FUTURE-PHASE] STUB — file versions destination. Renders a
-        // placeholder until the Versioning feature pipeline run wires the
-        // real list / restore / pin / cleanup flows. See
-        // `docs/plans/file-versioning.md`.
+        // Per-file Version History screen (AC-005). The route carries
+        // (fileId, fileName); the VM receives them as primitives via
+        // `parametersOf(...)` per `feedback_presentation_patterns`. The
+        // preview-of-past-version surface (AC-005-010) is not yet a
+        // composable destination — the OpenPreview event is a no-op until
+        // the viewer feature lands; presentation contract is complete.
         composable<FileVersionsRoute> { backStackEntry ->
             val route = backStackEntry.toRoute<FileVersionsRoute>()
             val viewModel = koinViewModel<FileVersionsViewModel>(
                 parameters = { parametersOf(route.fileId, route.fileName) },
             )
-            FileVersionsScreenRoot(viewModel = viewModel)
+            FileVersionsScreenRoot(
+                viewModel = viewModel,
+                onNavigateBack = { navController.popBackStack() },
+                onOpenPreview = { _, _ ->
+                    // TODO(file-versioning-preview): wire the past-version
+                    //  preview destination (decrypt-on-access viewer, R5.4 /
+                    //  ADR-019) once the viewer composable lands. For now the
+                    //  dispatch is intentional + observable but the
+                    //  destination route doesn't exist.
+                },
+            )
         }
     }
 }
