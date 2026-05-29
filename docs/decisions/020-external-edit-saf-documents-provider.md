@@ -1,8 +1,8 @@
 # ADR-020: External-Edit — SAF DocumentsProvider; edit captured on CLOSE as a new version
 
-**Status:** Accepted (4-feature program; Phase 0.0)
+**Status:** Accepted (4-feature program; Phase 0.0) — **mechanics verified on device 2026-05-27**
 **Date:** 2026-05-27
-**Related:** [ADR-019](./019-downloads-custom-downloader-decrypt-on-access.md) (shared `FileDecryptor`; download-gating), [ADR-011](./011-worker-accessible-master-key.md) (key access), [ADR-013](./013-persistent-temp-cipher-store.md) (app-private cipher store); spec `005-file-versioning`, `007-conflict-resolution`, `015-security`
+**Related:** [ADR-019](./019-downloads-custom-downloader-decrypt-on-access.md) (shared `FileDecryptor`; download-gating), [ADR-021](./021-client-owned-file-and-version-ids.md) (the `existingFileId` a new version is sealed against), [ADR-011](./011-worker-accessible-master-key.md) (key access), [ADR-013](./013-persistent-temp-cipher-store.md) (app-private cipher store); spec `005-file-versioning`, `007-conflict-resolution`, `015-security`
 
 ## Context
 The app has no built-in editor. Users must edit vault files with whatever third-party Android app handles the type, and every edit must return as a **new encrypted version**. The existing SAF **client** role (ingestion: user picks a file → stored as the first version, `FilePicker.android.kt`) is a one-time snapshot and **stays unchanged**. Editing is the opposite, **provider** role (data out → back in) over the same vault.
@@ -17,6 +17,43 @@ Implement an Android **`DocumentsProvider`** (androidMain), registered in the ma
 - **Edit round-trip:** app fires `ACTION_EDIT` with a single temp R/W grant keyed by the stable document id → editor opens via the content resolver → `openDocument` decrypts the cached ciphertext to an **app-private no-backup temp** via the shared `FileDecryptor` (ADR-019) and returns a file handle + close-listener.
 - **Version is created on CLOSE, not save.** When the editor closes the handle, the listener reads the modified temp plaintext, encrypts it as the **next version of the same entry** via `upload(baseVersionId = currentVersionId)`, calls `notifyChange`, then **securely wipes the temp and revokes the grant.**
 
+## Implementation mechanics (verified on device, 2026-05-27)
+
+This is the actual handshake — how a foreign app receives, edits, and returns our encrypted content. Five OS-mediated steps:
+
+1. **Share (grant a scoped URL).** The app builds a `content://<pkg>.edithub/document/<fileId>` URI (`DocumentsContract.buildDocumentUri`) and fires `Intent.ACTION_EDIT` carrying `FLAG_GRANT_READ_URI_PERMISSION | FLAG_GRANT_WRITE_URI_PERMISSION`, wrapped in `Intent.createChooser` so the user picks the target app. The grant is **single, temporary, non-persistable** and dies with the editor task. The provider is `MANAGE_DOCUMENTS`-gated, so only the system binds it; the editor reaches the document only through the resolver via this grant, never the provider directly.
+
+2. **Receive (the editor opens the document).** The editor calls `contentResolver.openFileDescriptor(uri, mode)`, routed to `DocumentsProvider.openDocument(documentId, mode, signal)`. **The editor — not us — chooses the mode.** A write-capable editor opens `"rwt"`/`"rw"`/`"w"`; a viewer opens `"r"`. We capture `writable = mode.contains('w')`.
+
+3. **Decrypt-to-temp (how the foreign app gets plaintext).** On open we decrypt the at-rest ciphertext envelope (cache-first via `DownloadCacheStore`; network fallback via `FileContentResolver.loadPlaintext` → 15-min presigned fetch) with the shared `FileDecryptor` (ADR-019), write the plaintext to an **app-private no-backup temp** (`no_backup/edit_temp/<docId>`), and return `ParcelFileDescriptor.open(temp, parseMode(mode), callbackHandler) { … }`. The editor reads/writes that fd as an ordinary file — it **never sees ciphertext and never holds the master key.** Decryption runs on a binder thread (SAF is synchronous; bridged with `runBlocking`), off the main thread.
+
+4. **Edit (entirely in the foreign app).** The editor mutates the temp through the fd. A write-capable editor opening `"rwt"` truncates and rewrites; on `Save` it flushes to the same fd, so the bytes change in *our* temp because the fd points at it. (A read-only editor opens `"r"`, so its `Save` can only Save-As elsewhere — see editor compatibility.)
+
+5. **Capture a new version on CLOSE (not on save).** When the editor closes the fd, the `ParcelFileDescriptor.OnCloseListener` fires on a dedicated `HandlerThread` (never the binder thread holding the fd). It branches on `writable && error == null`:
+   - **clean write-close** → `ExternalEditCoordinator.captureNewVersion(docId)` reads the modified temp and re-encrypts it as the **next version of the same entry** via `upload(baseVersionId = currentVersionId, existingFileId = item.id)` (the `existingFileId` is the ZK §10 fix — ADR-021), then `notifyChange`.
+   - **read-only or close-with-error** → `discard(docId)`, no version.
+   - Either branch **securely wipes the temp** in a `finally`, so plaintext never outlives the session.
+
+   `tempSizeOnClose` (logged) vs the decrypted size is the diagnostic that the editor wrote back to *our* fd rather than to a copy.
+
+### Verified device cases (2026-05-27 / 2026-05-28)
+- **Text edit, write-capable editor** (`file.txt`, QuickEdit `com.rhmsoft.edit`, 2026-05-27): `ACTION_EDIT` → `openDocument mode='rwt' writable=true` → decrypted 31 B → editor wrote back (`tempSizeOnClose=55`) → `new version enqueued`. Round-trip ✅.
+- **Binary/image, network path** (`*.png`, view, 2026-05-27): cache MISS → `loadPlaintext` fetched a 115174-B envelope → decrypted 115146 B → opened `writable=false` (view-only) → no version. Confirms decrypt-on-access works for binary + the network leg ✅.
+- **Acode device re-verification** (`file.txt`, `com.foxdebug.acodefree`, 2026-05-28): `ACTION_EDIT` → `openDocument mode='r' writable=false` → decrypted 66 B → close with `writable=false`, no version. **Acode is read-only for ACTION_EDIT content URIs** — same behaviour as Markdown Editor. (The user re-verified with QuickEdit in the same session, which still opens `mode='rwt'` and rounds the edit through cleanly — `tempSizeOnClose=76`.)
+
+### Editor compatibility (the real constraint)
+In-place write-back over a handed `ACTION_EDIT` content URI is **editor-dependent and outside our control** — we grant write and advertise `FLAG_SUPPORTS_WRITE`, but the editor decides whether to open for write. The table below lists ONLY editors that have been **device-verified** in this session; assumptions about other editors are explicitly out — when someone tests a new one, add a row with the date.
+
+| Editor | Open mode | Save behaviour | Verified |
+|---|---|---|---|
+| `com.rhmsoft.edit` (QuickEdit) | `rwt` (write) | Writes back to our fd → **new version minted** ✅ | 2026-05-27, 2026-05-28 |
+| `com.foxdebug.acodefree` (Acode) | `r` (read-only) | Never requests write → "Save a copy" only ❌ | 2026-05-28 |
+| `com.adeeteya.markdown_editor` (Markdown Editor) | `r` (read-only) | Never requests write → "Save a copy" only ❌ | 2026-05-27 |
+
+**Currently QuickEdit is the only verified-write-capable editor.** Acode was previously assumed to be write-capable on the strength of its reputation as a code editor; that assumption did not survive device testing — it opens `mode='r'` for handed `ACTION_EDIT` content URIs, just like Markdown Editor.
+
+Conclusion: the round-trip is correct and proven; the user-facing answer is **"use the Edit action + a write-capable editor (currently QuickEdit)."** A read-only `ACTION_VIEW` launch ("Open with…" / Offline Files tap) grants read only — a write-capable editor opening *that* then fails its own save with `IOException: permission denied`, which is expected. **Backlog (`docs/pending/figma-impl-gaps.md`):** detect a read-only open of an Edit-intent and surface a "this editor can't save changes back" hint / recommend QuickEdit.
+
 ## Invariants / security
 - Decryption targets **app-private storage only** (internal/no-backup) — never shared/external.
 - Exactly one editor per decrypted file via a single temporary grant, revoked on completion.
@@ -28,3 +65,16 @@ Implement an Android **`DocumentsProvider`** (androidMain), registered in the ma
 - **Common code:** reuse the existing entry/version model (`ItemEntity` + server `ContentVersion` + `currentVersionId`), `ChunkCipher`, and the upload pipeline. **No new DEK storage** (settled model).
 - **Android-only.** iOS (File Provider extension) + desktop (temp file + default-app launch + filesystem watcher) are separate future implementations, not shared logic.
 - **Future hardening:** a proxy file descriptor serving reads/writes on demand (decrypt/re-encrypt in memory, no full plaintext on disk) — requires a chunked seekable layout. Per-version DEKs would make per-version revocation/sharing feasible. Both tracked, out of v1.
+
+## References (official Android documentation)
+Each mechanic above maps to a documented Android API/contract (all links verified `200 OK`, 2026-05-27):
+
+| Mechanic (step) | Official documentation |
+|---|---|
+| Custom `DocumentsProvider` exposing documents (steps 1–3) | [Build a custom document provider](https://developer.android.com/guide/topics/providers/document-provider) · [`DocumentsProvider` reference](https://developer.android.com/reference/android/provider/DocumentsProvider) |
+| `MANAGE_DOCUMENTS` so only the system binds the provider (step 1) | [`Manifest.permission.MANAGE_DOCUMENTS`](https://developer.android.com/reference/android/Manifest.permission#MANAGE_DOCUMENTS) |
+| Building the document `content://` URI (step 1) | [`DocumentsContract`](https://developer.android.com/reference/android/provider/DocumentsContract) |
+| `ACTION_EDIT` + temporary URI permission grants (`FLAG_GRANT_READ/WRITE_URI_PERMISSION`) (step 1) | [Intents and intent filters — granting URI permissions](https://developer.android.com/guide/components/intents-filters) · [`Intent` reference](https://developer.android.com/reference/android/content/Intent) · [Share a file / grant access to content URIs](https://developer.android.com/training/secure-file-sharing/share-file) |
+| Editor opens the document; provider receives `openDocument(id, mode, signal)` (steps 2–3) | [`DocumentsProvider.openDocument`](https://developer.android.com/reference/android/provider/DocumentsProvider) · [Open files using the Storage Access Framework](https://developer.android.com/training/data-storage/shared/documents-files) |
+| Returning a `ParcelFileDescriptor` with an `OnCloseListener` to mint a version on CLOSE (steps 3, 5) | [`ParcelFileDescriptor.open(File, int, Handler, OnCloseListener)`](https://developer.android.com/reference/android/os/ParcelFileDescriptor) · [`ParcelFileDescriptor.OnCloseListener`](https://developer.android.com/reference/android/os/ParcelFileDescriptor.OnCloseListener) |
+| `<queries>` package-visibility so the chooser can resolve handler apps (Android 11+) | [Package visibility filtering](https://developer.android.com/training/package-visibility) |
