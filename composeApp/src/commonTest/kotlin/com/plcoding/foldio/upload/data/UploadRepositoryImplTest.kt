@@ -226,53 +226,6 @@ class UploadRepositoryImplTest {
         assertEquals("Pixel 8 Pro", complete.deviceName)
     }
 
-    // ---------- Fix-7 Option A — preInit placeholder row ----------
-
-    @Test
-    fun `upload pre-emits a preInit placeholder row before initiate so the Sync feed surfaces it during encrypt`() = runTest {
-        // Drive only encrypt + initiate; never deliver the chunk loop. The
-        // assertion is on the dao state DURING the upload pipeline — between
-        // the pre-emit and the initiate-time promotion.
-        val payload = "hi".encodeToByteArray()
-        // Make initiate hang so we can inspect the dao mid-flight. Easiest
-        // way: stage a Result.Failure that returns immediately, which causes
-        // the placeholder to be deleted; we then re-stage a Success and
-        // re-drive to see the promotion.
-        api.initiateResponse = Result.Failure(
-            com.plcoding.foldio.core.domain.util.DataError.Remote.SERVER_ERROR,
-        )
-
-        val firstAttempt = repo.upload(InMemorySourceFile(payload), parentId = null)
-        assertIs<Result.Failure<*>>(firstAttempt)
-        // After initiate failed, the placeholder MUST be cleaned up.
-        assertEquals(
-            emptyList(),
-            dao.rows.values.toList(),
-            "initiate failure must drop the pre-init placeholder so the Sync feed doesn't show a stale Queued row",
-        )
-
-        // Now stage a successful initiate and re-drive — the promoted row
-        // must be the real one (preInit=false), keyed on the server uploadId.
-        api.initiateResponse = Result.Success(
-            InitiateUploadResponse("u-promoted", ChunkCipher.CHUNK_SIZE_BYTES, 1, "2026-12-31T00:00:00Z"),
-        )
-
-        val secondAttempt = repo.upload(InMemorySourceFile(payload), parentId = null)
-        assertIs<Result.Success<*>>(secondAttempt)
-        assertEquals("u-promoted", (secondAttempt as Result.Success).data)
-
-        val real = dao.rows["u-promoted"]
-        assertNotNull(real)
-        assertEquals(false, real.preInit, "promoted row must have preInit=false")
-        assertEquals("hi.txt", real.displayName.takeIf { false } ?: real.displayName)
-        // Placeholder (keyed on fileId) must be gone after promotion.
-        val placeholderId = real.fileId
-        assertNull(
-            dao.rows[placeholderId],
-            "placeholder keyed on fileId must be deleted when the real row is upserted",
-        )
-    }
-
     // ---------- R5.2c — `upload()` is enqueue-and-return ----------
 
     @Test
@@ -938,7 +891,7 @@ private class FakeMasterKeyVault : MasterKeyVault {
 }
 
 private class FakePendingUploadDao : PendingUploadDao {
-    val rows = mutableMapOf<String, PendingUploadEntity>()
+    private val rows = mutableMapOf<String, PendingUploadEntity>()
     override suspend fun upsert(entity: PendingUploadEntity) { rows[entity.uploadId] = entity }
     override suspend fun findById(uploadId: String): PendingUploadEntity? = rows[uploadId]
     override suspend fun findAll(): List<PendingUploadEntity> = rows.values.sortedBy { it.createdAt }
@@ -951,9 +904,6 @@ private class FakePendingUploadDao : PendingUploadDao {
         rows[uploadId] = rows[uploadId]!!.copy(lastErrorCode = code)
     }
     override suspend fun delete(uploadId: String) { rows.remove(uploadId) }
-    override suspend fun deleteAllPreInit() {
-        rows.values.filter { it.preInit }.forEach { rows.remove(it.uploadId) }
-    }
 }
 
 private class FakeDeviceInfoProvider(

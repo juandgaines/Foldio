@@ -200,5 +200,4 @@ private class NoopPendingUploadDao : PendingUploadDao {
     override suspend fun setLastSuccessfulChunk(uploadId: String, index: Int) = Unit
     override suspend fun setLastErrorCode(uploadId: String, code: String?) = Unit
     override suspend fun delete(uploadId: String) = Unit
-    override suspend fun deleteAllPreInit() = Unit
 }

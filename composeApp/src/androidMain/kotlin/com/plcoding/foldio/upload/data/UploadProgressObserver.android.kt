@@ -258,16 +258,8 @@ internal class WorkManagerUploadProgressSource(
     private fun PendingUploadEntity.toUploadActivity(
         info: WorkInfo?,
     ): UploadActivity {
-        val (status, fraction) = when {
-            // Fix-7 (Option A, user #10): a placeholder pending_uploads row
-            // pre-emitted by `UploadRepositoryImpl.upload()` ahead of the
-            // encrypt + initiate pass. No Worker exists for it yet (the
-            // server-issued uploadId hasn't been minted), so the default
-            // "no WorkInfo" branch below would classify it as Failed and
-            // flicker the row through the Failed section before the real
-            // row takes over. Treat as Queued unconditionally.
-            preInit -> UploadActivityStatus.Queued to 0f
-            info?.state == WorkInfo.State.RUNNING -> {
+        val (status, fraction) = when (info?.state) {
+            WorkInfo.State.RUNNING -> {
                 val completed = info.progress.getInt(UploadWorker.KEY_PROGRESS_COMPLETED, 0)
                 val total = info.progress.getInt(UploadWorker.KEY_PROGRESS_TOTAL, 0)
                 val f = if (total > 0) {
@@ -277,7 +269,7 @@ internal class WorkManagerUploadProgressSource(
                 }
                 UploadActivityStatus.Uploading to f
             }
-            info?.state == WorkInfo.State.ENQUEUED || info?.state == WorkInfo.State.BLOCKED ->
+            WorkInfo.State.ENQUEUED, WorkInfo.State.BLOCKED ->
                 UploadActivityStatus.Queued to 0f
             // FAILED / CANCELLED, or no WorkInfo at all (pruned) — a
             // surviving row that didn't succeed is a Failed row.

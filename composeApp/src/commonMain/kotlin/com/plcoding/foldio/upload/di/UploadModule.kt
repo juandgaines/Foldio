@@ -5,7 +5,6 @@ import com.plcoding.foldio.upload.domain.BackgroundUploadScheduler
 import com.plcoding.foldio.core.database.FoldioDatabase
 import com.plcoding.foldio.core.domain.crypto.ChunkCipher
 import com.plcoding.foldio.core.domain.crypto.defaultChunkCipher
-import com.plcoding.foldio.upload.data.PendingUploadPreInitSweeper
 import com.plcoding.foldio.upload.data.UploadApiService
 import com.plcoding.foldio.upload.data.UploadRepositoryImpl
 import com.plcoding.foldio.upload.data.WorkerMasterKeyProvider
@@ -59,15 +58,4 @@ val uploadModule = module {
     }
     single { get<FoldioDatabase>().pendingUploadDao() }
     singleOf(::WorkerMasterKeyProvider)
-
-    // Boot-time cleanup of orphaned pre-init pending_uploads placeholders
-    // (Fix-7 Option A). createdAtStart so the sweep runs during initKoin on
-    // the application scope; failures are best-effort and never block boot.
-    single(createdAtStart = true) {
-        PendingUploadPreInitSweeper(
-            pendingUploadDao = get(),
-            applicationScope = get(),
-            dispatchers = get(),
-        )
-    }
 }

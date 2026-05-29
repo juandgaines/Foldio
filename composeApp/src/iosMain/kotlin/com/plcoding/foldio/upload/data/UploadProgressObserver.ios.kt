@@ -102,14 +102,6 @@ private fun PendingUploadEntity.toActivity(
 ): UploadActivity {
     val isActive = active?.uploadId == uploadId
     val status = when {
-        // Fix-7 (Option A, user #10): the placeholder row pre-emitted at the
-        // start of `UploadRepositoryImpl.upload()` carries no server uploadId
-        // yet, so the BGTask can never match it as active and `lastErrorCode`
-        // is always null — both fields would land it on the default `Queued`
-        // branch below. The branch is explicit so a future change to the
-        // default classification doesn't accidentally flip placeholders to
-        // Failed; matches the Android observer's behaviour.
-        preInit -> UploadActivityStatus.Queued
         isActive -> UploadActivityStatus.Uploading
         lastErrorCode != null -> UploadActivityStatus.Failed
         else -> UploadActivityStatus.Queued
