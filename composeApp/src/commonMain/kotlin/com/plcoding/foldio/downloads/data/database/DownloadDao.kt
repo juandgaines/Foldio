@@ -30,6 +30,17 @@ interface DownloadDao {
     @Query("UPDATE downloads SET lastAccessedAt = :timestamp WHERE fileId = :fileId")
     suspend fun touchLastAccessed(fileId: String, timestamp: Long)
 
+    /**
+     * Updates [DownloadEntity.displayName] if a row exists for [fileId],
+     * no-op otherwise. Called by `DownloadsAligner` from the SSE
+     * `ITEM_UPDATED` handler so the Offline Files list reflects renames
+     * without waiting for a manual evict + re-download.
+     *
+     * (Phase 6c device triage, issue #150.)
+     */
+    @Query("UPDATE downloads SET displayName = :displayName WHERE fileId = :fileId")
+    suspend fun updateDisplayNameIfPresent(fileId: String, displayName: String)
+
     @Query("DELETE FROM downloads WHERE fileId = :fileId")
     suspend fun delete(fileId: String)
 }

@@ -356,6 +356,7 @@ private class RecordingFileRepository : FileRepository {
 
     override suspend fun countChildren(parentId: String): Int = 0
     override suspend fun invalidateItem(itemId: String) = Unit
+    override suspend fun refreshItem(itemId: String): com.plcoding.foldio.core.domain.util.Result<com.plcoding.foldio.filemanagement.domain.Item, com.plcoding.foldio.core.domain.util.DataError> = com.plcoding.foldio.core.domain.util.Result.Failure(com.plcoding.foldio.core.domain.util.DataError.Remote.NOT_FOUND)
     override suspend fun invalidateAll() = Unit
 }
 

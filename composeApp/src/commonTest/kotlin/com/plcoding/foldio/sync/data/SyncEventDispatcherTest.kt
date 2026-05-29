@@ -61,6 +61,93 @@ import kotlin.test.assertTrue
 @OptIn(ExperimentalCoroutinesApi::class)
 class SyncEventDispatcherTest {
 
+    // --- Phase 6c device triage — issues #155 + #150 ------------------------
+    //
+    // REGRESSION: ITEM_UPDATED used to call invalidateItem() which deletes
+    // the local row and forces Paging to dip to "row absent" until the next
+    // RemoteMediator REFRESH brings it back — visible to the user as a brief
+    // flicker every edit save-back. After the fix, UPDATED routes to
+    // refreshItem() (refetch-then-upsert, atomic in-place) and the
+    // DownloadsAligner mirrors the updated displayName onto the downloads row
+    // so Offline Files stays in step on rename.
+
+    @Test
+    fun `ItemUpdated routes through refreshItem and never deletes the local row`() = runTest {
+        val conflictRepo = FakeConflictRepository()
+        val fileRepo = RecordingFileRepository().apply {
+            // Provide a non-null Item so refresh succeeds (and the aligner runs).
+            refreshItemResult = stubItem(id = "file-1", name = "notes.txt")
+        }
+        val events = MutableSharedFlow<SyncEvent>(extraBufferCapacity = 8)
+        buildDispatcher(
+            events = events,
+            conflictRepository = conflictRepo,
+            fileRepository = fileRepo,
+            scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler)),
+        )
+
+        events.emit(
+            SyncEvent.ItemUpdated(
+                itemId = "file-1",
+                parentId = null,
+                eventId = "1",
+            ),
+        )
+
+        assertEquals(
+            listOf("file-1"),
+            fileRepo.refreshItemCalls,
+            "ItemUpdated must route through refreshItem (issue #155)",
+        )
+        assertEquals(
+            0,
+            fileRepo.invalidateItemCalls.size,
+            "ItemUpdated must NOT call invalidateItem — that's the pre-fix flicker path",
+        )
+    }
+
+    @Test
+    fun `ItemCreated routes through refreshItem`() = runTest {
+        val conflictRepo = FakeConflictRepository()
+        val fileRepo = RecordingFileRepository().apply {
+            refreshItemResult = stubItem(id = "file-2", name = "new.txt")
+        }
+        val events = MutableSharedFlow<SyncEvent>(extraBufferCapacity = 8)
+        buildDispatcher(
+            events = events,
+            conflictRepository = conflictRepo,
+            fileRepository = fileRepo,
+            scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler)),
+        )
+
+        events.emit(SyncEvent.ItemCreated(itemId = "file-2", parentId = null, eventId = "1"))
+
+        assertEquals(listOf("file-2"), fileRepo.refreshItemCalls)
+        assertEquals(0, fileRepo.invalidateItemCalls.size)
+    }
+
+    @Test
+    fun `ItemDeleted still routes through invalidateItem`() = runTest {
+        val conflictRepo = FakeConflictRepository()
+        val fileRepo = RecordingFileRepository()
+        val events = MutableSharedFlow<SyncEvent>(extraBufferCapacity = 8)
+        buildDispatcher(
+            events = events,
+            conflictRepository = conflictRepo,
+            fileRepository = fileRepo,
+            scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler)),
+        )
+
+        events.emit(SyncEvent.ItemDeleted(itemId = "file-3", eventId = "1"))
+
+        assertEquals(
+            listOf("file-3"),
+            fileRepo.invalidateItemCalls,
+            "ItemDeleted is the only event that should still delete outright",
+        )
+        assertEquals(0, fileRepo.refreshItemCalls.size, "ItemDeleted must NOT call refreshItem")
+    }
+
     @Test
     fun `FileVersionConflictDetected upserts a DETECTED conflict row`() = runTest {
         val conflictRepo = FakeConflictRepository()
@@ -264,6 +351,11 @@ class SyncEventDispatcherTest {
         events: Flow<SyncEvent>,
         conflictRepository: ConflictRepository,
         fileRepository: FileRepository = RecordingFileRepository(),
+        downloadsAligner: com.plcoding.foldio.downloads.data.DownloadsAligner =
+            com.plcoding.foldio.downloads.data.DownloadsAligner(
+                downloadDao = NoOpDownloadDao,
+                downloadRepository = NoOpDownloadRepository,
+            ),
         scope: CoroutineScope,
     ): SyncEventDispatcher = SyncEventDispatcher(
         syncRepository = FakeSyncRepository(events),
@@ -278,12 +370,47 @@ class SyncEventDispatcherTest {
         fileRepository = fileRepository,
         sessionManager = FakeSessionManager(loggedIn = true),
         conflictRepository = conflictRepository,
+        downloadsAligner = downloadsAligner,
         applicationScope = scope,
         dispatchers = TestDispatcherProvider(),
         logger = NoOpLogger,
     )
 
     // endregion
+}
+
+private fun stubItem(
+    id: String = "id",
+    name: String = "file.txt",
+    parentId: String? = null,
+    currentVersionId: String? = "v-1",
+): Item = Item(
+    id = id,
+    name = name,
+    type = com.plcoding.foldio.filemanagement.domain.FileType.REGULAR,
+    parentId = parentId,
+    mimeType = "text/plain",
+    sizeBytes = 100L,
+    currentVersionId = currentVersionId,
+    createdAt = kotlin.time.Instant.fromEpochSeconds(1_700_000_000L),
+    updatedAt = kotlin.time.Instant.fromEpochSeconds(1_700_001_000L),
+)
+
+private object NoOpDownloadDao : com.plcoding.foldio.downloads.data.database.DownloadDao {
+    override suspend fun upsert(entity: com.plcoding.foldio.downloads.data.database.DownloadEntity) = Unit
+    override fun observeAll() = kotlinx.coroutines.flow.flowOf(emptyList<com.plcoding.foldio.downloads.data.database.DownloadEntity>())
+    override suspend fun byFileId(fileId: String): com.plcoding.foldio.downloads.data.database.DownloadEntity? = null
+    override suspend fun touchLastAccessed(fileId: String, timestamp: Long) = Unit
+    override suspend fun updateDisplayNameIfPresent(fileId: String, displayName: String) = Unit
+    override suspend fun delete(fileId: String) = Unit
+}
+
+private object NoOpDownloadRepository : com.plcoding.foldio.downloads.domain.DownloadRepository {
+    override suspend fun queueDownload(fileId: String, versionId: String, displayName: String) = Result.Success(Unit)
+    override suspend fun pauseDownload(fileId: String) = Result.Success(Unit)
+    override suspend fun cancelDownload(fileId: String) = Unit
+    override suspend fun evictDownload(fileId: String) = Unit
+    override fun observeDownloads() = kotlinx.coroutines.flow.flowOf(emptyList<com.plcoding.foldio.downloads.domain.DownloadStatus>())
 }
 
 // region Fakes ---------------------------------------------------------------------
@@ -321,6 +448,9 @@ private class FakeSyncRepository(
  */
 private class RecordingFileRepository : FileRepository {
     val invalidateItemCalls = mutableListOf<String>()
+    val refreshItemCalls = mutableListOf<String>()
+    /** When non-null, used as the canonical Item returned by [refreshItem]. */
+    var refreshItemResult: Item? = null
     var invalidateAllCallCount: Int = 0
         private set
 
@@ -392,6 +522,12 @@ private class RecordingFileRepository : FileRepository {
 
     override suspend fun invalidateItem(itemId: String) {
         invalidateItemCalls += itemId
+    }
+
+    override suspend fun refreshItem(itemId: String): Result<Item, DataError> {
+        refreshItemCalls += itemId
+        return refreshItemResult?.let { Result.Success(it) }
+            ?: Result.Failure(DataError.Remote.NOT_FOUND)
     }
 
     override suspend fun invalidateAll() {

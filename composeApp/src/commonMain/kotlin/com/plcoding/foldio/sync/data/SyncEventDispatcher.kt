@@ -61,6 +61,7 @@ internal class SyncEventDispatcher(
     private val fileRepository: FileRepository,
     private val sessionManager: SessionManager,
     private val conflictRepository: ConflictRepository,
+    private val downloadsAligner: com.plcoding.foldio.downloads.data.DownloadsAligner,
     private val applicationScope: CoroutineScope,
     private val dispatchers: DispatcherProvider,
     private val logger: FoldioLogger,
@@ -141,9 +142,25 @@ internal class SyncEventDispatcher(
 
     private suspend fun handle(event: SyncEvent) {
         when (event) {
-            is SyncEvent.ItemCreated -> invalidate(event.itemId)
-            is SyncEvent.ItemUpdated -> invalidate(event.itemId)
-            is SyncEvent.ItemDeleted -> invalidate(event.itemId)
+            // Phase 6c device triage (issue #155): CREATED + UPDATED route to
+            // refreshItem (refetch-then-upsert) so Paging observes a single
+            // atomic row update — no delete-then-reappear flicker. DELETED
+            // stays on invalidateItem since the row really is gone. After the
+            // refresh, the downloads aligner mirrors the new displayName onto
+            // the downloads table (issue #150).
+            is SyncEvent.ItemCreated -> refreshItem(event.itemId)
+            is SyncEvent.ItemUpdated -> refreshItem(event.itemId)
+            is SyncEvent.ItemDeleted -> {
+                invalidate(event.itemId)
+                runCatching {
+                    withContext(dispatchers.io) {
+                        downloadsAligner.onItemDeleted(event.itemId)
+                    }
+                }.onFailure {
+                    if (it is CancellationException) throw it
+                    logger.warn(TAG, "downloads aligner onItemDeleted failed for ${event.itemId}", it)
+                }
+            }
 
             is SyncEvent.FullSyncRequired -> handleFullSync()
 
@@ -183,6 +200,36 @@ internal class SyncEventDispatcher(
     private suspend fun invalidate(itemId: String) {
         withContext(dispatchers.io) {
             fileRepository.invalidateItem(itemId)
+        }
+    }
+
+    /**
+     * SSE ITEM_CREATED / ITEM_UPDATED handler: refetch the item and upsert it
+     * (no delete-then-reappear flicker, issue #155). On success, mirrors any
+     * relevant field changes onto the downloads row via [downloadsAligner]
+     * (issue #150 — keeps Offline Files in step with renames).
+     *
+     * Failures are logged and absorbed; the dispatcher loop must not crash on
+     * a single failed event (a transient network hiccup or 404 on a
+     * just-deleted item is fine to ignore — the next REFRESH will reconcile).
+     */
+    private suspend fun refreshItem(itemId: String) {
+        withContext(dispatchers.io) {
+            try {
+                fileRepository.refreshItem(itemId).onSuccess { item ->
+                    runCatching { downloadsAligner.onItemUpserted(item) }
+                        .onFailure {
+                            if (it is CancellationException) throw it
+                            logger.warn(TAG, "downloads aligner onItemUpserted failed for $itemId", it)
+                        }
+                }.onFailure { error ->
+                    logger.debug(TAG, "refreshItem failed for $itemId: $error")
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                logger.warn(TAG, "refreshItem threw for $itemId", e)
+            }
         }
     }
 
