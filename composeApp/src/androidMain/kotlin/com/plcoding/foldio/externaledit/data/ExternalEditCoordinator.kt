@@ -62,8 +62,43 @@ internal class ExternalEditCoordinator(
     private fun lockFor(docId: String): Mutex =
         docLocks.getOrPut(docId) { Mutex() }
 
-    /** Cache-only metadata lookup for the provider's query* methods. No decryption. */
-    suspend fun cachedItem(docId: String): Item? = fileRepository.getCachedItem(docId)
+    /**
+     * Metadata lookup for the provider's `query*` methods. Cache-first, with
+     * ONE network refetch on a cache miss before giving up.
+     *
+     * Device-test #14 (rename → Edit "not found"): when the user renames a file
+     * and immediately taps Edit, the SAF `queryDocument` callback can race the
+     * post-rename Room upsert in edge cases (cold-start hydration window, an
+     * SSE-triggered local invalidation that hasn't refetched yet, or a
+     * test-only fake that did not stage the row). The previous behaviour was
+     * to return null straight away, which caused `queryDocument` to return an
+     * empty cursor — SAF surfaces that to the editor as "file not found",
+     * confusing the user since the row is plainly visible in the list.
+     *
+     * Falling back to a single `refreshItem` round-trip keeps the happy path
+     * (cache hit) one DAO read deep and only pays a network call on the rare
+     * miss. The retry is bounded to one attempt so a genuinely-deleted item
+     * still surfaces as null in a predictable time (rather than spinning).
+     */
+    suspend fun cachedItem(docId: String): Item? {
+        val first = fileRepository.getCachedItem(docId)
+        if (first != null) return first
+        logger.info(
+            tag = TAG,
+            message = "cachedItem miss for $docId — refetching once before reporting absent",
+        )
+        // refreshItem upserts on success so the next getCachedItem reads the
+        // freshly fetched row from the same cache the rest of the app uses.
+        // Result failures are intentionally swallowed: a 404 means the item is
+        // actually gone (invalidateItem will have cleared local state) and any
+        // other failure leaves the cache untouched — the second read returns
+        // null in either case, which is the same outcome the OS reported
+        // before this guard.
+        return when (fileRepository.refreshItem(docId)) {
+            is Result.Success -> fileRepository.getCachedItem(docId)
+            is Result.Failure -> null
+        }
+    }
 
     /**
      * Decrypts [docId]'s current version to its app-private no-backup edit temp
@@ -86,7 +121,12 @@ internal class ExternalEditCoordinator(
      *   failed — no version is written).
      */
     suspend fun decryptToTemp(docId: String): File? = lockFor(docId).withLock {
-        val item = fileRepository.getCachedItem(docId)
+        // Route through `cachedItem(...)` so a rename-or-cold-start race
+        // benefits from the same one-shot refetch the `queryDocument` path
+        // uses (device-test #14) — otherwise an editor opening for write
+        // could observe null even after `queryDocument` succeeded on the
+        // retry leg.
+        val item = cachedItem(docId)
         if (item == null) {
             logger.warn(tag = TAG, message = "edit open: no cached item for $docId")
             return null
