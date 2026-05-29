@@ -39,6 +39,7 @@ val versioningModule = module {
             fileId = fileId,
             fileName = fileName,
             versionRepository = get(),
+            networkObserver = get(),
         )
     }
 }
