@@ -42,6 +42,7 @@ import com.plcoding.foldio.core.designsystem.components.FoldioInlineCard
 import com.plcoding.foldio.core.designsystem.components.FoldioListSectionHeader
 import com.plcoding.foldio.core.designsystem.components.FoldioLoadingIndicator
 import com.plcoding.foldio.core.designsystem.components.FoldioOperationsPill
+import com.plcoding.foldio.core.designsystem.components.FoldioPullToRefresh
 import com.plcoding.foldio.core.designsystem.components.FoldioScaffold
 import com.plcoding.foldio.core.designsystem.components.FoldioStorageBreakdownCard
 import com.plcoding.foldio.core.designsystem.components.FoldioStorageBreakdownItem
@@ -143,11 +144,18 @@ fun HomeScreen(
                     HomeFullErrorState(onAction = onAction)
                 }
                 else -> {
-                    HomeBody(
-                        state = state,
-                        deviceConfig = deviceConfig,
-                        onAction = onAction,
-                    )
+                    // Skeleton and full-error branches are intentionally outside — they have no scrollable content to refresh.
+                    FoldioPullToRefresh(
+                        isRefreshing = state.isRefreshing,
+                        onRefresh = { onAction(HomeAction.OnPullToRefresh) },
+                        modifier = Modifier.fillMaxSize(),
+                    ) {
+                        HomeBody(
+                            state = state,
+                            deviceConfig = deviceConfig,
+                            onAction = onAction,
+                        )
+                    }
                 }
             }
         }

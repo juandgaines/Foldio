@@ -223,6 +223,98 @@ class HomeViewModelTest {
         job.cancel()
     }
 
+    // --- pull-to-refresh ---------------------------------------------------
+
+    @Test
+    fun `OnPullToRefresh toggles isRefreshing and re-fetches storage plus recents`() = runTest {
+        val repo = FakeHomeRepository(
+            storageResult = Result.Success(sampleStorage()),
+            recentsResult = Result.Success(listOf(sampleItem())),
+        )
+        val vm = HomeViewModel(
+            homeRepository = repo,
+            networkObserver = FakeNetworkObserver(connected = true),
+            syncRepository = FakeSyncRepository(SyncStatus.SYNCED),
+            sessionManager = FakeSessionManager(email = "jane@example.com"),
+        )
+
+        val job = subscribe(vm, this)
+        advanceUntilIdle()
+
+        // Baseline — initial load consumed one call per leg.
+        val baselineStorage = repo.storageCallCount
+        val baselineRecents = repo.recentsCallCount
+        assertEquals(1, baselineStorage)
+        assertEquals(1, baselineRecents)
+        assertFalse(vm.state.value.isRefreshing)
+
+        vm.onAction(HomeAction.OnPullToRefresh)
+        advanceUntilIdle()
+
+        // Both legs re-ran in parallel.
+        assertEquals(
+            baselineStorage + 1,
+            repo.storageCallCount,
+            "OnPullToRefresh must re-fetch storage usage",
+        )
+        assertEquals(
+            baselineRecents + 1,
+            repo.recentsCallCount,
+            "OnPullToRefresh must re-fetch recents",
+        )
+        // isRefreshing flipped back to false after the refresh completed.
+        assertFalse(
+            vm.state.value.isRefreshing,
+            "isRefreshing must clear after refresh completes",
+        )
+        assertNull(
+            vm.state.value.inlineError,
+            "successful refresh must not surface an inline error",
+        )
+        job.cancel()
+    }
+
+    @Test
+    fun `OnPullToRefresh failure surfaces inlineError without clearing cached body`() = runTest {
+        // Initial load succeeds, populating cached storage + recents.
+        val repo = SwitchableFakeHomeRepository(
+            storageResult = Result.Success(sampleStorage()),
+            recentsResult = Result.Success(listOf(sampleItem())),
+        )
+        val vm = HomeViewModel(
+            homeRepository = repo,
+            networkObserver = FakeNetworkObserver(connected = true),
+            syncRepository = FakeSyncRepository(SyncStatus.SYNCED),
+            sessionManager = FakeSessionManager(email = "jane@example.com"),
+        )
+
+        val job = subscribe(vm, this)
+        advanceUntilIdle()
+        val cachedStorage = vm.state.value.storageSummary
+        val cachedRecents = vm.state.value.recentFiles
+        assertNotNull(cachedStorage)
+        assertTrue(cachedRecents.isNotEmpty())
+
+        // Flip the repo to fail on the next refresh.
+        repo.storageResult = Result.Failure(DataError.Remote.SERVER_ERROR)
+        repo.recentsResult = Result.Success(cachedRecents)
+
+        vm.onAction(HomeAction.OnPullToRefresh)
+        advanceUntilIdle()
+
+        val state = vm.state.value
+        assertFalse(state.isRefreshing, "isRefreshing must clear even on failure")
+        assertNotNull(state.inlineError, "single-leg failure during refresh must surface inlineError")
+        assertFalse(
+            state.isFullErrorNoCache,
+            "cached body is intact — must NOT escalate to the full-error state",
+        )
+        // Cached storage is retained because the recents leg still succeeded
+        // and the failure-projection path keeps prior storage data.
+        assertEquals(cachedStorage, state.storageSummary)
+        job.cancel()
+    }
+
     @Test
     fun `userInitial defaults to null when session has no email`() = runTest {
         val vm = HomeViewModel(
@@ -327,6 +419,29 @@ private fun sampleItem(): Item = Item(
 private class FakeHomeRepository(
     private val storageResult: Result<StorageUsage, DataError>,
     private val recentsResult: Result<List<Item>, DataError>,
+) : HomeRepository {
+    var storageCallCount = 0
+        private set
+    var recentsCallCount = 0
+        private set
+    override suspend fun getStorageSummary(): Result<StorageUsage, DataError> {
+        storageCallCount++
+        return storageResult
+    }
+    override suspend fun getRecentFiles(limit: Int): Result<List<Item>, DataError> {
+        recentsCallCount++
+        return recentsResult
+    }
+}
+
+/**
+ * Variant of [FakeHomeRepository] whose results can be mutated between calls,
+ * so a single test can model "initial load succeeds, refresh fails" without
+ * standing up a stateful fake. Call counts are tracked separately for asserts.
+ */
+private class SwitchableFakeHomeRepository(
+    var storageResult: Result<StorageUsage, DataError>,
+    var recentsResult: Result<List<Item>, DataError>,
 ) : HomeRepository {
     var storageCallCount = 0
         private set

@@ -4,6 +4,7 @@ import com.plcoding.foldio.filemanagement.domain.Item
 
 sealed interface HomeAction {
     data object Refresh : HomeAction
+    data object OnPullToRefresh : HomeAction
     data object RetrySyncConnection : HomeAction
     data object DismissError : HomeAction
     data object DismissStorageWarning : HomeAction

@@ -23,6 +23,8 @@ data class HomeState(
      * the session source resolves; UI falls back to "?" during the gap.
      */
     val userInitial: String? = null,
+    /** `true` while pull-to-refresh is in flight. Kept separate from `isLoading` so the initial-load skeleton is not re-triggered. */
+    val isRefreshing: Boolean = false,
     /**
      * PR #63 fix-loop-2 — when both the storage and recents loads fail AND
      * there is no prior cached data to fall back on, the entire body is

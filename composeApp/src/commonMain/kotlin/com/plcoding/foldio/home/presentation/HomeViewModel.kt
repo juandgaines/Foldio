@@ -12,6 +12,7 @@ import com.plcoding.foldio.core.domain.storage.StorageUsage
 import com.plcoding.foldio.home.domain.HomeRepository
 import com.plcoding.foldio.sync.domain.SyncRepository
 import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -78,6 +79,7 @@ class HomeViewModel(
     fun onAction(action: HomeAction) {
         when (action) {
             HomeAction.Refresh -> loadAll()
+            HomeAction.OnPullToRefresh -> refreshAll()
             HomeAction.OnRetryAll -> loadAll()
             HomeAction.RetrySyncConnection -> retrySync()
             HomeAction.DismissError -> _state.update { it.copy(inlineError = null) }
@@ -175,6 +177,24 @@ class HomeViewModel(
             val recentsResult = recentsDeferred.await()
 
             applyResults(storageResult, recentsResult)
+        }
+    }
+
+    // `isRefreshing` is cleared in `finally` so cancellation always resets the indicator.
+    private fun refreshAll() {
+        viewModelScope.launch {
+            _state.update { it.copy(isRefreshing = true, inlineError = null) }
+            try {
+                coroutineScope {
+                    val storageDeferred = async { homeRepository.getStorageSummary() }
+                    val recentsDeferred = async {
+                        homeRepository.getRecentFiles(HomeRepository.DEFAULT_RECENT_LIMIT)
+                    }
+                    applyResults(storageDeferred.await(), recentsDeferred.await())
+                }
+            } finally {
+                _state.update { it.copy(isRefreshing = false) }
+            }
         }
     }
 
