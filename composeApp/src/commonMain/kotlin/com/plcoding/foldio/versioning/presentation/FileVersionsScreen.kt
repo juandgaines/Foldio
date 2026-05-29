@@ -20,7 +20,6 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -344,11 +343,6 @@ private fun VersionsList(
     // LazyColumn keys force a stable identity; no LaunchedEffect needed here
     // for first-paint scroll restoration. AC-005-004 (current-at-top) is a
     // data contract — the repo returns DESC by versionNumber.
-    LaunchedEffect(rows.size) {
-        // No-op placeholder for future scroll-to-top hooks (e.g. after
-        // restore). Keeping the effect so reviewers see the intentional
-        // gap.
-    }
 }
 
 /**
