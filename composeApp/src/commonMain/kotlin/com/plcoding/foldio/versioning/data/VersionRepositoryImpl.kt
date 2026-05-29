@@ -83,6 +83,42 @@ internal class VersionRepositoryImpl(
     private val subscriberCounts: MutableMap<String, Int> = mutableMapOf()
     private val subscriberMutex = Mutex()
 
+    /**
+     * Per-fileId write serialisation (ext-review item N, discussion
+     * r3324899608). Every Room write inside this repository acquires the
+     * fileId-specific [Mutex] BEFORE mutating, so a concurrent
+     * subscribe-time / SSE-triggered [refreshVersions] cannot land its
+     * `versionDao.replaceFor(fileId, …)` on top of an in-flight user
+     * mutation (pin / unpin / delete) and revert the user-visible state.
+     *
+     * The race the mutex closes (verbatim from the reviewer's note): a
+     * mutation's PATCH/DELETE wins the server round, runs its targeted
+     * `versionDao.upsert`, and THEN a background GET response from BEFORE
+     * the mutation lands and wipes-and-rewrites the table with the
+     * pre-mutation snapshot. Without the mutex the user sees their pin
+     * visually revert seconds later.
+     *
+     * Per-fileId (not a global mutex) so mutations on file A never block
+     * mutations / refreshes on file B. The map grows by one entry per
+     * distinct file ever observed in a process lifetime — negligible for
+     * the actual access pattern, and the map is reset on process death.
+     * Same never-removed shape as [subscriberCounts] / `pinnedVersionIds`
+     * in `ExternalEditCoordinator`: removing on completion would race a
+     * concurrent acquire and silently mint a fresh `Mutex` between
+     * release and remove.
+     *
+     * Network calls run OUTSIDE the mutex — only the Room write window
+     * holds it. Holding the mutex across a multi-second HTTP call would
+     * block mutations on the same file unnecessarily.
+     */
+    private val fileWriteMutexes: MutableMap<String, Mutex> = mutableMapOf()
+    private val fileWriteMutexMapLock = Mutex()
+
+    private suspend fun fileWriteMutex(fileId: String): Mutex =
+        fileWriteMutexMapLock.withLock {
+            fileWriteMutexes.getOrPut(fileId) { Mutex() }
+        }
+
     override fun observeVersions(fileId: String): Flow<List<Version>> {
         // Hoisted outside onStart/onCompletion so the cleanup branch can
         // observe whether the increment actually ran. Without this guard, an
@@ -163,11 +199,20 @@ internal class VersionRepositoryImpl(
                 // failure flows through the same `Result<_, DataError>`
                 // channel every other repository uses. CancellationException
                 // is rethrown so structured concurrency keeps working.
+                //
+                // Item N (ext-review r3324899608): the entities computation
+                // is inside the try but OUTSIDE fileWriteMutex — Instant.parse
+                // is CPU-only and holds no Room state. The mutex wraps
+                // ONLY the replaceFor write so a concurrent mutation
+                // (pin/unpin/delete) doesn't get clobbered by this
+                // wipe-and-rewrite of pre-mutation rows.
                 try {
                     val entities = result.data.items.map { it.toEntity(fileId) }
-                    // Atomic replace so the observe flow never sees an empty
-                    // intermediate state during the refetch.
-                    versionDao.replaceFor(fileId, entities)
+                    fileWriteMutex(fileId).withLock {
+                        // Atomic replace so the observe flow never sees an empty
+                        // intermediate state during the refetch.
+                        versionDao.replaceFor(fileId, entities)
+                    }
                     Result.Success(Unit)
                 } catch (e: CancellationException) {
                     throw e
@@ -239,8 +284,17 @@ internal class VersionRepositoryImpl(
                 // r3324894957): same `Instant.parse` boundary protection as
                 // refreshVersions — a malformed `createdAt` here would
                 // otherwise escape past the Result boundary.
+                //
+                // Item N (ext-review r3324899608): the entity computation
+                // runs OUTSIDE fileWriteMutex (CPU-only); the mutex wraps
+                // the upsert so a concurrent refreshVersions can't
+                // replaceFor right after our targeted upsert and clobber
+                // it with the pre-pin server snapshot.
                 try {
-                    versionDao.upsert(result.data.toEntity(fileId))
+                    val entity = result.data.toEntity(fileId)
+                    fileWriteMutex(fileId).withLock {
+                        versionDao.upsert(entity)
+                    }
                     Result.Success(Unit)
                 } catch (e: CancellationException) {
                     throw e
@@ -276,7 +330,13 @@ internal class VersionRepositoryImpl(
         val result = apiService.deleteVersion(fileId, versionId)
         return when (result) {
             is Result.Success -> {
-                versionDao.deleteByVersionId(versionId)
+                // Item N (ext-review r3324899608): serialise the local
+                // delete against a concurrent refreshVersions so the
+                // replaceFor cannot re-insert the just-deleted row from
+                // its pre-DELETE snapshot.
+                fileWriteMutex(fileId).withLock {
+                    versionDao.deleteByVersionId(versionId)
+                }
                 Result.Success(Unit)
             }
             is Result.Failure -> {

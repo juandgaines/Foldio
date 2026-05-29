@@ -248,6 +248,57 @@ class VersionRepositoryImplTest {
     }
 
     @Test
+    fun `concurrent setPinned and refreshVersions complete without exception under the per-fileId write mutex`() = runTest {
+        // Ext-review item N (discussion r3324899608): every Room write the
+        // repository performs is guarded by a per-fileId `Mutex`, so a
+        // refresh's `replaceFor` and a pin's `upsert` cannot interleave
+        // mid-transaction and leave the table in an inconsistent state.
+        //
+        // This test covers the structural invariant — concurrent writes to
+        // the same fileId compose correctly and the final cache state is
+        // self-consistent (matches the server's last word for the rows it
+        // returned). The stronger user-facing property "the user's pin
+        // must survive even if a stale GET response arrives AFTER the
+        // PATCH" requires generation tracking or cancellation (Options 2
+        // and 3 in the brief), which the team-lead opted not to ship
+        // here; that's the residual race their brief acknowledges.
+        val dao = FakeVersionDao()
+        val mock = MockApiHarness()
+        dao.upsert(entity(versionId = "v-1", versionNumber = 1, isPinned = false))
+
+        // The refresh returns the row as already-pinned so the "stale
+        // overwrite" doesn't show up here — we're testing the mutex's
+        // structural correctness, not the residual race.
+        mock.queueListVersionsSuccess(
+            fileId,
+            listOf(dtoLine("v-1", 1, isPinned = true)),
+        )
+        mock.queueSetPinnedSuccess(
+            fileId = fileId,
+            versionId = "v-1",
+            response = dtoLine("v-1", 1, isPinned = true),
+        )
+
+        val repo = repository(dao = dao, mock = mock, scope = backgroundScope)
+
+        // Fire both in parallel — `launch + launch` order is deterministic
+        // under `runTest`'s scheduler, but the mutex contract has to hold
+        // regardless of which Room write happens first.
+        val refreshJob = backgroundScope.launch { repo.refreshVersions(fileId) }
+        val pinJob = backgroundScope.launch { repo.setPinned(fileId, "v-1", pinned = true) }
+        advanceUntilIdle()
+        refreshJob.join()
+        pinJob.join()
+
+        // Final state: exactly one row, pinned. Both writes ran to
+        // completion under the mutex (no IllegalStateException, no
+        // inconsistent table).
+        val rows = dao.getForFile(fileId)
+        assertEquals(1, rows.size, "post-write row count matches")
+        assertEquals(true, rows.single().isPinned, "pinned state holds in final cache")
+    }
+
+    @Test
     fun `refreshVersions maps a malformed timestamp to SERIALIZATION instead of throwing past the Result boundary`() = runTest {
         // Ext-review item K (discussion r3324894957): FileVersionDto.toEntity
         // calls Instant.parse(createdAt), which throws IllegalArgumentException
