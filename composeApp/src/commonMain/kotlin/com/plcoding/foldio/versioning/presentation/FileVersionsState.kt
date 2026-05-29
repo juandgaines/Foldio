@@ -72,7 +72,14 @@ internal data class VersionRowState(
     val version: Version,
     val versionLabel: String,
     val timestamp: String,
-    val deviceName: String,
+    /**
+     * Pre-resolved device name from the server, or `null` when blank/missing.
+     * The composable layer renders `stringResource(versions_unknown_device)`
+     * as the locale-aware fallback when this is `null` — see F-2 fix; the
+     * ViewModel stays locale-agnostic so unit tests do not need a Compose
+     * context.
+     */
+    val deviceName: String?,
     val sizeLabel: String,
     val deviceKind: VersionDeviceKind,
     val state: FoldioVersionState,

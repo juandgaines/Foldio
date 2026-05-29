@@ -359,8 +359,11 @@ internal class FileVersionsViewModel(
             version = this,
             versionLabel = versionLabelFor(this),
             timestamp = formatRelativeTime(createdAt),
-            // ERR-001: server-nullable deviceName → stable fallback.
-            deviceName = deviceName?.takeIf { it.isNotBlank() } ?: UNKNOWN_DEVICE,
+            // ERR-001: server-nullable deviceName → null forwarded; the
+            // composable layer resolves the locale-aware fallback string via
+            // `stringResource(Res.string.versions_unknown_device)`. The VM
+            // stays locale-agnostic per F-2 fix.
+            deviceName = deviceName?.takeIf { it.isNotBlank() },
             sizeLabel = formatFileSize(plaintextSize),
             deviceKind = deviceKindFor(deviceName),
             state = state,
@@ -370,11 +373,6 @@ internal class FileVersionsViewModel(
 
     private companion object {
         private const val SUBSCRIPTION_TIMEOUT_MS = 5_000L
-        // Fallback rendered when [Version.deviceName] is null/blank. The
-        // ViewModel uses a literal that resolves at first emission since the
-        // mapping happens outside a @Composable; the row's accessibility
-        // string still pulls localised copy.
-        private const val UNKNOWN_DEVICE = "Unknown device"
 
         /** Format `Version.versionNumber` into `"v5"` via the localised pattern. */
         private fun versionLabelFor(version: Version): String = "v${version.versionNumber}"
