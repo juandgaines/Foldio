@@ -3,6 +3,7 @@ package com.plcoding.foldio.externaledit.data
 import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
 import com.plcoding.foldio.core.domain.crypto.DecryptionException
 import com.plcoding.foldio.core.domain.crypto.FileDecryptor
+import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.Result
 import com.plcoding.foldio.core.logging.FoldioLogger
 import com.plcoding.foldio.downloads.data.DownloadCacheStore
@@ -101,12 +102,65 @@ internal class ExternalEditCoordinator(
     }
 
     /**
+     * Open-time metadata lookup that ALWAYS revalidates against the server
+     * before reading `currentVersionId`. Used by [decryptToTemp] (and only
+     * [decryptToTemp]) so the open-time `versionId` reflects whatever the
+     * server most recently minted — including a v3 from a just-completed
+     * restore whose Room upsert hasn't fanned out to the calling VM's Item
+     * snapshot yet (#178).
+     *
+     * Distinct from [cachedItem]'s rename-race defence (#14, fix-8) on two
+     * axes:
+     *  - The rename-race defence only refetches on cache MISS — it trusts a
+     *    cache hit. That's correct for the high-frequency `queryDocument`
+     *    metadata path, but is exactly the trust that breaks #178 — restore
+     *    mints a NEW `currentVersionId` while the row itself still exists
+     *    locally, so the cache hit returns a stale current.
+     *  - The rename-race defence keys on FILE existence; this keys on
+     *    VERSION freshness.
+     *
+     * On a `refreshItem` failure we still fall back to the cached row so a
+     * transient network blip doesn't immediately fail the open — the
+     * downstream decrypt may still succeed if the cached version is the
+     * current one. NOT_FOUND specifically returns `null`: the item is gone
+     * (the server confirms it), so opening it for edit is incoherent.
+     */
+    private suspend fun freshItemForOpen(docId: String): Item? =
+        when (val refreshed = fileRepository.refreshItem(docId)) {
+            is Result.Success -> refreshed.data
+            is Result.Failure -> {
+                if (refreshed.error == DataError.Remote.NOT_FOUND) {
+                    logger.warn(
+                        tag = TAG,
+                        message = "edit open: item $docId not found server-side after refresh — refusing to open",
+                    )
+                    null
+                } else {
+                    logger.info(
+                        tag = TAG,
+                        message = "edit open: refreshItem failed for $docId (${refreshed.error}) — " +
+                            "falling back to cached row; decrypt may still succeed if cache is current",
+                    )
+                    fileRepository.getCachedItem(docId)
+                }
+            }
+        }
+
+    /**
      * Decrypts [docId]'s current version to its app-private no-backup edit temp
      * and returns the [File]. Held under the per-document lock for the whole
      * decrypt so a second open can't observe a half-written temp. The lock is
      * released when this returns — the file handle's lifetime is owned by the
      * caller's [ParcelFileDescriptor]; re-locking on CLOSE serialises the
      * version mint.
+     *
+     * **Server-confirmed currentVersionId at open-time (#178).** Uses
+     * [freshItemForOpen] which ALWAYS refreshes the item before reading
+     * `currentVersionId`, so a just-completed Restore (mid-flight Room upsert
+     * + VM pagedItems snapshot still showing pre-restore version) never
+     * leaks into the open path. The rename-race defence in [cachedItem]
+     * (fix-8) only fires on cache miss — it can't defend a cache hit for a
+     * stale version, which is exactly the #178 shape.
      *
      * **Cache-first (ADR-019/020).** The UI download-gates Edit on a COMPLETED
      * download, so the at-rest ciphertext envelope is almost always already in
@@ -121,12 +175,18 @@ internal class ExternalEditCoordinator(
      *   failed — no version is written).
      */
     suspend fun decryptToTemp(docId: String): File? = lockFor(docId).withLock {
-        // Route through `cachedItem(...)` so a rename-or-cold-start race
-        // benefits from the same one-shot refetch the `queryDocument` path
-        // uses (device-test #14) — otherwise an editor opening for write
-        // could observe null even after `queryDocument` succeeded on the
-        // retry leg.
-        val item = cachedItem(docId)
+        // Route through `freshItemForOpen(...)` so the open-time
+        // `currentVersionId` is server-confirmed, not whatever Room (or the
+        // VM's pagedItems snapshot) happens to hold at click time. This
+        // closes the restore-then-edit race in #178: a Restore mints v3
+        // server-side, the SSE upsert + VersionRepository.refreshItem both
+        // race the user's Edit tap, and on a fast tap the Item snapshot the
+        // VM passed to ExternalEditor.edit can still carry v2.
+        //
+        // The rename-race defence in `cachedItem(...)` (fix-8 / #14) is the
+        // wrong tool here — it only refetches on cache MISS, but #178 is a
+        // cache HIT for a STALE version. See KDoc on `freshItemForOpen`.
+        val item = freshItemForOpen(docId)
         if (item == null) {
             logger.warn(tag = TAG, message = "edit open: no cached item for $docId")
             return null

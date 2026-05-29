@@ -66,11 +66,18 @@ internal class RecordingFileContentResolver(
     var loadCount = 0
         private set
 
+    /** The `versionId` passed to the most recent [loadPlaintext] call —
+     *  used by the #178 regression test to assert the network fallback
+     *  targeted the server-confirmed `currentVersionId`, not a stale one. */
+    var lastVersionId: String? = null
+        private set
+
     override suspend fun loadPlaintext(
         fileId: String,
         versionId: String,
     ): Result<ByteArray, DataError> {
         loadCount++
+        lastVersionId = versionId
         return Result.Success(plaintext)
     }
 }
@@ -232,12 +239,34 @@ internal class RecordingUploadRepository : UploadRepository {
     override fun observeProgress(correlationId: String): Flow<UploadProgress> = emptyFlow()
 }
 
-/** Cache-only fake — only [getCachedItem] is exercised by External-Edit.
- *  Backing map is exposed mutable so OCC tests can simulate an SSE-driven cache
- *  update happening between [decryptToTemp] and [captureNewVersion]. */
+/** Cache-only fake — only [getCachedItem] + [refreshItem] are exercised by
+ *  External-Edit. Backing map is exposed mutable so OCC tests can simulate an
+ *  SSE-driven cache update happening between [decryptToTemp] and
+ *  [captureNewVersion].
+ *
+ *  [refreshItem] mirrors the cache by default (Item is server-confirmed equal
+ *  to what `getCachedItem` returns). Tests that need to simulate a
+ *  restore-mid-flight race override [refreshItemOverride] to return a different
+ *  Item from the cache snapshot — that's the seam the #178 regression test
+ *  uses to prove `decryptToTemp` opens against the server-confirmed version,
+ *  not whatever Room happens to hold. [refreshItemError] forces a failure
+ *  Result (e.g. NOT_FOUND on a deleted item, or a network blip). */
 internal class FakeFileRepository(
     val cached: MutableMap<String, Item>,
 ) : FileRepository {
+
+    /** When non-null, [refreshItem] returns this Item AND upserts it into the
+     *  cache (mirroring `FileRepositoryImpl.refreshItem`'s `itemDao.upsert`).
+     *  Use this to simulate a restore having landed on the server and being
+     *  observed at edit-open time. */
+    var refreshItemOverride: Item? = null
+
+    /** When non-null, [refreshItem] returns Failure with this error.
+     *  Takes precedence over [refreshItemOverride] when both are set. */
+    var refreshItemError: DataError? = null
+
+    var refreshItemCallCount: Int = 0
+        private set
 
     override suspend fun getCachedItem(id: String): Item? = cached[id]
 
@@ -276,6 +305,15 @@ internal class FakeFileRepository(
         Result.Failure(DataError.Local.UNKNOWN)
     override suspend fun countChildren(parentId: String): Int = 0
     override suspend fun invalidateItem(itemId: String) = Unit
-    override suspend fun refreshItem(itemId: String): com.plcoding.foldio.core.domain.util.Result<com.plcoding.foldio.filemanagement.domain.Item, com.plcoding.foldio.core.domain.util.DataError> = com.plcoding.foldio.core.domain.util.Result.Failure(com.plcoding.foldio.core.domain.util.DataError.Remote.NOT_FOUND)
+    override suspend fun refreshItem(itemId: String): Result<Item, DataError> {
+        refreshItemCallCount++
+        refreshItemError?.let { return Result.Failure(it) }
+        val item = refreshItemOverride ?: cached[itemId]
+            ?: return Result.Failure(DataError.Remote.NOT_FOUND)
+        // Mirror FileRepositoryImpl.refreshItem: upsert on success so the
+        // next getCachedItem reads the freshly-fetched row.
+        cached[itemId] = item
+        return Result.Success(item)
+    }
     override suspend fun invalidateAll() = Unit
 }
