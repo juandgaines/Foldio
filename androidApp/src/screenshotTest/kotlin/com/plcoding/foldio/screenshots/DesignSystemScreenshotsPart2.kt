@@ -8,6 +8,14 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.DriveFileMove
+import androidx.compose.material.icons.filled.DriveFileRenameOutline
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
@@ -447,15 +455,18 @@ fun FoldioFolderTreeDrawerInvalidDarkPreview() {
 fun FoldioBottomSheetContentPreview() {
     // ItemActionsSheet structure mirrored as content-only since the
     // ModalBottomSheet host can't run in Compose Preview. Header (file icon
-    // + name + subtitle) + 6 actions (Rename / Move / Copy / Download /
-    // Share / Delete-red) + footer line.
+    // + name + subtitle) + 7 actions (Rename / Move / Copy / Download /
+    // Share / Versions / Delete-red) + footer line. The Versions row is the
+    // AC-005 entry-point extension to the File variant. Real icons rendered
+    // per Phase 6b Visual-Blocker #4.
     val actions = listOf(
-        BottomSheetAction(label = "Rename", icon = PlaceholderIconPart2, onClick = {}),
-        BottomSheetAction(label = "Move", icon = PlaceholderIconPart2, onClick = {}),
-        BottomSheetAction(label = "Copy", icon = PlaceholderIconPart2, onClick = {}),
-        BottomSheetAction(label = "Download", icon = PlaceholderIconPart2, onClick = {}),
-        BottomSheetAction(label = "Share", icon = PlaceholderIconPart2, onClick = {}),
-        BottomSheetAction(label = "Delete", icon = PlaceholderIconPart2, isDestructive = true, onClick = {}),
+        BottomSheetAction(label = "Rename", icon = Icons.Filled.DriveFileRenameOutline, onClick = {}),
+        BottomSheetAction(label = "Move", icon = Icons.Filled.DriveFileMove, onClick = {}),
+        BottomSheetAction(label = "Copy", icon = Icons.Filled.ContentCopy, onClick = {}),
+        BottomSheetAction(label = "Download", icon = Icons.Filled.Download, onClick = {}),
+        BottomSheetAction(label = "Share", icon = Icons.Filled.Share, onClick = {}),
+        BottomSheetAction(label = "Versions", icon = Icons.Filled.History, onClick = {}),
+        BottomSheetAction(label = "Delete", icon = Icons.Filled.Delete, isDestructive = true, onClick = {}),
     )
     FoldioTheme(darkTheme = true) {
         DarkSurfacePart2 {
@@ -874,15 +885,19 @@ fun FoldioVersionCellPreview() {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FoldioVersionCell(
                     kind = VersionCellKind.YOURS,
-                    timestamp = "Tue, 6:08 PM",
-                    sizeLabel = "4.5 MB",
+                    deviceName = "Pixel 7 Pro",
+                    deviceKind = VersionDeviceKind.PHONE,
+                    timestamp = "Mar 15, 2:34 PM",
+                    sizeLabel = "2.1 MB",
                     isSelected = false,
                     onClick = {},
                 )
                 FoldioVersionCell(
                     kind = VersionCellKind.THEIRS,
-                    timestamp = "Tue, 6:12 PM",
-                    sizeLabel = "4.6 MB",
+                    deviceName = "MacBook Pro",
+                    deviceKind = VersionDeviceKind.LAPTOP,
+                    timestamp = "Mar 15, 3:12 PM",
+                    sizeLabel = "2.3 MB",
                     isSelected = true,
                     onClick = {},
                 )
