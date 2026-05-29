@@ -142,7 +142,44 @@ internal class UploadRepositoryImpl(
     ): Result<String, UploadError> = withContext(dispatchers.default) {
         val masterKey = masterKeyVault.get()
             ?: return@withContext Result.Failure(UploadError.VaultLocked)
+        internalUpload(
+            source = source,
+            parentId = parentId,
+            baseVersionId = baseVersionId,
+            keepBothToken = keepBothToken,
+            existingFileId = existingFileId,
+            masterKey = masterKey,
+        )
+    }
 
+    override suspend fun uploadExternalEdit(
+        source: SourceFile,
+        parentId: String?,
+        baseVersionId: String,
+        existingFileId: String,
+        masterKey: MasterKey,
+    ): Result<String, UploadError> = withContext(dispatchers.default) {
+        // Worker-driven entry point — never reads MasterKeyVault. The Worker
+        // unwraps its slot via WorkerMasterKeyProvider and hands the key in
+        // by parameter, mirroring the [resumeUpload] contract. See ADR-011.
+        internalUpload(
+            source = source,
+            parentId = parentId,
+            baseVersionId = baseVersionId,
+            keepBothToken = null,
+            existingFileId = existingFileId,
+            masterKey = masterKey,
+        )
+    }
+
+    private suspend fun internalUpload(
+        source: SourceFile,
+        parentId: String?,
+        baseVersionId: String?,
+        keepBothToken: String?,
+        existingFileId: String?,
+        masterKey: MasterKey,
+    ): Result<String, UploadError> {
         // Pre-flight validation: don't open a session if the encrypted
         // envelope would already overflow the 1 GB server limit. The server
         // would also reject this — we mirror the check client-side to avoid
@@ -150,14 +187,14 @@ internal class UploadRepositoryImpl(
         val plaintextSize = source.length
         val chunkSize = ChunkCipher.CHUNK_SIZE_BYTES
         if (plaintextSize <= 0) {
-            return@withContext Result.Failure(
+            return Result.Failure(
                 UploadError.SourceUnreadable(detail = "plaintextSize=$plaintextSize"),
             )
         }
         val chunkCount = ((plaintextSize + chunkSize - 1) / chunkSize).toInt()
         val encryptedSize = plaintextSize + chunkCount.toLong() * ChunkCipher.OVERHEAD_BYTES
         if (encryptedSize > MAX_UPLOAD_BYTES) {
-            return@withContext Result.Failure(UploadError.PayloadOverflow)
+            return Result.Failure(UploadError.PayloadOverflow)
         }
 
         // ZK §10: a NEW VERSION of an existing file must be sealed against that
@@ -192,7 +229,7 @@ internal class UploadRepositoryImpl(
             throw e
         } catch (e: Exception) {
             withContext(NonCancellable) { tempCipherStore.delete(tempHandle) }
-            return@withContext Result.Failure(
+            return Result.Failure(
                 UploadError.SourceUnreadable(cause = e, detail = "encryption pass failed"),
             )
         }
@@ -233,7 +270,7 @@ internal class UploadRepositoryImpl(
             is Result.Success -> r.data
             is Result.Failure -> {
                 withContext(NonCancellable) { tempCipherStore.delete(tempHandle) }
-                return@withContext Result.Failure(r.error.toUploadError())
+                return Result.Failure(r.error.toUploadError())
             }
         }
 
@@ -269,7 +306,7 @@ internal class UploadRepositoryImpl(
         // platform Worker (Android) / BGTask handler (iOS); the VM observes
         // terminal state via WorkInfo keyed on `uploadId`.
         backgroundUploadScheduler.enqueueUpload(uploadId)
-        Result.Success(uploadId)
+        return Result.Success(uploadId)
     }
 
     override suspend fun uploadBatch(

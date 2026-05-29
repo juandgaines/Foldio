@@ -9,7 +9,7 @@ import com.plcoding.foldio.downloads.data.DownloadCacheStore
 import com.plcoding.foldio.downloads.data.FileContentResolver
 import com.plcoding.foldio.filemanagement.domain.FileRepository
 import com.plcoding.foldio.filemanagement.domain.Item
-import com.plcoding.foldio.upload.domain.UploadRepository
+import com.plcoding.foldio.upload.domain.BackgroundUploadScheduler
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -33,7 +33,7 @@ internal class ExternalEditCoordinator(
     private val downloadCacheStore: DownloadCacheStore,
     private val fileDecryptor: FileDecryptor,
     private val fileContentResolver: FileContentResolver,
-    private val uploadRepository: UploadRepository,
+    private val backgroundUploadScheduler: BackgroundUploadScheduler,
     private val editTempStore: EditTempStore,
     private val dispatchers: DispatcherProvider,
     private val logger: FoldioLogger,
@@ -219,83 +219,73 @@ internal class ExternalEditCoordinator(
     }
 
     /**
-     * CLOSE handler (write mode, no error): read the modified temp and mint the
-     * next version of [docId] via the existing upload pipeline
-     * (`upload(baseVersionId = currentVersionId)` — ADR-020), then securely wipe
-     * the temp regardless of outcome. Serialised under the per-document lock.
+     * CLOSE handler (write mode, no error): hand the edit save-back to
+     * [ExternalEditUploadWorker] via [BackgroundUploadScheduler] so the
+     * encrypt+initiate pass runs OFF the SAF callback thread and the
+     * `pending_uploads` row surfaces in the Sync feed as soon as initiate
+     * completes (#10).
      *
-     * The temp is ALWAYS wiped here even on upload failure — leaving decrypted
-     * plaintext on disk after the editing session is the worse outcome; a failed
-     * upload can be retried by re-editing.
+     * Why the Worker not `uploadRepository.upload(...)`:
+     *  - The SAF close callback runs on an `applicationScope.launch(dispatchers.io)`
+     *    that dies with the host process. If the user backgrounds the app
+     *    mid-encryption, the upload never reaches `/uploads/initiate` and the
+     *    Sync feed never sees the row.
+     *  - The Worker survives process death and ships the encrypt pass +
+     *    initiate even if the editor's host process is reclaimed.
+     *
+     * The Worker OWNS the temp wipe. This method must NOT wipe the temp on the
+     * happy path — the Worker reads `tempFile` to encrypt; wiping it here
+     * would race the Worker. The wipe still runs locally on the early-exit
+     * branches (temp gone before enqueue, item vanished) where no Worker is
+     * enqueued.
      */
     suspend fun captureNewVersion(docId: String) {
         lockFor(docId).withLock {
             val temp = editTempStore.tempFileFor(docId)
-            // Single try/finally around the WHOLE body so the temp is ALWAYS
-            // wiped — including the early-exit branches (temp gone, item
-            // vanished). Leaving a decrypted plaintext temp on disk after the
-            // editing session is a security leak (WARN-001), so the wipe must
-            // never be skipped by a `return`. `wipe` no-ops when the file is
-            // absent, so the temp-gone branch is safe too.
+            if (!temp.exists()) {
+                logger.warn(tag = TAG, message = "edit close: temp gone for $docId, no version written")
+                return@withLock
+            }
+            val item = fileRepository.getCachedItem(docId)
+            if (item?.currentVersionId == null) {
+                logger.warn(tag = TAG, message = "edit close: item $docId vanished, discarding edit")
+                // Item resolution failed before any Worker enqueue — wipe
+                // locally so the plaintext doesn't linger past the session.
+                editTempStore.wipe(temp)
+                return@withLock
+            }
+            // OCC baseVersionId is the version we DECRYPTED at edit-open
+            // time, not what `currentVersionId` reads at close time. The
+            // latter could have been advanced by SSE while the editor was
+            // open and would silently mask a multi-device conflict — the
+            // server's OCC check (`baseVersionId == file.currentVersionId`)
+            // would pass on a stale base, overwriting the other device's
+            // version. Falling back to `currentVersionId` only covers the
+            // defensive case where no entry was pinned (no prior
+            // [decryptToTemp] succeeded), which shouldn't happen on the
+            // normal close-after-edit path. See spec 007.
+            val baseVersionId = pinnedVersionIds[docId] ?: item.currentVersionId
             try {
-                if (!temp.exists()) {
-                    logger.warn(tag = TAG, message = "edit close: temp gone for $docId, no version written")
-                    return@withLock
-                }
-                val item = fileRepository.getCachedItem(docId)
-                if (item?.currentVersionId == null) {
-                    logger.warn(tag = TAG, message = "edit close: item $docId vanished, discarding edit")
-                    return@withLock
-                }
-                // OCC baseVersionId is the version we DECRYPTED at edit-open
-                // time, not what `currentVersionId` reads at close time. The
-                // latter could have been advanced by SSE while the editor was
-                // open and would silently mask a multi-device conflict — the
-                // server's OCC check (`baseVersionId == file.currentVersionId`)
-                // would pass on a stale base, overwriting the other device's
-                // version. Falling back to `currentVersionId` only covers the
-                // defensive case where no entry was pinned (no prior
-                // [decryptToTemp] succeeded), which shouldn't happen on the
-                // normal close-after-edit path. See spec 007.
-                val baseVersionId = pinnedVersionIds[docId] ?: item.currentVersionId
-                val source = FileSourceFile(
-                    file = temp,
-                    displayName = item.name,
-                    mimeType = item.mimeType ?: DEFAULT_MIME,
-                    dispatchers = dispatchers,
+                backgroundUploadScheduler.enqueueExternalEditUpload(
+                    existingFileId = item.id,
+                    tempFilePath = temp.absolutePath,
+                    baseVersionId = baseVersionId,
                 )
-                try {
-                    when (
-                        val r = uploadRepository.upload(
-                            source = source,
-                            parentId = item.parentId,
-                            // OCC: pinned open-time versionId (#134) — detect a
-                            // mid-edit conflict if SSE advanced currentVersionId
-                            // between open and close.
-                            baseVersionId = baseVersionId,
-                            // ZK §10: a new version MUST be sealed against the
-                            // file's EXISTING id (the server keeps it for an
-                            // existing (owner,parent,name); only the version id
-                            // changes). Generating a fresh fileId here would
-                            // make the saved version undecryptable on the next
-                            // open. Forward-port from 7b89ff4 on
-                            // test/download-and-openwith.
-                            existingFileId = item.id,
-                        )
-                    ) {
-                        is Result.Success ->
-                            logger.info(tag = TAG, message = "edit close: new version enqueued for $docId")
-                        is Result.Failure ->
-                            logger.warn(tag = TAG, message = "edit close: new-version upload failed for $docId (${r.error})")
-                    }
-                } finally {
-                    source.close()
-                }
+                logger.info(
+                    tag = TAG,
+                    message = "edit close: enqueued ExternalEditUploadWorker for $docId",
+                )
             } catch (e: CancellationException) {
+                // Cancellation BEFORE the enqueue lands means no Worker will
+                // own the wipe — clean up here to avoid leaving plaintext.
+                editTempStore.wipe(temp)
                 throw e
-            } catch (e: Exception) {
-                logger.warn(tag = TAG, message = "edit close: capture failed for $docId", throwable = e)
-            } finally {
+            } catch (e: Throwable) {
+                logger.warn(
+                    tag = TAG,
+                    message = "edit close: scheduler enqueue failed for $docId — wiping temp",
+                    throwable = e,
+                )
                 editTempStore.wipe(temp)
             }
         }
@@ -307,7 +297,6 @@ internal class ExternalEditCoordinator(
     }
 
     private companion object {
-        const val DEFAULT_MIME = "application/octet-stream"
         const val TAG = "ExternalEdit"
     }
 }

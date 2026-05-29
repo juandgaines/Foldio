@@ -936,6 +936,12 @@ private class FakeBackgroundUploadScheduler : BackgroundUploadScheduler {
         cancelAllUploadsCallCount++
         if (throwOnCancelAll) error("simulated scheduler failure")
     }
+
+    override suspend fun enqueueExternalEditUpload(
+        existingFileId: String,
+        tempFilePath: String,
+        baseVersionId: String,
+    ) = Unit
 }
 
 private class FakeUploadApiService : UploadApiService(io.ktor.client.HttpClient { }) {
