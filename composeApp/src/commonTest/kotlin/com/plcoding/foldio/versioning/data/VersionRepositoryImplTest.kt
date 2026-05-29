@@ -190,6 +190,63 @@ class VersionRepositoryImplTest {
         collector.cancelAndJoin()
     }
 
+    @Test
+    fun `cancelling one subscriber must not clobber the refcount for a sibling`() = runTest {
+        // Ext-review r3324760900: an `onStart` cancellation BEFORE the
+        // refcount increment runs would still fire `onCompletion` (which
+        // always runs on collection-end including cancel). With the previous
+        // shape — unconditional decrement, no NonCancellable — that
+        // decrement would clobber a sibling subscriber's counter and
+        // silently disable onItemUpdated SSE refreshes for the still-open
+        // screen.
+        //
+        // We exercise the canonical configuration-change scenario: Sibling B
+        // is established (count = 1, onStart finished), then Sibling A is
+        // launched and cancelled before its first emission. The
+        // post-cancellation state MUST keep onItemUpdated firing for the
+        // sibling that's still observing.
+        val dao = FakeVersionDao()
+        val mock = MockApiHarness()
+        val repo = repository(dao = dao, mock = mock, scope = backgroundScope)
+
+        // Sibling B subscribes — burns one refresh on its own onStart.
+        mock.queueListVersionsSuccess(fileId, emptyList())
+        val siblingB = backgroundScope.launch {
+            repo.observeVersions(fileId).collect {}
+        }
+        advanceUntilIdle()
+
+        // Sibling A subscribes then cancels. In the original code the
+        // onStart withLock could be interrupted, but the onCompletion
+        // decrement always runs — even if onStart never reached the
+        // increment. The fix's `didIncrement` gate + NonCancellable cleanup
+        // protects against that.
+        mock.queueListVersionsSuccess(fileId, emptyList())
+        val siblingA = backgroundScope.launch {
+            repo.observeVersions(fileId).collect {}
+        }
+        advanceUntilIdle()
+        siblingA.cancelAndJoin()
+        advanceUntilIdle()
+
+        // Sibling B is still observing — onItemUpdated MUST burn a network
+        // call for it. If the refcount got clobbered, the gate inside
+        // onItemUpdated short-circuits and the call count stays where it
+        // was after the two subscribe-time refreshes (2). With the fix the
+        // counter is intact, the gate passes, and we see the third call.
+        mock.queueListVersionsSuccess(fileId, emptyList())
+        repo.onItemUpdated(fileId)
+        advanceUntilIdle()
+
+        assertEquals(
+            3,
+            mock.callCount(HttpMethod.Get, "/api/v1/content-items/$fileId/versions"),
+            "onItemUpdated must still fire for the surviving sibling — a cancelled-A " +
+                "onCompletion must NOT have decremented B's refcount",
+        )
+        siblingB.cancelAndJoin()
+    }
+
     // endregion
 
     // region restoreVersion -----------------------------------------------------

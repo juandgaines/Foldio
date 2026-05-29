@@ -15,6 +15,7 @@ import com.plcoding.foldio.versioning.domain.VersionError
 import com.plcoding.foldio.versioning.domain.VersionRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onCompletion
@@ -22,6 +23,7 @@ import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 /**
  * Cache-first implementation of [VersionRepository].
@@ -72,14 +74,25 @@ internal class VersionRepositoryImpl(
     private val subscriberCounts: MutableMap<String, Int> = mutableMapOf()
     private val subscriberMutex = Mutex()
 
-    override fun observeVersions(fileId: String): Flow<List<Version>> =
-        versionDao.observeForFile(fileId)
+    override fun observeVersions(fileId: String): Flow<List<Version>> {
+        // Hoisted outside onStart/onCompletion so the cleanup branch can
+        // observe whether the increment actually ran. Without this guard, an
+        // `onStart` cancellation BEFORE the `withLock { … }` block executes
+        // would still fire `onCompletion` (which always runs on collection
+        // end, including cancel), decrementing from 0 to -1 and clearing the
+        // map entry even when a sibling subscriber had already incremented
+        // for the same fileId. That clobber silently disables onItemUpdated
+        // SSE refreshes for the still-open subscriber. See ext-review
+        // discussion r3324760900.
+        var didIncrement = false
+        return versionDao.observeForFile(fileId)
             .map { entities -> entities.map(VersionEntity::toDomain) }
             .onStart {
                 // Refcount the subscription so onItemUpdated can gate its
                 // network call (ERR-008).
                 subscriberMutex.withLock {
                     subscriberCounts[fileId] = (subscriberCounts[fileId] ?: 0) + 1
+                    didIncrement = true
                 }
                 // Fire-and-forget revalidate on every subscribe: the cache is
                 // emitted first (the DAO flow's natural behaviour), then this
@@ -91,12 +104,23 @@ internal class VersionRepositoryImpl(
                 }
             }
             .onCompletion {
-                subscriberMutex.withLock {
-                    val next = (subscriberCounts[fileId] ?: 0) - 1
-                    if (next <= 0) subscriberCounts.remove(fileId)
-                    else subscriberCounts[fileId] = next
+                // NonCancellable so the cleanup mutex acquisition itself
+                // cannot be cancelled — a cancellation arriving while the
+                // decrement is suspended on `withLock` would otherwise leak
+                // a stale counter entry. The `didIncrement` gate skips the
+                // decrement entirely on the cancellation-before-increment
+                // path. See ext-review discussion r3324760900.
+                if (didIncrement) {
+                    withContext(NonCancellable) {
+                        subscriberMutex.withLock {
+                            val next = (subscriberCounts[fileId] ?: 0) - 1
+                            if (next <= 0) subscriberCounts.remove(fileId)
+                            else subscriberCounts[fileId] = next
+                        }
+                    }
                 }
             }
+    }
 
     override suspend fun onItemUpdated(fileId: String) {
         val isObserved = subscriberMutex.withLock { subscriberCounts.containsKey(fileId) }
