@@ -1,6 +1,7 @@
 package com.plcoding.foldio.versioning.presentation
 
 import com.plcoding.foldio.auth.test.FakeNetworkObserver
+import com.plcoding.foldio.core.designsystem.components.FoldioSnackbarKind
 import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.Result
 import com.plcoding.foldio.downloads.domain.DownloadUrlInfo
@@ -826,6 +827,119 @@ class FileVersionsViewModelTest {
             "banner stays null after dismiss until explicit Retry",
         )
 
+        job.cancel()
+    }
+
+    // ----- snackbar kind classification (Item Q) ------------------------------
+
+    @Test
+    fun restoreSuccessSnackbarCarriesSuccessKind() = runTest {
+        val target = sampleVersion(id = "vr", versionNumber = 3, isCurrent = false)
+        val repo = FakeVersionRepository(initialVersions = listOf(target))
+        val vm = FileVersionsViewModel(
+            fileId = FILE_ID,
+            fileName = FILE_NAME,
+            versionRepository = repo,
+            networkObserver = FakeNetworkObserver(initial = true),
+        )
+
+        val job = subscribe(vm, this)
+        advanceUntilIdle()
+        val events = mutableListOf<FileVersionsEvent>()
+        val eventsJob = launch { vm.events.toList(events) }
+
+        vm.onAction(FileVersionsAction.OnRestoreVersion(target))
+        advanceUntilIdle()
+
+        val snackbar = events.filterIsInstance<FileVersionsEvent.ShowSnackbar>().single()
+        assertEquals(FoldioSnackbarKind.SUCCESS, snackbar.kind)
+
+        eventsJob.cancel()
+        job.cancel()
+    }
+
+    @Test
+    fun restoreFailureSnackbarCarriesErrorKind() = runTest {
+        val target = sampleVersion(id = "vr", versionNumber = 3, isCurrent = false)
+        val repo = FakeVersionRepository(initialVersions = listOf(target)).apply {
+            nextRestoreResult = Result.Failure(DataError.Remote.SERVER_ERROR)
+        }
+        val vm = FileVersionsViewModel(
+            fileId = FILE_ID,
+            fileName = FILE_NAME,
+            versionRepository = repo,
+            networkObserver = FakeNetworkObserver(initial = true),
+        )
+
+        val job = subscribe(vm, this)
+        advanceUntilIdle()
+        val events = mutableListOf<FileVersionsEvent>()
+        val eventsJob = launch { vm.events.toList(events) }
+
+        vm.onAction(FileVersionsAction.OnRestoreVersion(target))
+        advanceUntilIdle()
+
+        val snackbar = events.filterIsInstance<FileVersionsEvent.ShowSnackbar>().single()
+        assertEquals(FoldioSnackbarKind.ERROR, snackbar.kind)
+
+        eventsJob.cancel()
+        job.cancel()
+    }
+
+    @Test
+    fun deletePreFlightBlockSnackbarCarriesInfoKind() = runTest {
+        // AC-005-023: deleting current short-circuits with a blocked-reason
+        // snackbar. Pre-flight blocks are informational, not destructive
+        // failures — Item Q classifies them as INFO.
+        val current = sampleVersion(id = "cur", isCurrent = true)
+        val repo = FakeVersionRepository(initialVersions = listOf(current))
+        val vm = FileVersionsViewModel(
+            fileId = FILE_ID,
+            fileName = FILE_NAME,
+            versionRepository = repo,
+            networkObserver = FakeNetworkObserver(initial = true),
+        )
+
+        val job = subscribe(vm, this)
+        advanceUntilIdle()
+        val events = mutableListOf<FileVersionsEvent>()
+        val eventsJob = launch { vm.events.toList(events) }
+
+        vm.onAction(FileVersionsAction.OnDeleteVersion(current))
+        advanceUntilIdle()
+
+        val snackbar = events.filterIsInstance<FileVersionsEvent.ShowSnackbar>().single()
+        assertEquals(FoldioSnackbarKind.INFO, snackbar.kind)
+
+        eventsJob.cancel()
+        job.cancel()
+    }
+
+    @Test
+    fun offlinePreviewSnackbarCarriesInfoKind() = runTest {
+        // OFF-003: offline preview rationale is informational (the bytes
+        // simply aren't cached), not a failure — Item Q classifies as INFO.
+        val past = sampleVersion(id = "vp", versionNumber = 2, isCurrent = false)
+        val repo = FakeVersionRepository(initialVersions = listOf(past))
+        val vm = FileVersionsViewModel(
+            fileId = FILE_ID,
+            fileName = FILE_NAME,
+            versionRepository = repo,
+            networkObserver = FakeNetworkObserver(initial = false),
+        )
+
+        val job = subscribe(vm, this)
+        advanceUntilIdle()
+        val events = mutableListOf<FileVersionsEvent>()
+        val eventsJob = launch { vm.events.toList(events) }
+
+        vm.onAction(FileVersionsAction.OnRowClick(past))
+        advanceUntilIdle()
+
+        val snackbar = events.filterIsInstance<FileVersionsEvent.ShowSnackbar>().single()
+        assertEquals(FoldioSnackbarKind.INFO, snackbar.kind)
+
+        eventsJob.cancel()
         job.cancel()
     }
 

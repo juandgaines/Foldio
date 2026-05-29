@@ -87,8 +87,21 @@ internal fun FileVersionsScreenRoot(
             FileVersionsEvent.NavigateBack -> onNavigateBack()
             is FileVersionsEvent.OpenPreview -> onOpenPreview(event.fileId, event.versionId)
             is FileVersionsEvent.ShowSnackbar -> {
+                // Item Q ext-review fix: the previous bare-String
+                // `showSnackbar(message = ...)` overload constructed an
+                // internal `SnackbarVisualsImpl`, so the host content slot's
+                // `data.visuals as? FoldioSnackbarVisuals` cast always failed
+                // and every snackbar fell through to `FoldioSnackbarKind.INFO`
+                // styling regardless of intent. Constructing the
+                // [FoldioSnackbarVisuals] directly carries the [kind] into
+                // the host so success / error / info read distinctly.
                 snackbarHostState.currentSnackbarData?.dismiss()
-                snackbarHostState.showSnackbar(message = event.message.asStringAsync())
+                snackbarHostState.showSnackbar(
+                    FoldioSnackbarVisuals(
+                        message = event.message.asStringAsync(),
+                        kind = event.kind,
+                    ),
+                )
             }
         }
     }

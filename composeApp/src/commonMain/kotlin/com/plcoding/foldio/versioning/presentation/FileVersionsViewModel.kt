@@ -3,6 +3,7 @@ package com.plcoding.foldio.versioning.presentation
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.plcoding.foldio.core.data.network.NetworkObserver
+import com.plcoding.foldio.core.designsystem.components.FoldioSnackbarKind
 import com.plcoding.foldio.core.designsystem.components.FoldioVersionState
 import com.plcoding.foldio.core.designsystem.components.VersionDeviceKind
 import com.plcoding.foldio.core.domain.util.DataError
@@ -174,7 +175,7 @@ internal class FileVersionsViewModel(
                         }
                     }
                     if (showSnackbarOnFailure) {
-                        dispatch(FileVersionsEvent.ShowSnackbar(message))
+                        dispatch(FileVersionsEvent.ShowSnackbar(message, FoldioSnackbarKind.ERROR))
                     }
                 }
             }
@@ -197,6 +198,7 @@ internal class FileVersionsViewModel(
             dispatch(
                 FileVersionsEvent.ShowSnackbar(
                     UiText.Resource(Res.string.versions_snackbar_preview_offline),
+                    FoldioSnackbarKind.INFO,
                 ),
             )
             return
@@ -238,10 +240,10 @@ internal class FileVersionsViewModel(
                             arrayOf(versionLabel),
                         )
                     }
-                    dispatch(FileVersionsEvent.ShowSnackbar(message))
+                    dispatch(FileVersionsEvent.ShowSnackbar(message, FoldioSnackbarKind.SUCCESS))
                 }
                 is Result.Failure -> dispatch(
-                    FileVersionsEvent.ShowSnackbar(result.error.toUiText()),
+                    FileVersionsEvent.ShowSnackbar(result.error.toUiText(), FoldioSnackbarKind.ERROR),
                 )
             }
         }
@@ -267,6 +269,7 @@ internal class FileVersionsViewModel(
             dispatch(
                 FileVersionsEvent.ShowSnackbar(
                     UiText.Resource(Res.string.versions_snackbar_preview_offline),
+                    FoldioSnackbarKind.INFO,
                 ),
             )
             return
@@ -293,11 +296,12 @@ internal class FileVersionsViewModel(
                                     Res.string.versions_snackbar_restored,
                                     arrayOf(versionLabel),
                                 ),
+                                FoldioSnackbarKind.SUCCESS,
                             ),
                         )
                     }
                     is Result.Failure -> dispatch(
-                        FileVersionsEvent.ShowSnackbar(result.error.toUiText()),
+                        FileVersionsEvent.ShowSnackbar(result.error.toUiText(), FoldioSnackbarKind.ERROR),
                     )
                 }
             } finally {
@@ -315,6 +319,10 @@ internal class FileVersionsViewModel(
             dispatch(
                 FileVersionsEvent.ShowSnackbar(
                     UiText.Resource(Res.string.versions_snackbar_delete_current_blocked),
+                    // Pre-flight block on the user's intent — informational,
+                    // not a destructive failure. Team-lead spec: pre-flight
+                    // blocks default to INFO.
+                    FoldioSnackbarKind.INFO,
                 ),
             )
             return
@@ -323,6 +331,7 @@ internal class FileVersionsViewModel(
             dispatch(
                 FileVersionsEvent.ShowSnackbar(
                     UiText.Resource(Res.string.versions_snackbar_delete_pinned_blocked),
+                    FoldioSnackbarKind.INFO,
                 ),
             )
             return
@@ -341,20 +350,24 @@ internal class FileVersionsViewModel(
                                     Res.string.versions_snackbar_deleted,
                                     arrayOf(versionLabel),
                                 ),
+                                FoldioSnackbarKind.SUCCESS,
                             ),
                         )
                     }
                     is Result.Failure -> {
-                        val message = when (result.error) {
+                        // Defensive 409 paths: VersionIsCurrent / VersionIsPinned
+                        // mirror the pre-flight INFO classification; any other
+                        // failure is a real network / server ERROR.
+                        val (message, kind) = when (result.error) {
                             VersionError.VersionIsCurrent -> UiText.Resource(
                                 Res.string.versions_snackbar_delete_current_blocked,
-                            )
+                            ) to FoldioSnackbarKind.INFO
                             VersionError.VersionIsPinned -> UiText.Resource(
                                 Res.string.versions_snackbar_delete_pinned_blocked,
-                            )
-                            else -> result.error.toUiText()
+                            ) to FoldioSnackbarKind.INFO
+                            else -> result.error.toUiText() to FoldioSnackbarKind.ERROR
                         }
-                        dispatch(FileVersionsEvent.ShowSnackbar(message))
+                        dispatch(FileVersionsEvent.ShowSnackbar(message, kind))
                     }
                 }
             } finally {
@@ -386,10 +399,12 @@ internal class FileVersionsViewModel(
                             arrayOf(count),
                         )
                     }
-                    dispatch(FileVersionsEvent.ShowSnackbar(message))
+                    // Cleanup success — zero / one / many — still SUCCESS. The
+                    // "none to clean" string is celebratory, not a warning.
+                    dispatch(FileVersionsEvent.ShowSnackbar(message, FoldioSnackbarKind.SUCCESS))
                 }
                 is Result.Failure -> dispatch(
-                    FileVersionsEvent.ShowSnackbar(result.error.toUiText()),
+                    FileVersionsEvent.ShowSnackbar(result.error.toUiText(), FoldioSnackbarKind.ERROR),
                 )
             }
         }

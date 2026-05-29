@@ -1,5 +1,6 @@
 package com.plcoding.foldio.versioning.presentation
 
+import com.plcoding.foldio.core.designsystem.components.FoldioSnackbarKind
 import com.plcoding.foldio.core.presentation.util.UiText
 
 /**
@@ -21,6 +22,13 @@ internal sealed interface FileVersionsEvent {
      */
     data class OpenPreview(val fileId: String, val versionId: String) : FileVersionsEvent
 
-    /** Snackbar message (success or error). */
-    data class ShowSnackbar(val message: UiText) : FileVersionsEvent
+    /**
+     * Snackbar message. [kind] drives the DS [FoldioSnackbarKind] tint /
+     * glyph so success / error / info read distinctly (Item Q ext-review
+     * fix — without the kind threaded through, every emission rendered
+     * with INFO styling because the screen's cast against
+     * `FoldioSnackbarVisuals` always failed against the bare-String
+     * `showSnackbar` overload that was previously used).
+     */
+    data class ShowSnackbar(val message: UiText, val kind: FoldioSnackbarKind) : FileVersionsEvent
 }
