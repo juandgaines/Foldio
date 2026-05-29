@@ -258,7 +258,7 @@ private fun FileVersionsBody(
                 modifier = Modifier
                     .padding(horizontal = 16.dp, vertical = 8.dp)
                     .testTag(TAG_ERROR_BANNER),
-                onDismiss = { onAction(FileVersionsAction.Refresh) },
+                onDismiss = { onAction(FileVersionsAction.DismissErrorBanner) },
             )
         }
         Box(modifier = Modifier.fillMaxSize()) {

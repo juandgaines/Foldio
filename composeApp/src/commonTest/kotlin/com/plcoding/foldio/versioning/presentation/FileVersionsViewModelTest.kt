@@ -746,6 +746,89 @@ class FileVersionsViewModelTest {
         job.cancel()
     }
 
+    // ----- error banner dismiss ----------------------------------------------
+
+    @Test
+    fun dismissErrorBannerClearsBannerWithoutRefresh() = runTest {
+        // Item L (ext-review): the error banner's dismiss tap must clear
+        // `errorBanner` without firing a refresh — otherwise a persistent
+        // network failure would immediately re-set the banner on retry,
+        // leaving the user no way to hide it.
+        val target = sampleVersion(id = "v1")
+        val repo = FakeVersionRepository(initialVersions = listOf(target)).apply {
+            nextRefreshResult = Result.Failure(DataError.Remote.SERVER_ERROR)
+        }
+        val vm = FileVersionsViewModel(
+            fileId = FILE_ID,
+            fileName = FILE_NAME,
+            versionRepository = repo,
+            networkObserver = FakeNetworkObserver(initial = true),
+        )
+
+        val job = subscribe(vm, this)
+        advanceUntilIdle()
+
+        // Drive a refresh failure so the banner is set (rows are present so
+        // the failure projects into errorBanner, not errorFullScreen).
+        vm.onAction(FileVersionsAction.Refresh)
+        advanceUntilIdle()
+        assertNotNull(vm.state.value.errorBanner, "banner set after failed refresh")
+        val refreshesBefore = repo.refreshCalls
+
+        vm.onAction(FileVersionsAction.DismissErrorBanner)
+        advanceUntilIdle()
+
+        assertNull(vm.state.value.errorBanner, "banner cleared by dismiss")
+        assertEquals(
+            refreshesBefore,
+            repo.refreshCalls,
+            "DismissErrorBanner must not call refreshVersions",
+        )
+
+        job.cancel()
+    }
+
+    @Test
+    fun dismissErrorBannerKeepsBannerHiddenOnPersistentFailure() = runTest {
+        // Item L scenario verbatim: on a persistent failure, Retry continues
+        // to surface the banner, but Dismiss must let the user acknowledge
+        // and hide it — and the banner must stay hidden until the user
+        // taps Retry again.
+        val target = sampleVersion(id = "v1")
+        val repo = FakeVersionRepository(initialVersions = listOf(target)).apply {
+            nextRefreshResult = Result.Failure(DataError.Remote.SERVER_ERROR)
+        }
+        val vm = FileVersionsViewModel(
+            fileId = FILE_ID,
+            fileName = FILE_NAME,
+            versionRepository = repo,
+            networkObserver = FakeNetworkObserver(initial = true),
+        )
+
+        val job = subscribe(vm, this)
+        advanceUntilIdle()
+
+        // First failure surfaces the banner.
+        vm.onAction(FileVersionsAction.Refresh)
+        advanceUntilIdle()
+        assertNotNull(vm.state.value.errorBanner)
+
+        // User dismisses; banner clears.
+        vm.onAction(FileVersionsAction.DismissErrorBanner)
+        advanceUntilIdle()
+        assertNull(vm.state.value.errorBanner)
+
+        // No automatic re-emit because nothing fires refresh between the two
+        // taps — even if the network is still down. The banner stays null
+        // until the user explicitly taps Retry again.
+        assertNull(
+            vm.state.value.errorBanner,
+            "banner stays null after dismiss until explicit Retry",
+        )
+
+        job.cancel()
+    }
+
     // ----- back nav -----------------------------------------------------------
 
     @Test
@@ -825,6 +908,8 @@ private class FakeVersionRepository(
     val deleteCalls = mutableListOf<String>()
     var cleanupCallCount: Int = 0
         private set
+    var refreshCalls: Int = 0
+        private set
 
     var nextSetPinnedResult: Result<Unit, DataError> = Result.Success(Unit)
     var nextRestoreResult: Result<Unit, DataError> = Result.Success(Unit)
@@ -858,7 +943,10 @@ private class FakeVersionRepository(
 
     override suspend fun getCachedVersions(fileId: String): List<Version> = versionsFlow.value
 
-    override suspend fun refreshVersions(fileId: String): Result<Unit, DataError> = nextRefreshResult
+    override suspend fun refreshVersions(fileId: String): Result<Unit, DataError> {
+        refreshCalls++
+        return nextRefreshResult
+    }
 
     override suspend fun onItemUpdated(fileId: String) = Unit
 

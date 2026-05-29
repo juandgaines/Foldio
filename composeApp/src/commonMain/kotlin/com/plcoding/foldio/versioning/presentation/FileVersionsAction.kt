@@ -14,6 +14,15 @@ internal sealed interface FileVersionsAction {
     /** Pull-to-refresh / Retry on error banner → re-fetch the version list. */
     data object Refresh : FileVersionsAction
 
+    /**
+     * Dismiss tap on the error banner — clears [FileVersionsState.errorBanner]
+     * WITHOUT firing a refresh. Distinct from [Refresh] (which the banner's
+     * Retry button wires to): on a persistent network failure the previous
+     * dismiss-as-refresh behaviour would re-set the banner the moment the
+     * retry failed, leaving the user no way to hide the error.
+     */
+    data object DismissErrorBanner : FileVersionsAction
+
     /** Tap on a row body → open preview (AC-005-010). For the current version
      *  the ViewModel suppresses the preview navigation (current bytes are
      *  already in the main viewer path). */
