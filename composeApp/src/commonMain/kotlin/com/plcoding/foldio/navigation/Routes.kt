@@ -134,10 +134,6 @@ data class SearchRoute(
  * 1819:11221 + `version-actions-sheet` 1819:11261 + `version-cell`
  * 1535:8723). Reached from the file actions sheet; carries [fileName] for
  * the header so the screen renders without a synchronous lookup.
- *
- * [FUTURE-PHASE] STUB — the destination renders a scaffold placeholder
- * until the Versioning feature pipeline fills in the list, restore, pin,
- * and cleanup flows. See `docs/plans/file-versioning.md`.
  */
 @Serializable
 data class FileVersionsRoute(

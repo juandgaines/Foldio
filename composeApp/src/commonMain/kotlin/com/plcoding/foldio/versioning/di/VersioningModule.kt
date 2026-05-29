@@ -6,6 +6,7 @@ import com.plcoding.foldio.versioning.data.VersionRepositoryImpl
 import com.plcoding.foldio.versioning.data.VersionsApiService
 import com.plcoding.foldio.versioning.domain.VersionRepository
 import com.plcoding.foldio.versioning.presentation.FileVersionsViewModel
+import org.koin.core.module.dsl.singleOf
 import org.koin.core.module.dsl.viewModel
 import org.koin.dsl.module
 
@@ -19,7 +20,7 @@ import org.koin.dsl.module
  * `observeVersions` outlives the subscribing ViewModel.
  */
 val versioningModule = module {
-    single { VersionsApiService(httpClient = get()) }
+    singleOf(::VersionsApiService)
 
     // VersionDao surfaced from the shared FoldioDatabase (Room v7).
     single { get<FoldioDatabase>().versionDao() }
