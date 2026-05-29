@@ -3,10 +3,6 @@ package com.plcoding.foldio.versioning.domain
 import kotlin.time.Instant
 
 /**
- * Canonical domain shape for a single file version. Mirrors `FileVersionDto`
- * from `docs/backend-api/06-versions.md`; the data layer maps the DTO at the
- * repository boundary so consumers never see wire types.
- *
  * The version list endpoint returns rows DESC by [versionNumber] per the spec.
  *
  * Field notes:

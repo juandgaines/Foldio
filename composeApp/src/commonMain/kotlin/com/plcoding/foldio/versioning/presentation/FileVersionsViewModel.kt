@@ -127,7 +127,7 @@ internal class FileVersionsViewModel(
                 }
             }
             .launchIn(viewModelScope)
-        // EXT-3 (Phase 6d fix-loop): the prior code dispatched
+        // The prior code dispatched
         // `refresh(showSnackbarOnFailure = false)` here to prime a revalidation.
         // That call duplicates `VersionRepositoryImpl.observeVersions`'s own
         // `onStart { applicationScope.launch { refreshVersions(fileId) } }` —
@@ -136,7 +136,7 @@ internal class FileVersionsViewModel(
         // onStart is the single source-of-truth for the initial fetch and
         // remains in place.
         //
-        // ARCHITECTURAL GAP (not addressed this loop, tracked separately):
+        // ARCHITECTURAL GAP (tracked in docs/deviations/DEV-versioning-EXT-3-repo-refresh-error-swallow.md):
         // the repository's onStart refresh swallows errors silently, so a
         // network failure during the initial fetch does NOT surface as a
         // banner / full-screen-error in this VM. The clean fix is a new error

@@ -125,5 +125,3 @@ before; the empty module imports nothing from Track 1's surface.
 - API: `docs/backend-api/06-versions.md`
 - ADRs: 019 (decrypt-on-access foundation), 020 (External-Edit SAF), 022
   (Download vs View cache — when it lands).
-- Plan: `/Users/juandroiddev/.claude/plans/transient-squishing-crab.md` —
-  Track 2 section.

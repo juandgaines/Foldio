@@ -129,7 +129,7 @@ private fun FileVersionsScreen(
         )
     }
 
-    // EXT-1 (Phase 6d fix-loop): rememberModalBottomSheetState() MUST live in
+    // rememberModalBottomSheetState() MUST live in
     // an unconditional scope. Compose tracks `remember` slots by invocation
     // order; gating the call inside `if (selected != null)` desynchronises the
     // slot table when the sheet dismisses (selected transitions non-null → null)
