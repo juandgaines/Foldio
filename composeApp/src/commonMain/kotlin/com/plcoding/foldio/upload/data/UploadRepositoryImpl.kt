@@ -3,6 +3,7 @@ package com.plcoding.foldio.upload.data
 import com.plcoding.foldio.upload.domain.BackgroundUploadScheduler
 
 import com.plcoding.foldio.core.data.network.NetworkObserver
+import com.plcoding.foldio.deviceinfo.domain.DeviceInfoProvider
 import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
 import com.plcoding.foldio.core.domain.crypto.ChunkCipher
 import com.plcoding.foldio.core.domain.crypto.CiphertextDigest
@@ -104,9 +105,9 @@ internal class UploadRepositoryImpl(
     private val dispatchers: DispatcherProvider,
     private val networkObserver: NetworkObserver,
     private val backgroundUploadScheduler: BackgroundUploadScheduler,
+    private val deviceInfoProvider: DeviceInfoProvider,
     private val ciphertextDigestFactory: () -> CiphertextDigest = ::CiphertextDigest,
     private val uuidFactory: () -> String = { Uuid.random().toString() },
-    private val deviceName: String? = null,
 ) : UploadRepository {
 
     // Per-upload progress flow. SharedFlow so multiple observers (e.g. UI +
@@ -730,7 +731,14 @@ internal class UploadRepositoryImpl(
         val completeRequest = CompleteUploadRequest(
             totalChunks = chunkCount,
             fileChecksum = "sha256:$ciphertextSha256",
-            deviceName = deviceName,
+            // Stamped server-side onto the new `FileVersion` row and echoed
+            // back on subsequent fetches (FileVersionDto.deviceName), which
+            // the versions screen renders under each row. Reuses
+            // DeviceInfoProvider (the existing single source of truth for
+            // "what is this device") rather than minting a parallel device
+            // label. Read at finalize time so a test fake can mutate the
+            // label between calls.
+            deviceName = deviceInfoProvider.getDeviceInfo().deviceName.takeIf { it.isNotBlank() },
             baseVersionId = baseVersionId,
         )
 

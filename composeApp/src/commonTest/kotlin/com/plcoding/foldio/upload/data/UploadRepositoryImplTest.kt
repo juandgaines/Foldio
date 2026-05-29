@@ -11,6 +11,8 @@ import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.Result
 import com.plcoding.foldio.auth.test.FakeNetworkObserver
 import com.plcoding.foldio.core.test.TestDispatcherProvider
+import com.plcoding.foldio.deviceinfo.domain.DeviceInfo
+import com.plcoding.foldio.deviceinfo.domain.DeviceInfoProvider
 import com.plcoding.foldio.filemanagement.domain.Item
 import com.plcoding.foldio.upload.data.database.PendingUploadDao
 import com.plcoding.foldio.upload.data.database.PendingUploadEntity
@@ -73,6 +75,7 @@ class UploadRepositoryImplTest {
     private val api = FakeUploadApiService()
     private val networkObserver = FakeNetworkObserver(initial = true)
     private val scheduler = FakeBackgroundUploadScheduler()
+    private val deviceInfoProvider = FakeDeviceInfoProvider(deviceName = "TestDevice")
 
     private val sequentialUuids = mutableListOf("11111111-1111-1111-1111-111111111111", "22222222-2222-2222-2222-222222222222")
     private val uuidIterator = object {
@@ -89,8 +92,8 @@ class UploadRepositoryImplTest {
         dispatchers = dispatchers,
         networkObserver = networkObserver,
         backgroundUploadScheduler = scheduler,
+        deviceInfoProvider = deviceInfoProvider,
         uuidFactory = { uuidIterator.next() },
-        deviceName = "TestDevice",
     )
 
     /**
@@ -180,6 +183,47 @@ class UploadRepositoryImplTest {
 
         // Pending row was cleared after success.
         assertEquals(emptyList(), dao.findAll())
+    }
+
+    // ---------- Fix-1 — deviceName flows from DeviceInfoProvider ----------
+
+    @Test
+    fun `complete request carries deviceName from DeviceInfoProvider`() = runTest {
+        // Repo wires a fresh provider whose label differs from the suite's
+        // default so we can prove the value used at /complete time is the
+        // provider's current value, not a constructor-time snapshot.
+        val provider = FakeDeviceInfoProvider(deviceName = "Pixel 8 Pro")
+        val localRepo = UploadRepositoryImpl(
+            apiService = api,
+            chunkCipher = cipher,
+            masterKeyVault = vault,
+            pendingUploadDao = dao,
+            tempCipherStore = tempStore,
+            dispatchers = dispatchers,
+            networkObserver = networkObserver,
+            backgroundUploadScheduler = scheduler,
+            deviceInfoProvider = provider,
+            uuidFactory = { uuidIterator.next() },
+        )
+
+        val payload = "hi".encodeToByteArray()
+        api.initiateResponse = Result.Success(
+            InitiateUploadResponse("u-dl", ChunkCipher.CHUNK_SIZE_BYTES, 1, "2026-12-31T00:00:00Z"),
+        )
+        api.statusResponse = Result.Success(
+            UploadStatusDto("u-dl", "IN_PROGRESS", -1, 1, "2026-12-31T00:00:00Z"),
+        )
+        api.completeResponse = Result.Success(
+            completeStub(plaintextSize = payload.size.toLong(), chunkCount = 1),
+        )
+
+        val enqueue = localRepo.upload(InMemorySourceFile(payload), parentId = null)
+        assertIs<Result.Success<*>>(enqueue)
+        val resume = localRepo.resumeUpload((enqueue as Result.Success).data, masterKey)
+        assertIs<Result.Success<*>>(resume)
+
+        val complete = api.completeRequests.single()
+        assertEquals("Pixel 8 Pro", complete.deviceName)
     }
 
     // ---------- R5.2c — `upload()` is enqueue-and-return ----------
@@ -797,6 +841,7 @@ class UploadRepositoryImplTest {
             tempCipherStore = InMemoryTempCipherStore(), dispatchers = dispatchers,
             networkObserver = FakeNetworkObserver(initial = true),
             backgroundUploadScheduler = FakeBackgroundUploadScheduler(),
+            deviceInfoProvider = FakeDeviceInfoProvider(deviceName = "TestDevice"),
             uuidFactory = uuids1::next,
         )
         val enqueue1 = repo1.upload(InMemorySourceFile(payload), parentId = null)
@@ -815,6 +860,7 @@ class UploadRepositoryImplTest {
             tempCipherStore = InMemoryTempCipherStore(), dispatchers = dispatchers,
             networkObserver = FakeNetworkObserver(initial = true),
             backgroundUploadScheduler = FakeBackgroundUploadScheduler(),
+            deviceInfoProvider = FakeDeviceInfoProvider(deviceName = "TestDevice"),
             uuidFactory = uuids2::next,
         )
         val enqueue2 = repo2.upload(InMemorySourceFile(payload), parentId = null)
@@ -858,6 +904,17 @@ private class FakePendingUploadDao : PendingUploadDao {
         rows[uploadId] = rows[uploadId]!!.copy(lastErrorCode = code)
     }
     override suspend fun delete(uploadId: String) { rows.remove(uploadId) }
+}
+
+private class FakeDeviceInfoProvider(
+    private val deviceName: String,
+) : DeviceInfoProvider {
+    override fun getDeviceInfo(): DeviceInfo =
+        DeviceInfo(
+            deviceName = deviceName,
+            osVersion = "Test 1.0",
+            platformName = "Test",
+        )
 }
 
 private class FakeBackgroundUploadScheduler : BackgroundUploadScheduler {

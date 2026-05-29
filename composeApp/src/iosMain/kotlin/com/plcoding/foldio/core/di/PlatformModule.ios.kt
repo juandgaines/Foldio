@@ -18,6 +18,8 @@ import com.plcoding.foldio.core.database.DatabasePassphraseProvider
 import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
 import com.plcoding.foldio.core.domain.crypto.IosMasterKeyStore
 import com.plcoding.foldio.core.domain.crypto.MasterKeyStore
+import com.plcoding.foldio.deviceinfo.domain.DeviceInfoProvider
+import com.plcoding.foldio.deviceinfo.domain.IosDeviceInfoProvider
 import com.plcoding.foldio.core.preferences.OnboardingPreferences
 import com.plcoding.foldio.core.preferences.OnboardingPreferencesImpl
 import com.plcoding.foldio.settings.data.IosCacheManager
@@ -78,6 +80,7 @@ actual val platformModule: Module = module {
     single { DatabaseFactory(get()) }
     single { NetworkObserverImpl() } bind NetworkObserver::class
     single<DeviceIdProvider> { IosDeviceIdProvider() }
+    single<DeviceInfoProvider> { IosDeviceInfoProvider() }
 
     single { AuthDeepLinkRouter() }
     // PasswordKdf is bound once in authModule (commonMain) — its no-arg `expect`
