@@ -591,6 +591,14 @@ class VersionRepositoryImplTest {
             versionDao = dao,
             fileRepository = fileRepository,
             applicationScope = scope,
+            // Item J (ext-review r3324860543): TestDispatcherProvider keeps
+            // the `applicationScope.launch(dispatchers.io) { refreshVersions }`
+            // observable via `advanceUntilIdle()`. UnconfinedTestDispatcher
+            // (the provider's default) preserves the existing tests' "no
+            // pumping required between subscribe and first network call"
+            // behaviour — every `advanceUntilIdle()` already in the suite
+            // continues to work.
+            dispatchers = com.plcoding.foldio.core.test.TestDispatcherProvider(),
             logger = NoOpLogger,
         )
     }

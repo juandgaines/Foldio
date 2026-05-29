@@ -1,5 +1,6 @@
 package com.plcoding.foldio.versioning.data
 
+import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
 import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.Result
 import com.plcoding.foldio.core.domain.util.map
@@ -52,13 +53,21 @@ import kotlinx.coroutines.withContext
  * server's `ITEM_UPDATED` SSE round-trip (AC-005-016).
  *
  * Ktor + Room are main-safe per project memory `feedback_data_layer_patterns`
- * — no `withContext(io)` wrapping.
+ * — no `withContext(io)` wrapping. [dispatchers] is injected anyway because
+ * the [applicationScope] fire-and-forget launches inside [observeVersions]
+ * use it as their [kotlinx.coroutines.CoroutineDispatcher], which is the
+ * hook tests need to advance time deterministically via
+ * `kotlinx.coroutines.test.advanceUntilIdle()` (the matching project pattern
+ * across every other repository — `UploadRepositoryImpl`,
+ * `FileRepositoryImpl`, `DownloadRepositoryImpl` — see ext-review
+ * discussion r3324860543).
  */
 internal class VersionRepositoryImpl(
     private val apiService: VersionsApiService,
     private val versionDao: VersionDao,
     private val fileRepository: FileRepository,
     private val applicationScope: CoroutineScope,
+    private val dispatchers: DispatcherProvider,
     private val logger: FoldioLogger,
 ) : VersionRepository {
 
@@ -99,7 +108,12 @@ internal class VersionRepositoryImpl(
                 // background fetch updates Room which fans back out to the
                 // same collector. Launched in applicationScope so a screen
                 // teardown mid-fetch doesn't drop the cache update.
-                applicationScope.launch {
+                // Dispatched on `dispatchers.io` so tests can step the
+                // launch deterministically via `advanceUntilIdle()` rather
+                // than relying on the application scope's production-only
+                // SupervisorJob+io binding — same shape as every other
+                // repository's fire-and-forget launches.
+                applicationScope.launch(dispatchers.io) {
                     refreshVersions(fileId)
                 }
             }

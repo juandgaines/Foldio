@@ -31,6 +31,10 @@ val versioningModule = module {
             versionDao = get(),
             fileRepository = get(),
             applicationScope = get(qualifier = ApplicationScopeQualifier),
+            // Project-wide repository pattern (ext-review item J): the
+            // shared core DispatcherProvider so the fire-and-forget
+            // revalidate-on-subscribe launch is observable in tests.
+            dispatchers = get(),
             logger = get(),
         )
     }
