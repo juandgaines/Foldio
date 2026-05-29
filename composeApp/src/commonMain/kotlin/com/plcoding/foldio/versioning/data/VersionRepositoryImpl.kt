@@ -151,11 +151,34 @@ internal class VersionRepositoryImpl(
         val result = apiService.listVersions(fileId = fileId, page = 0)
         return when (result) {
             is Result.Success -> {
-                val entities = result.data.items.map { it.toEntity(fileId) }
-                // Atomic replace so the observe flow never sees an empty
-                // intermediate state during the refetch.
-                versionDao.replaceFor(fileId, entities)
-                Result.Success(Unit)
+                // Item K (ext-review r3324894957): mapping is INSIDE this try
+                // because `FileVersionDto.toEntity` calls `Instant.parse` on
+                // `createdAt`, which throws `IllegalArgumentException` on a
+                // malformed ISO-8601 timestamp. Without the catch, a single
+                // bad-timestamp row from the server escaped through
+                // `applicationScope.launch` in `observeVersions`'s onStart
+                // (no `CoroutineExceptionHandler`), and the VM never saw a
+                // `Result.Failure` — leaving the UI stuck on its loading
+                // skeleton. Map onto `DataError.Remote.SERIALIZATION` so the
+                // failure flows through the same `Result<_, DataError>`
+                // channel every other repository uses. CancellationException
+                // is rethrown so structured concurrency keeps working.
+                try {
+                    val entities = result.data.items.map { it.toEntity(fileId) }
+                    // Atomic replace so the observe flow never sees an empty
+                    // intermediate state during the refetch.
+                    versionDao.replaceFor(fileId, entities)
+                    Result.Success(Unit)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: IllegalArgumentException) {
+                    logger.warn(
+                        TAG,
+                        "refreshVersions: malformed timestamp in /versions response for $fileId",
+                        e,
+                    )
+                    Result.Failure(DataError.Remote.SERIALIZATION)
+                }
             }
             is Result.Failure -> Result.Failure(result.error)
         }
@@ -212,9 +235,23 @@ internal class VersionRepositoryImpl(
             is Result.Success -> {
                 // Take the server's canonical row — the response shape is the
                 // updated FileVersionDto, so we don't have to patch the local
-                // row by hand (PERF-002 / AC-005-018).
-                versionDao.upsert(result.data.toEntity(fileId))
-                Result.Success(Unit)
+                // row by hand (PERF-002 / AC-005-018). Item K (ext-review
+                // r3324894957): same `Instant.parse` boundary protection as
+                // refreshVersions — a malformed `createdAt` here would
+                // otherwise escape past the Result boundary.
+                try {
+                    versionDao.upsert(result.data.toEntity(fileId))
+                    Result.Success(Unit)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: IllegalArgumentException) {
+                    logger.warn(
+                        TAG,
+                        "setPinned: malformed timestamp in /pin response for $fileId/$versionId",
+                        e,
+                    )
+                    Result.Failure(DataError.Remote.SERIALIZATION)
+                }
             }
             is Result.Failure -> Result.Failure(result.error)
         }

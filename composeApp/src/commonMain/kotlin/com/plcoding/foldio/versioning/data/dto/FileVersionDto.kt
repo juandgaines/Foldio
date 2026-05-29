@@ -13,6 +13,16 @@ import kotlin.time.Instant
  * domain boundary so the rest of the code only deals with kotlin.time.Instant.
  * The DTO is internal — never exposed past the data layer (kmp-architecture
  * rule).
+ *
+ * Mapper failure contract (ext-review item K, discussion r3324894957):
+ * [toDomain] / [toEntity] propagate `IllegalArgumentException` from
+ * `Instant.parse` on a malformed timestamp. Callers MUST catch the exception
+ * and surface it as `DataError.Remote.SERIALIZATION` so a single bad row
+ * from the server doesn't poison the entire refresh (the previous shape let
+ * the exception escape `applicationScope.launch` with no handler, leaving
+ * the VM stuck on the loading skeleton). See
+ * [com.plcoding.foldio.versioning.data.VersionRepositoryImpl.refreshVersions]
+ * for the catch site.
  */
 @Serializable
 internal data class FileVersionDto(

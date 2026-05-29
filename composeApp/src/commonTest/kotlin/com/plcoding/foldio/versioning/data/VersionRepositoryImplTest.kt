@@ -247,6 +247,47 @@ class VersionRepositoryImplTest {
         siblingB.cancelAndJoin()
     }
 
+    @Test
+    fun `refreshVersions maps a malformed timestamp to SERIALIZATION instead of throwing past the Result boundary`() = runTest {
+        // Ext-review item K (discussion r3324894957): FileVersionDto.toEntity
+        // calls Instant.parse(createdAt), which throws IllegalArgumentException
+        // on a malformed ISO-8601 timestamp. Without the catch in
+        // refreshVersions the exception escapes through
+        // applicationScope.launch in observeVersions's onStart (no
+        // CoroutineExceptionHandler), and the VM stays stuck on its loading
+        // skeleton because no Result.Failure ever arrives.
+        //
+        // The fix catches IllegalArgumentException at the mapping boundary
+        // and maps onto DataError.Remote.SERIALIZATION so the failure flows
+        // through the same Result<_, DataError> channel every other
+        // repository uses.
+        val dao = FakeVersionDao()
+        val mock = MockApiHarness()
+        // Server sends a bad-timestamp row alongside two perfectly valid
+        // rows. We assert the entire refresh fails atomically rather than
+        // partially-applying — the old shape would crash the launch and
+        // leave the cache empty + UI stuck regardless.
+        mock.queueListVersionsSuccess(
+            fileId,
+            listOf(
+                dtoLine(versionId = "v-1", versionNumber = 1),
+                dtoLine(versionId = "v-bad", versionNumber = 2, createdAt = "not-an-iso-timestamp"),
+                dtoLine(versionId = "v-3", versionNumber = 3),
+            ),
+        )
+        val repo = repository(dao = dao, mock = mock, scope = backgroundScope)
+
+        val result = repo.refreshVersions(fileId)
+
+        assertIs<Result.Failure<DataError>>(result)
+        assertEquals(DataError.Remote.SERIALIZATION, result.error)
+        // Atomicity: the malformed row aborted the replaceFor, so the cache
+        // is untouched (still empty). The VM falls back to the cached state
+        // — the previous shape would also leave it empty but only because
+        // the launch crashed silently.
+        assertEquals(emptyList(), dao.getForFile(fileId))
+    }
+
     // endregion
 
     // region restoreVersion -----------------------------------------------------
