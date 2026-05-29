@@ -330,7 +330,10 @@ private fun TrailingButtons(
 ) {
     val pinTint = when {
         !enabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
-        isPinned -> MaterialTheme.colorScheme.primary
+        // AC-005: pinned state uses the dedicated `extended.versionPin` token
+        // (F5A623) per Figma — distinct from `colorScheme.primary` so a future
+        // primary-blue rebrand doesn't recolor pin glyphs.
+        isPinned -> MaterialTheme.colorScheme.extended.versionPin
         else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
     val kebabTint = if (enabled) {
