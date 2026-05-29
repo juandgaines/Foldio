@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.Laptop
 import androidx.compose.material.icons.filled.MoreVert
@@ -192,6 +193,9 @@ fun FoldioVersionRow(
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
+                // Visual fix #9: consolidate title-row typography. vN and
+                // timestamp share `titleSmall` for a stable baseline; the
+                // separator is `bodySmall` so it visually recedes.
                 Text(
                     text = versionLabel,
                     style = MaterialTheme.typography.titleSmall,
@@ -204,7 +208,7 @@ fun FoldioVersionRow(
                 )
                 Text(
                     text = timestamp,
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = MaterialTheme.typography.titleSmall,
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -273,11 +277,21 @@ private fun CurrentChip() {
             .background(MaterialTheme.colorScheme.primary)
             .padding(horizontal = 8.dp, vertical = 4.dp),
     ) {
-        Text(
-            text = stringResource(Res.string.versions_chip_current),
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onPrimary,
-        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            // Figma `1819:11180` ships "✓ CURRENT" — leading check glyph.
+            Icon(
+                imageVector = Icons.Filled.Check,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onPrimary,
+                modifier = Modifier.size(12.dp),
+            )
+            HorizontalSpacer(width = 4.dp)
+            Text(
+                text = stringResource(Res.string.versions_chip_current),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onPrimary,
+            )
+        }
     }
 }
 
