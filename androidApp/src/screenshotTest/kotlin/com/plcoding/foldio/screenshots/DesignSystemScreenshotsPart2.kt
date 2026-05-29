@@ -32,9 +32,12 @@ import com.plcoding.foldio.core.designsystem.components.FoldioNameCollisionDialo
 import com.plcoding.foldio.core.designsystem.components.FoldioRecentSearchesList
 import com.plcoding.foldio.core.designsystem.components.FoldioRenameDialog
 import com.plcoding.foldio.core.designsystem.components.FoldioSearchListItem
+import com.plcoding.foldio.core.designsystem.components.FoldioVersionActionsSheet
 import com.plcoding.foldio.core.designsystem.components.FoldioVersionCell
 import com.plcoding.foldio.core.designsystem.components.FoldioVersionRow
 import com.plcoding.foldio.core.designsystem.components.FoldioVersionState
+import com.plcoding.foldio.core.designsystem.components.VersionCellKind
+import com.plcoding.foldio.core.designsystem.components.VersionDeviceKind
 import com.plcoding.foldio.core.designsystem.components.FolderEntry
 import com.plcoding.foldio.core.designsystem.components.FolderTreeHeader
 import com.plcoding.foldio.core.designsystem.components.FolderTreeState
@@ -806,32 +809,52 @@ fun FoldioVersionRowPreview() {
         DarkSurfacePart2 {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 FoldioVersionRow(
-                    label = "Version 4",
-                    timestamp = "Today, 11:32",
-                    actor = "you",
+                    versionLabel = "v5",
+                    timestamp = "Tue, 6:08 PM",
+                    deviceName = "MacBook Pro",
+                    sizeLabel = "4.5 MB",
+                    deviceKind = VersionDeviceKind.LAPTOP,
                     state = FoldioVersionState.CURRENT,
+                    isPinned = false,
                     onClick = {},
+                    onTogglePin = {},
+                    onOpenActions = {},
                 )
                 FoldioVersionRow(
-                    label = "Version 3",
-                    timestamp = "Yesterday, 16:14",
-                    actor = "Jordan",
+                    versionLabel = "v4",
+                    timestamp = "Tue, 5:42 PM",
+                    deviceName = "Pixel 7 Pro",
+                    sizeLabel = "4.4 MB",
+                    deviceKind = VersionDeviceKind.PHONE,
                     state = FoldioVersionState.PINNED,
+                    isPinned = true,
                     onClick = {},
+                    onTogglePin = {},
+                    onOpenActions = {},
                 )
                 FoldioVersionRow(
-                    label = "Version 2",
-                    timestamp = "Sun, 09:02",
-                    actor = "Pat",
+                    versionLabel = "v3",
+                    timestamp = "Tue, 4:18 PM",
+                    deviceName = "MacBook Pro",
+                    sizeLabel = "4.3 MB",
+                    deviceKind = VersionDeviceKind.LAPTOP,
                     state = FoldioVersionState.CONFLICT,
+                    isPinned = false,
                     onClick = {},
+                    onTogglePin = {},
+                    onOpenActions = {},
                 )
                 FoldioVersionRow(
-                    label = "Version 1",
-                    timestamp = "Last week",
-                    actor = "Sam",
+                    versionLabel = "v2",
+                    timestamp = "Mon, 9:15 AM",
+                    deviceName = "iPad Pro",
+                    sizeLabel = "4.2 MB",
+                    deviceKind = VersionDeviceKind.TABLET,
                     state = FoldioVersionState.DEFAULT,
+                    isPinned = false,
                     onClick = {},
+                    onTogglePin = {},
+                    onOpenActions = {},
                 )
             }
         }
@@ -850,15 +873,17 @@ fun FoldioVersionCellPreview() {
         DarkSurfacePart2 {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FoldioVersionCell(
-                    label = "v4",
-                    timestamp = "11:32",
-                    isSelected = true,
+                    kind = VersionCellKind.YOURS,
+                    timestamp = "Tue, 6:08 PM",
+                    sizeLabel = "4.5 MB",
+                    isSelected = false,
                     onClick = {},
                 )
                 FoldioVersionCell(
-                    label = "v3",
-                    timestamp = "Y'day",
-                    isSelected = false,
+                    kind = VersionCellKind.THEIRS,
+                    timestamp = "Tue, 6:12 PM",
+                    sizeLabel = "4.6 MB",
+                    isSelected = true,
                     onClick = {},
                 )
             }

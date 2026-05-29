@@ -674,4 +674,65 @@
     <string name="external_edit_download_failed">Couldn't download %1$s for editing. Try again.</string>
     <string name="external_edit_failed">Couldn't open %1$s for editing.</string>
     <string name="external_edit_offline_unavailable">Connect to the internet to edit this file.</string>
+
+    <!-- ===== File Versioning (spec 005, Figma 1819:11221 / 1819:11261 / 1535:8723). =====
+         AC-005 / docs/design-cache/versioning.md. Bare apostrophes only (no aapt2 escapes).
+    -->
+    <string name="versions_screen_title">%1$s · Versions</string>
+    <string name="versions_action_versions">Versions</string>
+    <string name="versions_overflow_cleanup">Delete old versions</string>
+    <string name="versions_offline_read_only_banner">Read-only — connect to restore, pin, or delete versions.</string>
+    <string name="versions_error_retry">Retry</string>
+    <string name="versions_error_load_failed">Couldn\'t load version history.</string>
+    <string name="versions_error_load_failed_with_cache">Couldn\'t refresh version history. Showing your last update.</string>
+
+    <!-- Row + actions sheet text -->
+    <string name="versions_unknown_device">Unknown device</string>
+    <string name="versions_label">v%1$d</string>
+    <string name="versions_meta_separator"> · </string>
+    <string name="versions_row_a11y">Version %1$s, %2$s, %3$s, %4$s</string>
+    <string name="versions_row_kebab_a11y">More actions for version %1$s</string>
+    <string name="versions_row_pin_a11y">Pin version %1$s</string>
+    <string name="versions_row_unpin_a11y">Unpin version %1$s</string>
+    <string name="versions_chip_current">CURRENT</string>
+    <string name="versions_chip_conflict">CONFLICT</string>
+
+    <!-- Per-version actions sheet (Figma 1819:11261) -->
+    <string name="versions_sheet_header_title">%1$s · %2$s</string>
+    <string name="versions_action_view">View this version</string>
+    <string name="versions_action_download">Download %1$s</string>
+    <string name="versions_action_restore">Restore as current</string>
+    <string name="versions_action_restore_hint">→ %1$s</string>
+    <string name="versions_action_pin">Pin this version</string>
+    <string name="versions_action_unpin">Unpin this version</string>
+    <string name="versions_action_delete">Delete %1$s</string>
+    <string name="versions_action_delete_disabled_pinned_rationale">Unpin first to delete</string>
+
+    <!-- Bulk-cleanup confirmation dialog -->
+    <string name="versions_cleanup_dialog_title">Delete old versions of this file?</string>
+    <string name="versions_cleanup_dialog_body">All versions except the current one and any pinned versions will be permanently removed from your account. This cannot be undone.</string>
+    <string name="versions_cleanup_dialog_confirm">Delete</string>
+    <string name="versions_cleanup_dialog_cancel">Cancel</string>
+
+    <!-- Snackbar / inline messages -->
+    <string name="versions_snackbar_pinned">Version %1$s pinned.</string>
+    <string name="versions_snackbar_unpinned">Version %1$s unpinned.</string>
+    <string name="versions_snackbar_restored">Version %1$s restored as current.</string>
+    <string name="versions_snackbar_deleted">Version %1$s deleted.</string>
+    <string name="versions_snackbar_cleanup_done">%1$d versions deleted.</string>
+    <string name="versions_snackbar_cleanup_done_one">1 version deleted.</string>
+    <string name="versions_snackbar_cleanup_none">No old versions to delete.</string>
+    <string name="versions_snackbar_action_failed">Couldn\'t complete that action. Please try again.</string>
+    <string name="versions_snackbar_preview_unavailable">This version is no longer available.</string>
+    <string name="versions_snackbar_preview_offline">Connect to preview this version.</string>
+    <string name="versions_snackbar_delete_current_blocked">The current version cannot be deleted — upload a new version or restore a previous one to replace it.</string>
+    <string name="versions_snackbar_delete_pinned_blocked">Unpin this version before deleting it.</string>
+
+    <!-- Pagination + loading -->
+    <string name="versions_loading_more">Loading more versions…</string>
+
+    <!-- DS atom labels for version-cell (conflict-resolution, NOT used by AC-005 — re-skin only).
+         Per design cache §5.3: states are labelled YOUR VERSION / SERVER VERSION. -->
+    <string name="ds_version_cell_yours">YOUR VERSION</string>
+    <string name="ds_version_cell_theirs">SERVER VERSION</string>
 </resources>
