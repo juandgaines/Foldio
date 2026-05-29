@@ -144,6 +144,13 @@ class ExternalEditInstrumentedTest {
         coordinator.captureNewVersion("doc-1")
 
         assertEquals(1, uploads.uploadCount, "clean write close must mint exactly one version")
+        // ZK §10: the new version MUST be sealed against the file's EXISTING id
+        // (the server keeps it; sealing against a fresh id => undecryptable version).
+        assertEquals(
+            "doc-1",
+            uploads.lastExistingFileId,
+            "new version must reuse the existing file id (doc-1), not a fresh uuid",
+        )
         val temp = EditTempStore(context, silentLogger).tempFileFor("doc-1")
         assertTrue(!temp.exists(), "edit temp must be wiped after capture")
     }

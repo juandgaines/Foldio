@@ -143,14 +143,20 @@ internal class RecordingUploadRepository : UploadRepository {
     var lastBaseVersionId: String? = null
         private set
 
+    /** The `existingFileId` of the most recent upload() — must equal the item id on the new-version path. */
+    var lastExistingFileId: String? = null
+        private set
+
     override suspend fun upload(
         source: SourceFile,
         parentId: String?,
         baseVersionId: String?,
         keepBothToken: String?,
+        existingFileId: String?,
     ): Result<String, UploadError> {
         uploadCount++
         lastBaseVersionId = baseVersionId
+        lastExistingFileId = existingFileId
         return Result.Success("upload-1")
     }
 

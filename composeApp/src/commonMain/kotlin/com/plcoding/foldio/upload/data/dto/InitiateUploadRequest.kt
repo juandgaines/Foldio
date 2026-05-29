@@ -17,6 +17,16 @@ import kotlinx.serialization.Serializable
  */
 @Serializable
 internal data class InitiateUploadRequest(
+    // ZK §10: the client OWNS the file/version identity. The nonce + AAD of every
+    // chunk are sealed with HKDF(masterKey, fileId‖versionId‖chunkIndex), derived
+    // BEFORE initiate (the encrypt pass produces the ciphertext SHA initiate needs).
+    // So these client-generated UUIDs MUST be the canonical ids the server adopts —
+    // if the server minted its own, decrypt-on-access could never reproduce the
+    // nonce/AAD (every chunk fails INTEGRITY). The server uses these verbatim as the
+    // contentItem id (new file) / version id (every version). See the backend prompt
+    // `docs/backend-changes/initiate-adopt-client-ids.md`.
+    val fileId: String,
+    val versionId: String,
     val fileName: String,
     val fileSize: Long,
     val mimeType: String,
@@ -36,6 +46,8 @@ internal data class InitiateUploadRequest(
          * `chunkCount` / `checksum` out of agreement with each other.
          */
         fun build(
+            fileId: String,
+            versionId: String,
             fileName: String,
             plaintextSize: Long,
             mimeType: String,
@@ -58,6 +70,8 @@ internal data class InitiateUploadRequest(
             val chunkCount = ((plaintextSize + chunkSize - 1) / chunkSize).toInt()
             val encryptedSize = plaintextSize + chunkCount.toLong() * ChunkCipher.OVERHEAD_BYTES
             return InitiateUploadRequest(
+                fileId = fileId,
+                versionId = versionId,
                 fileName = fileName,
                 fileSize = encryptedSize,
                 mimeType = mimeType,

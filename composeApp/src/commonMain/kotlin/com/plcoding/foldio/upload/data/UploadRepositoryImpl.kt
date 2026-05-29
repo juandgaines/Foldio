@@ -137,6 +137,7 @@ internal class UploadRepositoryImpl(
         parentId: String?,
         baseVersionId: String?,
         keepBothToken: String?,
+        existingFileId: String?,
     ): Result<String, UploadError> = withContext(dispatchers.default) {
         val masterKey = masterKeyVault.get()
             ?: return@withContext Result.Failure(UploadError.VaultLocked)
@@ -158,7 +159,11 @@ internal class UploadRepositoryImpl(
             return@withContext Result.Failure(UploadError.PayloadOverflow)
         }
 
-        val fileId = uuidFactory()
+        // ZK §10: a NEW VERSION of an existing file must be sealed against that
+        // file's EXISTING id (the server keeps it; only the version id changes).
+        // `existingFileId` is non-null only on the edit/new-version path; a fresh
+        // upload generates a brand-new file id.
+        val fileId = existingFileId ?: uuidFactory()
         val versionId = uuidFactory()
         val fileIdBytes = uuidBytes(fileId)
         val versionIdBytes = uuidBytes(versionId)
@@ -196,6 +201,11 @@ internal class UploadRepositoryImpl(
         // --- /uploads/initiate ---
 
         val initiateRequest = InitiateUploadRequest.build(
+            // ZK §10: send the client-generated ids we sealed the nonce/AAD with so
+            // the server adopts them as canonical (decrypt-on-access derives from
+            // these). See `docs/backend-changes/initiate-adopt-client-ids.md`.
+            fileId = fileId,
+            versionId = versionId,
             fileName = source.displayName,
             plaintextSize = plaintextSize,
             mimeType = source.mimeType,
@@ -344,6 +354,10 @@ internal class UploadRepositoryImpl(
                 )
 
             val request = InitiateUploadRequest.build(
+                // Reuse the ORIGINAL seal-time ids — the temp blob's nonce/AAD are
+                // bound to them; a fresh id would make every chunk fail INTEGRITY.
+                fileId = old.fileId,
+                versionId = old.versionId,
                 fileName = old.displayName,
                 plaintextSize = old.plaintextSize,
                 mimeType = old.mimeType,
