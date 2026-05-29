@@ -362,7 +362,26 @@ Compose stub (`FoldioVersionComponents.kt` lines 124-165) renders generic `label
    border/background tokens from §4.
 2. Add a `kind: VersionCellKind` enum (`YOURS / THEIRS`) instead of generic `label` so the
    semantic is encoded, not stringly-typed.
-3. Add `@PreviewTest` golden — see `feedback_ds_component_previews_mandatory`.
+3. Add `deviceName: String` + `deviceKind: VersionDeviceKind` params (added Phase 6b — Figma
+   `1535:8723` ships a leading device-glyph + device-name row between the role label and the
+   timestamp; the under-specified atom surface that omitted these is the original gap the
+   visual audit caught).
+4. Add `@PreviewTest` golden — see `feedback_ds_component_previews_mandatory`.
+
+**Parameter surface (post Phase 6b fix loop):**
+
+```kotlin
+fun FoldioVersionCell(
+    kind: VersionCellKind,                // YOURS / THEIRS — drives role label
+    deviceName: String,                   // pre-resolved (caller handles fallback)
+    deviceKind: VersionDeviceKind,        // drives leading 12dp glyph
+    timestamp: String,
+    sizeLabel: String,
+    isSelected: Boolean,                  // 1.5dp primary border + tint when true
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+)
+```
 
 **This atom does not consume any AC-005 acceptance row.** It is shipped here as a DS atom for
 the upcoming conflict-resolution feature (W5a-4 conflicts / spec §7).
