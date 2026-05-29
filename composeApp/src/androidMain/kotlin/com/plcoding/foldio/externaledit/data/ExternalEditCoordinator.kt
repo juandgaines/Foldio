@@ -148,11 +148,14 @@ internal class ExternalEditCoordinator(
 
     /**
      * Decrypts [docId]'s current version to its app-private no-backup edit temp
-     * and returns the [File]. Held under the per-document lock for the whole
-     * decrypt so a second open can't observe a half-written temp. The lock is
-     * released when this returns — the file handle's lifetime is owned by the
-     * caller's [ParcelFileDescriptor]; re-locking on CLOSE serialises the
-     * version mint.
+     * and returns the [File]. The per-document lock wraps ONLY the temp-file
+     * write + `pinnedVersionIds` mutation — the true critical section — so a
+     * second open can't observe a half-written temp. The network refresh
+     * ([freshItemForOpen]) and plaintext resolution ([resolvePlaintext]) run
+     * OUTSIDE the lock so a concurrent [captureNewVersion] for the same docId
+     * doesn't block for the full server RTT + decrypt window (review
+     * WARN-001). Precedent: `VersionRepositoryImpl:111-113` ("Network calls
+     * run OUTSIDE the mutex — only the Room write window holds it.").
      *
      * **Server-confirmed currentVersionId at open-time (#178).** Uses
      * [freshItemForOpen] which ALWAYS refreshes the item before reading
@@ -174,7 +177,7 @@ internal class ExternalEditCoordinator(
      *   cache or decryption/fetch failed (provider then reports the open as
      *   failed — no version is written).
      */
-    suspend fun decryptToTemp(docId: String): File? = lockFor(docId).withLock {
+    suspend fun decryptToTemp(docId: String): File? {
         // Route through `freshItemForOpen(...)` so the open-time
         // `currentVersionId` is server-confirmed, not whatever Room (or the
         // VM's pagedItems snapshot) happens to hold at click time. This
@@ -186,6 +189,18 @@ internal class ExternalEditCoordinator(
         // The rename-race defence in `cachedItem(...)` (fix-8 / #14) is the
         // wrong tool here — it only refetches on cache MISS, but #178 is a
         // cache HIT for a STALE version. See KDoc on `freshItemForOpen`.
+        //
+        // Network calls (refreshItem, loadPlaintext) run OUTSIDE the
+        // per-doc mutex (review WARN-001). Holding the lock across a
+        // multi-second HTTP round-trip + decrypt would block a concurrent
+        // [captureNewVersion] on the same docId for the full network +
+        // decrypt window. Same precedent as VersionRepositoryImpl:111-113
+        // — only the temp-file-write critical section needs the lock,
+        // because that's the only piece whose ordering vs a concurrent
+        // close must be serialised. Early-return paths (network failure,
+        // NOT_FOUND, decrypt failure) all bail BEFORE acquiring the lock
+        // so a concurrent close is never blocked on a path that's about
+        // to fail anyway.
         val item = freshItemForOpen(docId)
         if (item == null) {
             logger.warn(tag = TAG, message = "edit open: no cached item for $docId")
@@ -210,25 +225,30 @@ internal class ExternalEditCoordinator(
             message = "edit open: decrypted ${plaintext.size} bytes for $docId",
         )
 
-        val temp = editTempStore.tempFileFor(docId)
-        try {
-            withContext(dispatchers.io) {
-                temp.parentFile?.mkdirs()
-                temp.outputStream().use { it.write(plaintext) }
+        // Only the write + pin step holds the lock — that's the true
+        // critical section. A concurrent [captureNewVersion] now blocks
+        // for the IO write window only, not the full network RTT.
+        return lockFor(docId).withLock {
+            val temp = editTempStore.tempFileFor(docId)
+            try {
+                withContext(dispatchers.io) {
+                    temp.parentFile?.mkdirs()
+                    temp.outputStream().use { it.write(plaintext) }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                logger.warn(tag = TAG, message = "edit open: writing edit temp failed for $docId", throwable = e)
+                editTempStore.wipe(temp)
+                return@withLock null
             }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            logger.warn(tag = TAG, message = "edit open: writing edit temp failed for $docId", throwable = e)
-            editTempStore.wipe(temp)
-            return null
+            // Pin the open-time versionId so [captureNewVersion] can supply it as
+            // `baseVersionId` instead of re-reading `currentVersionId` from the
+            // cache (which an SSE-driven update could have advanced mid-edit,
+            // silently masking a multi-device conflict). See spec 007 / OCC.
+            pinnedVersionIds[docId] = versionId
+            temp
         }
-        // Pin the open-time versionId so [captureNewVersion] can supply it as
-        // `baseVersionId` instead of re-reading `currentVersionId` from the
-        // cache (which an SSE-driven update could have advanced mid-edit,
-        // silently masking a multi-device conflict). See spec 007 / OCC.
-        pinnedVersionIds[docId] = versionId
-        temp
     }
 
     /**
