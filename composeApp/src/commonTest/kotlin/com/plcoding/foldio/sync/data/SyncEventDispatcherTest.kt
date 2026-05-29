@@ -356,6 +356,8 @@ class SyncEventDispatcherTest {
                 downloadDao = NoOpDownloadDao,
                 downloadRepository = NoOpDownloadRepository,
             ),
+        versionRepository: com.plcoding.foldio.versioning.domain.VersionRepository =
+            NoOpVersionRepository,
         scope: CoroutineScope,
     ): SyncEventDispatcher = SyncEventDispatcher(
         syncRepository = FakeSyncRepository(events),
@@ -371,6 +373,7 @@ class SyncEventDispatcherTest {
         sessionManager = FakeSessionManager(loggedIn = true),
         conflictRepository = conflictRepository,
         downloadsAligner = downloadsAligner,
+        versionRepository = versionRepository,
         applicationScope = scope,
         dispatchers = TestDispatcherProvider(),
         logger = NoOpLogger,
@@ -411,6 +414,25 @@ private object NoOpDownloadRepository : com.plcoding.foldio.downloads.domain.Dow
     override suspend fun cancelDownload(fileId: String) = Unit
     override suspend fun evictDownload(fileId: String) = Unit
     override fun observeDownloads() = kotlinx.coroutines.flow.flowOf(emptyList<com.plcoding.foldio.downloads.domain.DownloadStatus>())
+}
+
+/**
+ * Default-noop VersionRepository for SyncEventDispatcher tests — only the
+ * `onItemUpdated` hook fires on ITEM_UPDATED. The other surface area isn't
+ * exercised here (those tests belong in versioning/data/).
+ */
+private object NoOpVersionRepository : com.plcoding.foldio.versioning.domain.VersionRepository {
+    override fun observeVersions(fileId: String) =
+        kotlinx.coroutines.flow.flowOf(emptyList<com.plcoding.foldio.versioning.domain.Version>())
+    override suspend fun getCachedVersions(fileId: String): List<com.plcoding.foldio.versioning.domain.Version> = emptyList()
+    override suspend fun refreshVersions(fileId: String): com.plcoding.foldio.core.domain.util.Result<Unit, com.plcoding.foldio.core.domain.util.DataError> = Result.Success(Unit)
+    override suspend fun onItemUpdated(fileId: String) = Unit
+    override suspend fun getDownloadUrl(fileId: String, versionId: String): com.plcoding.foldio.core.domain.util.Result<com.plcoding.foldio.downloads.domain.DownloadUrlInfo, com.plcoding.foldio.core.domain.util.DataError> =
+        Result.Failure(com.plcoding.foldio.core.domain.util.DataError.Remote.UNKNOWN)
+    override suspend fun restoreVersion(fileId: String, versionId: String): com.plcoding.foldio.core.domain.util.Result<Unit, com.plcoding.foldio.core.domain.util.DataError> = Result.Success(Unit)
+    override suspend fun setPinned(fileId: String, versionId: String, pinned: Boolean): com.plcoding.foldio.core.domain.util.Result<Unit, com.plcoding.foldio.core.domain.util.DataError> = Result.Success(Unit)
+    override suspend fun deleteVersion(fileId: String, versionId: String): com.plcoding.foldio.core.domain.util.Result<Unit, com.plcoding.foldio.core.domain.util.DataError> = Result.Success(Unit)
+    override suspend fun cleanupNonPinnedVersions(fileId: String): com.plcoding.foldio.core.domain.util.Result<Int, com.plcoding.foldio.core.domain.util.DataError> = Result.Success(0)
 }
 
 // region Fakes ---------------------------------------------------------------------
