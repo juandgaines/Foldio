@@ -2,46 +2,207 @@ package com.plcoding.foldio.versioning.data
 
 import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.Result
+import com.plcoding.foldio.core.domain.util.map
+import com.plcoding.foldio.core.logging.FoldioLogger
+import com.plcoding.foldio.downloads.domain.DownloadUrlInfo
+import com.plcoding.foldio.filemanagement.domain.FileRepository
+import com.plcoding.foldio.versioning.data.database.VersionDao
+import com.plcoding.foldio.versioning.data.database.VersionEntity
+import com.plcoding.foldio.versioning.data.dto.toDomain
+import com.plcoding.foldio.versioning.data.dto.toEntity
 import com.plcoding.foldio.versioning.domain.Version
+import com.plcoding.foldio.versioning.domain.VersionError
 import com.plcoding.foldio.versioning.domain.VersionRepository
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onStart
+import kotlinx.coroutines.launch
 
 /**
- * [FUTURE-PHASE] STUB — not for end-user use.
+ * Cache-first implementation of [VersionRepository].
  *
- * Scaffold-only implementation registered in `versioningModule` so the
- * Koin graph compiles. Every method TODOs except `observeVersions`, which
- * returns an empty flow so the placeholder screen renders without
- * crashing the navigator. Replaced by the real impl during the Versioning
- * pipeline run.
+ * [observeVersions] follows the Wave-2 `Room.observe + revalidate-on-subscribe`
+ * pattern: the DAO flow emits the cached rows on the first frame (REL-001 /
+ * AC-005-008), and an `onStart` side-effect kicks off [refreshVersions] in
+ * [applicationScope] so the network call doesn't tie the collector to a
+ * specific ViewModel lifecycle. A subsequent network success upserts into
+ * Room, which fans out to every active subscriber.
+ *
+ * Page 1 is the only page fetched on the implicit revalidate — the version
+ * list endpoint defaults to `limit=50`, which covers the overwhelming
+ * majority of files in one round trip. Paging beyond the first page (when
+ * `hasMore = true`) is a presentation concern (AC-005-009 / PERF-004) and
+ * not modelled here yet — the eventual paged consumer will call
+ * [refreshVersions] with the page argument once the screen requests page 2.
+ * For W5 scope, the first page is the working set.
+ *
+ * Mutating methods (restore / pin / unpin / delete / cleanup) call the API
+ * first, then upsert Room on success — on failure the cache is untouched so
+ * the optimistic UI flip in the ViewModel rolls back to the canonical Room
+ * state (REL-004 / PERF-002). [restoreVersion] additionally signals
+ * `FileRepository.refreshItem(fileId)` so the file row in the browser picks
+ * up the new current-version metadata in-place without waiting for the
+ * server's `ITEM_UPDATED` SSE round-trip (AC-005-016).
+ *
+ * Ktor + Room are main-safe per project memory `feedback_data_layer_patterns`
+ * — no `withContext(io)` wrapping.
  */
 internal class VersionRepositoryImpl(
-    @Suppress("unused") private val apiService: VersionsApiService,
+    private val apiService: VersionsApiService,
+    private val versionDao: VersionDao,
+    private val fileRepository: FileRepository,
+    private val applicationScope: CoroutineScope,
+    private val logger: FoldioLogger,
 ) : VersionRepository {
 
-    override fun observeVersions(fileId: String): Flow<List<Version>> = emptyFlow()
+    override fun observeVersions(fileId: String): Flow<List<Version>> =
+        versionDao.observeForFile(fileId)
+            .map { entities -> entities.map(VersionEntity::toDomain) }
+            .onStart {
+                // Fire-and-forget revalidate on every subscribe: the cache is
+                // emitted first (the DAO flow's natural behaviour), then this
+                // background fetch updates Room which fans back out to the
+                // same collector. Launched in applicationScope so a screen
+                // teardown mid-fetch doesn't drop the cache update.
+                applicationScope.launch {
+                    refreshVersions(fileId)
+                }
+            }
+
+    override suspend fun getCachedVersions(fileId: String): List<Version> =
+        versionDao.getForFile(fileId).map(VersionEntity::toDomain)
+
+    override suspend fun refreshVersions(fileId: String): Result<Unit, DataError> {
+        val result = apiService.listVersions(fileId = fileId, page = 0)
+        return when (result) {
+            is Result.Success -> {
+                val entities = result.data.items.map { it.toEntity(fileId) }
+                // Atomic replace so the observe flow never sees an empty
+                // intermediate state during the refetch.
+                versionDao.replaceFor(fileId, entities)
+                Result.Success(Unit)
+            }
+            is Result.Failure -> Result.Failure(result.error)
+        }
+    }
 
     override suspend fun getDownloadUrl(
         fileId: String,
         versionId: String,
-    ): Result<String, DataError> = TODO("pipeline")
+    ): Result<DownloadUrlInfo, DataError> =
+        apiService.getDownloadUrl(fileId, versionId).map { it.toDomain() }
 
     override suspend fun restoreVersion(
         fileId: String,
         versionId: String,
-    ): Result<Unit, DataError> = TODO("pipeline")
+    ): Result<Unit, DataError> {
+        val result = apiService.restoreVersion(fileId, versionId)
+        return when (result) {
+            is Result.Success -> {
+                logger.info(
+                    TAG,
+                    "Restore $fileId/$versionId → newVersionId=${result.data.newVersionId}",
+                )
+                // 1) Refetch the version list so the new top row is cached
+                //    locally without waiting for the SSE round-trip
+                //    (AC-005-015 / DUR-003).
+                refreshVersions(fileId)
+                // 2) Refresh the file row in the browser cache so its
+                //    metadata (size / version number) updates in-place
+                //    without flicker (AC-005-016, Track-1 contract).
+                //    Failures here are non-fatal — the SSE `ITEM_UPDATED`
+                //    event will reconcile.
+                runCatching { fileRepository.refreshItem(fileId) }
+                    .onFailure {
+                        if (it is CancellationException) throw it
+                        logger.warn(
+                            TAG,
+                            "refreshItem after restore failed for $fileId",
+                            it,
+                        )
+                    }
+                Result.Success(Unit)
+            }
+            is Result.Failure -> Result.Failure(result.error)
+        }
+    }
 
-    override suspend fun pinVersion(
+    override suspend fun setPinned(
         fileId: String,
         versionId: String,
-    ): Result<Unit, DataError> = TODO("pipeline")
+        pinned: Boolean,
+    ): Result<Unit, DataError> {
+        val result = apiService.setPinned(fileId, versionId, pinned)
+        return when (result) {
+            is Result.Success -> {
+                // Take the server's canonical row — the response shape is the
+                // updated FileVersionDto, so we don't have to patch the local
+                // row by hand (PERF-002 / AC-005-018).
+                versionDao.upsert(result.data.toEntity(fileId))
+                Result.Success(Unit)
+            }
+            is Result.Failure -> Result.Failure(result.error)
+        }
+    }
 
-    override suspend fun unpinVersion(
+    override suspend fun deleteVersion(
         fileId: String,
         versionId: String,
-    ): Result<Unit, DataError> = TODO("pipeline")
+    ): Result<Unit, DataError> {
+        // Client pre-flight per AC-005-023 / AC-005-024 / ERR-009: even with
+        // the UI guard, the repository defends the contract — if the cached
+        // row is the current or pinned version, fail locally without burning
+        // a network call. ERR-009: current-version constraint takes
+        // precedence when both flags are true.
+        val cached = versionDao.getById(versionId)
+        if (cached != null) {
+            when {
+                cached.isCurrent -> return Result.Failure(VersionError.VersionIsCurrent)
+                cached.isPinned -> return Result.Failure(VersionError.VersionIsPinned)
+            }
+        }
+        val result = apiService.deleteVersion(fileId, versionId)
+        return when (result) {
+            is Result.Success -> {
+                versionDao.deleteByVersionId(versionId)
+                Result.Success(Unit)
+            }
+            is Result.Failure -> {
+                // Defensive 409 remap per AC-005-025: the server-side error
+                // for a current/pinned delete attempt should surface as the
+                // feature-specific sealed variant rather than a generic
+                // CONFLICT so the UI renders the precise message.
+                if (result.error == DataError.Remote.CONFLICT && cached != null) {
+                    when {
+                        cached.isCurrent -> Result.Failure(VersionError.VersionIsCurrent)
+                        cached.isPinned -> Result.Failure(VersionError.VersionIsPinned)
+                        else -> Result.Failure(result.error)
+                    }
+                } else {
+                    Result.Failure(result.error)
+                }
+            }
+        }
+    }
 
-    override suspend fun cleanupNonPinnedVersions(fileId: String): Result<Int, DataError> =
-        TODO("pipeline")
+    override suspend fun cleanupNonPinnedVersions(fileId: String): Result<Int, DataError> {
+        val result = apiService.cleanupNonPinnedVersions(fileId)
+        return when (result) {
+            is Result.Success -> {
+                // Server-side delete already applied — refresh the cache so
+                // the UI reflects "current + pinned only" (AC-005-027).
+                // Any refresh failure here is non-fatal; the next observe
+                // tick or SSE event will reconcile.
+                refreshVersions(fileId)
+                Result.Success(result.data.deletedCount)
+            }
+            is Result.Failure -> Result.Failure(result.error)
+        }
+    }
+
+    private companion object {
+        const val TAG = "VersionRepo"
+    }
 }
