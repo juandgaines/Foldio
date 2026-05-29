@@ -262,6 +262,77 @@ class FileVersionsViewModelTest {
     // ----- restore -----------------------------------------------------------
 
     @Test
+    fun restoreRegistersAndClearsPendingIdOnSuccess() = runTest {
+        // Device-test #2: while the restore POST is in flight, the version id
+        // must appear in `pendingRestoreIds`; once the call returns success,
+        // the id must be removed. Drives the per-row operating overlay.
+        val target = sampleVersion(id = "vr", versionNumber = 3, isCurrent = false)
+        val repo = FakeVersionRepository(initialVersions = listOf(target), suspendRestore = true)
+        val vm = FileVersionsViewModel(
+            fileId = FILE_ID,
+            fileName = FILE_NAME,
+            versionRepository = repo,
+            networkObserver = FakeNetworkObserver(initial = true),
+        )
+
+        val job = subscribe(vm, this)
+        advanceUntilIdle()
+
+        vm.onAction(FileVersionsAction.OnRestoreVersion(target))
+        advanceUntilIdle()
+
+        assertTrue(
+            target.id in vm.state.value.pendingRestoreIds,
+            "in-flight restore registers in pendingRestoreIds",
+        )
+
+        // Second tap during in-flight must be debounced (no extra repo call).
+        vm.onAction(FileVersionsAction.OnRestoreVersion(target))
+        advanceUntilIdle()
+        assertEquals(1, repo.restoreCalls.size, "second tap during in-flight is suppressed")
+
+        repo.releaseRestore(Result.Success(Unit))
+        advanceUntilIdle()
+        assertTrue(
+            vm.state.value.pendingRestoreIds.isEmpty(),
+            "pendingRestoreIds cleared on success",
+        )
+
+        job.cancel()
+    }
+
+    @Test
+    fun restoreClearsPendingIdOnFailure() = runTest {
+        // Device-test #2: the finally-block must remove the id even when the
+        // network call returns Failure, otherwise the row stays stuck in the
+        // "operating" state forever.
+        val target = sampleVersion(id = "vr", versionNumber = 3, isCurrent = false)
+        val repo = FakeVersionRepository(initialVersions = listOf(target), suspendRestore = true)
+        val vm = FileVersionsViewModel(
+            fileId = FILE_ID,
+            fileName = FILE_NAME,
+            versionRepository = repo,
+            networkObserver = FakeNetworkObserver(initial = true),
+        )
+
+        val job = subscribe(vm, this)
+        advanceUntilIdle()
+
+        vm.onAction(FileVersionsAction.OnRestoreVersion(target))
+        advanceUntilIdle()
+        assertTrue(target.id in vm.state.value.pendingRestoreIds)
+
+        repo.releaseRestore(Result.Failure(DataError.Remote.SERVER_ERROR))
+        advanceUntilIdle()
+        assertTrue(
+            vm.state.value.pendingRestoreIds.isEmpty(),
+            "pendingRestoreIds cleared on failure too",
+        )
+
+        job.cancel()
+    }
+
+    @Test
     fun restoreSuccessEmitsSnackbar() = runTest {
         val target = sampleVersion(id = "vr", versionNumber = 3, isCurrent = false)
         val repo = FakeVersionRepository(initialVersions = listOf(target))
@@ -370,6 +441,66 @@ class FileVersionsViewModelTest {
         assertTrue(events.any { it is FileVersionsEvent.ShowSnackbar })
 
         eventsJob.cancel()
+        job.cancel()
+    }
+
+    @Test
+    fun deleteRegistersAndClearsPendingIdOnSuccess() = runTest {
+        // Device-test #2: while the delete is in flight, the version id must
+        // appear in `pendingDeleteIds`; once the call returns success, the id
+        // must be removed. Drives the per-row operating overlay.
+        val target = sampleVersion(id = "vd", versionNumber = 2, isCurrent = false, isPinned = false)
+        val repo = FakeVersionRepository(initialVersions = listOf(target), suspendDelete = true)
+        val vm = FileVersionsViewModel(
+            fileId = FILE_ID,
+            fileName = FILE_NAME,
+            versionRepository = repo,
+            networkObserver = FakeNetworkObserver(initial = true),
+        )
+
+        val job = subscribe(vm, this)
+        advanceUntilIdle()
+
+        vm.onAction(FileVersionsAction.OnDeleteVersion(target))
+        advanceUntilIdle()
+        assertTrue(target.id in vm.state.value.pendingDeleteIds, "in-flight delete registers id")
+
+        // Debounce: second tap during in-flight must NOT fire a second call.
+        vm.onAction(FileVersionsAction.OnDeleteVersion(target))
+        advanceUntilIdle()
+        assertEquals(1, repo.deleteCalls.size, "second tap during in-flight is suppressed")
+
+        repo.releaseDelete(Result.Success(Unit))
+        advanceUntilIdle()
+        assertTrue(vm.state.value.pendingDeleteIds.isEmpty(), "pendingDeleteIds cleared on success")
+
+        job.cancel()
+    }
+
+    @Test
+    fun deleteClearsPendingIdOnFailure() = runTest {
+        // Device-test #2: finally-block must remove the id even when the call
+        // returns Failure, otherwise the row stays stuck operating forever.
+        val target = sampleVersion(id = "vd", versionNumber = 2, isCurrent = false, isPinned = false)
+        val repo = FakeVersionRepository(initialVersions = listOf(target), suspendDelete = true)
+        val vm = FileVersionsViewModel(
+            fileId = FILE_ID,
+            fileName = FILE_NAME,
+            versionRepository = repo,
+            networkObserver = FakeNetworkObserver(initial = true),
+        )
+
+        val job = subscribe(vm, this)
+        advanceUntilIdle()
+
+        vm.onAction(FileVersionsAction.OnDeleteVersion(target))
+        advanceUntilIdle()
+        assertTrue(target.id in vm.state.value.pendingDeleteIds)
+
+        repo.releaseDelete(Result.Failure(DataError.Remote.SERVER_ERROR))
+        advanceUntilIdle()
+        assertTrue(vm.state.value.pendingDeleteIds.isEmpty(), "pendingDeleteIds cleared on failure")
+
         job.cancel()
     }
 
@@ -679,6 +810,8 @@ private fun sampleVersion(
 private class FakeVersionRepository(
     initialVersions: List<Version> = emptyList(),
     private val suspendSetPinned: Boolean = false,
+    private val suspendRestore: Boolean = false,
+    private val suspendDelete: Boolean = false,
 ) : VersionRepository {
 
     data class SetPinnedCall(val versionId: String, val pinned: Boolean)
@@ -700,10 +833,22 @@ private class FakeVersionRepository(
     var nextRefreshResult: Result<Unit, DataError> = Result.Success(Unit)
 
     private var setPinnedGate: kotlinx.coroutines.CompletableDeferred<Result<Unit, DataError>>? = null
+    private var restoreGate: kotlinx.coroutines.CompletableDeferred<Result<Unit, DataError>>? = null
+    private var deleteGate: kotlinx.coroutines.CompletableDeferred<Result<Unit, DataError>>? = null
 
     fun releaseSetPinned(result: Result<Unit, DataError>) {
         setPinnedGate?.complete(result)
         setPinnedGate = null
+    }
+
+    fun releaseRestore(result: Result<Unit, DataError>) {
+        restoreGate?.complete(result)
+        restoreGate = null
+    }
+
+    fun releaseDelete(result: Result<Unit, DataError>) {
+        deleteGate?.complete(result)
+        deleteGate = null
     }
 
     override fun observeVersions(fileId: String): Flow<List<Version>> {
@@ -727,7 +872,13 @@ private class FakeVersionRepository(
         versionId: String,
     ): Result<Unit, DataError> {
         restoreCalls += versionId
-        return nextRestoreResult
+        return if (suspendRestore) {
+            val gate = kotlinx.coroutines.CompletableDeferred<Result<Unit, DataError>>()
+            restoreGate = gate
+            gate.await()
+        } else {
+            nextRestoreResult
+        }
     }
 
     override suspend fun setPinned(
@@ -750,7 +901,13 @@ private class FakeVersionRepository(
         versionId: String,
     ): Result<Unit, DataError> {
         deleteCalls += versionId
-        return nextDeleteResult
+        return if (suspendDelete) {
+            val gate = kotlinx.coroutines.CompletableDeferred<Result<Unit, DataError>>()
+            deleteGate = gate
+            gate.await()
+        } else {
+            nextDeleteResult
+        }
     }
 
     override suspend fun cleanupNonPinnedVersions(fileId: String): Result<Int, DataError> {

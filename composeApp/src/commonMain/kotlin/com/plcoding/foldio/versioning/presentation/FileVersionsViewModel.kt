@@ -275,22 +275,33 @@ internal class FileVersionsViewModel(
     private fun onRestoreVersion(version: Version) {
         _state.update { it.copy(selectedVersion = null) }
         if (_state.value.isOffline) return
+        // Idempotency guard: a rapid second tap on the same row's Restore is
+        // a no-op while the first network call is in flight (mirrors the
+        // ERR-007 `pendingPinSwitchIds` pattern for device-test item #2).
+        if (version.id in _state.value.pendingRestoreIds) return
+        _state.update { it.copy(pendingRestoreIds = it.pendingRestoreIds + version.id) }
         viewModelScope.launch {
-            when (val result = versionRepository.restoreVersion(fileId, version.id)) {
-                is Result.Success -> {
-                    val versionLabel = versionLabelFor(version).asStringAsync()
-                    dispatch(
-                        FileVersionsEvent.ShowSnackbar(
-                            UiText.Resource(
-                                Res.string.versions_snackbar_restored,
-                                arrayOf(versionLabel),
+            try {
+                when (val result = versionRepository.restoreVersion(fileId, version.id)) {
+                    is Result.Success -> {
+                        val versionLabel = versionLabelFor(version).asStringAsync()
+                        dispatch(
+                            FileVersionsEvent.ShowSnackbar(
+                                UiText.Resource(
+                                    Res.string.versions_snackbar_restored,
+                                    arrayOf(versionLabel),
+                                ),
                             ),
-                        ),
+                        )
+                    }
+                    is Result.Failure -> dispatch(
+                        FileVersionsEvent.ShowSnackbar(result.error.toUiText()),
                     )
                 }
-                is Result.Failure -> dispatch(
-                    FileVersionsEvent.ShowSnackbar(result.error.toUiText()),
-                )
+            } finally {
+                _state.update {
+                    it.copy(pendingRestoreIds = it.pendingRestoreIds - version.id)
+                }
             }
         }
     }
@@ -315,30 +326,38 @@ internal class FileVersionsViewModel(
             return
         }
         if (_state.value.isOffline) return
+        if (version.id in _state.value.pendingDeleteIds) return
+        _state.update { it.copy(pendingDeleteIds = it.pendingDeleteIds + version.id) }
         viewModelScope.launch {
-            when (val result = versionRepository.deleteVersion(fileId, version.id)) {
-                is Result.Success -> {
-                    val versionLabel = versionLabelFor(version).asStringAsync()
-                    dispatch(
-                        FileVersionsEvent.ShowSnackbar(
-                            UiText.Resource(
-                                Res.string.versions_snackbar_deleted,
-                                arrayOf(versionLabel),
+            try {
+                when (val result = versionRepository.deleteVersion(fileId, version.id)) {
+                    is Result.Success -> {
+                        val versionLabel = versionLabelFor(version).asStringAsync()
+                        dispatch(
+                            FileVersionsEvent.ShowSnackbar(
+                                UiText.Resource(
+                                    Res.string.versions_snackbar_deleted,
+                                    arrayOf(versionLabel),
+                                ),
                             ),
-                        ),
-                    )
-                }
-                is Result.Failure -> {
-                    val message = when (result.error) {
-                        VersionError.VersionIsCurrent -> UiText.Resource(
-                            Res.string.versions_snackbar_delete_current_blocked,
                         )
-                        VersionError.VersionIsPinned -> UiText.Resource(
-                            Res.string.versions_snackbar_delete_pinned_blocked,
-                        )
-                        else -> result.error.toUiText()
                     }
-                    dispatch(FileVersionsEvent.ShowSnackbar(message))
+                    is Result.Failure -> {
+                        val message = when (result.error) {
+                            VersionError.VersionIsCurrent -> UiText.Resource(
+                                Res.string.versions_snackbar_delete_current_blocked,
+                            )
+                            VersionError.VersionIsPinned -> UiText.Resource(
+                                Res.string.versions_snackbar_delete_pinned_blocked,
+                            )
+                            else -> result.error.toUiText()
+                        }
+                        dispatch(FileVersionsEvent.ShowSnackbar(message))
+                    }
+                }
+            } finally {
+                _state.update {
+                    it.copy(pendingDeleteIds = it.pendingDeleteIds - version.id)
                 }
             }
         }

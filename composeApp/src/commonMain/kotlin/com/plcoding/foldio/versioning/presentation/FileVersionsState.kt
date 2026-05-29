@@ -37,6 +37,13 @@ import com.plcoding.foldio.versioning.domain.Version
  *   The dialog confirm button shows a spinner.
  * @property pendingPinSwitchIds Set of version IDs whose pin-toggle PATCH
  *   is in-flight. Used to guard against rapid taps (ERR-007).
+ * @property pendingRestoreIds Set of version IDs whose `restoreVersion` POST
+ *   is in-flight. Drives the per-row "operating" overlay + disables the
+ *   sheet's Restore action so a double-tap can't fire two concurrent
+ *   restores against the same row (device-test item #2).
+ * @property pendingDeleteIds Set of version IDs whose `deleteVersion` is
+ *   in-flight. Same operating-overlay + sheet-disable contract as
+ *   [pendingRestoreIds].
  */
 internal data class FileVersionsState(
     val fileId: String,
@@ -50,7 +57,20 @@ internal data class FileVersionsState(
     val showCleanupConfirm: Boolean = false,
     val isCleanupInflight: Boolean = false,
     val pendingPinSwitchIds: Set<String> = emptySet(),
+    val pendingRestoreIds: Set<String> = emptySet(),
+    val pendingDeleteIds: Set<String> = emptySet(),
 ) {
+    /**
+     * True for any [versionId] whose pin-toggle, restore, or delete network
+     * call is currently in flight. Drives the row's "operating" overlay and
+     * disables the corresponding sheet action so a double-tap can't fire a
+     * second concurrent request against the same row (device-test #2).
+     */
+    fun isVersionOperating(versionId: String): Boolean =
+        versionId in pendingPinSwitchIds ||
+            versionId in pendingRestoreIds ||
+            versionId in pendingDeleteIds
+
     /** True when both rows and full-screen error are empty AND not loading — should not happen
      *  in practice since the history can never be 0, but guards the empty-render path. */
     val isEmpty: Boolean get() = rows.isEmpty() && errorFullScreen == null && !isLoading

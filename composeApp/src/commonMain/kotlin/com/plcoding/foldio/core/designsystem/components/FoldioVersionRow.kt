@@ -21,6 +21,7 @@ import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Tablet
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -116,6 +117,10 @@ enum class VersionDeviceKind {
  * @param enabled Drives the OFF-002 offline-disabled affordance: greys out
  *   trailing buttons + suppresses their click callbacks. The row body
  *   stays tappable.
+ * @param isOperating True when a per-version network call (restore / delete /
+ *   pin-toggle) is in flight against THIS row. Renders an inline progress
+ *   indicator over the trailing kebab and suppresses every click on the row
+ *   so a double-tap can't fire a second concurrent request (device-test #2).
  */
 @Composable
 fun FoldioVersionRow(
@@ -131,6 +136,7 @@ fun FoldioVersionRow(
     onOpenActions: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    isOperating: Boolean = false,
 ) {
     val rowBackground = when (state) {
         FoldioVersionState.CONFLICT -> MaterialTheme.colorScheme.extended.warning.copy(alpha = 0.04f)
@@ -177,7 +183,12 @@ fun FoldioVersionRow(
                     Modifier
                 },
             )
-            .clickable(onClick = onClick)
+            // While a per-version network call is in flight, suppress the row
+            // body click so a double-tap can't open a preview / actions sheet
+            // mid-restore-or-delete (device-test #2). The kebab is replaced
+            // by a progress indicator further down so the affordance is
+            // visible without dimming the row metadata.
+            .clickable(enabled = !isOperating, onClick = onClick)
             .padding(horizontal = 12.dp)
             .semantics { contentDescription = rowA11y },
         verticalAlignment = Alignment.CenterVertically,
@@ -234,7 +245,8 @@ fun FoldioVersionRow(
         TrailingButtons(
             isPinned = isPinned,
             versionLabel = versionLabel,
-            enabled = enabled,
+            enabled = enabled && !isOperating,
+            isOperating = isOperating,
             onTogglePin = onTogglePin,
             onOpenActions = onOpenActions,
         )
@@ -325,6 +337,7 @@ private fun TrailingButtons(
     isPinned: Boolean,
     versionLabel: String,
     enabled: Boolean,
+    isOperating: Boolean,
     onTogglePin: () -> Unit,
     onOpenActions: () -> Unit,
 ) {
@@ -358,19 +371,35 @@ private fun TrailingButtons(
             modifier = Modifier.size(18.dp),
         )
     }
-    IconButton(
-        onClick = onOpenActions,
-        enabled = enabled,
-        modifier = Modifier.size(32.dp),
-    ) {
-        Icon(
-            imageVector = Icons.Filled.MoreVert,
-            contentDescription = stringResource(
-                Res.string.versions_row_kebab_a11y,
-                versionLabel,
-            ),
-            tint = kebabTint,
-            modifier = Modifier.size(18.dp),
-        )
+    if (isOperating) {
+        // Device-test #2: render a small progress indicator in the kebab
+        // slot while a per-version network call is in flight against this
+        // row. Keeps the affordance visible without dimming row metadata.
+        Box(
+            modifier = Modifier.size(32.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(18.dp),
+                strokeWidth = 2.dp,
+                color = MaterialTheme.colorScheme.primary,
+            )
+        }
+    } else {
+        IconButton(
+            onClick = onOpenActions,
+            enabled = enabled,
+            modifier = Modifier.size(32.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Filled.MoreVert,
+                contentDescription = stringResource(
+                    Res.string.versions_row_kebab_a11y,
+                    versionLabel,
+                ),
+                tint = kebabTint,
+                modifier = Modifier.size(18.dp),
+            )
+        }
     }
 }

@@ -123,6 +123,7 @@ fun FoldioVersionActionsSheet(
     onDismiss: () -> Unit,
     sheetState: SheetState,
     modifier: Modifier = Modifier,
+    isOperating: Boolean = false,
 ) {
     val viewLabel = stringResource(Res.string.versions_action_view)
     val downloadLabel = stringResource(Res.string.versions_action_download, versionLabel)
@@ -152,12 +153,18 @@ fun FoldioVersionActionsSheet(
             // Visual fix #10: render the "→ v{N+1}" hint via the new trailing-hint
             // slot on BottomSheetAction (muted, right-justified) per Figma
             // `1819:11261` — no longer inlined into the label.
+            //
+            // Device-test #2: while a network call is in flight against this
+            // version (pinpong-toggle, restore, or delete), disable every
+            // mutating action so a re-opened sheet cannot start a second
+            // concurrent call. The VM also guards via its pending-set, this
+            // is the UX-visible affordance.
             add(
                 BottomSheetAction(
                     icon = Icons.Filled.History,
                     label = restoreLabel,
                     trailingHint = restoreHint,
-                    enabled = isOnline,
+                    enabled = isOnline && !isOperating,
                     onClick = onRestore,
                 ),
             )
@@ -166,7 +173,7 @@ fun FoldioVersionActionsSheet(
             BottomSheetAction(
                 icon = Icons.Filled.PushPin,
                 label = pinLabel,
-                enabled = isOnline,
+                enabled = isOnline && !isOperating,
                 onClick = onTogglePin,
             ),
         )
@@ -183,7 +190,7 @@ fun FoldioVersionActionsSheet(
                     icon = Icons.Filled.Delete,
                     label = effectiveLabel,
                     isDestructive = true,
-                    enabled = canDelete && isOnline,
+                    enabled = canDelete && isOnline && !isOperating,
                     onClick = onDelete,
                 ),
             )

@@ -163,6 +163,9 @@ private fun FileVersionsScreen(
             isCurrent = selected.isCurrent,
             isOnline = !state.isOffline,
             canDelete = !selected.isPinned && !selected.isCurrent,
+            // Device-test #2: gate mutating actions while a network call is
+            // already in flight against the selected row.
+            isOperating = state.isVersionOperating(selected.id),
             onView = { onAction(FileVersionsAction.OnViewVersion(selected)) },
             onDownload = { onAction(FileVersionsAction.OnDownloadVersion(selected)) },
             onRestore = { onAction(FileVersionsAction.OnRestoreVersion(selected)) },
@@ -273,6 +276,9 @@ private fun FileVersionsBody(
                 else -> VersionsList(
                     rows = state.rows,
                     enabled = !state.isOffline,
+                    operatingIds = state.pendingPinSwitchIds +
+                        state.pendingRestoreIds +
+                        state.pendingDeleteIds,
                     onAction = onAction,
                 )
             }
@@ -299,6 +305,7 @@ private fun SkeletonList() {
 private fun VersionsList(
     rows: List<VersionRowState>,
     enabled: Boolean,
+    operatingIds: Set<String>,
     onAction: (FileVersionsAction) -> Unit,
 ) {
     // F-2: resolve the device-name fallback once for the list — applied per row
@@ -325,6 +332,7 @@ private fun VersionsList(
                 state = row.state,
                 isPinned = row.isPinned,
                 enabled = enabled,
+                isOperating = row.version.id in operatingIds,
                 onClick = { onAction(FileVersionsAction.OnRowClick(row.version)) },
                 onTogglePin = { onAction(FileVersionsAction.OnTogglePin(row.version)) },
                 onOpenActions = { onAction(FileVersionsAction.OnOpenActions(row.version)) },
