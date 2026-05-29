@@ -3,6 +3,7 @@ package com.plcoding.foldio.externaledit.domain
 import android.content.Context
 import android.content.Intent
 import android.provider.DocumentsContract
+import android.webkit.MimeTypeMap
 import com.plcoding.foldio.auth.platform.BiometricActivityHolder
 import com.plcoding.foldio.core.logging.FoldioLogger
 import kotlinx.coroutines.CancellationException
@@ -37,8 +38,23 @@ internal class AndroidExternalEditor(
         val authority = "${context.packageName}.edithub"
         val documentUri = DocumentsContract.buildDocumentUri(authority, fileId)
 
+        // The MIME the caller hands us is often null/generic — `Item.mimeType`
+        // can be null and the Offline Files path defaults to
+        // `application/octet-stream`. Almost NO app registers for octet-stream,
+        // so the chooser would resolve to zero handlers and we'd report NO_APP
+        // for an ordinary .txt/.jpg/.mp4. Derive a real type from the file
+        // EXTENSION when the supplied MIME is missing/generic; fall back to
+        // `*/*` (the OS shows every app) only when the extension is unknown.
+        val ext = displayName.substringAfterLast('.', "").lowercase()
+        val derivedFromExt = ext.takeIf { it.isNotEmpty() }
+            ?.let { MimeTypeMap.getSingleton().getMimeTypeFromExtension(it) }
+        val effectiveMime = mimeType
+            .takeIf { it.isNotBlank() && it != GENERIC_MIME }
+            ?: derivedFromExt
+            ?: WILDCARD_MIME
+
         val intent = Intent(Intent.ACTION_EDIT).apply {
-            setDataAndType(documentUri, mimeType)
+            setDataAndType(documentUri, effectiveMime)
             addFlags(
                 Intent.FLAG_GRANT_READ_URI_PERMISSION or
                     Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
@@ -46,6 +62,28 @@ internal class AndroidExternalEditor(
             // Editor runs in its own task; needed when launching from a
             // non-Activity context fallback below.
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+
+        // Diagnostic: surface exactly which extension/MIME we resolved and how
+        // many apps the OS would offer (and who they are) — so a NO_APP is
+        // explainable rather than a black box.
+        val handlers = context.packageManager.queryIntentActivities(intent, 0)
+        logger.info(
+            tag = TAG,
+            message = "external-edit ext=${ext.ifEmpty { "<none>" }} " +
+                "providedMime=$mimeType effectiveMime=$effectiveMime " +
+                "handlers=${handlers.size} [${handlers.joinToString { it.activityInfo.packageName }}]",
+        )
+
+        // Detect "no app" up-front against the base intent's resolveActivity:
+        // an empty handler list is a confusing dead-end for the user.
+        if (handlers.isEmpty()) {
+            logger.warn(
+                tag = TAG,
+                message = "no external editor for effectiveMime=$effectiveMime " +
+                    "(providedMime=$mimeType ext=$ext fileId=$fileId)",
+            )
+            return EditLaunchResult.NO_APP
         }
 
         val activity = activityHolder.current()
@@ -65,7 +103,7 @@ internal class AndroidExternalEditor(
             // turns NO_APP into the external_edit_no_app snackbar (review S2).
             logger.warn(
                 tag = TAG,
-                message = "no external editor for mimeType=$mimeType (fileId=$fileId)",
+                message = "no external editor for effectiveMime=$effectiveMime (fileId=$fileId)",
                 throwable = e,
             )
             EditLaunchResult.NO_APP
@@ -86,5 +124,11 @@ internal class AndroidExternalEditor(
 
     private companion object {
         const val TAG = "ExternalEdit"
+
+        /** Caller's generic fallback — too vague for the OS to offer any app. */
+        const val GENERIC_MIME = "application/octet-stream"
+
+        /** Last resort when the extension is unknown — OS offers every app. */
+        const val WILDCARD_MIME = "*/*"
     }
 }
