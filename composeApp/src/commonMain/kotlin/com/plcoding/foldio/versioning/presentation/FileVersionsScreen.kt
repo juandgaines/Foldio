@@ -54,6 +54,7 @@ import foldio.composeapp.generated.resources.versions_cleanup_dialog_title
 import foldio.composeapp.generated.resources.versions_error_load_failed
 import foldio.composeapp.generated.resources.versions_error_load_failed_with_cache
 import foldio.composeapp.generated.resources.versions_error_retry
+import foldio.composeapp.generated.resources.versions_label
 import foldio.composeapp.generated.resources.versions_offline_read_only_banner
 import foldio.composeapp.generated.resources.versions_overflow_cleanup
 import foldio.composeapp.generated.resources.versions_screen_title
@@ -142,9 +143,17 @@ private fun FileVersionsScreen(
         // ViewModel stays locale-agnostic.
         val unknownDeviceFallback = stringResource(Res.string.versions_unknown_device)
         val selectedRow = state.rows.firstOrNull { it.version.id == selected.id }
+        val selectedVersionLabel = stringResource(
+            Res.string.versions_label,
+            selected.versionNumber,
+        )
+        val nextVersionLabel = stringResource(
+            Res.string.versions_label,
+            nextVersionNumber(state.rows.map { it.version }),
+        )
         FoldioVersionActionsSheet(
-            versionLabel = "v${selected.versionNumber}",
-            nextVersionLabel = "v${nextVersionNumber(state.rows.map { it.version })}",
+            versionLabel = selectedVersionLabel,
+            nextVersionLabel = nextVersionLabel,
             timestamp = selectedRow?.timestamp.orEmpty(),
             deviceName = selectedRow?.deviceName ?: unknownDeviceFallback,
             sizeLabel = selectedRow?.sizeLabel.orEmpty(),
@@ -305,7 +314,10 @@ private fun VersionsList(
     ) {
         items(rows, key = { it.version.id }) { row ->
             FoldioVersionRow(
-                versionLabel = row.versionLabel,
+                // EXT-2: row.versionLabel is now UiText (resolved here at the
+                // Composable boundary). The DS atom signature remains
+                // String-typed.
+                versionLabel = row.versionLabel.asString(),
                 timestamp = row.timestamp,
                 deviceName = row.deviceName ?: unknownDeviceFallback,
                 sizeLabel = row.sizeLabel,

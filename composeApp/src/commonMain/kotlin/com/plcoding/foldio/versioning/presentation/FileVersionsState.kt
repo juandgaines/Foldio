@@ -70,7 +70,13 @@ internal data class FileVersionsState(
  */
 internal data class VersionRowState(
     val version: Version,
-    val versionLabel: String,
+    /**
+     * Pre-formatted `vN` label as [UiText]. The composable layer resolves it
+     * via `.asString()` so the ViewModel stays locale-agnostic and unit tests
+     * don't need a Compose context. EXT-2 (Phase 6d fix-loop) — replaces the
+     * prior raw `String` which inlined the English `"v"` prefix.
+     */
+    val versionLabel: UiText,
     val timestamp: String,
     /**
      * Pre-resolved device name from the server, or `null` when blank/missing.

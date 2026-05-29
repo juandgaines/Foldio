@@ -15,6 +15,7 @@ import com.plcoding.foldio.versioning.domain.Version
 import com.plcoding.foldio.versioning.domain.VersionError
 import com.plcoding.foldio.versioning.domain.VersionRepository
 import foldio.composeapp.generated.resources.Res
+import foldio.composeapp.generated.resources.versions_label
 import foldio.composeapp.generated.resources.versions_snackbar_cleanup_done
 import foldio.composeapp.generated.resources.versions_snackbar_cleanup_done_one
 import foldio.composeapp.generated.resources.versions_snackbar_cleanup_none
@@ -202,15 +203,21 @@ internal class FileVersionsViewModel(
             _state.update { it.copy(pendingPinSwitchIds = it.pendingPinSwitchIds - version.id) }
             when (result) {
                 is Result.Success -> {
+                    // EXT-2: resolve the vN label to a String via the
+                    // non-Composable suspend resolver, then substitute it into
+                    // the snackbar's format string. UiText.Resource.args is
+                    // spread into stringResource(...) which expects format
+                    // args (Int/String) — a nested UiText is not a valid arg.
+                    val versionLabel = versionLabelFor(version).asStringAsync()
                     val message = if (targetPinned) {
                         UiText.Resource(
                             Res.string.versions_snackbar_pinned,
-                            arrayOf(versionLabelFor(version)),
+                            arrayOf(versionLabel),
                         )
                     } else {
                         UiText.Resource(
                             Res.string.versions_snackbar_unpinned,
-                            arrayOf(versionLabelFor(version)),
+                            arrayOf(versionLabel),
                         )
                     }
                     dispatch(FileVersionsEvent.ShowSnackbar(message))
@@ -254,14 +261,17 @@ internal class FileVersionsViewModel(
         if (_state.value.isOffline) return
         viewModelScope.launch {
             when (val result = versionRepository.restoreVersion(fileId, version.id)) {
-                is Result.Success -> dispatch(
-                    FileVersionsEvent.ShowSnackbar(
-                        UiText.Resource(
-                            Res.string.versions_snackbar_restored,
-                            arrayOf(versionLabelFor(version)),
+                is Result.Success -> {
+                    val versionLabel = versionLabelFor(version).asStringAsync()
+                    dispatch(
+                        FileVersionsEvent.ShowSnackbar(
+                            UiText.Resource(
+                                Res.string.versions_snackbar_restored,
+                                arrayOf(versionLabel),
+                            ),
                         ),
-                    ),
-                )
+                    )
+                }
                 is Result.Failure -> dispatch(
                     FileVersionsEvent.ShowSnackbar(result.error.toUiText()),
                 )
@@ -291,14 +301,17 @@ internal class FileVersionsViewModel(
         if (_state.value.isOffline) return
         viewModelScope.launch {
             when (val result = versionRepository.deleteVersion(fileId, version.id)) {
-                is Result.Success -> dispatch(
-                    FileVersionsEvent.ShowSnackbar(
-                        UiText.Resource(
-                            Res.string.versions_snackbar_deleted,
-                            arrayOf(versionLabelFor(version)),
+                is Result.Success -> {
+                    val versionLabel = versionLabelFor(version).asStringAsync()
+                    dispatch(
+                        FileVersionsEvent.ShowSnackbar(
+                            UiText.Resource(
+                                Res.string.versions_snackbar_deleted,
+                                arrayOf(versionLabel),
+                            ),
                         ),
-                    ),
-                )
+                    )
+                }
                 is Result.Failure -> {
                     val message = when (result.error) {
                         VersionError.VersionIsCurrent -> UiText.Resource(
@@ -374,8 +387,20 @@ internal class FileVersionsViewModel(
     private companion object {
         private const val SUBSCRIPTION_TIMEOUT_MS = 5_000L
 
-        /** Format `Version.versionNumber` into `"v5"` via the localised pattern. */
-        private fun versionLabelFor(version: Version): String = "v${version.versionNumber}"
+        /**
+         * Format [Version.versionNumber] into the localised `vN` [UiText].
+         *
+         * EXT-2 (Phase 6d fix-loop) — returns [UiText.Resource] rather than a
+         * raw `String "v${n}"`. The Presentation rule forbids VMs returning
+         * user-facing strings; the composable layer resolves via
+         * `stringResource(versions_label, n)` when rendering, or via the
+         * snackbar's `UiText.asStringAsync()` path when the label is composed
+         * into a snackbar message.
+         */
+        private fun versionLabelFor(version: Version): UiText = UiText.Resource(
+            id = Res.string.versions_label,
+            args = arrayOf(version.versionNumber),
+        )
 
         /**
          * Derive a [VersionDeviceKind] from the server-provided device name.
