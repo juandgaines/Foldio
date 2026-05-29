@@ -45,11 +45,13 @@ import com.plcoding.foldio.core.designsystem.components.FoldioBrowseTopBar
 import com.plcoding.foldio.core.designsystem.components.FoldioDivider
 import com.plcoding.foldio.core.designsystem.components.FoldioErrorState
 import com.plcoding.foldio.core.designsystem.components.FoldioInlineCard
+import com.plcoding.foldio.core.designsystem.components.FoldioPaginationFooter
 import com.plcoding.foldio.core.designsystem.components.FoldioScaffold
 import com.plcoding.foldio.core.designsystem.components.FoldioSkeletonRow
 import com.plcoding.foldio.core.designsystem.components.FoldioVersionRow
 import com.plcoding.foldio.core.designsystem.components.FoldioVersionState
 import com.plcoding.foldio.core.designsystem.components.InlineCardKind
+import com.plcoding.foldio.core.designsystem.components.PaginationFooterState
 import com.plcoding.foldio.core.designsystem.components.VersionDeviceKind
 import com.plcoding.foldio.core.designsystem.theme.FoldioTheme
 
@@ -100,6 +102,7 @@ private data class VersionsSheetActionPreview(
     val label: String,
     val destructive: Boolean = false,
     val enabled: Boolean = true,
+    val trailingHint: String? = null,
 )
 
 /**
@@ -156,8 +159,32 @@ private fun VersionsSheetContent(
                         text = action.label,
                         style = MaterialTheme.typography.bodyLarge,
                         color = contentColor,
+                        modifier = Modifier.weight(1f, fill = false),
                     )
+                    if (action.trailingHint != null) {
+                        Box(modifier = Modifier.weight(1f))
+                        Text(
+                            text = action.trailingHint,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(
+                                alpha = if (action.enabled) 1f else 0.38f,
+                            ),
+                        )
+                    }
                 }
+            }
+            // Footer line mirrors FoldioVersionActionsSheet (Figma 1819:11261).
+            FoldioDivider()
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+            ) {
+                Text(
+                    text = "$timestamp · $deviceName · $sizeLabel",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
             Box(modifier = Modifier.size(width = 1.dp, height = 8.dp))
         }
@@ -243,7 +270,12 @@ fun FoldioVersionActionsSheetPinnedPreview() {
                 actions = listOf(
                     VersionsSheetActionPreview(Icons.Filled.Visibility, "View this version"),
                     VersionsSheetActionPreview(Icons.Filled.Download, "Download v4"),
-                    VersionsSheetActionPreview(Icons.Filled.History, "Restore as current · → v6"),
+                    // Visual fix #10 — trailingHint slot, not inlined in label.
+                    VersionsSheetActionPreview(
+                        icon = Icons.Filled.History,
+                        label = "Restore as current",
+                        trailingHint = "→ v6",
+                    ),
                     VersionsSheetActionPreview(Icons.Filled.PushPin, "Unpin this version"),
                     VersionsSheetActionPreview(
                         icon = Icons.Filled.Delete,
@@ -577,6 +609,33 @@ fun VersionsScreenErrorFullPreview() {
                 onRetry = {},
                 primaryActionText = "Retry",
             )
+        }
+    }
+}
+
+/**
+ * §13 golden: list + paginating footer spinner (AC-005-009). Rendered as the
+ * list followed by [FoldioPaginationFooter] in LOADING state — the in-flight
+ * "load more" affordance shown when an append page-fetch is active.
+ */
+@PreviewTest
+@Preview(
+    name = "Version history - paginating",
+    showBackground = true,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+    widthDp = PREVIEW_WIDTH_VERSIONS_PHONE,
+    heightDp = PREVIEW_HEIGHT_VERSIONS_PHONE,
+)
+@Composable
+fun VersionsScreenPaginatingPreview() {
+    FoldioTheme(darkTheme = true) {
+        VersionsScreenShell(fileName = "Q1_Report.pdf") { _ ->
+            Column(modifier = Modifier.fillMaxSize()) {
+                Box(modifier = Modifier.weight(1f)) {
+                    VersionsList(rows = mixedListFixtures)
+                }
+                FoldioPaginationFooter(state = PaginationFooterState.LOADING)
+            }
         }
     }
 }
