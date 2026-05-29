@@ -127,9 +127,25 @@ internal class FileVersionsViewModel(
                 }
             }
             .launchIn(viewModelScope)
-        // Prime an initial refresh so revalidate-on-subscribe surfaces a
-        // network error if the device is online but the request fails.
-        refresh(showSnackbarOnFailure = false)
+        // EXT-3 (Phase 6d fix-loop): the prior code dispatched
+        // `refresh(showSnackbarOnFailure = false)` here to prime a revalidation.
+        // That call duplicates `VersionRepositoryImpl.observeVersions`'s own
+        // `onStart { applicationScope.launch { refreshVersions(fileId) } }` —
+        // every screen open fired TWO concurrent `GET /versions` requests
+        // racing the same `versionDao.replaceFor` write. The repository's
+        // onStart is the single source-of-truth for the initial fetch and
+        // remains in place.
+        //
+        // ARCHITECTURAL GAP (not addressed this loop, tracked separately):
+        // the repository's onStart refresh swallows errors silently, so a
+        // network failure during the initial fetch does NOT surface as a
+        // banner / full-screen-error in this VM. The clean fix is a new error
+        // surface on `VersionRepository.observeVersions` (e.g. emit a
+        // `Result<List<Version>>` or expose a sibling `refreshState`). See
+        // `docs/deviations/DEV-versioning-EXT-3-repo-refresh-error-swallow.md`.
+        // The `refresh(...)` method itself stays available for user-initiated
+        // retry (wired via [FileVersionsAction.Refresh] from the error banner
+        // / inline card).
     }
 
     private fun observeNetwork() {
