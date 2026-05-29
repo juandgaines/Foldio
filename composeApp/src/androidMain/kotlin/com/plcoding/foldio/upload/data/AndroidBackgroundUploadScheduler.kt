@@ -71,54 +71,10 @@ internal class AndroidBackgroundUploadScheduler(
 
     override suspend fun cancelAllUploads() = withContext(dispatchers.io) {
         workManager.cancelAllWorkByTag(UploadWorker.TAG).result.get()
-        workManager.cancelAllWorkByTag(ExternalEditUploadWorker.WORKER_TAG).result.get()
-        Unit
-    }
-
-    /**
-     * Edit save-back (#10): enqueues [ExternalEditUploadWorker] keyed on
-     * [existingFileId] with [ExistingWorkPolicy.KEEP] so a double-close on the
-     * same document doesn't fire two encrypt passes against the same temp.
-     *
-     * Network constraint matches the regular [UploadWorker] so the Worker
-     * doesn't wake offline and immediately retry.
-     */
-    override suspend fun enqueueExternalEditUpload(
-        existingFileId: String,
-        tempFilePath: String,
-        baseVersionId: String,
-    ) = withContext(dispatchers.io) {
-        val constraints = Constraints.Builder()
-            .setRequiredNetworkType(NetworkType.CONNECTED)
-            .setRequiresStorageNotLow(true)
-            .build()
-
-        val request = OneTimeWorkRequestBuilder<ExternalEditUploadWorker>()
-            .setInputData(
-                workDataOf(
-                    ExternalEditUploadWorker.KEY_DOC_ID to existingFileId,
-                    ExternalEditUploadWorker.KEY_TEMP_FILE_PATH to tempFilePath,
-                    ExternalEditUploadWorker.KEY_BASE_VERSION_ID to baseVersionId,
-                )
-            )
-            .addTag(ExternalEditUploadWorker.WORKER_TAG)
-            .setConstraints(constraints)
-            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, BACKOFF_INITIAL_SECONDS, TimeUnit.SECONDS)
-            .build()
-
-        // Unique-work name prefixed so it can't collide with a regular upload
-        // Worker keyed on a server-issued uploadId for the same file — the
-        // two namespaces stay disjoint.
-        workManager.enqueueUniqueWork(
-            "$EXTERNAL_EDIT_WORK_PREFIX$existingFileId",
-            ExistingWorkPolicy.KEEP,
-            request,
-        ).result.get()
         Unit
     }
 
     companion object {
         private const val BACKOFF_INITIAL_SECONDS = 30L
-        private const val EXTERNAL_EDIT_WORK_PREFIX = "externalEdit:"
     }
 }

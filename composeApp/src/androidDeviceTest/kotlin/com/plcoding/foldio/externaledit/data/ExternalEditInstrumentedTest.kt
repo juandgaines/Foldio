@@ -45,7 +45,7 @@ class ExternalEditInstrumentedTest {
     }
 
     private lateinit var resolver: RecordingFileContentResolver
-    private lateinit var scheduler: RecordingBackgroundUploadScheduler
+    private lateinit var uploads: RecordingUploadRepository
     private lateinit var cacheStore: FakeDownloadCacheStore
     private lateinit var decryptor: RecordingFileDecryptor
     private lateinit var coordinator: ExternalEditCoordinator
@@ -57,7 +57,7 @@ class ExternalEditInstrumentedTest {
 
         val item = stubItem(id = "doc-1")
         resolver = RecordingFileContentResolver()
-        scheduler = RecordingBackgroundUploadScheduler()
+        uploads = RecordingUploadRepository()
         cacheStore = FakeDownloadCacheStore()
         decryptor = RecordingFileDecryptor()
         val dispatchers = TestDispatchers()
@@ -68,7 +68,7 @@ class ExternalEditInstrumentedTest {
             downloadCacheStore = cacheStore,
             fileDecryptor = decryptor,
             fileContentResolver = resolver,
-            backgroundUploadScheduler = scheduler,
+            uploadRepository = uploads,
             editTempStore = editTempStore,
             dispatchers = dispatchers,
             logger = silentLogger,
@@ -134,44 +134,25 @@ class ExternalEditInstrumentedTest {
 
         coordinator.discard("doc-1")
 
-        assertEquals(
-            0,
-            scheduler.enqueueExternalEditCount,
-            "read-only/error close must not enqueue an Edit-save-back",
-        )
+        assertEquals(0, uploads.uploadCount, "read-only/error close must not upload a version")
         assertTrue(!temp.exists(), "edit temp must be wiped on discard")
     }
 
     @Test
-    fun writeMode_close_enqueues_one_external_edit_then_leaves_temp_for_worker() = runTest {
-        // Fix-7: a clean write close now ENQUEUES the Edit-save-back Worker
-        // instead of running upload(...) inline. The Worker owns the wipe — the
-        // coordinator must NOT wipe the temp on the happy path, otherwise the
-        // Worker would race a missing file when it tries to encrypt.
+    fun writeMode_close_mints_one_version_then_wipes_temp() = runTest {
         coordinator.decryptToTemp("doc-1")
         coordinator.captureNewVersion("doc-1")
 
-        assertEquals(
-            1,
-            scheduler.enqueueExternalEditCount,
-            "clean write close must enqueue exactly one Edit-save-back Worker",
-        )
+        assertEquals(1, uploads.uploadCount, "clean write close must mint exactly one version")
         // ZK §10: the new version MUST be sealed against the file's EXISTING id
         // (the server keeps it; sealing against a fresh id => undecryptable version).
         assertEquals(
             "doc-1",
-            scheduler.lastExternalEditFileId,
-            "Worker must reuse the existing file id (doc-1), not a fresh uuid",
+            uploads.lastExistingFileId,
+            "new version must reuse the existing file id (doc-1), not a fresh uuid",
         )
         val temp = EditTempStore(context, silentLogger).tempFileFor("doc-1")
-        assertTrue(
-            temp.exists(),
-            "edit temp must SURVIVE the coordinator's captureNewVersion — the Worker " +
-                "is now responsible for the wipe (Fix-7)",
-        )
-        // Clean up so subsequent tests start clean. The real Worker does this
-        // in its finally block; we're skipping the real Worker here.
-        EditTempStore(context, silentLogger).wipe(temp)
+        assertTrue(!temp.exists(), "edit temp must be wiped after capture")
     }
 
     @Test
@@ -193,22 +174,15 @@ class ExternalEditInstrumentedTest {
 
         coordinator.captureNewVersion("doc-1")
 
-        assertEquals(
-            1,
-            scheduler.enqueueExternalEditCount,
-            "write close should still enqueue an Edit-save-back",
-        )
+        assertEquals(1, uploads.uploadCount, "write close should still mint a version")
         assertEquals(
             "v-1",
-            scheduler.lastExternalEditBaseVersionId,
+            uploads.lastBaseVersionId,
             "baseVersionId must be the open-time versionId so the server's OCC " +
                 "check (baseVersionId == file.currentVersionId) returns 409 — not " +
                 "the cache-advanced v-2-from-other-device which would silently " +
                 "overwrite the other device's version.",
         )
-        // Wipe the surviving temp so the test directory is clean for the next case.
-        val temp = EditTempStore(context, silentLogger).tempFileFor("doc-1")
-        EditTempStore(context, silentLogger).wipe(temp)
     }
 
     @Test

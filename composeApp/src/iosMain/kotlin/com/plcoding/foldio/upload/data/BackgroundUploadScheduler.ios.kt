@@ -118,24 +118,6 @@ internal class IosBackgroundUploadScheduler(
     }
 
     /**
-     * No-op on iOS — External Edit is Android-only per ADR-020. iOS would
-     * need a File Provider extension; until that ships, [IosExternalEditor]
-     * never reaches the save-back path that would invoke this method. Logged
-     * for defensive diagnostics in case a future code path forgets the
-     * platform gate.
-     */
-    override suspend fun enqueueExternalEditUpload(
-        existingFileId: String,
-        tempFilePath: String,
-        baseVersionId: String,
-    ) {
-        logger.warn(
-            tag = TAG,
-            message = "enqueueExternalEditUpload reached on iOS — External Edit is Android-only (ADR-020)",
-        )
-    }
-
-    /**
      * Returns `true` when the BGTask request was successfully scheduled,
      * `false` when iOS rejected the submission (caller falls back to a
      * foreground drain).

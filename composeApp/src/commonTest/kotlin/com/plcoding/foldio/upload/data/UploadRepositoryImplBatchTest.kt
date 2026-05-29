@@ -311,12 +311,6 @@ private class BatchFakeBackgroundUploadScheduler : BackgroundUploadScheduler {
     override suspend fun cancelAllUploads() {
         cancelAllUploadsCallCount++
     }
-
-    override suspend fun enqueueExternalEditUpload(
-        existingFileId: String,
-        tempFilePath: String,
-        baseVersionId: String,
-    ) = Unit
 }
 
 private class BatchFakeUploadApiService : UploadApiService(io.ktor.client.HttpClient { }) {

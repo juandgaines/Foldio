@@ -61,40 +61,4 @@ interface BackgroundUploadScheduler {
      * and never block the calling logout flow.
      */
     suspend fun cancelAllUploads()
-
-    /**
-     * Edit save-back (#10): schedule the new-version upload from an external
-     * editor close-listener through the background runner instead of running
-     * encrypt+initiate on the SAF callback thread. The temp file at
-     * [tempFilePath] holds the editor's plaintext output and is wiped by the
-     * runner after the encrypt pass — the caller MUST NOT wipe it.
-     *
-     * The Worker / BGTask resolves the rest of the upload params:
-     *  - displayName / mimeType / parentId from
-     *    [com.plcoding.foldio.filemanagement.domain.FileRepository.getCachedItem]
-     *    keyed on [existingFileId];
-     *  - the master key from
-     *    [com.plcoding.foldio.upload.data.WorkerMasterKeyProvider] (ADR-011);
-     *  - the OCC base via [baseVersionId] which is the open-time versionId
-     *    pinned by the coordinator at decrypt-to-temp time (spec 007).
-     *
-     * The new pipeline:
-     *  1. Encrypt the temp → temp cipher blob (one streaming pass).
-     *  2. `POST /uploads/initiate` to mint the server `uploadId`.
-     *  3. Persist `PendingUploadEntity` — at this point the Sync feed
-     *     (`observeActivity()`) surfaces the upload row.
-     *  4. Enqueue the regular upload Worker for the chunk PUT loop.
-     *  5. Wipe the edit temp file.
-     *
-     * Idempotency keys on [existingFileId] — re-enqueueing the same Edit
-     * save-back (e.g. user closes the editor twice) is a no-op.
-     *
-     * iOS impl is a no-op (External Edit is Android-only per ADR-020 —
-     * `IosExternalEditor` never reaches the save-back path).
-     */
-    suspend fun enqueueExternalEditUpload(
-        existingFileId: String,
-        tempFilePath: String,
-        baseVersionId: String,
-    )
 }

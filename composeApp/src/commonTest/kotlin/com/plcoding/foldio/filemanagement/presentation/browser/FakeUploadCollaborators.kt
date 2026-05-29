@@ -92,14 +92,6 @@ internal class FakeUploadRepository : UploadRepository {
         masterKey: MasterKey,
     ): Result<Item, UploadError> = Result.Failure(UploadError.SessionExpired)
 
-    override suspend fun uploadExternalEdit(
-        source: SourceFile,
-        parentId: String?,
-        baseVersionId: String,
-        existingFileId: String,
-        masterKey: MasterKey,
-    ): Result<String, UploadError> = Result.Success("upload-external-edit-1")
-
     override suspend fun reinitiate(uploadId: String): Result<String, UploadError> =
         Result.Success("reinitiated-upload-id")
 

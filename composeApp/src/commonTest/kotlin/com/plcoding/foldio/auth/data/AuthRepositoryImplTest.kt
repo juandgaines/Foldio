@@ -706,14 +706,6 @@ class AuthRepositoryImplTest {
             com.plcoding.foldio.upload.domain.UploadError.SessionExpired,
         )
 
-        override suspend fun uploadExternalEdit(
-            source: com.plcoding.foldio.upload.domain.SourceFile,
-            parentId: String?,
-            baseVersionId: String,
-            existingFileId: String,
-            masterKey: com.plcoding.foldio.core.domain.crypto.MasterKey,
-        ) = com.plcoding.foldio.core.domain.util.Result.Success("upload-external-edit-1")
-
         override suspend fun reinitiate(uploadId: String) =
             com.plcoding.foldio.core.domain.util.Result.Failure(
                 com.plcoding.foldio.upload.domain.UploadError.SessionExpired,

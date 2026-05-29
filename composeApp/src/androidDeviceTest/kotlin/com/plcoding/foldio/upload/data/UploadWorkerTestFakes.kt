@@ -62,15 +62,6 @@ internal class FakeUploadRepository : UploadRepository {
         return resumeResult
     }
 
-    override suspend fun uploadExternalEdit(
-        source: SourceFile,
-        parentId: String?,
-        baseVersionId: String,
-        existingFileId: String,
-        masterKey: MasterKey,
-    ): DomainResult<String, UploadError> =
-        DomainResult.Failure(UploadError.SourceUnreadable())
-
     override suspend fun reinitiate(uploadId: String): DomainResult<String, UploadError> =
         DomainResult.Failure(UploadError.SourceUnreadable())
 
