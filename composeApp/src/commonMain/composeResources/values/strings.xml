@@ -699,6 +699,8 @@
 
     <!-- Per-version actions sheet (Figma 1819:11261) -->
     <string name="versions_sheet_header_title">%1$s · %2$s</string>
+    <!-- Footer line mirrors `{timestamp} · {deviceName} · {sizeLabel}` per Figma `1819:11261`. -->
+    <string name="versions_sheet_footer">%1$s · %2$s · %3$s</string>
     <string name="versions_action_view">View this version</string>
     <string name="versions_action_download">Download %1$s</string>
     <string name="versions_action_restore">Restore as current</string>

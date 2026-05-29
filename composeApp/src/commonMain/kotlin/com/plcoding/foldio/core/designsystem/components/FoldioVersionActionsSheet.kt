@@ -23,7 +23,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SheetState
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -41,6 +40,7 @@ import foldio.composeapp.generated.resources.versions_action_restore_hint
 import foldio.composeapp.generated.resources.versions_action_unpin
 import foldio.composeapp.generated.resources.versions_action_view
 import foldio.composeapp.generated.resources.versions_meta_separator
+import foldio.composeapp.generated.resources.versions_sheet_footer
 import foldio.composeapp.generated.resources.versions_sheet_header_title
 import org.jetbrains.compose.resources.stringResource
 
@@ -63,8 +63,11 @@ import org.jetbrains.compose.resources.stringResource
 // maps to the removed `/fork` endpoint (spec 015 §5.4). See design cache
 // §11.3 and §12 OOS-004.
 //
-// Stateless per `feedback_no_remember_in_ds_components`. [sheetState] is
-// hoisted via parameter with the standard default.
+// Stateless per `feedback_no_remember_in_ds_components`. [sheetState] is a
+// REQUIRED parameter — the caller (typically a screen-level composable) owns
+// the `rememberModalBottomSheetState()` instance so it can drive programmatic
+// dismissal / observe drag state. F-1 fix: no default; no `remember*` inside
+// the atom body.
 // ---------------------------------------------------------------------------
 
 /**
@@ -95,6 +98,9 @@ import org.jetbrains.compose.resources.stringResource
  * @param onTogglePin Pin / Unpin → PATCH versions/{id} {pinned: bool}.
  * @param onDelete Delete v{n} → confirm + DELETE versions/{id}.
  * @param onDismiss Drag-to-dismiss / scrim tap.
+ * @param sheetState Owned by the caller. DS atoms are stateless per
+ *   `feedback_no_remember_in_ds_components`; the screen creates the state via
+ *   `rememberModalBottomSheetState()` and forwards it here. F-1.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -115,8 +121,8 @@ fun FoldioVersionActionsSheet(
     onTogglePin: () -> Unit,
     onDelete: () -> Unit,
     onDismiss: () -> Unit,
+    sheetState: SheetState,
     modifier: Modifier = Modifier,
-    sheetState: SheetState = rememberModalBottomSheetState(),
 ) {
     val viewLabel = stringResource(Res.string.versions_action_view)
     val downloadLabel = stringResource(Res.string.versions_action_download, versionLabel)
@@ -143,14 +149,14 @@ fun FoldioVersionActionsSheet(
             ),
         )
         if (!isCurrent) {
-            // Restore visually carries the trailing "→ v{N+1}" hint per Figma;
-            // the BottomSheetAction shape carries only icon + label, so we render
-            // the hint into the label and rely on the muted-on-end colouring of
-            // the row. Design-cache §5.2 hint.
+            // Visual fix #10: render the "→ v{N+1}" hint via the new trailing-hint
+            // slot on BottomSheetAction (muted, right-justified) per Figma
+            // `1819:11261` — no longer inlined into the label.
             add(
                 BottomSheetAction(
                     icon = Icons.Filled.History,
-                    label = "$restoreLabel${stringResource(Res.string.versions_meta_separator)}$restoreHint",
+                    label = restoreLabel,
+                    trailingHint = restoreHint,
                     enabled = isOnline,
                     onClick = onRestore,
                 ),
@@ -198,7 +204,42 @@ fun FoldioVersionActionsSheet(
                 deviceKind = deviceKind,
             )
         },
+        footer = {
+            // Visual fix #11: footer mirrors header subtitle in long form per
+            // Figma `1819:11261` (`{timestamp} · {deviceName} · {sizeLabel}`).
+            VersionActionsFooter(
+                timestamp = timestamp,
+                deviceName = deviceName,
+                sizeLabel = sizeLabel,
+            )
+        },
     )
+}
+
+@Composable
+private fun VersionActionsFooter(
+    timestamp: String,
+    deviceName: String,
+    sizeLabel: String,
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+    ) {
+        Text(
+            text = stringResource(
+                Res.string.versions_sheet_footer,
+                timestamp,
+                deviceName,
+                sizeLabel,
+            ),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
 }
 
 @Composable

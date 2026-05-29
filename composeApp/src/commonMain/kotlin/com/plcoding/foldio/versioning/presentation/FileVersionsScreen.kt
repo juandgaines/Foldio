@@ -18,6 +18,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -56,6 +57,7 @@ import foldio.composeapp.generated.resources.versions_error_retry
 import foldio.composeapp.generated.resources.versions_offline_read_only_banner
 import foldio.composeapp.generated.resources.versions_overflow_cleanup
 import foldio.composeapp.generated.resources.versions_screen_title
+import foldio.composeapp.generated.resources.versions_unknown_device
 import org.jetbrains.compose.resources.stringResource
 
 /**
@@ -129,14 +131,19 @@ private fun FileVersionsScreen(
 
     val selected = state.selectedVersion
     if (selected != null) {
+        // F-2: resolve the device-name fallback at the composable layer so the
+        // ViewModel stays locale-agnostic.
+        val unknownDeviceFallback = stringResource(Res.string.versions_unknown_device)
+        val selectedRow = state.rows.firstOrNull { it.version.id == selected.id }
+        // F-1: hoist the sheet state to the caller — DS atoms are stateless.
+        val sheetState = rememberModalBottomSheetState()
         FoldioVersionActionsSheet(
             versionLabel = "v${selected.versionNumber}",
             nextVersionLabel = "v${nextVersionNumber(state.rows.map { it.version })}",
-            timestamp = state.rows.firstOrNull { it.version.id == selected.id }?.timestamp.orEmpty(),
-            deviceName = state.rows.firstOrNull { it.version.id == selected.id }?.deviceName.orEmpty(),
-            sizeLabel = state.rows.firstOrNull { it.version.id == selected.id }?.sizeLabel.orEmpty(),
-            deviceKind = state.rows.firstOrNull { it.version.id == selected.id }
-                ?.deviceKind
+            timestamp = selectedRow?.timestamp.orEmpty(),
+            deviceName = selectedRow?.deviceName ?: unknownDeviceFallback,
+            sizeLabel = selectedRow?.sizeLabel.orEmpty(),
+            deviceKind = selectedRow?.deviceKind
                 ?: com.plcoding.foldio.core.designsystem.components.VersionDeviceKind.OTHER,
             isPinned = selected.isPinned,
             isCurrent = selected.isCurrent,
@@ -148,6 +155,7 @@ private fun FileVersionsScreen(
             onTogglePin = { onAction(FileVersionsAction.OnTogglePin(selected)) },
             onDelete = { onAction(FileVersionsAction.OnDeleteVersion(selected)) },
             onDismiss = { onAction(FileVersionsAction.DismissSheet) },
+            sheetState = sheetState,
         )
     }
 
@@ -279,6 +287,10 @@ private fun VersionsList(
     enabled: Boolean,
     onAction: (FileVersionsAction) -> Unit,
 ) {
+    // F-2: resolve the device-name fallback once for the list — applied per row
+    // when the VM forwarded a `null` deviceName (ERR-001). The composable layer
+    // owns the locale-aware string; the VM stays Compose-free.
+    val unknownDeviceFallback = stringResource(Res.string.versions_unknown_device)
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
@@ -290,7 +302,7 @@ private fun VersionsList(
             FoldioVersionRow(
                 versionLabel = row.versionLabel,
                 timestamp = row.timestamp,
-                deviceName = row.deviceName,
+                deviceName = row.deviceName ?: unknownDeviceFallback,
                 sizeLabel = row.sizeLabel,
                 deviceKind = row.deviceKind,
                 state = row.state,

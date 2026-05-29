@@ -21,11 +21,20 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import com.plcoding.foldio.core.designsystem.theme.FoldioTheme
 
+/**
+ * @param trailingHint Optional muted right-justified copy rendered after the
+ *   row label (e.g. `"→ v6"` on a Restore action). When `null`, no trailing
+ *   slot renders. Added per Visual-Should-fix #10 — Figma `1819:11261` shows
+ *   the Restore row's "→ v{N+1}" hint right-aligned, but the legacy
+ *   icon+label-only shape forced consumers to inline the hint into the
+ *   label, which read awkwardly.
+ */
 data class BottomSheetAction(
     val icon: ImageVector,
     val label: String,
     val isDestructive: Boolean = false,
     val enabled: Boolean = true,
+    val trailingHint: String? = null,
     val onClick: () -> Unit,
 )
 
@@ -37,6 +46,7 @@ fun FoldioBottomSheet(
     modifier: Modifier = Modifier,
     sheetState: SheetState = rememberModalBottomSheetState(),
     header: @Composable (() -> Unit)? = null,
+    footer: @Composable (() -> Unit)? = null,
 ) {
 
     ModalBottomSheet(
@@ -83,8 +93,24 @@ fun FoldioBottomSheet(
                         text = action.label,
                         style = MaterialTheme.typography.bodyLarge,
                         color = contentColor,
+                        modifier = Modifier.weight(1f, fill = false),
                     )
+                    if (action.trailingHint != null) {
+                        HorizontalSpacer(width = 8.dp)
+                        Text(
+                            text = action.trailingHint,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(
+                                alpha = if (action.enabled) 1f else 0.38f,
+                            ),
+                        )
+                    }
                 }
+            }
+
+            if (footer != null) {
+                FoldioDivider()
+                footer()
             }
 
             VerticalSpacer(height = 8.dp)
