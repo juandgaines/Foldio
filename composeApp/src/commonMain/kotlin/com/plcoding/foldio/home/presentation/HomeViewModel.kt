@@ -185,10 +185,13 @@ class HomeViewModel(
      * - Flips `isRefreshing` (drives the [FoldioPullToRefresh] indicator)
      *   while in flight, never `isLoading` (which gates the initial-load
      *   skeleton).
-     * - Re-fetches storage usage + recents concurrently inside a
-     *   `coroutineScope { launch{}; launch{} }` block so a failure on one
-     *   leg propagates through structured concurrency to the other.
-     * - Surfaces failures via `applyResults` (same projection [loadAll]
+     * - Both fetches run in parallel via `async`; [applyResults] is called
+     *   once both Results are available. The repo `Result<,>`-typed contract
+     *   means failures are surfaced as Failure data, not exceptions —
+     *   `await()` provides the happens-before edge between the child
+     *   coroutines and the parent, so the projection sees fully-published
+     *   results.
+     * - Surfaces failures via [applyResults] (same projection [loadAll]
      *   uses, so the inline-error/full-error semantics stay consistent).
      * - Toggles `isRefreshing` off in `finally` so a cancelled scope still
      *   clears the indicator on the next emission.
@@ -200,20 +203,12 @@ class HomeViewModel(
         viewModelScope.launch {
             _state.update { it.copy(isRefreshing = true, inlineError = null) }
             try {
-                var storageResult: Result<StorageUsage, DataError>? = null
-                var recentsResult: Result<List<Item>, DataError>? = null
                 coroutineScope {
-                    launch { storageResult = homeRepository.getStorageSummary() }
-                    launch {
-                        recentsResult = homeRepository.getRecentFiles(
-                            HomeRepository.DEFAULT_RECENT_LIMIT,
-                        )
+                    val storageDeferred = async { homeRepository.getStorageSummary() }
+                    val recentsDeferred = async {
+                        homeRepository.getRecentFiles(HomeRepository.DEFAULT_RECENT_LIMIT)
                     }
-                }
-                val storage = storageResult
-                val recents = recentsResult
-                if (storage != null && recents != null) {
-                    applyResults(storage, recents)
+                    applyResults(storageDeferred.await(), recentsDeferred.await())
                 }
             } finally {
                 _state.update { it.copy(isRefreshing = false) }
