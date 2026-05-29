@@ -8,9 +8,9 @@ import com.plcoding.foldio.core.designsystem.components.VersionDeviceKind
 import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.Result
 import com.plcoding.foldio.core.presentation.util.UiText
+import com.plcoding.foldio.core.presentation.util.formatFileSize
+import com.plcoding.foldio.core.presentation.util.formatRelativeTime
 import com.plcoding.foldio.core.presentation.util.toUiText
-import com.plcoding.foldio.filemanagement.presentation.util.formatFileSize
-import com.plcoding.foldio.filemanagement.presentation.util.formatRelativeTime
 import com.plcoding.foldio.versioning.domain.Version
 import com.plcoding.foldio.versioning.domain.VersionError
 import com.plcoding.foldio.versioning.domain.VersionRepository
@@ -91,6 +91,8 @@ internal class FileVersionsViewModel(
         when (action) {
             FileVersionsAction.OnBackClick -> dispatch(FileVersionsEvent.NavigateBack)
             FileVersionsAction.Refresh -> refresh()
+            FileVersionsAction.DismissErrorBanner ->
+                _state.update { it.copy(errorBanner = null) }
             is FileVersionsAction.OnRowClick -> onRowClick(action.version)
             is FileVersionsAction.OnTogglePin -> togglePin(action.version)
             is FileVersionsAction.OnOpenActions ->
