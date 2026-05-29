@@ -207,6 +207,11 @@ internal class FileVersionsViewModel(
     }
 
     private fun togglePin(version: Version) {
+        // #177 — dismiss the action sheet immediately, matching every other
+        // sheet action (View / Download / Restore / Delete / Cleanup). The
+        // network call continues in the background; the user keeps the rest
+        // of the screen interactive while pin/unpin settles.
+        _state.update { it.copy(selectedVersion = null) }
         // ERR-007: debounce rapid pin taps by gating on an in-flight set keyed
         // on versionId. A second tap while the first PATCH is in flight is a
         // no-op.
