@@ -17,8 +17,11 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /**
  * Cache-first implementation of [VersionRepository].
@@ -57,10 +60,27 @@ internal class VersionRepositoryImpl(
     private val logger: FoldioLogger,
 ) : VersionRepository {
 
+    /**
+     * Reference-counted set of fileIds with at least one active
+     * [observeVersions] subscriber. Used by [onItemUpdated] to satisfy
+     * ERR-008: an SSE `ITEM_UPDATED` only burns a network call when the
+     * version-history screen for that fileId is open.
+     *
+     * Refcount (not just presence) handles configuration-change resubscribe
+     * where the new collector starts before the old one cancels.
+     */
+    private val subscriberCounts: MutableMap<String, Int> = mutableMapOf()
+    private val subscriberMutex = Mutex()
+
     override fun observeVersions(fileId: String): Flow<List<Version>> =
         versionDao.observeForFile(fileId)
             .map { entities -> entities.map(VersionEntity::toDomain) }
             .onStart {
+                // Refcount the subscription so onItemUpdated can gate its
+                // network call (ERR-008).
+                subscriberMutex.withLock {
+                    subscriberCounts[fileId] = (subscriberCounts[fileId] ?: 0) + 1
+                }
                 // Fire-and-forget revalidate on every subscribe: the cache is
                 // emitted first (the DAO flow's natural behaviour), then this
                 // background fetch updates Room which fans back out to the
@@ -70,6 +90,21 @@ internal class VersionRepositoryImpl(
                     refreshVersions(fileId)
                 }
             }
+            .onCompletion {
+                subscriberMutex.withLock {
+                    val next = (subscriberCounts[fileId] ?: 0) - 1
+                    if (next <= 0) subscriberCounts.remove(fileId)
+                    else subscriberCounts[fileId] = next
+                }
+            }
+
+    override suspend fun onItemUpdated(fileId: String) {
+        val isObserved = subscriberMutex.withLock { subscriberCounts.containsKey(fileId) }
+        if (!isObserved) return
+        // Refresh failures are non-fatal — the next observe-resubscribe will
+        // reconcile.
+        refreshVersions(fileId)
+    }
 
     override suspend fun getCachedVersions(fileId: String): List<Version> =
         versionDao.getForFile(fileId).map(VersionEntity::toDomain)

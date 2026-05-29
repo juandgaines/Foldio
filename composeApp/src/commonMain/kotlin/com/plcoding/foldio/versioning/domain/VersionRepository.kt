@@ -48,6 +48,17 @@ interface VersionRepository {
     suspend fun refreshVersions(fileId: String): Result<Unit, DataError>
 
     /**
+     * SSE entry point: signals that the server's canonical view of [fileId]
+     * has changed (typically an `ITEM_UPDATED` event after a remote restore /
+     * pin / unpin / cleanup). The impl refreshes the version list ONLY when
+     * the version-history screen for [fileId] is currently subscribed via
+     * [observeVersions] — otherwise it returns silently so a background
+     * cross-device sync doesn't burn a network call for a screen the user
+     * isn't looking at (AC-005-017 / AC-005-020 / REL-002 / ERR-008).
+     */
+    suspend fun onItemUpdated(fileId: String)
+
+    /**
      * Presigned S3 URL + expiry for [versionId]'s ciphertext envelope.
      * 15-minute TTL — callers must re-request if the URL expires mid-fetch
      * (AC-005-013).
