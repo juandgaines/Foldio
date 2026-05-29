@@ -24,6 +24,13 @@ data class HomeState(
      */
     val userInitial: String? = null,
     /**
+     * Issue #180 — `true` while a pull-to-refresh gesture is in flight.
+     * Drives the `FoldioPullToRefresh` indicator wrapping the Home body.
+     * Distinct from `isLoading` (which is reserved for the initial-load
+     * skeleton gate via [isInitialLoading]).
+     */
+    val isRefreshing: Boolean = false,
+    /**
      * PR #63 fix-loop-2 — when both the storage and recents loads fail AND
      * there is no prior cached data to fall back on, the entire body is
      * replaced with a `FoldioErrorState` ("Couldn't load Home" + Try again

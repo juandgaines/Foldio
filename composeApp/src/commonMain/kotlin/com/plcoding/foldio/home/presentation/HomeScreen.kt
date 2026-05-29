@@ -42,6 +42,7 @@ import com.plcoding.foldio.core.designsystem.components.FoldioInlineCard
 import com.plcoding.foldio.core.designsystem.components.FoldioListSectionHeader
 import com.plcoding.foldio.core.designsystem.components.FoldioLoadingIndicator
 import com.plcoding.foldio.core.designsystem.components.FoldioOperationsPill
+import com.plcoding.foldio.core.designsystem.components.FoldioPullToRefresh
 import com.plcoding.foldio.core.designsystem.components.FoldioScaffold
 import com.plcoding.foldio.core.designsystem.components.FoldioStorageBreakdownCard
 import com.plcoding.foldio.core.designsystem.components.FoldioStorageBreakdownItem
@@ -143,11 +144,25 @@ fun HomeScreen(
                     HomeFullErrorState(onAction = onAction)
                 }
                 else -> {
-                    HomeBody(
-                        state = state,
-                        deviceConfig = deviceConfig,
-                        onAction = onAction,
-                    )
+                    // Issue #180 — wrap the populated Home body with the DS
+                    // pull-to-refresh atom. The action routes back to the VM
+                    // which re-fetches storage usage + recents in parallel and
+                    // toggles `state.isRefreshing` while in flight. The
+                    // initial-load skeleton + full-error branches above own
+                    // their own composition and intentionally sit outside the
+                    // pull-to-refresh wrapper (no scrollable content + no
+                    // populated body to refresh).
+                    FoldioPullToRefresh(
+                        isRefreshing = state.isRefreshing,
+                        onRefresh = { onAction(HomeAction.OnPullToRefresh) },
+                        modifier = Modifier.fillMaxSize(),
+                    ) {
+                        HomeBody(
+                            state = state,
+                            deviceConfig = deviceConfig,
+                            onAction = onAction,
+                        )
+                    }
                 }
             }
         }

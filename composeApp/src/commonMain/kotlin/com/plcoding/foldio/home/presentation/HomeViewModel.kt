@@ -12,6 +12,7 @@ import com.plcoding.foldio.core.domain.storage.StorageUsage
 import com.plcoding.foldio.home.domain.HomeRepository
 import com.plcoding.foldio.sync.domain.SyncRepository
 import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -78,6 +79,7 @@ class HomeViewModel(
     fun onAction(action: HomeAction) {
         when (action) {
             HomeAction.Refresh -> loadAll()
+            HomeAction.OnPullToRefresh -> refreshAll()
             HomeAction.OnRetryAll -> loadAll()
             HomeAction.RetrySyncConnection -> retrySync()
             HomeAction.DismissError -> _state.update { it.copy(inlineError = null) }
@@ -175,6 +177,47 @@ class HomeViewModel(
             val recentsResult = recentsDeferred.await()
 
             applyResults(storageResult, recentsResult)
+        }
+    }
+
+    /**
+     * Issue #180 — pull-to-refresh entry point. Distinct from [loadAll]:
+     * - Flips `isRefreshing` (drives the [FoldioPullToRefresh] indicator)
+     *   while in flight, never `isLoading` (which gates the initial-load
+     *   skeleton).
+     * - Re-fetches storage usage + recents concurrently inside a
+     *   `coroutineScope { launch{}; launch{} }` block so a failure on one
+     *   leg propagates through structured concurrency to the other.
+     * - Surfaces failures via `applyResults` (same projection [loadAll]
+     *   uses, so the inline-error/full-error semantics stay consistent).
+     * - Toggles `isRefreshing` off in `finally` so a cancelled scope still
+     *   clears the indicator on the next emission.
+     *
+     * Cached data on the [HomeState] is retained while the refresh runs —
+     * the UI keeps painting the previously loaded body under the indicator.
+     */
+    private fun refreshAll() {
+        viewModelScope.launch {
+            _state.update { it.copy(isRefreshing = true, inlineError = null) }
+            try {
+                var storageResult: Result<StorageUsage, DataError>? = null
+                var recentsResult: Result<List<Item>, DataError>? = null
+                coroutineScope {
+                    launch { storageResult = homeRepository.getStorageSummary() }
+                    launch {
+                        recentsResult = homeRepository.getRecentFiles(
+                            HomeRepository.DEFAULT_RECENT_LIMIT,
+                        )
+                    }
+                }
+                val storage = storageResult
+                val recents = recentsResult
+                if (storage != null && recents != null) {
+                    applyResults(storage, recents)
+                }
+            } finally {
+                _state.update { it.copy(isRefreshing = false) }
+            }
         }
     }
 
