@@ -49,6 +49,11 @@ val uploadModule = module {
             dispatchers = get(),
             networkObserver = get(),
             backgroundUploadScheduler = get(),
+            // Sourced from `deviceInfoModule`. The `.deviceName` field is
+            // what the /uploads/complete body carries to the server so the
+            // version row renders the originating device under each
+            // version.
+            deviceInfoProvider = get(),
         )
     }
     single { get<FoldioDatabase>().pendingUploadDao() }

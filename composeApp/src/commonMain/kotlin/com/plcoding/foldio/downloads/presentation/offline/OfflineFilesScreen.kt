@@ -42,7 +42,7 @@ import com.plcoding.foldio.core.designsystem.components.FoldioScaffold
 import com.plcoding.foldio.core.designsystem.components.FoldioSkeletonRow
 import com.plcoding.foldio.core.designsystem.components.HorizontalSpacer
 import com.plcoding.foldio.core.designsystem.theme.extended
-import com.plcoding.foldio.core.domain.util.formatFileSize
+import com.plcoding.foldio.core.presentation.util.formatFileSize
 import foldio.composeapp.generated.resources.Res
 import foldio.composeapp.generated.resources.offline_files_available
 import foldio.composeapp.generated.resources.offline_files_badge_a11y

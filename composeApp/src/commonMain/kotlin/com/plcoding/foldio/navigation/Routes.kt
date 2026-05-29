@@ -128,3 +128,15 @@ data class SearchRoute(
 // from FileBrowserScreen, driven by `showMovePickerFor` /
 // `showBatchMovePickerForIds` on FileBrowserState. See
 // `docs/improvements/UPG-014-move-picker-as-dialog.md`.
+
+/**
+ * Per-file version history (spec 005-file-versioning, Figma `version-row`
+ * 1819:11221 + `version-actions-sheet` 1819:11261 + `version-cell`
+ * 1535:8723). Reached from the file actions sheet; carries [fileName] for
+ * the header so the screen renders without a synchronous lookup.
+ */
+@Serializable
+data class FileVersionsRoute(
+    val fileId: String,
+    val fileName: String,
+)

@@ -58,7 +58,7 @@ import com.plcoding.foldio.core.designsystem.util.currentDeviceConfiguration
 import com.plcoding.foldio.filemanagement.domain.FileKind
 import com.plcoding.foldio.filemanagement.domain.FileType
 import com.plcoding.foldio.core.domain.storage.StorageUsage
-import com.plcoding.foldio.filemanagement.presentation.util.formatRelativeTime
+import com.plcoding.foldio.core.presentation.util.formatRelativeTime
 import com.plcoding.foldio.sync.domain.SyncStatus
 import foldio.composeapp.generated.resources.Res
 import foldio.composeapp.generated.resources.home_brand_avatar_a11y

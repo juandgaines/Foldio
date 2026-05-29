@@ -106,6 +106,121 @@ class SyncEventDispatcherTest {
         )
     }
 
+    // --- AC-005-017 / AC-005-020 / REL-002 ----------------------------------
+    //
+    // ITEM_UPDATED on a file MUST also signal VersionRepository.onItemUpdated
+    // so a remote restore / pin / unpin / cleanup on another device refreshes
+    // the version list IF the version-history screen is open. The repository
+    // itself enforces the open-screen gate (ERR-008) — here we only pin that
+    // the dispatcher does the routing.
+
+    @Test
+    fun `ItemUpdated also signals VersionRepository onItemUpdated exactly once`() = runTest {
+        val conflictRepo = FakeConflictRepository()
+        val fileRepo = RecordingFileRepository().apply {
+            refreshItemResult = stubItem(id = "file-1", name = "notes.txt")
+        }
+        val versionRepo = RecordingVersionRepository()
+        val events = MutableSharedFlow<SyncEvent>(extraBufferCapacity = 8)
+        buildDispatcher(
+            events = events,
+            conflictRepository = conflictRepo,
+            fileRepository = fileRepo,
+            versionRepository = versionRepo,
+            scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler)),
+        )
+
+        events.emit(
+            SyncEvent.ItemUpdated(
+                itemId = "file-1",
+                parentId = null,
+                eventId = "1",
+            ),
+        )
+
+        assertEquals(
+            listOf("file-1"),
+            versionRepo.onItemUpdatedCalls,
+            "ITEM_UPDATED must signal versionRepository.onItemUpdated (AC-005-017 / -020)",
+        )
+    }
+
+    @Test
+    fun `non-ItemUpdated events never reach VersionRepository onItemUpdated`() = runTest {
+        // Pin the contract that the version-repo signal is gated by event
+        // type — CREATED / DELETED / FullSync / Conflict events MUST NOT
+        // burn a versions network call even when one of them touches a file
+        // that also has version history.
+        val conflictRepo = FakeConflictRepository()
+        val fileRepo = RecordingFileRepository().apply {
+            refreshItemResult = stubItem(id = "file-1")
+        }
+        val versionRepo = RecordingVersionRepository()
+        val events = MutableSharedFlow<SyncEvent>(extraBufferCapacity = 8)
+        buildDispatcher(
+            events = events,
+            conflictRepository = conflictRepo,
+            fileRepository = fileRepo,
+            versionRepository = versionRepo,
+            scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler)),
+        )
+
+        events.emit(SyncEvent.ItemCreated(itemId = "file-1", parentId = null, eventId = "1"))
+        events.emit(SyncEvent.ItemDeleted(itemId = "file-1", eventId = "2"))
+        events.emit(
+            SyncEvent.FileVersionConflictResolved(
+                fileId = "file-1",
+                kind = ConflictKind.KeepMine,
+                eventId = "3",
+            ),
+        )
+        events.emit(
+            SyncEvent.ItemOperationFailed(
+                itemId = "file-1",
+                operationId = "op-1",
+                errorCode = "GENERIC",
+                eventId = "4",
+            ),
+        )
+
+        assertEquals(
+            emptyList(),
+            versionRepo.onItemUpdatedCalls,
+            "only ITEM_UPDATED should route through VersionRepository.onItemUpdated",
+        )
+    }
+
+    @Test
+    fun `VersionRepository onItemUpdated throwing does not crash the dispatcher`() = runTest {
+        // The dispatcher's `runCatching { ... }` wrap means a thrown
+        // exception out of onItemUpdated MUST be absorbed — subsequent
+        // events have to keep flowing.
+        val conflictRepo = FakeConflictRepository()
+        val fileRepo = RecordingFileRepository().apply { refreshItemResult = stubItem(id = "file-1") }
+        val versionRepo = RecordingVersionRepository().apply {
+            errorToThrow = IllegalStateException("boom")
+        }
+        val events = MutableSharedFlow<SyncEvent>(extraBufferCapacity = 8)
+        buildDispatcher(
+            events = events,
+            conflictRepository = conflictRepo,
+            fileRepository = fileRepo,
+            versionRepository = versionRepo,
+            scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler)),
+        )
+
+        events.emit(SyncEvent.ItemUpdated(itemId = "file-1", parentId = null, eventId = "1"))
+        // A second event after the throw must still be processed — proves the
+        // collector loop wasn't terminated by the absorbed throwable.
+        events.emit(SyncEvent.ItemUpdated(itemId = "file-2", parentId = null, eventId = "2"))
+
+        assertEquals(
+            listOf("file-1", "file-2"),
+            versionRepo.onItemUpdatedCalls,
+            "dispatcher loop must survive a throwing onItemUpdated",
+        )
+    }
+
     @Test
     fun `ItemCreated routes through refreshItem`() = runTest {
         val conflictRepo = FakeConflictRepository()
@@ -356,6 +471,8 @@ class SyncEventDispatcherTest {
                 downloadDao = NoOpDownloadDao,
                 downloadRepository = NoOpDownloadRepository,
             ),
+        versionRepository: com.plcoding.foldio.versioning.domain.VersionRepository =
+            NoOpVersionRepository,
         scope: CoroutineScope,
     ): SyncEventDispatcher = SyncEventDispatcher(
         syncRepository = FakeSyncRepository(events),
@@ -371,6 +488,7 @@ class SyncEventDispatcherTest {
         sessionManager = FakeSessionManager(loggedIn = true),
         conflictRepository = conflictRepository,
         downloadsAligner = downloadsAligner,
+        versionRepository = versionRepository,
         applicationScope = scope,
         dispatchers = TestDispatcherProvider(),
         logger = NoOpLogger,
@@ -411,6 +529,60 @@ private object NoOpDownloadRepository : com.plcoding.foldio.downloads.domain.Dow
     override suspend fun cancelDownload(fileId: String) = Unit
     override suspend fun evictDownload(fileId: String) = Unit
     override fun observeDownloads() = kotlinx.coroutines.flow.flowOf(emptyList<com.plcoding.foldio.downloads.domain.DownloadStatus>())
+}
+
+/**
+ * Default-noop VersionRepository for SyncEventDispatcher tests — only the
+ * `onItemUpdated` hook fires on ITEM_UPDATED. The other surface area isn't
+ * exercised here (those tests belong in versioning/data/).
+ */
+private object NoOpVersionRepository : com.plcoding.foldio.versioning.domain.VersionRepository {
+    override fun observeVersions(fileId: String) =
+        kotlinx.coroutines.flow.flowOf(emptyList<com.plcoding.foldio.versioning.domain.Version>())
+    override suspend fun getCachedVersions(fileId: String): List<com.plcoding.foldio.versioning.domain.Version> = emptyList()
+    override suspend fun refreshVersions(fileId: String): com.plcoding.foldio.core.domain.util.Result<Unit, com.plcoding.foldio.core.domain.util.DataError> = Result.Success(Unit)
+    override suspend fun onItemUpdated(fileId: String) = Unit
+    override suspend fun getDownloadUrl(fileId: String, versionId: String): com.plcoding.foldio.core.domain.util.Result<com.plcoding.foldio.downloads.domain.DownloadUrlInfo, com.plcoding.foldio.core.domain.util.DataError> =
+        Result.Failure(com.plcoding.foldio.core.domain.util.DataError.Remote.UNKNOWN)
+    override suspend fun restoreVersion(fileId: String, versionId: String): com.plcoding.foldio.core.domain.util.Result<Unit, com.plcoding.foldio.core.domain.util.DataError> = Result.Success(Unit)
+    override suspend fun setPinned(fileId: String, versionId: String, pinned: Boolean): com.plcoding.foldio.core.domain.util.Result<Unit, com.plcoding.foldio.core.domain.util.DataError> = Result.Success(Unit)
+    override suspend fun deleteVersion(fileId: String, versionId: String): com.plcoding.foldio.core.domain.util.Result<Unit, com.plcoding.foldio.core.domain.util.DataError> = Result.Success(Unit)
+    override suspend fun cleanupNonPinnedVersions(fileId: String): com.plcoding.foldio.core.domain.util.Result<Int, com.plcoding.foldio.core.domain.util.DataError> = Result.Success(0)
+}
+
+/**
+ * Recording VersionRepository used by the three new ITEM_UPDATED → version
+ * routing tests. Captures every `onItemUpdated` call and optionally throws on
+ * demand to verify dispatcher-loop resilience. The other repository methods
+ * stay at no-op stubs because the dispatcher only touches `onItemUpdated`.
+ */
+private class RecordingVersionRepository : com.plcoding.foldio.versioning.domain.VersionRepository {
+    val onItemUpdatedCalls = mutableListOf<String>()
+    /** When non-null, [onItemUpdated] throws this BEFORE recording the call's id. */
+    var errorToThrow: Throwable? = null
+
+    override fun observeVersions(fileId: String) =
+        kotlinx.coroutines.flow.flowOf(emptyList<com.plcoding.foldio.versioning.domain.Version>())
+    override suspend fun getCachedVersions(fileId: String): List<com.plcoding.foldio.versioning.domain.Version> = emptyList()
+    override suspend fun refreshVersions(fileId: String): com.plcoding.foldio.core.domain.util.Result<Unit, com.plcoding.foldio.core.domain.util.DataError> = Result.Success(Unit)
+
+    override suspend fun onItemUpdated(fileId: String) {
+        errorToThrow?.let { e ->
+            onItemUpdatedCalls += fileId
+            // Reset the toggle so the NEXT call records normally — that's
+            // how the resilience test proves the loop is still alive.
+            errorToThrow = null
+            throw e
+        }
+        onItemUpdatedCalls += fileId
+    }
+
+    override suspend fun getDownloadUrl(fileId: String, versionId: String) =
+        Result.Failure(com.plcoding.foldio.core.domain.util.DataError.Remote.UNKNOWN)
+    override suspend fun restoreVersion(fileId: String, versionId: String) = Result.Success(Unit)
+    override suspend fun setPinned(fileId: String, versionId: String, pinned: Boolean) = Result.Success(Unit)
+    override suspend fun deleteVersion(fileId: String, versionId: String) = Result.Success(Unit)
+    override suspend fun cleanupNonPinnedVersions(fileId: String) = Result.Success(0)
 }
 
 // region Fakes ---------------------------------------------------------------------

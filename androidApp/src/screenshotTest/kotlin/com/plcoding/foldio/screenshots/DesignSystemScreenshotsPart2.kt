@@ -8,6 +8,14 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.DriveFileMove
+import androidx.compose.material.icons.filled.DriveFileRenameOutline
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
@@ -32,9 +40,12 @@ import com.plcoding.foldio.core.designsystem.components.FoldioNameCollisionDialo
 import com.plcoding.foldio.core.designsystem.components.FoldioRecentSearchesList
 import com.plcoding.foldio.core.designsystem.components.FoldioRenameDialog
 import com.plcoding.foldio.core.designsystem.components.FoldioSearchListItem
+import com.plcoding.foldio.core.designsystem.components.FoldioVersionActionsSheet
 import com.plcoding.foldio.core.designsystem.components.FoldioVersionCell
 import com.plcoding.foldio.core.designsystem.components.FoldioVersionRow
 import com.plcoding.foldio.core.designsystem.components.FoldioVersionState
+import com.plcoding.foldio.core.designsystem.components.VersionCellKind
+import com.plcoding.foldio.core.designsystem.components.VersionDeviceKind
 import com.plcoding.foldio.core.designsystem.components.FolderEntry
 import com.plcoding.foldio.core.designsystem.components.FolderTreeHeader
 import com.plcoding.foldio.core.designsystem.components.FolderTreeState
@@ -444,15 +455,18 @@ fun FoldioFolderTreeDrawerInvalidDarkPreview() {
 fun FoldioBottomSheetContentPreview() {
     // ItemActionsSheet structure mirrored as content-only since the
     // ModalBottomSheet host can't run in Compose Preview. Header (file icon
-    // + name + subtitle) + 6 actions (Rename / Move / Copy / Download /
-    // Share / Delete-red) + footer line.
+    // + name + subtitle) + 7 actions (Rename / Move / Copy / Download /
+    // Share / Versions / Delete-red) + footer line. The Versions row is the
+    // AC-005 entry-point extension to the File variant. Real icons rendered
+    // per Phase 6b Visual-Blocker #4.
     val actions = listOf(
-        BottomSheetAction(label = "Rename", icon = PlaceholderIconPart2, onClick = {}),
-        BottomSheetAction(label = "Move", icon = PlaceholderIconPart2, onClick = {}),
-        BottomSheetAction(label = "Copy", icon = PlaceholderIconPart2, onClick = {}),
-        BottomSheetAction(label = "Download", icon = PlaceholderIconPart2, onClick = {}),
-        BottomSheetAction(label = "Share", icon = PlaceholderIconPart2, onClick = {}),
-        BottomSheetAction(label = "Delete", icon = PlaceholderIconPart2, isDestructive = true, onClick = {}),
+        BottomSheetAction(label = "Rename", icon = Icons.Filled.DriveFileRenameOutline, onClick = {}),
+        BottomSheetAction(label = "Move", icon = Icons.Filled.DriveFileMove, onClick = {}),
+        BottomSheetAction(label = "Copy", icon = Icons.Filled.ContentCopy, onClick = {}),
+        BottomSheetAction(label = "Download", icon = Icons.Filled.Download, onClick = {}),
+        BottomSheetAction(label = "Share", icon = Icons.Filled.Share, onClick = {}),
+        BottomSheetAction(label = "Versions", icon = Icons.Filled.History, onClick = {}),
+        BottomSheetAction(label = "Delete", icon = Icons.Filled.Delete, isDestructive = true, onClick = {}),
     )
     FoldioTheme(darkTheme = true) {
         DarkSurfacePart2 {
@@ -806,32 +820,52 @@ fun FoldioVersionRowPreview() {
         DarkSurfacePart2 {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 FoldioVersionRow(
-                    label = "Version 4",
-                    timestamp = "Today, 11:32",
-                    actor = "you",
+                    versionLabel = "v5",
+                    timestamp = "Tue, 6:08 PM",
+                    deviceName = "MacBook Pro",
+                    sizeLabel = "4.5 MB",
+                    deviceKind = VersionDeviceKind.LAPTOP,
                     state = FoldioVersionState.CURRENT,
+                    isPinned = false,
                     onClick = {},
+                    onTogglePin = {},
+                    onOpenActions = {},
                 )
                 FoldioVersionRow(
-                    label = "Version 3",
-                    timestamp = "Yesterday, 16:14",
-                    actor = "Jordan",
+                    versionLabel = "v4",
+                    timestamp = "Tue, 5:42 PM",
+                    deviceName = "Pixel 7 Pro",
+                    sizeLabel = "4.4 MB",
+                    deviceKind = VersionDeviceKind.PHONE,
                     state = FoldioVersionState.PINNED,
+                    isPinned = true,
                     onClick = {},
+                    onTogglePin = {},
+                    onOpenActions = {},
                 )
                 FoldioVersionRow(
-                    label = "Version 2",
-                    timestamp = "Sun, 09:02",
-                    actor = "Pat",
+                    versionLabel = "v3",
+                    timestamp = "Tue, 4:18 PM",
+                    deviceName = "MacBook Pro",
+                    sizeLabel = "4.3 MB",
+                    deviceKind = VersionDeviceKind.LAPTOP,
                     state = FoldioVersionState.CONFLICT,
+                    isPinned = false,
                     onClick = {},
+                    onTogglePin = {},
+                    onOpenActions = {},
                 )
                 FoldioVersionRow(
-                    label = "Version 1",
-                    timestamp = "Last week",
-                    actor = "Sam",
+                    versionLabel = "v2",
+                    timestamp = "Mon, 9:15 AM",
+                    deviceName = "iPad Pro",
+                    sizeLabel = "4.2 MB",
+                    deviceKind = VersionDeviceKind.TABLET,
                     state = FoldioVersionState.DEFAULT,
+                    isPinned = false,
                     onClick = {},
+                    onTogglePin = {},
+                    onOpenActions = {},
                 )
             }
         }
@@ -850,15 +884,21 @@ fun FoldioVersionCellPreview() {
         DarkSurfacePart2 {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FoldioVersionCell(
-                    label = "v4",
-                    timestamp = "11:32",
-                    isSelected = true,
+                    kind = VersionCellKind.YOURS,
+                    deviceName = "Pixel 7 Pro",
+                    deviceKind = VersionDeviceKind.PHONE,
+                    timestamp = "Mar 15, 2:34 PM",
+                    sizeLabel = "2.1 MB",
+                    isSelected = false,
                     onClick = {},
                 )
                 FoldioVersionCell(
-                    label = "v3",
-                    timestamp = "Y'day",
-                    isSelected = false,
+                    kind = VersionCellKind.THEIRS,
+                    deviceName = "MacBook Pro",
+                    deviceKind = VersionDeviceKind.LAPTOP,
+                    timestamp = "Mar 15, 3:12 PM",
+                    sizeLabel = "2.3 MB",
+                    isSelected = true,
                     onClick = {},
                 )
             }

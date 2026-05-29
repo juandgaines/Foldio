@@ -73,6 +73,7 @@ val syncModule = module {
             sessionManager = get(),
             conflictRepository = get(),
             downloadsAligner = get(),
+            versionRepository = get(),
             applicationScope = get(qualifier = ApplicationScopeQualifier),
             dispatchers = get(),
             logger = get(),

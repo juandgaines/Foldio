@@ -23,6 +23,8 @@ import com.plcoding.foldio.core.database.DatabasePassphraseProvider
 import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
 import com.plcoding.foldio.core.domain.crypto.AndroidMasterKeyStore
 import com.plcoding.foldio.core.domain.crypto.MasterKeyStore
+import com.plcoding.foldio.deviceinfo.domain.AndroidDeviceInfoProvider
+import com.plcoding.foldio.deviceinfo.domain.DeviceInfoProvider
 import com.plcoding.foldio.core.preferences.OnboardingPreferences
 import com.plcoding.foldio.core.preferences.OnboardingPreferencesImpl
 import com.plcoding.foldio.settings.data.AndroidCacheManager
@@ -100,6 +102,7 @@ actual val platformModule: Module = module {
     single { DatabaseFactory(androidContext(), get()) }
     single { NetworkObserverImpl(androidContext()) } bind NetworkObserver::class
     single<DeviceIdProvider> { AndroidDeviceIdProvider(androidContext()) }
+    single<DeviceInfoProvider> { AndroidDeviceInfoProvider() }
     single { AuthDeepLinkRouter() }
     single { BiometricActivityHolder() }
     // PasswordKdf is bound once in authModule (commonMain) — its no-arg `expect`
@@ -175,7 +178,7 @@ actual val platformModule: Module = module {
             downloadCacheStore = get(),
             fileDecryptor = get(),
             fileContentResolver = get(),
-            uploadRepository = get(),
+            backgroundUploadScheduler = get(),
             editTempStore = get(),
             dispatchers = get<DispatcherProvider>(),
             logger = get(),
