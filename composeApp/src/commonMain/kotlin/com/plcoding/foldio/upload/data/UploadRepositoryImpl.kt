@@ -174,6 +174,47 @@ internal class UploadRepositoryImpl(
         val tempHandle = tempCipherStore.allocate(uploadId = "tmp-$fileId")
         val digest = ciphertextDigestFactory()
 
+        // Fix-7 (Option A, user #10): pre-emit a placeholder pending_uploads
+        // row BEFORE the encrypt pass so the Sync feed surfaces the upload
+        // immediately. Without this the row only appears after
+        // `/uploads/initiate` returns (~5s for large files), and an Edit
+        // save-back closing in the background means the user never sees it
+        // appear. PK is the client-generated `fileId` because the server's
+        // `uploadId` doesn't exist yet — observers special-case `preInit = 1`
+        // rows as Queued regardless of Worker / BGTask state so the row
+        // doesn't flicker through Failed for the encrypt window.
+        //
+        // The placeholder carries the truthful displayName / parentId / size
+        // so the Sync row renders correctly from the first frame; chunkCount
+        // / chunkSize / temporaryCipherFilePath are stamped in too so a
+        // cold-start scan that uses `deleteAllPreInit()` can clean up after
+        // a host process death without a half-mintable row hanging around.
+        val placeholderCreatedAt = Clock.System.now().toEpochMilliseconds()
+        pendingUploadDao.upsert(
+            PendingUploadEntity(
+                uploadId = fileId,
+                fileId = fileId,
+                versionId = versionId,
+                plaintextSize = plaintextSize,
+                chunkSize = chunkSize,
+                chunkCount = chunkCount,
+                lastSuccessfulChunk = -1,
+                temporaryCipherFilePath = tempHandle,
+                displayName = source.displayName,
+                mimeType = source.mimeType,
+                parentId = parentId,
+                baseVersionId = baseVersionId,
+                keepBothToken = keepBothToken,
+                // Empty SHA + empty expiresAt are sentinels — neither field is
+                // read off a `preInit = true` row, and they're stamped with
+                // real values when the row is promoted post-initiate.
+                expectedCiphertextSha256 = "",
+                expiresAt = "",
+                createdAt = placeholderCreatedAt,
+                preInit = true,
+            )
+        )
+
         try {
             encryptAllChunks(
                 source = source,
@@ -188,10 +229,18 @@ internal class UploadRepositoryImpl(
                 digest = digest,
             )
         } catch (e: CancellationException) {
-            withContext(NonCancellable) { tempCipherStore.delete(tempHandle) }
+            withContext(NonCancellable) {
+                tempCipherStore.delete(tempHandle)
+                // Drop the placeholder so the Sync feed doesn't keep a
+                // never-going-anywhere Queued row.
+                pendingUploadDao.delete(fileId)
+            }
             throw e
         } catch (e: Exception) {
-            withContext(NonCancellable) { tempCipherStore.delete(tempHandle) }
+            withContext(NonCancellable) {
+                tempCipherStore.delete(tempHandle)
+                pendingUploadDao.delete(fileId)
+            }
             return@withContext Result.Failure(
                 UploadError.SourceUnreadable(cause = e, detail = "encryption pass failed"),
             )
@@ -232,16 +281,28 @@ internal class UploadRepositoryImpl(
         val initiateResponse = when (val r = apiService.initiate(initiateRequest)) {
             is Result.Success -> r.data
             is Result.Failure -> {
-                withContext(NonCancellable) { tempCipherStore.delete(tempHandle) }
+                withContext(NonCancellable) {
+                    tempCipherStore.delete(tempHandle)
+                    // Drop the placeholder — initiate failed so no server
+                    // session exists and the row would otherwise sit in the
+                    // Sync feed as a stale Queued forever.
+                    pendingUploadDao.delete(fileId)
+                }
                 return@withContext Result.Failure(r.error.toUploadError())
             }
         }
 
         val uploadId = initiateResponse.uploadId
 
-        // Persist the resume record so the Worker (and cold-start retry) can
-        // pick up the in-flight session from `lastSuccessfulChunk + 1`. This
-        // is the canonical "this upload should be running" marker.
+        // Promote the placeholder to the real row keyed on the server-issued
+        // uploadId. Delete-then-upsert order matters: the Sync feed observers
+        // emit on every `pending_uploads` change, so we accept one transient
+        // empty-list tick (UI keeps prior frame) over a stale-row tick.
+        // `preInit = false` (default) on the real row, so observers stop
+        // special-casing it. createdAt is re-stamped here so the row's
+        // "age" reads from the real-row time, matching the previous
+        // single-insert-at-initiate-time behaviour for Sync feed ordering.
+        pendingUploadDao.delete(fileId)
         pendingUploadDao.upsert(
             PendingUploadEntity(
                 uploadId = uploadId,

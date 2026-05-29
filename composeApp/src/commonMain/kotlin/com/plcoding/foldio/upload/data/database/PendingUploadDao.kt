@@ -41,4 +41,15 @@ interface PendingUploadDao {
 
     @Query("DELETE FROM pending_uploads WHERE uploadId = :uploadId")
     suspend fun delete(uploadId: String)
+
+    /**
+     * Fix-7 (Option A) — discard any pre-init placeholder rows still in the
+     * table on cold start. A placeholder whose host process died before
+     * `/uploads/initiate` returned is unrecoverable (no server session to
+     * re-enter; the temp blob will be rewritten on the next encrypt pass) so
+     * we delete it eagerly rather than letting the Sync feed show a stale
+     * Queued row forever.
+     */
+    @Query("DELETE FROM pending_uploads WHERE preInit = 1")
+    suspend fun deleteAllPreInit()
 }

@@ -41,6 +41,20 @@ import androidx.room.PrimaryKey
  *    failure reason for a Failed row that survived process death (the
  *    transient `UploadTerminalEvent.Failed` is gone after a restart).
  *    `null` while the upload is Queued / Uploading or never failed.
+ *  - `preInit` — Fix-7 (Option A, user #10): `true` for the placeholder row
+ *    inserted at the start of
+ *    [com.plcoding.foldio.upload.data.UploadRepositoryImpl.upload] so the
+ *    Sync feed surfaces the upload while encrypt + initiate is running.
+ *    The placeholder is keyed on the client-generated `fileId` (the
+ *    server-issued `uploadId` doesn't exist until `/uploads/initiate`
+ *    returns); on initiate success the placeholder is deleted and the real
+ *    row inserted in the same DAO transaction. Observers (Android
+ *    WorkInfo + iOS BGTask) classify `preInit = true` rows as Queued
+ *    regardless of platform run-state so the placeholder doesn't flicker
+ *    through Failed during the encrypt window. The flag also signals
+ *    "ignore on cold-start resume" — a placeholder whose host process
+ *    died before initiate finished is unrecoverable (no server session
+ *    to re-enter) and the temp blob is wiped on the next encrypt pass.
  *
  * Index on `(lastSuccessfulChunk, expiresAt)` is omitted — the table is
  * expected to hold at most a handful of rows at any time (one per
@@ -69,4 +83,5 @@ data class PendingUploadEntity(
     val expiresAt: String,
     val createdAt: Long,
     val lastErrorCode: String? = null,
+    val preInit: Boolean = false,
 )

@@ -281,6 +281,9 @@ private class BatchFakePendingUploadDao : PendingUploadDao {
         rows[uploadId] = rows[uploadId]!!.copy(lastErrorCode = code)
     }
     override suspend fun delete(uploadId: String) { rows.remove(uploadId) }
+    override suspend fun deleteAllPreInit() {
+        rows.values.filter { it.preInit }.forEach { rows.remove(it.uploadId) }
+    }
 }
 
 private class BatchFakeDeviceInfoProvider : DeviceInfoProvider {
