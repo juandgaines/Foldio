@@ -511,6 +511,46 @@ class FileBrowserViewModelTest {
         job.cancel()
     }
 
+    // --- AC-005-003: Versions entry routes through the browser VM ------------
+
+    @Test
+    fun `OnShowVersionsClick on a File item emits NavigateToVersions with id and name`() = runTest {
+        val item = sampleItems(1).first() // FileType.REGULAR
+        val viewModel = createViewModel()
+        val events = mutableListOf<FileBrowserEvent>()
+        val job = launch { viewModel.events.toList(events) }
+
+        viewModel.onAction(FileBrowserAction.OnShowVersionsClick(item))
+        runCurrent()
+
+        val navigate = events.filterIsInstance<FileBrowserEvent.NavigateToVersions>().firstOrNull()
+        assertEquals(item.id, navigate?.itemId)
+        assertEquals(item.name, navigate?.itemName)
+
+        job.cancel()
+    }
+
+    @Test
+    fun `OnShowVersionsClick on a Folder item is a noop`() = runTest {
+        // The actions sheet hides the "Versions" entry for Kind=Folder; this is
+        // the defensive guard in the VM (FileType.FOLDER short-circuits the
+        // dispatch).
+        val folder = sampleItems(1).first().copy(type = FileType.FOLDER, currentVersionId = null)
+        val viewModel = createViewModel()
+        val events = mutableListOf<FileBrowserEvent>()
+        val job = launch { viewModel.events.toList(events) }
+
+        viewModel.onAction(FileBrowserAction.OnShowVersionsClick(folder))
+        runCurrent()
+
+        assertTrue(
+            events.none { it is FileBrowserEvent.NavigateToVersions },
+            "folder rows must not navigate to Version History",
+        )
+
+        job.cancel()
+    }
+
     // --- helpers --------------------------------------------------------------
 
     private fun enterSelectionWith(viewModel: FileBrowserViewModel, items: List<Item>) {
