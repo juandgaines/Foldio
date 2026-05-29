@@ -14,6 +14,7 @@ import com.plcoding.foldio.sync.domain.SyncDispatcherEvent
 import com.plcoding.foldio.sync.domain.SyncEvent
 import com.plcoding.foldio.sync.domain.SyncPreferences
 import com.plcoding.foldio.sync.domain.SyncRepository
+import com.plcoding.foldio.versioning.domain.VersionRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.BufferOverflow
@@ -62,6 +63,7 @@ internal class SyncEventDispatcher(
     private val sessionManager: SessionManager,
     private val conflictRepository: ConflictRepository,
     private val downloadsAligner: com.plcoding.foldio.downloads.data.DownloadsAligner,
+    private val versionRepository: VersionRepository,
     private val applicationScope: CoroutineScope,
     private val dispatchers: DispatcherProvider,
     private val logger: FoldioLogger,
@@ -149,7 +151,23 @@ internal class SyncEventDispatcher(
             // refresh, the downloads aligner mirrors the new displayName onto
             // the downloads table (issue #150).
             is SyncEvent.ItemCreated -> refreshItem(event.itemId)
-            is SyncEvent.ItemUpdated -> refreshItem(event.itemId)
+            is SyncEvent.ItemUpdated -> {
+                refreshItem(event.itemId)
+                // AC-005-017 / AC-005-020 / REL-002: a remote restore /
+                // pin / unpin / cleanup surfaces as ITEM_UPDATED for the
+                // file. Hand it to the version repo, which refreshes the
+                // list ONLY when a `observeVersions(itemId)` subscriber is
+                // active — satisfying ERR-008's "no network call when the
+                // versions screen isn't open".
+                runCatching {
+                    withContext(dispatchers.io) {
+                        versionRepository.onItemUpdated(event.itemId)
+                    }
+                }.onFailure {
+                    if (it is CancellationException) throw it
+                    logger.warn(TAG, "versionRepository.onItemUpdated failed for ${event.itemId}", it)
+                }
+            }
             is SyncEvent.ItemDeleted -> {
                 invalidate(event.itemId)
                 runCatching {

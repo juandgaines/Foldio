@@ -72,6 +72,8 @@ import org.koin.compose.koinInject
 import com.plcoding.foldio.downloads.presentation.offline.OfflineFilesEvent
 import com.plcoding.foldio.downloads.presentation.offline.OfflineFilesScreen
 import com.plcoding.foldio.downloads.presentation.offline.OfflineFilesViewModel
+import com.plcoding.foldio.versioning.presentation.FileVersionsScreenRoot
+import com.plcoding.foldio.versioning.presentation.FileVersionsViewModel
 import org.koin.compose.viewmodel.koinViewModel
 import org.koin.core.parameter.parametersOf
 
@@ -162,6 +164,14 @@ fun NavGraphBuilder.homeNavGraph(navController: NavController) {
                 when (event) {
                     is FileBrowserEvent.NavigateToFileDetail -> {
                         // File detail screen is a future wave
+                    }
+                    is FileBrowserEvent.NavigateToVersions -> {
+                        navController.navigate(
+                            FileVersionsRoute(
+                                fileId = event.itemId,
+                                fileName = event.itemName,
+                            ),
+                        )
                     }
                     is FileBrowserEvent.NavigateToSearch -> {
                         navController.navigate(
@@ -660,5 +670,29 @@ fun NavGraphBuilder.homeNavGraph(navController: NavController) {
         // UPG-014: MovePickerRoute + BatchMovePickerRoute composable
         // destinations removed. The Move picker is now a dialog hosted from
         // FileBrowserScreen.
+
+        // Per-file Version History screen (AC-005). The route carries
+        // (fileId, fileName); the VM receives them as primitives via
+        // `parametersOf(...)` per `feedback_presentation_patterns`. The
+        // preview-of-past-version surface (AC-005-010) is not yet a
+        // composable destination — the OpenPreview event is a no-op until
+        // the viewer feature lands; presentation contract is complete.
+        composable<FileVersionsRoute> { backStackEntry ->
+            val route = backStackEntry.toRoute<FileVersionsRoute>()
+            val viewModel = koinViewModel<FileVersionsViewModel>(
+                parameters = { parametersOf(route.fileId, route.fileName) },
+            )
+            FileVersionsScreenRoot(
+                viewModel = viewModel,
+                onNavigateBack = { navController.popBackStack() },
+                onOpenPreview = { _, _ ->
+                    // TODO(file-versioning-preview): wire the past-version
+                    //  preview destination (decrypt-on-access viewer, R5.4 /
+                    //  ADR-019) once the viewer composable lands. For now the
+                    //  dispatch is intentional + observable but the
+                    //  destination route doesn't exist.
+                },
+            )
+        }
     }
 }

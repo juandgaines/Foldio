@@ -10,6 +10,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FileCopy
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
@@ -31,6 +32,7 @@ import foldio.composeapp.generated.resources.action_download
 import foldio.composeapp.generated.resources.action_move
 import foldio.composeapp.generated.resources.action_rename
 import foldio.composeapp.generated.resources.action_share
+import foldio.composeapp.generated.resources.versions_action_versions
 import org.jetbrains.compose.resources.stringResource
 
 // ---------------------------------------------------------------------------
@@ -111,6 +113,10 @@ sealed interface ItemActionsKind {
  * @param onCopy Always shown.
  * @param onDownload File-only — ignored for folders.
  * @param onShare File-only — ignored for folders.
+ * @param onShowVersions File-only — opens the per-file Version History screen
+ *   (AC-005-003). Inserted between Share and Delete in the file variant per
+ *   design-cache §7 resolution. Ignored for folders (folders have no
+ *   versions). Callers that don't yet wire versioning can pass a no-op.
  * @param onDelete Always shown (destructive tint).
  * @param onDismiss Sheet drag-to-dismiss / scrim tap.
  * @param footerText Optional muted footer line ("Modified Mar 13, 2026 ·
@@ -132,6 +138,7 @@ fun FoldioItemActionsSheet(
     onDelete: () -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
+    onShowVersions: () -> Unit = {},
     footerText: String? = null,
     sheetState: SheetState = rememberModalBottomSheetState(),
 ) {
@@ -142,6 +149,7 @@ fun FoldioItemActionsSheet(
         onCopy = onCopy,
         onDownload = onDownload,
         onShare = onShare,
+        onShowVersions = onShowVersions,
         onDelete = onDelete,
     )
 
@@ -211,6 +219,7 @@ private fun actionsForKind(
     onCopy: () -> Unit,
     onDownload: () -> Unit,
     onShare: () -> Unit,
+    onShowVersions: () -> Unit,
     onDelete: () -> Unit,
 ): List<BottomSheetAction> {
     val renameLabel = stringResource(Res.string.action_rename)
@@ -218,6 +227,7 @@ private fun actionsForKind(
     val copyLabel = stringResource(Res.string.action_copy)
     val downloadLabel = stringResource(Res.string.action_download)
     val shareLabel = stringResource(Res.string.action_share)
+    val versionsLabel = stringResource(Res.string.versions_action_versions)
     val deleteLabel = stringResource(Res.string.action_delete)
 
     return buildList {
@@ -239,6 +249,16 @@ private fun actionsForKind(
                 ),
             )
             add(BottomSheetAction(icon = Icons.Filled.Share, label = shareLabel, onClick = onShare))
+            // AC-005-003 / design-cache §7 — "Versions" entry inserted between
+            // Share and Delete. Folder variant intentionally omits this row
+            // (folders have no version history).
+            add(
+                BottomSheetAction(
+                    icon = Icons.Filled.History,
+                    label = versionsLabel,
+                    onClick = onShowVersions,
+                ),
+            )
         }
         add(
             BottomSheetAction(

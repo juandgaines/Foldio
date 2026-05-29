@@ -16,6 +16,8 @@ import com.plcoding.foldio.filemanagement.data.database.RecentSearchEntity
 import com.plcoding.foldio.filemanagement.data.database.RecentSearchesDao
 import com.plcoding.foldio.upload.data.database.PendingUploadDao
 import com.plcoding.foldio.upload.data.database.PendingUploadEntity
+import com.plcoding.foldio.versioning.data.database.VersionDao
+import com.plcoding.foldio.versioning.data.database.VersionEntity
 
 @Database(
     entities = [
@@ -26,8 +28,9 @@ import com.plcoding.foldio.upload.data.database.PendingUploadEntity
         RecentSearchEntity::class,
         PendingUploadEntity::class,
         DownloadEntity::class,
+        VersionEntity::class,
     ],
-    version = 6
+    version = 7
 )
 @ConstructedBy(FoldioDatabaseConstructor::class)
 abstract class FoldioDatabase : RoomDatabase() {
@@ -37,6 +40,7 @@ abstract class FoldioDatabase : RoomDatabase() {
     abstract fun recentSearchesDao(): RecentSearchesDao
     abstract fun pendingUploadDao(): PendingUploadDao
     abstract fun downloadDao(): DownloadDao
+    abstract fun versionDao(): VersionDao
 }
 
 @Suppress("NO_ACTUAL_FOR_EXPECT")

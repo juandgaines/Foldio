@@ -142,6 +142,12 @@ data class FoldioExtendedColors(
     val fileKindArchives: Color,
     val fileKindOther: Color,
     val fileKindVersionHistory: Color,
+    // AC-005 (file-versioning): pin glyph tint used on `FoldioVersionRow` and
+    // related per-version surfaces. Distinct token (rather than reusing
+    // `warning`) so the version-pin affordance can evolve independently of the
+    // generic warning semantic. Bound to `FoldioWarning` (#F5A623) in both
+    // light + dark variants for v1.
+    val versionPin: Color,
 )
 
 // DSM-004 — Figma 828:294 (storage-card Row) + 2235:13979 (storage-breakdown-card)
@@ -173,6 +179,7 @@ val LightExtendedColors = FoldioExtendedColors(
     fileKindArchives = FoldioFileKindArchives,
     fileKindOther = FoldioFileKindOther,
     fileKindVersionHistory = FoldioFileKindVersionHistory,
+    versionPin = FoldioWarning,
 )
 
 val DarkExtendedColors = FoldioExtendedColors(
@@ -193,6 +200,7 @@ val DarkExtendedColors = FoldioExtendedColors(
     fileKindArchives = FoldioFileKindArchives,
     fileKindOther = FoldioFileKindOther,
     fileKindVersionHistory = FoldioFileKindVersionHistory,
+    versionPin = FoldioWarning,
 )
 
 val LocalFoldioExtendedColors = staticCompositionLocalOf { LightExtendedColors }

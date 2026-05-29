@@ -4,6 +4,8 @@ import com.plcoding.foldio.upload.domain.BackgroundUploadScheduler
 
 import com.plcoding.foldio.auth.test.FakeNetworkObserver
 import com.plcoding.foldio.core.domain.crypto.ChunkCipher
+import com.plcoding.foldio.deviceinfo.domain.DeviceInfo
+import com.plcoding.foldio.deviceinfo.domain.DeviceInfoProvider
 import com.plcoding.foldio.core.domain.crypto.MasterKey
 import com.plcoding.foldio.core.domain.crypto.MasterKeyVault
 import com.plcoding.foldio.core.domain.crypto.defaultChunkCipher
@@ -78,8 +80,8 @@ class UploadRepositoryImplBatchTest {
         dispatchers = dispatchers,
         networkObserver = networkObserver,
         backgroundUploadScheduler = scheduler,
+        deviceInfoProvider = BatchFakeDeviceInfoProvider(),
         uuidFactory = { uuidIterator.next() },
-        deviceName = "TestDevice",
     )
 
     private fun seedInitiateQueue(count: Int) {
@@ -281,6 +283,15 @@ private class BatchFakePendingUploadDao : PendingUploadDao {
     override suspend fun delete(uploadId: String) { rows.remove(uploadId) }
 }
 
+private class BatchFakeDeviceInfoProvider : DeviceInfoProvider {
+    override fun getDeviceInfo(): DeviceInfo =
+        DeviceInfo(
+            deviceName = "TestDevice",
+            osVersion = "Test 1.0",
+            platformName = "Test",
+        )
+}
+
 private class BatchFakeBackgroundUploadScheduler : BackgroundUploadScheduler {
     val enqueueCalls = mutableListOf<String>()
     val cancelCalls = mutableListOf<String>()
@@ -300,6 +311,12 @@ private class BatchFakeBackgroundUploadScheduler : BackgroundUploadScheduler {
     override suspend fun cancelAllUploads() {
         cancelAllUploadsCallCount++
     }
+
+    override suspend fun enqueueExternalEditUpload(
+        existingFileId: String,
+        tempFilePath: String,
+        baseVersionId: String,
+    ) = Unit
 }
 
 private class BatchFakeUploadApiService : UploadApiService(io.ktor.client.HttpClient { }) {

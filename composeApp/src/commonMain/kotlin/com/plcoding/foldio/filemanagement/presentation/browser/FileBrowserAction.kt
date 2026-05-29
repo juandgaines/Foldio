@@ -136,6 +136,14 @@ sealed interface FileBrowserAction {
      */
     data class OnEditClick(val item: Item) : FileBrowserAction
 
+    /**
+     * AC-005-003: open the per-file Version History screen for [item]. The VM
+     * emits [FileBrowserEvent.NavigateToVersions] carrying `(itemId, itemName)`;
+     * the host NavGraph navigates to `FileVersionsRoute(...)`. Folder rows
+     * never dispatch this — the actions sheet hides the row for `Kind=Folder`.
+     */
+    data class OnShowVersionsClick(val item: Item) : FileBrowserAction
+
     // UPG-002 R3: sort + filter (AC UPG-002-016, UPG-002-019..021)
 
     /**

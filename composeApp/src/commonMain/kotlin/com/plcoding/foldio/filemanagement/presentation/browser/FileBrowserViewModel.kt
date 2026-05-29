@@ -338,6 +338,8 @@ class FileBrowserViewModel(
             is FileBrowserAction.OnDownloadClick -> onDownloadClick(action.item)
             // Track D (ADR-020): download-gated SAF external-edit round-trip.
             is FileBrowserAction.OnEditClick -> onEditClick(action.item)
+            // AC-005-003: open the per-file Version History screen.
+            is FileBrowserAction.OnShowVersionsClick -> onShowVersionsClick(action.item)
             FileBrowserAction.CancelAllBatchUploads -> cancelAllBatchUploads()
             is FileBrowserAction.CancelBatchUploadRow -> cancelBatchUploadRow(action.uploadId)
             is FileBrowserAction.RetryBatchUploadRow -> retryBatchUploadRow(action.uploadId)
@@ -1231,6 +1233,24 @@ class FileBrowserViewModel(
      * stays pure (only flips `editGatingItemId`). `CancellationException`
      * propagates so VM teardown cancels cleanly.
      */
+    /**
+     * AC-005-003: open the per-file Version History screen. Folder rows are
+     * a no-op — the actions sheet hides the "Versions" entry for
+     * `Kind=Folder`; the guard here defends against an unexpected dispatch.
+     */
+    private fun onShowVersionsClick(item: Item) {
+        if (item.type == FileType.FOLDER) return
+        dismissDialogs()
+        viewModelScope.launch {
+            eventChannel.send(
+                FileBrowserEvent.NavigateToVersions(
+                    itemId = item.id,
+                    itemName = item.name,
+                ),
+            )
+        }
+    }
+
     private fun onEditClick(item: Item) {
         if (item.type == FileType.FOLDER) return
         val versionId = item.currentVersionId ?: return

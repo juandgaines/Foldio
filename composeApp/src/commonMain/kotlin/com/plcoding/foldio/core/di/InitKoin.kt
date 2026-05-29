@@ -12,6 +12,7 @@ import com.plcoding.foldio.home.di.homeModule
 import com.plcoding.foldio.settings.di.settingsModule
 import com.plcoding.foldio.sync.di.syncModule
 import com.plcoding.foldio.upload.di.uploadModule
+import com.plcoding.foldio.versioning.di.versioningModule
 import org.koin.core.context.startKoin
 import org.koin.dsl.KoinAppDeclaration
 import org.koin.dsl.module
@@ -65,6 +66,9 @@ fun initKoin(
             settingsModule,
             downloadsModule,
             externalEditModule,
+            // [FUTURE-PHASE] STUB — empty scaffold registered so DI compiles
+            // today. Filled in by the Versioning feature pipeline run.
+            versioningModule,
         )
     }
     // Wave 3: the SSE event dispatcher binds `SyncRepository.events` to cache

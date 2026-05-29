@@ -70,7 +70,7 @@ import com.plcoding.foldio.core.designsystem.components.HorizontalSpacer
 import com.plcoding.foldio.core.designsystem.components.InlineCardKind
 import com.plcoding.foldio.core.designsystem.components.OperationsPillState
 import com.plcoding.foldio.core.designsystem.util.currentDeviceConfiguration
-import com.plcoding.foldio.core.domain.util.formatFileSize
+import com.plcoding.foldio.core.presentation.util.formatFileSize
 import com.plcoding.foldio.core.designsystem.theme.extended
 import com.plcoding.foldio.sync.domain.SyncStatus
 import com.plcoding.foldio.core.presentation.uploadErrorCodeToUiText
