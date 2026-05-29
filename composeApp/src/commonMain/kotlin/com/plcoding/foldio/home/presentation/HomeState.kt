@@ -23,12 +23,7 @@ data class HomeState(
      * the session source resolves; UI falls back to "?" during the gap.
      */
     val userInitial: String? = null,
-    /**
-     * Issue #180 — `true` while a pull-to-refresh gesture is in flight.
-     * Drives the `FoldioPullToRefresh` indicator wrapping the Home body.
-     * Distinct from `isLoading` (which is reserved for the initial-load
-     * skeleton gate via [isInitialLoading]).
-     */
+    /** `true` while pull-to-refresh is in flight. Kept separate from `isLoading` so the initial-load skeleton is not re-triggered. */
     val isRefreshing: Boolean = false,
     /**
      * PR #63 fix-loop-2 — when both the storage and recents loads fail AND

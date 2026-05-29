@@ -144,14 +144,7 @@ fun HomeScreen(
                     HomeFullErrorState(onAction = onAction)
                 }
                 else -> {
-                    // Issue #180 — wrap the populated Home body with the DS
-                    // pull-to-refresh atom. The action routes back to the VM
-                    // which re-fetches storage usage + recents in parallel and
-                    // toggles `state.isRefreshing` while in flight. The
-                    // initial-load skeleton + full-error branches above own
-                    // their own composition and intentionally sit outside the
-                    // pull-to-refresh wrapper (no scrollable content + no
-                    // populated body to refresh).
+                    // Skeleton and full-error branches are intentionally outside — they have no scrollable content to refresh.
                     FoldioPullToRefresh(
                         isRefreshing = state.isRefreshing,
                         onRefresh = { onAction(HomeAction.OnPullToRefresh) },

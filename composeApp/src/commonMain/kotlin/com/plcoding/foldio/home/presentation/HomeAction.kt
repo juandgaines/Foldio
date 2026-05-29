@@ -4,14 +4,6 @@ import com.plcoding.foldio.filemanagement.domain.Item
 
 sealed interface HomeAction {
     data object Refresh : HomeAction
-    /**
-     * Issue #180 — pull-to-refresh gesture from [FoldioPullToRefresh] wrapping
-     * the Home body. Re-fetches storage usage + recents in parallel and flips
-     * `state.isRefreshing` while in flight. Routes through the same data path
-     * as [Refresh] but owns the visible indicator state; the existing
-     * `isLoading` flag is reserved for the initial-load skeleton gate
-     * (`isInitialLoading`) and must not double as the pull-indicator signal.
-     */
     data object OnPullToRefresh : HomeAction
     data object RetrySyncConnection : HomeAction
     data object DismissError : HomeAction

@@ -180,25 +180,7 @@ class HomeViewModel(
         }
     }
 
-    /**
-     * Issue #180 — pull-to-refresh entry point. Distinct from [loadAll]:
-     * - Flips `isRefreshing` (drives the [FoldioPullToRefresh] indicator)
-     *   while in flight, never `isLoading` (which gates the initial-load
-     *   skeleton).
-     * - Both fetches run in parallel via `async`; [applyResults] is called
-     *   once both Results are available. The repo `Result<,>`-typed contract
-     *   means failures are surfaced as Failure data, not exceptions —
-     *   `await()` provides the happens-before edge between the child
-     *   coroutines and the parent, so the projection sees fully-published
-     *   results.
-     * - Surfaces failures via [applyResults] (same projection [loadAll]
-     *   uses, so the inline-error/full-error semantics stay consistent).
-     * - Toggles `isRefreshing` off in `finally` so a cancelled scope still
-     *   clears the indicator on the next emission.
-     *
-     * Cached data on the [HomeState] is retained while the refresh runs —
-     * the UI keeps painting the previously loaded body under the indicator.
-     */
+    // `isRefreshing` is cleared in `finally` so cancellation always resets the indicator.
     private fun refreshAll() {
         viewModelScope.launch {
             _state.update { it.copy(isRefreshing = true, inlineError = null) }

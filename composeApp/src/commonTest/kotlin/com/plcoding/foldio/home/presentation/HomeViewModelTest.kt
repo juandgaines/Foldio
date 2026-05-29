@@ -223,7 +223,7 @@ class HomeViewModelTest {
         job.cancel()
     }
 
-    // --- Issue #180 — pull-to-refresh ---------------------------------------
+    // --- pull-to-refresh ---------------------------------------------------
 
     @Test
     fun `OnPullToRefresh toggles isRefreshing and re-fetches storage plus recents`() = runTest {
