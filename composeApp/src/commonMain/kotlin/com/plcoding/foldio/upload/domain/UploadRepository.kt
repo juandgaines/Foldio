@@ -171,39 +171,6 @@ interface UploadRepository {
     ): Result<Item, UploadError>
 
     /**
-     * Edit save-back Worker entry point (#10): performs the encrypt → initiate
-     * → persist → enqueue-chunk-Worker pipeline of [upload] but accepts the
-     * master key as a parameter so the Worker NEVER reads `MasterKeyVault`.
-     *
-     * Used by `ExternalEditUploadWorker` (Android only — External Edit is
-     * Android-only per ADR-020). The Worker calls this with the key it
-     * unwraps from [com.plcoding.foldio.upload.data.WorkerMasterKeyProvider].
-     *
-     * Returns the server-issued `uploadId` once initiate lands (the same
-     * contract as [upload]). The chunk PUT loop runs in the regular
-     * [com.plcoding.foldio.upload.data.UploadWorker] enqueued by this method;
-     * the Worker that called this finishes once initiate completes.
-     *
-     * @param source the editor temp file wrapped as a [SourceFile].
-     * @param parentId the parent folder of the existing item (resolved from
-     *                 `FileRepository.getCachedItem(existingFileId)` by the
-     *                 calling Worker).
-     * @param baseVersionId the open-time version the editor decrypted from
-     *                      (OCC base — spec 007).
-     * @param existingFileId the file's existing id; ZK §10 requires sealing
-     *                       the new version against it.
-     * @param masterKey externally-provided master key (Worker reads from
-     *                  `WorkerMasterKeyProvider`).
-     */
-    suspend fun uploadExternalEdit(
-        source: SourceFile,
-        parentId: String?,
-        baseVersionId: String,
-        existingFileId: String,
-        masterKey: MasterKey,
-    ): Result<String, UploadError>
-
-    /**
      * W5a — re-initiate a session-expired upload by opening a FRESH server
      * session and re-uploading the EXISTING encrypted chunks. No re-encryption.
      *

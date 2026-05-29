@@ -18,7 +18,6 @@ import com.plcoding.foldio.filemanagement.domain.PaginatedItems
 import com.plcoding.foldio.filemanagement.domain.SortBy
 import com.plcoding.foldio.filemanagement.domain.SortOrder
 import com.plcoding.foldio.core.domain.storage.StorageUsage
-import com.plcoding.foldio.upload.domain.BackgroundUploadScheduler
 import com.plcoding.foldio.upload.domain.BatchUploadEntry
 import com.plcoding.foldio.upload.domain.SourceFile
 import com.plcoding.foldio.upload.domain.UploadError
@@ -69,6 +68,7 @@ internal class RecordingFileContentResolver(
     override suspend fun loadPlaintext(
         fileId: String,
         versionId: String,
+        plaintextSize: Long,
     ): Result<ByteArray, DataError> {
         loadCount++
         return Result.Success(plaintext)
@@ -124,47 +124,11 @@ internal class RecordingFileDecryptor(
     override suspend fun decrypt(
         fileId: String,
         versionId: String,
+        plaintextSize: Long,
         ciphertext: ByteArray,
     ): ByteArray {
         decryptCount++
         return plaintext
-    }
-}
-
-/**
- * Records every Edit-save-back enqueue so a test can assert the coordinator
- * routes through the scheduler (Fix-7) instead of calling
- * `UploadRepository.upload(...)` synchronously. Mirrors the
- * `RecordingUploadRepository` contract on the fields the OCC tests assert.
- */
-internal class RecordingBackgroundUploadScheduler : BackgroundUploadScheduler {
-    var enqueueExternalEditCount = 0
-        private set
-    var lastExternalEditFileId: String? = null
-        private set
-    var lastExternalEditBaseVersionId: String? = null
-        private set
-    var lastExternalEditTempFilePath: String? = null
-        private set
-
-    val enqueueUploadCalls = mutableListOf<String>()
-
-    override suspend fun enqueueUpload(uploadId: String) {
-        enqueueUploadCalls += uploadId
-    }
-
-    override suspend fun cancelUpload(uploadId: String) = Unit
-    override suspend fun cancelAllUploads() = Unit
-
-    override suspend fun enqueueExternalEditUpload(
-        existingFileId: String,
-        tempFilePath: String,
-        baseVersionId: String,
-    ) {
-        enqueueExternalEditCount++
-        lastExternalEditFileId = existingFileId
-        lastExternalEditTempFilePath = tempFilePath
-        lastExternalEditBaseVersionId = baseVersionId
     }
 }
 
@@ -207,21 +171,6 @@ internal class RecordingUploadRepository : UploadRepository {
 
     override suspend fun resumeUpload(uploadId: String, masterKey: MasterKey) =
         Result.Failure(UploadError.SourceUnreadable())
-
-    override suspend fun uploadExternalEdit(
-        source: SourceFile,
-        parentId: String?,
-        baseVersionId: String,
-        existingFileId: String,
-        masterKey: MasterKey,
-    ): Result<String, UploadError> {
-        // Mirrors the upload(...) recorder so the same OCC assertions work
-        // when a future test drives the Worker entry point directly.
-        uploadCount++
-        lastBaseVersionId = baseVersionId
-        lastExistingFileId = existingFileId
-        return Result.Success("upload-external-edit-1")
-    }
 
     override suspend fun reinitiate(uploadId: String) =
         Result.Failure(UploadError.SourceUnreadable())
