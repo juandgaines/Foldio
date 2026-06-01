@@ -9,6 +9,7 @@ import foldio.composeapp.generated.resources.error_active_upload
 import foldio.composeapp.generated.resources.error_circular_move
 import foldio.composeapp.generated.resources.error_duplicate_name
 import foldio.composeapp.generated.resources.error_version_conflict
+import foldio.composeapp.generated.resources.upload_error_storage_quota_exceeded
 
 /**
  * Maps a file-management error to UiText. Keeps feature-specific conflict
@@ -19,6 +20,8 @@ fun FileManagementError.toUiText(): UiText = when (this) {
     FileManagementError.CircularMove -> UiText.Resource(Res.string.error_circular_move)
     is FileManagementError.VersionConflict -> UiText.Resource(Res.string.error_version_conflict)
     FileManagementError.ActiveUpload -> UiText.Resource(Res.string.error_active_upload)
+    FileManagementError.StorageQuotaExceeded ->
+        UiText.Resource(Res.string.upload_error_storage_quota_exceeded)
 }
 
 /**

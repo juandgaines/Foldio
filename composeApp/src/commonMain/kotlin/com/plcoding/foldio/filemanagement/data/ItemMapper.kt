@@ -118,6 +118,25 @@ internal fun BatchFailedItemDto.toDomain(): BatchFailedItem = BatchFailedItem(
     name = name,
 )
 
+internal fun com.plcoding.foldio.filemanagement.data.dto.FolderCopyAcceptedDto.toDomain(): BatchOperationHandle =
+    // Folder copy returns no totalItems up-front (the server enumerates
+    // descendants asynchronously); UI surfaces "starting…" until SSE /
+    // status carries the real count.
+    BatchOperationHandle(operationId = operationId, totalItems = 0)
+
+internal fun com.plcoding.foldio.filemanagement.data.dto.FolderCopyStatusDto.toDomain(): com.plcoding.foldio.filemanagement.domain.FolderCopyStatus =
+    com.plcoding.foldio.filemanagement.domain.FolderCopyStatus(
+        operationId = operationId,
+        status = parseBatchStatus(status),
+        totalItems = totalItems,
+        processedItems = processedItems,
+        failedItemsCount = failedItems,
+        newFolderId = newFolderId,
+        failureKind = parseBatchFailureKind(failureKind),
+        errorCode = errorCode,
+        failedItems = failedItemsDetail.map { it.toDomain() },
+    )
+
 private fun parseBatchStatus(raw: String): BatchStatus =
     runCatching { BatchStatus.valueOf(raw) }.getOrDefault(BatchStatus.UNKNOWN)
 

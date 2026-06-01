@@ -141,6 +141,25 @@ class SyncEventMapperTest {
         assertEquals("op-2", event.operationId)
     }
 
+    // AC-DEK-SSE-001 — COPY operationType parses cleanly through the three OPERATION_* events.
+    @Test
+    fun `OPERATION_PROGRESS with COPY operationType maps to OperationProgress not Unknown`() {
+        val event = parse(
+            """
+            {
+              "eventId": 70,
+              "eventType": "OPERATION_PROGRESS",
+              "operationId": "op-copy-1",
+              "payload": "{\"processed\":5,\"failed\":0,\"total\":10,\"operationType\":\"COPY\"}",
+              "typedPayload": null
+            }
+            """.trimIndent()
+        )
+        assertTrue(event is SyncEvent.OperationProgress)
+        assertEquals("op-copy-1", event.operationId)
+        assertEquals(50, event.progress)
+    }
+
     @Test
     fun `OPERATION_FAILED still parses when typedPayload is null`() {
         val event = parse(
@@ -204,6 +223,25 @@ class SyncEventMapperTest {
         )
         assertTrue(event is SyncEvent.ItemOperationFailed)
         assertEquals("FILE_NEW_FUTURE_CODE", event.errorCode)
+    }
+
+    // AC-DEK-SSE-002 — FILE_QUOTA_EXCEEDED on a per-item failure round-trips cleanly.
+    @Test
+    fun `ITEM_OPERATION_FAILED with FILE_QUOTA_EXCEEDED errorCode round-trips`() {
+        val event = parse(
+            """
+            {
+              "eventId": 102,
+              "eventType": "ITEM_OPERATION_FAILED",
+              "itemId": "uuid-item",
+              "operationId": "uuid-op-copy",
+              "payload": "{\"errorCode\":\"FILE_QUOTA_EXCEEDED\",\"name\":\"big.bin\"}",
+              "typedPayload": null
+            }
+            """.trimIndent()
+        )
+        assertTrue(event is SyncEvent.ItemOperationFailed)
+        assertEquals("FILE_QUOTA_EXCEEDED", event.errorCode)
     }
 
     @Test

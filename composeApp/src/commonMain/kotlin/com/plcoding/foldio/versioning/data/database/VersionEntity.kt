@@ -54,4 +54,15 @@ data class VersionEntity(
     val deviceName: String?,
     val isPinned: Boolean,
     val isCurrent: Boolean,
+    /**
+     * Per-version DEK envelope (ADR-023) — base64-encoded, non-null. Carried
+     * so the version-history screen can decrypt a past version offline (from
+     * the at-rest cache) without re-issuing the download-url call.
+     *
+     * Nullable for the v7→v8 schema migration: rows persisted pre-migration
+     * carry `null` and surface as decryption failures (the user re-fetches
+     * the version-list to repopulate). For a greenfield backend rollout
+     * there should be no pre-migration data.
+     */
+    val wrappedDek: String?,
 )

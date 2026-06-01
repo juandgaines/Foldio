@@ -69,4 +69,16 @@ data class PendingUploadEntity(
     val expiresAt: String,
     val createdAt: Long,
     val lastErrorCode: String? = null,
+    /**
+     * Base64-encoded wrapped DEK for this upload session (ADR-023). The
+     * unwrapped DEK is what `streamChunksFrom` and any resume path use to
+     * AEAD-seal / AEAD-open chunks; the wrapped form is what the worker
+     * unwraps under the worker-accessible masterKey slot after process death
+     * (ADR-011).
+     *
+     * Nullable so the schema migration is non-destructive: rows written
+     * pre-migration carry `null` and surface as `SessionExpired` on resume
+     * (the worker has no DEK to encrypt under). New uploads always set it.
+     */
+    val wrappedDek: String? = null,
 )

@@ -53,6 +53,17 @@ Foldio stores personal and potentially sensitive files. A lost device, a backup 
 
 ---
 
----
+## 15.4 Implementation Notes — Per-version DEK envelope (2026-06-01)
+
+Per ADR-023 "Per-version DEK envelope encryption":
+
+- **Envelope identity is carried by a per-version `wrappedDek`**, not by per-chunk AAD binding. Each file version has its own random 32-byte Data Encryption Key (DEK), generated client-side at upload time, wrapped under the user's masterKey (which is the Key Encryption Key, "KEK"), and persisted on the version row as a base64 string. The masterKey itself **never encrypts chunks directly** — it only wraps DEKs.
+- **The per-chunk AAD authenticates chunk position only** — `chunkIndex`, `chunkCount`, `isLastChunk`. `fileId` and `versionId` are deliberately absent from the per-chunk AAD.
+- **Server-side ciphertext copy IS permitted under zero-knowledge** and is the primary mechanism behind restore (`POST /content-items/{id}/versions/{vId}/restore`) and cross-file copy (`POST /files/{sourceFileId}/copy`). The server byte-copies the source version's encrypted chunks + `wrappedDek` onto the new row; the client side does **no** re-encryption, and the new row decrypts cleanly because the wrap is AAD-free (so unwrap doesn't depend on a row id the server controls).
+- **The wrap is AAD-free** — `wrappedDek = base64( AES-256-GCM(plaintext = dek, key = masterKey, iv = random12, aad = <empty>) )`. The 60-byte raw envelope is `nonce(12) ‖ ciphertext(32) ‖ tag(16)`.
+- **Per-chunk nonces are random** (CSPRNG per chunk), read from the wire — no longer HKDF-derived from `(masterKey, fileId, versionId, chunkIndex)`.
+- **Threat-model coverage**: a server that swaps a `wrappedDek` either fails the unwrap tag (different KEK = cross-user) or unwraps cleanly but fails the per-chunk AEAD tag because the wrong DEK is used (within-user). No partial plaintext is ever returned.
+
+See `docs/decisions/023-per-version-dek-envelope-encryption.md` for the full rationale, and `docs/zero-knowledge-auth-guide-v5.md` §14 for the field-level reference card.
 
 ---

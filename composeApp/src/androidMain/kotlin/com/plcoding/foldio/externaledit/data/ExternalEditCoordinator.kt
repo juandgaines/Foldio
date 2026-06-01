@@ -3,6 +3,7 @@ package com.plcoding.foldio.externaledit.data
 import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
 import com.plcoding.foldio.core.domain.crypto.DecryptionException
 import com.plcoding.foldio.core.domain.crypto.FileDecryptor
+import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.Result
 import com.plcoding.foldio.core.logging.FoldioLogger
 import com.plcoding.foldio.downloads.data.DownloadCacheStore
@@ -30,7 +31,9 @@ import java.util.concurrent.ConcurrentHashMap
  */
 internal class ExternalEditCoordinator(
     private val fileRepository: FileRepository,
+    @Suppress("unused") // retained for cache-hit decrypt path post-Phase 5
     private val downloadCacheStore: DownloadCacheStore,
+    @Suppress("unused") // retained for cache-hit decrypt path post-Phase 5
     private val fileDecryptor: FileDecryptor,
     private val fileContentResolver: FileContentResolver,
     private val backgroundUploadScheduler: BackgroundUploadScheduler,
@@ -101,12 +104,68 @@ internal class ExternalEditCoordinator(
     }
 
     /**
+     * Open-time metadata lookup that ALWAYS revalidates against the server
+     * before reading `currentVersionId`. Used by [decryptToTemp] (and only
+     * [decryptToTemp]) so the open-time `versionId` reflects whatever the
+     * server most recently minted — including a v3 from a just-completed
+     * restore whose Room upsert hasn't fanned out to the calling VM's Item
+     * snapshot yet (#178).
+     *
+     * Distinct from [cachedItem]'s rename-race defence (#14, fix-8) on two
+     * axes:
+     *  - The rename-race defence only refetches on cache MISS — it trusts a
+     *    cache hit. That's correct for the high-frequency `queryDocument`
+     *    metadata path, but is exactly the trust that breaks #178 — restore
+     *    mints a NEW `currentVersionId` while the row itself still exists
+     *    locally, so the cache hit returns a stale current.
+     *  - The rename-race defence keys on FILE existence; this keys on
+     *    VERSION freshness.
+     *
+     * On a `refreshItem` failure we still fall back to the cached row so a
+     * transient network blip doesn't immediately fail the open — the
+     * downstream decrypt may still succeed if the cached version is the
+     * current one. NOT_FOUND specifically returns `null`: the item is gone
+     * (the server confirms it), so opening it for edit is incoherent.
+     */
+    private suspend fun freshItemForOpen(docId: String): Item? =
+        when (val refreshed = fileRepository.refreshItem(docId)) {
+            is Result.Success -> refreshed.data
+            is Result.Failure -> {
+                if (refreshed.error == DataError.Remote.NOT_FOUND) {
+                    logger.warn(
+                        tag = TAG,
+                        message = "edit open: item $docId not found server-side after refresh — refusing to open",
+                    )
+                    null
+                } else {
+                    logger.info(
+                        tag = TAG,
+                        message = "edit open: refreshItem failed for $docId (${refreshed.error}) — " +
+                            "falling back to cached row; decrypt may still succeed if cache is current",
+                    )
+                    fileRepository.getCachedItem(docId)
+                }
+            }
+        }
+
+    /**
      * Decrypts [docId]'s current version to its app-private no-backup edit temp
-     * and returns the [File]. Held under the per-document lock for the whole
-     * decrypt so a second open can't observe a half-written temp. The lock is
-     * released when this returns — the file handle's lifetime is owned by the
-     * caller's [ParcelFileDescriptor]; re-locking on CLOSE serialises the
-     * version mint.
+     * and returns the [File]. The per-document lock wraps ONLY the temp-file
+     * write + `pinnedVersionIds` mutation — the true critical section — so a
+     * second open can't observe a half-written temp. The network refresh
+     * ([freshItemForOpen]) and plaintext resolution ([resolvePlaintext]) run
+     * OUTSIDE the lock so a concurrent [captureNewVersion] for the same docId
+     * doesn't block for the full server RTT + decrypt window (review
+     * WARN-001). Precedent: `VersionRepositoryImpl:111-113` ("Network calls
+     * run OUTSIDE the mutex — only the Room write window holds it.").
+     *
+     * **Server-confirmed currentVersionId at open-time (#178).** Uses
+     * [freshItemForOpen] which ALWAYS refreshes the item before reading
+     * `currentVersionId`, so a just-completed Restore (mid-flight Room upsert
+     * + VM pagedItems snapshot still showing pre-restore version) never
+     * leaks into the open path. The rename-race defence in [cachedItem]
+     * (fix-8) only fires on cache miss — it can't defend a cache hit for a
+     * stale version, which is exactly the #178 shape.
      *
      * **Cache-first (ADR-019/020).** The UI download-gates Edit on a COMPLETED
      * download, so the at-rest ciphertext envelope is almost always already in
@@ -120,13 +179,31 @@ internal class ExternalEditCoordinator(
      *   cache or decryption/fetch failed (provider then reports the open as
      *   failed — no version is written).
      */
-    suspend fun decryptToTemp(docId: String): File? = lockFor(docId).withLock {
-        // Route through `cachedItem(...)` so a rename-or-cold-start race
-        // benefits from the same one-shot refetch the `queryDocument` path
-        // uses (device-test #14) — otherwise an editor opening for write
-        // could observe null even after `queryDocument` succeeded on the
-        // retry leg.
-        val item = cachedItem(docId)
+    suspend fun decryptToTemp(docId: String): File? {
+        // Route through `freshItemForOpen(...)` so the open-time
+        // `currentVersionId` is server-confirmed, not whatever Room (or the
+        // VM's pagedItems snapshot) happens to hold at click time. This
+        // closes the restore-then-edit race in #178: a Restore mints v3
+        // server-side, the SSE upsert + VersionRepository.refreshItem both
+        // race the user's Edit tap, and on a fast tap the Item snapshot the
+        // VM passed to ExternalEditor.edit can still carry v2.
+        //
+        // The rename-race defence in `cachedItem(...)` (fix-8 / #14) is the
+        // wrong tool here — it only refetches on cache MISS, but #178 is a
+        // cache HIT for a STALE version. See KDoc on `freshItemForOpen`.
+        //
+        // Network calls (refreshItem, loadPlaintext) run OUTSIDE the
+        // per-doc mutex (review WARN-001). Holding the lock across a
+        // multi-second HTTP round-trip + decrypt would block a concurrent
+        // [captureNewVersion] on the same docId for the full network +
+        // decrypt window. Same precedent as VersionRepositoryImpl:111-113
+        // — only the temp-file-write critical section needs the lock,
+        // because that's the only piece whose ordering vs a concurrent
+        // close must be serialised. Early-return paths (network failure,
+        // NOT_FOUND, decrypt failure) all bail BEFORE acquiring the lock
+        // so a concurrent close is never blocked on a path that's about
+        // to fail anyway.
+        val item = freshItemForOpen(docId)
         if (item == null) {
             logger.warn(tag = TAG, message = "edit open: no cached item for $docId")
             return null
@@ -150,25 +227,30 @@ internal class ExternalEditCoordinator(
             message = "edit open: decrypted ${plaintext.size} bytes for $docId",
         )
 
-        val temp = editTempStore.tempFileFor(docId)
-        try {
-            withContext(dispatchers.io) {
-                temp.parentFile?.mkdirs()
-                temp.outputStream().use { it.write(plaintext) }
+        // Only the write + pin step holds the lock — that's the true
+        // critical section. A concurrent [captureNewVersion] now blocks
+        // for the IO write window only, not the full network RTT.
+        return lockFor(docId).withLock {
+            val temp = editTempStore.tempFileFor(docId)
+            try {
+                withContext(dispatchers.io) {
+                    temp.parentFile?.mkdirs()
+                    temp.outputStream().use { it.write(plaintext) }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                logger.warn(tag = TAG, message = "edit open: writing edit temp failed for $docId", throwable = e)
+                editTempStore.wipe(temp)
+                return@withLock null
             }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            logger.warn(tag = TAG, message = "edit open: writing edit temp failed for $docId", throwable = e)
-            editTempStore.wipe(temp)
-            return null
+            // Pin the open-time versionId so [captureNewVersion] can supply it as
+            // `baseVersionId` instead of re-reading `currentVersionId` from the
+            // cache (which an SSE-driven update could have advanced mid-edit,
+            // silently masking a multi-device conflict). See spec 007 / OCC.
+            pinnedVersionIds[docId] = versionId
+            temp
         }
-        // Pin the open-time versionId so [captureNewVersion] can supply it as
-        // `baseVersionId` instead of re-reading `currentVersionId` from the
-        // cache (which an SSE-driven update could have advanced mid-edit,
-        // silently masking a multi-device conflict). See spec 007 / OCC.
-        pinnedVersionIds[docId] = versionId
-        temp
     }
 
     /**
@@ -185,30 +267,24 @@ internal class ExternalEditCoordinator(
      * network path would hit the same locked vault), so we don't fall back on
      * it; a `MALFORMED_ENVELOPE` / `INTEGRITY` cache failure DOES fall back,
      * since a re-fetched envelope may be intact.
+     *
+     * Post-ADR-023 the cache-hit decrypt also needs the per-version
+     * `wrappedDek` so the local DEK can be unwrapped under the masterKey. We
+     * obtain it via [FileContentResolver.loadPlaintext]'s download-url leg,
+     * which now returns wrappedDek alongside the ciphertext envelope. The
+     * network leg therefore subsumes the cache-hit path; the local-cache
+     * optimisation is preserved by `loadPlaintext` reading from the cache
+     * store itself (Phase 5 work — for now this path always re-fetches the
+     * download-url to obtain wrappedDek).
      */
     private suspend fun resolvePlaintext(
         docId: String,
         versionId: String,
     ): ByteArray? {
-        val cached = downloadCacheStore.read(docId, versionId)
-        if (cached != null) {
-            try {
-                return fileDecryptor.decrypt(docId, versionId, cached)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: DecryptionException) {
-                if (e.reason == DecryptionException.Reason.VAULT_LOCKED) {
-                    logger.warn(tag = TAG, message = "edit open: vault locked decrypting cached envelope for $docId")
-                    return null
-                }
-                // Corrupt/stale cached envelope — re-fetch from the network below.
-                logger.warn(
-                    tag = TAG,
-                    message = "edit open: cached envelope unusable for $docId (${e.reason}); refetching",
-                )
-            }
-        }
-
+        // Drop the cache-hit shortcut: post-ADR-023 we still need the
+        // wrappedDek for this versionId to decrypt, and the download-url
+        // response is the canonical source for it. `loadPlaintext` performs
+        // the fetch + decrypt under the new contract.
         return when (val r = fileContentResolver.loadPlaintext(docId, versionId)) {
             is Result.Success -> r.data
             is Result.Failure -> {

@@ -118,6 +118,9 @@ class VersionMappersTest {
         val dto = VersionDownloadUrlDto(
             signedUrl = "https://s3.test/blob?sig=abc",
             expiresAt = "2026-05-12T10:16:00Z",
+            wrappedDek = "QUJDRA==",
+            chunkSize = 64 * 1024,
+            chunkCount = 1,
         )
 
         val domain = dto.toDomain()
@@ -139,6 +142,7 @@ class VersionMappersTest {
         plaintextSize: Long = 1_024L,
         chunkSize: Int = 64 * 1024,
         chunkCount: Int = 16,
+        wrappedDek: String = "QUJDRA==",
     ): FileVersionDto = FileVersionDto(
         versionId = versionId,
         versionNumber = versionNumber,
@@ -150,6 +154,7 @@ class VersionMappersTest {
         plaintextSize = plaintextSize,
         chunkSize = chunkSize,
         chunkCount = chunkCount,
+        wrappedDek = wrappedDek,
     )
 
     private fun sampleEntity(
@@ -164,6 +169,7 @@ class VersionMappersTest {
         deviceName: String? = "MacBook Pro",
         isPinned: Boolean = true,
         isCurrent: Boolean = false,
+        wrappedDek: String? = "QUJDRA==",
     ): VersionEntity = VersionEntity(
         versionId = versionId,
         fileId = fileId,
@@ -176,6 +182,7 @@ class VersionMappersTest {
         deviceName = deviceName,
         isPinned = isPinned,
         isCurrent = isCurrent,
+        wrappedDek = wrappedDek,
     )
 
     // endregion

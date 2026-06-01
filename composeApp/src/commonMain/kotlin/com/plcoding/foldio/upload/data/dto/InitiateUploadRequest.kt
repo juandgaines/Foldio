@@ -6,7 +6,7 @@ import kotlinx.serialization.Serializable
 /**
  * Body of `POST /uploads/initiate` per `docs/backend-api/04-upload-flow.md`.
  *
- * Wire-format invariants (AC-R5-1-017..021):
+ * Wire-format invariants:
  *
  * - [fileSize] is the **encrypted-envelope** byte count = `plaintextSize + chunkCount * 28`.
  * - [expectedCiphertextSha256] is raw 64-lowercase-hex (no `sha256:` prefix).
@@ -14,17 +14,20 @@ import kotlinx.serialization.Serializable
  * - [chunkSize] must equal the server constant `foldio.upload.chunk-size-bytes`
  *   (`5_242_880` — surface as [ChunkCipher.CHUNK_SIZE_BYTES]).
  * - [chunkCount] = `ceil(plaintextSize / chunkSize)`.
+ * - [wrappedDek] is the base64-encoded per-version DEK envelope (ADR-023):
+ *   `base64(nonce(12) ‖ AES-256-GCM(masterKey, dek)(32) ‖ tag(16))` — exactly
+ *   60 raw bytes. The server stores it on the new version row verbatim; the
+ *   wrap is AAD-free so the server-side ciphertext byte-copy (restore + copy)
+ *   produces a decryptable new row.
  */
 @Serializable
 internal data class InitiateUploadRequest(
-    // ZK §10: the client OWNS the file/version identity. The nonce + AAD of every
-    // chunk are sealed with HKDF(masterKey, fileId‖versionId‖chunkIndex), derived
-    // BEFORE initiate (the encrypt pass produces the ciphertext SHA initiate needs).
-    // So these client-generated UUIDs MUST be the canonical ids the server adopts —
-    // if the server minted its own, decrypt-on-access could never reproduce the
-    // nonce/AAD (every chunk fails INTEGRITY). The server uses these verbatim as the
-    // contentItem id (new file) / version id (every version). See the backend prompt
-    // `docs/backend-changes/initiate-adopt-client-ids.md`.
+    // ADR-023: the client OWNS the file/version identity AND the per-version
+    // DEK. A fresh random 32-byte DEK is generated per upload, wrapped under
+    // the masterKey, and sent as `wrappedDek` below. Chunks are then encrypted
+    // under the DEK; per-chunk AAD authenticates chunk position only
+    // (chunkIndex, chunkCount, isLastChunk). The masterKey acts as a KEK for
+    // the DEK envelope — it never seals chunks directly.
     val fileId: String,
     val versionId: String,
     val fileName: String,
@@ -36,6 +39,7 @@ internal data class InitiateUploadRequest(
     val chunkSize: Int,
     val chunkCount: Int,
     val expectedCiphertextSha256: String,
+    val wrappedDek: String,
     val baseVersionId: String? = null,
     val keepBothToken: String? = null,
 ) {
@@ -54,6 +58,7 @@ internal data class InitiateUploadRequest(
             parentId: String?,
             chunkSize: Int,
             ciphertextSha256: String,
+            wrappedDek: String,
             baseVersionId: String? = null,
             keepBothToken: String? = null,
         ): InitiateUploadRequest {
@@ -67,6 +72,7 @@ internal data class InitiateUploadRequest(
             require(ciphertextSha256.all { it in '0'..'9' || it in 'a'..'f' }) {
                 "ciphertextSha256 must be lowercase hex"
             }
+            require(wrappedDek.isNotBlank()) { "wrappedDek must not be blank" }
             val chunkCount = ((plaintextSize + chunkSize - 1) / chunkSize).toInt()
             val encryptedSize = plaintextSize + chunkCount.toLong() * ChunkCipher.OVERHEAD_BYTES
             return InitiateUploadRequest(
@@ -81,6 +87,7 @@ internal data class InitiateUploadRequest(
                 chunkSize = chunkSize,
                 chunkCount = chunkCount,
                 expectedCiphertextSha256 = ciphertextSha256,
+                wrappedDek = wrappedDek,
                 baseVersionId = baseVersionId,
                 keepBothToken = keepBothToken,
             )

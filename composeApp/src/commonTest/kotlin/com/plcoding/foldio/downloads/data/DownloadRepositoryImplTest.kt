@@ -179,7 +179,13 @@ private class FakeDownloadApiService(
     ): Result<DownloadUrlInfo, DataError> {
         getUrlCalls++
         return urlResult ?: Result.Success(
-            DownloadUrlInfo(url = "https://s3.test/blob", expiresAt = Instant.fromEpochSeconds(0)),
+            DownloadUrlInfo(
+                url = "https://s3.test/blob",
+                expiresAt = Instant.fromEpochSeconds(0),
+                wrappedDek = "QUJDRA==",
+                chunkSize = 64 * 1024,
+                chunkCount = 1,
+            ),
         )
     }
 

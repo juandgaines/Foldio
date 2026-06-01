@@ -162,6 +162,38 @@ interface FileRepository {
      */
     suspend fun pollBatchMoveStatus(operationId: String): Result<BatchOperationStatus, DataError>
 
+    // --- Copy (dual-mode sync FILE / async FOLDER, ADR-023 §Consequences) ---
+
+    /**
+     * `POST /files/{sourceFileId}/copy` — server-side byte-copy of the
+     * encrypted version (and its `wrappedDek`) onto a new file row. The
+     * client does **no** re-encryption because the per-version DEK envelope
+     * (ADR-023) is AAD-free — the byte-copied ciphertext + wrappedDek
+     * decrypt cleanly on the new row.
+     *
+     * Dual-mode response: a single file source returns inline
+     * ([CopyOutcome.SyncFileCopy]); a folder source returns an
+     * [CopyOutcome.AsyncFolderCopy] handle the caller follows via SSE
+     * `OPERATION_*` events with `operationType = "COPY"` or polls via
+     * [pollCopyAsyncStatus].
+     *
+     * @param sourceVersionId Copy a specific past version; null = current.
+     * @param parentId Destination folder; null = same folder as source.
+     * @param name New filename; null = server picks a default.
+     */
+    suspend fun copyFile(
+        sourceFileId: String,
+        sourceVersionId: String? = null,
+        parentId: String? = null,
+        name: String? = null,
+    ): Result<CopyOutcome, DataError>
+
+    /**
+     * Poll an async folder-copy operation. SSE-fallback per the same
+     * pattern as [pollBatchDeleteStatus] / [pollBatchMoveStatus].
+     */
+    suspend fun pollCopyAsyncStatus(operationId: String): Result<FolderCopyStatus, DataError>
+
     companion object {
         /**
          * The server caps each async batch request at 100 items

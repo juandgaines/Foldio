@@ -46,8 +46,9 @@ internal class DefaultFileContentResolver(
         fileId: String,
         versionId: String,
     ): Result<ByteArray, DataError> {
-        val ciphertext = when (val fetched = fetchWithUrlRefresh(fileId, versionId)) {
-            is Result.Success -> fetched.data
+        val fetched = fetchWithUrlRefresh(fileId, versionId)
+        val (ciphertext, wrappedDek) = when (fetched) {
+            is Result.Success -> fetched.data.ciphertext to fetched.data.wrappedDek
             is Result.Failure -> return Result.Failure(fetched.error)
         }
         logger.info(
@@ -58,7 +59,7 @@ internal class DefaultFileContentResolver(
 
         return try {
             Result.Success(
-                fileDecryptor.decrypt(fileId, versionId, ciphertext),
+                fileDecryptor.decrypt(fileId, versionId, wrappedDek, ciphertext),
             )
         } catch (e: CancellationException) {
             throw e
@@ -90,18 +91,24 @@ internal class DefaultFileContentResolver(
      * Fetches the ciphertext, transparently re-requesting the presigned URL
      * once if the first fetch reports it expired. The 15-min TTL can lapse
      * between minting the URL and starting a large fetch (or on resume).
+     *
+     * Returns both the ciphertext bytes and the per-version `wrappedDek` from
+     * the download-url response (ADR-023) so [loadPlaintext] can unwrap the
+     * DEK at decrypt time.
      */
     private suspend fun fetchWithUrlRefresh(
         fileId: String,
         versionId: String,
-    ): Result<ByteArray, DataError> {
+    ): Result<FetchedEnvelope, DataError> {
         val firstUrl = when (val r = apiService.getDownloadUrl(fileId, versionId)) {
             is Result.Success -> r.data
             is Result.Failure -> return Result.Failure(r.error)
         }
 
         when (val r = apiService.fetchCiphertext(firstUrl.url)) {
-            is Result.Success -> return Result.Success(r.data)
+            is Result.Success -> return Result.Success(
+                FetchedEnvelope(ciphertext = r.data, wrappedDek = firstUrl.wrappedDek),
+            )
             is Result.Failure -> {
                 val expired = r.error == DataError.Remote.FORBIDDEN ||
                     r.error == DataError.Remote.NOT_FOUND
@@ -114,8 +121,19 @@ internal class DefaultFileContentResolver(
             is Result.Success -> r.data
             is Result.Failure -> return Result.Failure(r.error)
         }
-        return apiService.fetchCiphertext(freshUrl.url)
+        return when (val r = apiService.fetchCiphertext(freshUrl.url)) {
+            is Result.Success -> Result.Success(
+                FetchedEnvelope(ciphertext = r.data, wrappedDek = freshUrl.wrappedDek),
+            )
+            is Result.Failure -> Result.Failure(r.error)
+        }
     }
+
+    /** Ciphertext envelope + the per-version DEK envelope needed to decrypt it. */
+    private data class FetchedEnvelope(
+        val ciphertext: ByteArray,
+        val wrappedDek: String,
+    )
 
     private companion object {
         const val TAG = "FileContentResolver"

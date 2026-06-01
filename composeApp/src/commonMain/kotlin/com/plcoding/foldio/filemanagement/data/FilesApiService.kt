@@ -17,8 +17,12 @@ import com.plcoding.foldio.filemanagement.data.dto.BatchMoveAcceptedDto
 import com.plcoding.foldio.filemanagement.data.dto.BatchMoveRequestDto
 import com.plcoding.foldio.filemanagement.data.dto.BatchMoveStatusDto
 import com.plcoding.foldio.filemanagement.data.dto.ContentItemDto
+import com.plcoding.foldio.filemanagement.data.dto.CopyFileRequest
+import com.plcoding.foldio.filemanagement.data.dto.CopyFileResultDto
 import com.plcoding.foldio.filemanagement.data.dto.CreateItemRequest
 import com.plcoding.foldio.filemanagement.data.dto.ErrorResponseDto
+import com.plcoding.foldio.filemanagement.data.dto.FolderCopyAcceptedDto
+import com.plcoding.foldio.filemanagement.data.dto.FolderCopyStatusDto
 import com.plcoding.foldio.filemanagement.data.dto.PaginatedItemsDto
 import com.plcoding.foldio.filemanagement.data.dto.UpdateItemRequest
 import com.plcoding.foldio.filemanagement.domain.FileManagementError
@@ -26,8 +30,11 @@ import io.ktor.client.HttpClient
 import io.ktor.client.call.body
 import io.ktor.client.request.delete
 import io.ktor.client.request.patch
+import io.ktor.client.request.post
 import io.ktor.client.request.setBody
 import io.ktor.client.request.url
+import io.ktor.http.ContentType
+import io.ktor.http.contentType
 import io.ktor.client.statement.HttpResponse
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.SerializationException
@@ -256,6 +263,77 @@ internal class FilesApiService(
             body = BatchMoveRequestDto(itemIds = itemIds, targetParentId = targetParentId),
         )
 
+    // --- Copy (dual-mode sync/async per `docs/backend-api/03-items.md`) ---
+
+    /**
+     * `POST /files/{sourceFileId}/copy` — dual-mode response:
+     *  - **200 OK** for a FILE source: [CopyFileResultDto].
+     *  - **202 Accepted** for a FOLDER source: [FolderCopyAcceptedDto] +
+     *    SSE `OPERATION_*` events with `operationType = "COPY"`.
+     *
+     * The two shapes are discriminated by HTTP status code rather than by
+     * eyeballing the response body. Errors:
+     *  - 404 → [DataError.Remote.NOT_FOUND]
+     *  - 409 → repository parses for FILE_DUPLICATE_NAME / STORAGE_QUOTA_EXCEEDED.
+     */
+    suspend fun copyFile(
+        sourceFileId: String,
+        request: CopyFileRequest,
+    ): Result<CopyFileApiOutcome, DataError> {
+        var capturedResponse: HttpResponse? = null
+
+        val result: Result<CopyFileApiOutcome, DataError> = platformSafeCall(
+            execute = {
+                httpClient.post {
+                    url(constructRoute("/files/$sourceFileId/copy"))
+                    contentType(ContentType.Application.Json)
+                    setBody(request)
+                }
+            },
+            handleResponse = { response ->
+                capturedResponse = response
+                when (response.status.value) {
+                    200 -> {
+                        val dto = response.body<CopyFileResultDto>()
+                        Result.Success(CopyFileApiOutcome.Sync(dto))
+                    }
+                    202 -> {
+                        val dto = response.body<FolderCopyAcceptedDto>()
+                        Result.Success(CopyFileApiOutcome.Async(dto))
+                    }
+                    400 -> Result.Failure(DataError.Remote.BAD_REQUEST)
+                    401 -> Result.Failure(DataError.Remote.UNAUTHORIZED)
+                    403 -> Result.Failure(DataError.Remote.FORBIDDEN)
+                    404 -> Result.Failure(DataError.Remote.NOT_FOUND)
+                    409 -> Result.Failure(DataError.Remote.CONFLICT)
+                    429 -> Result.Failure(DataError.Remote.TOO_MANY_REQUESTS)
+                    500 -> Result.Failure(DataError.Remote.SERVER_ERROR)
+                    503 -> Result.Failure(DataError.Remote.SERVICE_UNAVAILABLE)
+                    else -> Result.Failure(DataError.Remote.UNKNOWN)
+                }
+            },
+        )
+
+        return if (result is Result.Failure && result.error == DataError.Remote.CONFLICT) {
+            capturedResponse?.let { parseConflictError(it) }
+                ?: Result.Failure(DataError.Remote.CONFLICT)
+        } else {
+            result
+        }
+    }
+
+    /**
+     * `GET /files/copy-async/{operationId}` — poll status for an async
+     * folder-copy operation. SSE-fallback per the same pattern as
+     * [pollBatchDelete] / [pollBatchMove].
+     */
+    suspend fun getCopyAsyncStatus(
+        operationId: String,
+    ): Result<FolderCopyStatusDto, DataError.Remote> =
+        httpClient.get<FolderCopyStatusDto>(
+            route = "/files/copy-async/$operationId",
+        )
+
     /**
      * Poll endpoint for an async batch-delete operation
      * (`GET /files/batch-delete-async/{operationId}`). Used as an SSE
@@ -294,6 +372,12 @@ internal class FilesApiService(
                 "FILE_DUPLICATE_NAME" -> Result.Failure(FileManagementError.DuplicateName)
                 "FILE_CIRCULAR_MOVE" -> Result.Failure(FileManagementError.CircularMove)
                 "FILE_ACTIVE_UPLOAD" -> Result.Failure(FileManagementError.ActiveUpload)
+                // AC-DEK-API-004: STORAGE_QUOTA_EXCEEDED on a copy 409 must
+                // surface as a typed error so the VM can render the actionable
+                // "you've used your storage limit" message instead of the
+                // generic CONFLICT copy. Documented on `copyFile` KDoc above.
+                "STORAGE_QUOTA_EXCEEDED" ->
+                    Result.Failure(FileManagementError.StorageQuotaExceeded)
                 "FILE_VERSION_CONFLICT" -> {
                     val currentVersionId = errorBody.details
                         ?.get("currentVersionId")
@@ -315,4 +399,14 @@ internal class FilesApiService(
             Result.Failure(DataError.Remote.CONFLICT)
         }
     }
+}
+
+/**
+ * API-layer discriminator for the dual-mode copy response. Mapped to the
+ * domain [com.plcoding.foldio.filemanagement.domain.CopyOutcome] by the
+ * repository so the ViewModel never sees DTOs.
+ */
+internal sealed interface CopyFileApiOutcome {
+    data class Sync(val dto: CopyFileResultDto) : CopyFileApiOutcome
+    data class Async(val dto: FolderCopyAcceptedDto) : CopyFileApiOutcome
 }
