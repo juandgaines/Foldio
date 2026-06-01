@@ -93,13 +93,15 @@ API docs live in `docs/backend-api/`. When implementing an API service, read the
 | Overview (base URL, auth, errors, pagination) | `docs/backend-api/00-overview.md` | — |
 | Authentication | `docs/backend-api/01-authentication.md` | 6 |
 | Account | `docs/backend-api/02-account.md` | 2 |
-| Items (Files & Folders) | `docs/backend-api/03-items.md` | 12 |
+| Items (Files & Folders) | `docs/backend-api/03-items.md` | 15 |
 | File Upload Flow | `docs/backend-api/04-upload-flow.md` | 5 |
 | SSE Events | `docs/backend-api/05-sse-events.md` | 2 |
-| Version Management | `docs/backend-api/06-versions.md` | 7 |
+| Version Management | `docs/backend-api/06-versions.md` | 6 |
 | Search | `docs/backend-api/07-search.md` | 1 |
 | Storage | `docs/backend-api/08-storage.md` | 1 |
 | Error Reference | `docs/backend-api/09-errors.md` | — |
+| Conflict Resolution | `docs/backend-api/10-conflict-resolution.md` | 3 |
+| Async Operations | `docs/backend-api/11-operations.md` | 1 |
 
 **When implementing an endpoint:** Read `docs/backend-api/index.md` for the full endpoint table, then load the specific section file for request/response details.
 

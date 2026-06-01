@@ -149,7 +149,9 @@ A specific item in a batch operation failed.
 }
 ```
 
-`errorCode` is one of: `FILE_NOT_FOUND`, `FILE_DUPLICATE_NAME`, `FILE_CIRCULAR_MOVE`, `FILE_ACTIVE_UPLOAD`, `FILE_VERSION_CONFLICT`, `GENERIC`.
+`errorCode` is one of: `FILE_NOT_FOUND`, `FILE_DUPLICATE_NAME`, `FILE_CIRCULAR_MOVE`, `FILE_ACTIVE_UPLOAD`, `FILE_VERSION_CONFLICT`, `FILE_QUOTA_EXCEEDED` (folder-copy only — per-file quota check during async copy), `GENERIC`.
+
+`operationType` on the parent `OPERATION_*` events may be `MOVE`, `DELETE`, or `COPY`. The per-item failure shape is identical across operation types.
 
 Per-item failures are durable (persisted in `async_operation_failed_items`) and remain readable through the operation status endpoints even after SSE retention has expired.
 
@@ -185,7 +187,7 @@ Periodic batch progress.
 }
 ```
 
-`operationType` is `MOVE` or `DELETE`.
+`operationType` is `MOVE`, `DELETE`, or `COPY`.
 
 ### OPERATION_COMPLETED
 
@@ -382,6 +384,8 @@ Both `latestEventTimestamp` and `latestEventId` are `null` if there are no event
 | `POST /files/batch-move` (sync) | `ITEM_UPDATED` per item |
 | `POST /files/batch-delete-async` | `OPERATION_PROGRESS`, `ITEM_DELETED` per success (+ `UPLOAD_CANCELLED` per in-flight upload), `ITEM_OPERATION_FAILED` per failure, terminal `OPERATION_COMPLETED` or `OPERATION_FAILED` |
 | `POST /files/batch-move-async` | same with `ITEM_UPDATED` per success |
+| `POST /files/{id}/copy` (FILE source, sync 200) | `ITEM_CREATED` for the new file |
+| `POST /files/{id}/copy` (FOLDER source, async 202) | `OPERATION_PROGRESS`, `ITEM_CREATED` per successfully copied file, `ITEM_OPERATION_FAILED` per failure (`operationType: "COPY"`), terminal `OPERATION_COMPLETED` or `OPERATION_FAILED` |
 | `POST /resolve/keep-mine` (success) | `FILE_VERSION_CONFLICT_RESOLVED` (`kind=KEEP_MINE`) |
 | `POST /resolve/keep-mine` (stale base) | `FILE_VERSION_CONFLICT_DETECTED` (and 409) |
 | `POST /resolve/keep-theirs` (success) | `FILE_VERSION_CONFLICT_RESOLVED` (`kind=KEEP_THEIRS`) |
