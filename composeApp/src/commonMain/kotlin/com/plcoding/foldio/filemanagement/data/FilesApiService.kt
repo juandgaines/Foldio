@@ -372,6 +372,12 @@ internal class FilesApiService(
                 "FILE_DUPLICATE_NAME" -> Result.Failure(FileManagementError.DuplicateName)
                 "FILE_CIRCULAR_MOVE" -> Result.Failure(FileManagementError.CircularMove)
                 "FILE_ACTIVE_UPLOAD" -> Result.Failure(FileManagementError.ActiveUpload)
+                // AC-DEK-API-004: STORAGE_QUOTA_EXCEEDED on a copy 409 must
+                // surface as a typed error so the VM can render the actionable
+                // "you've used your storage limit" message instead of the
+                // generic CONFLICT copy. Documented on `copyFile` KDoc above.
+                "STORAGE_QUOTA_EXCEEDED" ->
+                    Result.Failure(FileManagementError.StorageQuotaExceeded)
                 "FILE_VERSION_CONFLICT" -> {
                     val currentVersionId = errorBody.details
                         ?.get("currentVersionId")

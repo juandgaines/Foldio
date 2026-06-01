@@ -15,4 +15,12 @@ sealed interface FileManagementError : DataError, Error {
     data object CircularMove : FileManagementError
     data class VersionConflict(val currentVersionId: String) : FileManagementError
     data object ActiveUpload : FileManagementError
+
+    /**
+     * Returned for `STORAGE_QUOTA_EXCEEDED` on 409 responses from the copy
+     * endpoint (see `FilesApiService.copyFile` KDoc and AC-DEK-API-004). The VM
+     * uses this variant to render the actionable "you've used your storage
+     * limit" message instead of the generic CONFLICT copy.
+     */
+    data object StorageQuotaExceeded : FileManagementError
 }

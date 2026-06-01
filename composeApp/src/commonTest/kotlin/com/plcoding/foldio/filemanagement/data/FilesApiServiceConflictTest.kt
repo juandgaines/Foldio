@@ -2,6 +2,7 @@ package com.plcoding.foldio.filemanagement.data
 
 import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.Result
+import com.plcoding.foldio.filemanagement.data.dto.CopyFileRequest
 import com.plcoding.foldio.filemanagement.data.dto.UpdateItemRequest
 import com.plcoding.foldio.filemanagement.domain.FileManagementError
 import io.ktor.client.HttpClient
@@ -70,6 +71,23 @@ class FilesApiServiceConflictTest {
         val error = result.error
         assertTrue(error is FileManagementError.VersionConflict)
         assertEquals("v-42", error.currentVersionId)
+    }
+
+    @Test
+    fun `STORAGE_QUOTA_EXCEEDED 409 on copy returns StorageQuotaExceeded`() = runTest {
+        // AC-DEK-API-004 / Finding 4 (dek-migration-code-review): the copy
+        // endpoint's 409 body must be parsed for STORAGE_QUOTA_EXCEEDED so the
+        // VM can render the actionable "you've used your storage limit"
+        // snackbar instead of the generic CONFLICT copy.
+        val service = serviceReturningConflict(code = "STORAGE_QUOTA_EXCEEDED")
+
+        val result = service.copyFile(
+            sourceFileId = "src-1",
+            request = CopyFileRequest(parentId = "dest-1"),
+        )
+
+        assertTrue(result is Result.Failure)
+        assertEquals(FileManagementError.StorageQuotaExceeded, result.error)
     }
 
     @Test
