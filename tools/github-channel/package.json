@@ -1,0 +1,13 @@
+{
+  "name": "github-channel",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "GitHub webhook channel for Claude Code",
+  "scripts": {
+    "start": "bun run index.ts"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.0.4"
+  }
+}
