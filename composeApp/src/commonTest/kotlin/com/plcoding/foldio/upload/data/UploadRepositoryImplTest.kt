@@ -416,6 +416,41 @@ class UploadRepositoryImplTest {
         assertEquals(emptyList<String>(), scheduler.enqueueCalls)
     }
 
+    @Test
+    fun `reinitiate returns SessionExpired when row has null wrappedDek`() = runTest {
+        // Pre-ADR-023 migration row — `wrappedDek` is nullable on the entity
+        // for the migration window, and `reinitiate` cannot reopen a session
+        // for a temp blob sealed under an unknowable DEK shape. AC-DEK-UPLOAD-006 /
+        // REG-002: the contract is to surface `SessionExpired` (not a crash or
+        // untyped error) so the VM routes the user to re-upload from source.
+        dao.upsert(
+            PendingUploadEntity(
+                uploadId = "legacy-row",
+                fileId = "f-legacy", versionId = "v-legacy",
+                plaintextSize = 4096, chunkSize = ChunkCipher.CHUNK_SIZE_BYTES,
+                chunkCount = 1, lastSuccessfulChunk = 0,
+                temporaryCipherFilePath = "mem://tmp-f-legacy",
+                displayName = "old.pdf", mimeType = "application/pdf",
+                parentId = null, baseVersionId = null, keepBothToken = null,
+                expectedCiphertextSha256 = "a".repeat(64),
+                expiresAt = "2026-01-01T00:00:00Z", createdAt = 1L,
+                lastErrorCode = "SESSION_EXPIRED",
+                wrappedDek = null, // pre-migration row
+            ),
+        )
+
+        val result = repo.reinitiate("legacy-row")
+
+        assertIs<Result.Failure<*>>(result)
+        assertEquals(UploadError.SessionExpired, result.error)
+        // No network call attempted — we can't build a valid InitiateUploadRequest
+        // without the wrappedDek, so reinitiate must short-circuit.
+        assertEquals(emptyList(), api.initiateRequests)
+        // No Worker enqueue — the row stays in a terminal state for the user
+        // to re-upload from source.
+        assertEquals(emptyList<String>(), scheduler.enqueueCalls)
+    }
+
     // ---------- Wire-format invariants (AC-R5-1-017..024) ----------
 
     @Test
@@ -828,51 +863,84 @@ class UploadRepositoryImplTest {
         assertEquals(1, api.chunkUploads.size)
     }
 
-    // ---------- Deterministic resume / cipher identity (AC-R5-1-013) ----------
-
+    // ---------- Resume identity (AC-R5-1-013, post-ADR-023) ----------
+    //
+    // Pre-ADR-023 this slot pinned "same plaintext + same UUIDs → byte-identical
+    // ciphertext on two independent uploads" because HKDF-derived nonces and a
+    // fixed master key made encryption deterministic. Post-ADR-023 every
+    // `upload()` generates a fresh random 32-byte DEK + fresh per-chunk random
+    // nonces, so two independent uploads of the same plaintext will produce
+    // entirely different wire bytes. The invariant the spec actually cares about
+    // for resume safety is now stated as:
+    //
+    //   *Resume re-PUTs the SAME ciphertext that was originally encrypted; it
+    //    never re-encrypts the plaintext.*
+    //
+    // If resume re-encrypted, the new chunks would carry a new DEK + new nonces
+    // and the server's previously-stored chunks (still under the old DEK) would
+    // fail integrity at /complete. The temp store is the bridge that holds the
+    // ciphertext across the enqueue → Worker boundary.
+    //
+    // We prove the property by encrypting a two-chunk payload, failing chunk 1
+    // so the row+temp blob survive with `lastSuccessfulChunk = 0`, then asking
+    // the temp store directly for chunk 0's bytes. Those bytes must equal the
+    // first PUT body — meaning if the Worker were to retry chunk 0 on resume,
+    // it would PUT identical wire bytes (since `streamChunksFrom` reads
+    // directly from the temp store and does no re-encryption pass).
+    //
+    // See `docs/reviews/dek-migration-code-review.md` Finding 1 for the rewrite
+    // rationale.
     @Test
-    fun `same plaintext seals to byte-identical ciphertext on second run with same vault and uuids`() = runTest {
-        val payload = ByteArray(2048) { (it * 13 and 0xFF).toByte() }
-
-        val api1 = FakeUploadApiService().apply {
-            initiateResponse = Result.Success(InitiateUploadResponse("u-1", ChunkCipher.CHUNK_SIZE_BYTES, 1, "x"))
-            statusResponse = Result.Success(UploadStatusDto("u-1", "IN_PROGRESS", -1, 1, "x"))
-            completeResponse = Result.Success(completeStub(plaintextSize = payload.size.toLong(), chunkCount = 1))
-        }
-        val uuids1 = mutableListOf("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb").iterator()
-        val repo1 = UploadRepositoryImpl(
-            apiService = api1,
-            chunkCipher = cipher, masterKeyVault = vault, pendingUploadDao = FakePendingUploadDao(),
-            tempCipherStore = InMemoryTempCipherStore(), dispatchers = dispatchers,
-            networkObserver = FakeNetworkObserver(initial = true),
-            backgroundUploadScheduler = FakeBackgroundUploadScheduler(),
-            deviceInfoProvider = FakeDeviceInfoProvider(deviceName = "TestDevice"),
-            uuidFactory = uuids1::next,
+    fun `temp store holds the exact wire bytes PUT for each chunk so resume re-PUTs identically`() = runTest {
+        // Two chunks: first full (CHUNK_SIZE_BYTES), second a small remainder.
+        val payload = ByteArray(ChunkCipher.CHUNK_SIZE_BYTES + 11) { (it and 0xFF).toByte() }
+        api.initiateResponse = Result.Success(
+            InitiateUploadResponse("u-resume", ChunkCipher.CHUNK_SIZE_BYTES, 2, "2026-12-31T00:00:00Z"),
         )
-        val enqueue1 = repo1.upload(InMemorySourceFile(payload), parentId = null)
-        repo1.resumeUpload((enqueue1 as Result.Success).data, masterKey)
-        val first = api1.chunkUploads[0].second
-
-        val api2 = FakeUploadApiService().apply {
-            initiateResponse = Result.Success(InitiateUploadResponse("u-2", ChunkCipher.CHUNK_SIZE_BYTES, 1, "x"))
-            statusResponse = Result.Success(UploadStatusDto("u-2", "IN_PROGRESS", -1, 1, "x"))
-            completeResponse = Result.Success(completeStub(plaintextSize = payload.size.toLong(), chunkCount = 1))
-        }
-        val uuids2 = mutableListOf("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb").iterator()
-        val repo2 = UploadRepositoryImpl(
-            apiService = api2,
-            chunkCipher = cipher, masterKeyVault = vault, pendingUploadDao = FakePendingUploadDao(),
-            tempCipherStore = InMemoryTempCipherStore(), dispatchers = dispatchers,
-            networkObserver = FakeNetworkObserver(initial = true),
-            backgroundUploadScheduler = FakeBackgroundUploadScheduler(),
-            deviceInfoProvider = FakeDeviceInfoProvider(deviceName = "TestDevice"),
-            uuidFactory = uuids2::next,
+        api.statusResponse = Result.Success(
+            UploadStatusDto("u-resume", "IN_PROGRESS", -1, 2, "2026-12-31T00:00:00Z"),
         )
-        val enqueue2 = repo2.upload(InMemorySourceFile(payload), parentId = null)
-        repo2.resumeUpload((enqueue2 as Result.Success).data, masterKey)
-        val second = api2.chunkUploads[0].second
+        // Chunk 0 succeeds, chunk 1 fails terminally — leaves row in a
+        // resumable state with the temp blob populated with both chunks'
+        // ciphertext. We use CONFLICT (FatalUploadProtocol) so the chunk loop
+        // exits on the first failure rather than burning retry budget.
+        api.chunkResponseQueue = mutableListOf(
+            Result.Success(ChunkDto(0, 1, 0)),
+            Result.Failure(DataError.Remote.CONFLICT),
+        )
 
-        assertTrue(first.contentEquals(second), "ciphertext should be bit-identical")
+        val enqueueResult = repo.upload(InMemorySourceFile(payload), parentId = null)
+        val uploadId = (enqueueResult as Result.Success).data
+        val driveResult = repo.resumeUpload(uploadId, masterKey)
+        assertIs<Result.Failure<*>>(driveResult)
+
+        // Two chunks were PUT before chunk 1 failed; capture chunk 0's wire body.
+        assertEquals(2, api.chunkUploads.size, "expected two PUT attempts before failure")
+        val chunk0PutBytes = api.chunkUploads[0].second.copyOf()
+        val chunk1PutBytes = api.chunkUploads[1].second.copyOf()
+
+        // Row survives; production code (`streamChunksFrom`) reads chunk N
+        // from `tempCipherStore.read(handle, offset, length)` on resume — so
+        // if the temp blob holds the exact wire bytes that were PUT, then a
+        // subsequent resume would re-PUT identical bytes (no re-encryption).
+        val row = dao.findById(uploadId)
+        assertNotNull(row, "pending row must survive a mid-loop failure")
+        val handle = row.temporaryCipherFilePath
+        val chunkWireSize = ChunkCipher.CHUNK_SIZE_BYTES + ChunkCipher.OVERHEAD_BYTES
+        val storedChunk0 = tempStore.read(handle, offset = 0L, length = chunkWireSize)
+        val storedChunk1 = tempStore.read(
+            handle,
+            offset = chunkWireSize.toLong(),
+            length = 11 + ChunkCipher.OVERHEAD_BYTES,
+        )
+        assertTrue(
+            chunk0PutBytes.contentEquals(storedChunk0),
+            "temp store chunk 0 bytes must match the original PUT body so resume re-PUTs identically",
+        )
+        assertTrue(
+            chunk1PutBytes.contentEquals(storedChunk1),
+            "temp store chunk 1 bytes must match the original PUT body so resume re-PUTs identically",
+        )
     }
 
     // ---------- Helpers ----------
