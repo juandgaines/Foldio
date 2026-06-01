@@ -304,6 +304,17 @@ internal class FakeFileRepository(
         Result.Failure(DataError.Local.UNKNOWN)
     override suspend fun pollBatchMoveStatus(operationId: String) =
         Result.Failure(DataError.Local.UNKNOWN)
+    override suspend fun copyFile(
+        sourceFileId: String,
+        sourceVersionId: String?,
+        parentId: String?,
+        name: String?,
+    ): Result<com.plcoding.foldio.filemanagement.domain.CopyOutcome, DataError> =
+        Result.Failure(DataError.Local.UNKNOWN)
+    override suspend fun pollCopyAsyncStatus(
+        operationId: String,
+    ): Result<com.plcoding.foldio.filemanagement.domain.FolderCopyStatus, DataError> =
+        Result.Failure(DataError.Local.UNKNOWN)
     override suspend fun countChildren(parentId: String): Int = 0
     override suspend fun invalidateItem(itemId: String) = Unit
     override suspend fun refreshItem(itemId: String): Result<Item, DataError> {

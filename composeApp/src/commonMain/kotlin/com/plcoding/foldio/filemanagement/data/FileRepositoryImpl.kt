@@ -14,12 +14,15 @@ import com.plcoding.foldio.core.domain.util.Result
 import com.plcoding.foldio.core.domain.util.map
 import com.plcoding.foldio.core.domain.util.onSuccess
 import com.plcoding.foldio.filemanagement.data.database.ItemDao
+import com.plcoding.foldio.filemanagement.data.dto.CopyFileRequest
 import com.plcoding.foldio.filemanagement.data.dto.CreateItemRequest
 import com.plcoding.foldio.filemanagement.data.dto.UpdateItemRequest
 import com.plcoding.foldio.filemanagement.domain.BatchOperationHandle
 import com.plcoding.foldio.filemanagement.domain.BatchOperationStatus
+import com.plcoding.foldio.filemanagement.domain.CopyOutcome
 import com.plcoding.foldio.filemanagement.domain.FileKind
 import com.plcoding.foldio.filemanagement.domain.FileRepository
+import com.plcoding.foldio.filemanagement.domain.FolderCopyStatus
 import com.plcoding.foldio.filemanagement.domain.Item
 import com.plcoding.foldio.filemanagement.domain.PaginatedItems
 import com.plcoding.foldio.filemanagement.domain.SortBy
@@ -346,6 +349,45 @@ internal class FileRepositoryImpl(
         operationId: String,
     ): Result<BatchOperationStatus, DataError> {
         return filesApiService.pollBatchMove(operationId).map { it.toDomain() }
+    }
+
+    // --- Copy (ADR-023) ---
+
+    override suspend fun copyFile(
+        sourceFileId: String,
+        sourceVersionId: String?,
+        parentId: String?,
+        name: String?,
+    ): Result<CopyOutcome, DataError> {
+        val request = CopyFileRequest(
+            sourceVersionId = sourceVersionId,
+            parentId = parentId,
+            name = name,
+            deviceName = null,
+        )
+        return when (val r = filesApiService.copyFile(sourceFileId, request)) {
+            is Result.Success -> when (val outcome = r.data) {
+                is CopyFileApiOutcome.Sync -> {
+                    // Materialise the new item in Room immediately so the
+                    // destination folder's paging surface shows it without
+                    // waiting for the SSE ITEM_CREATED round-trip. The SSE
+                    // event remains idempotent (re-upsert is a no-op).
+                    val item = outcome.dto.item.toDomain()
+                    itemDao.upsert(item.toEntity())
+                    Result.Success(CopyOutcome.SyncFileCopy(item = item, newVersionId = outcome.dto.newVersionId))
+                }
+                is CopyFileApiOutcome.Async -> {
+                    Result.Success(CopyOutcome.AsyncFolderCopy(handle = outcome.dto.toDomain()))
+                }
+            }
+            is Result.Failure -> Result.Failure(r.error)
+        }
+    }
+
+    override suspend fun pollCopyAsyncStatus(
+        operationId: String,
+    ): Result<FolderCopyStatus, DataError> {
+        return filesApiService.getCopyAsyncStatus(operationId).map { it.toDomain() }
     }
 
     // --- Cache invalidation (Wave 3) ---

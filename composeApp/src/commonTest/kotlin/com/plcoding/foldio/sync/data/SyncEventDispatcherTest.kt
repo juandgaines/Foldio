@@ -690,6 +690,19 @@ private class RecordingFileRepository : FileRepository {
         operationId: String,
     ): Result<BatchOperationStatus, DataError> = Result.Failure(DataError.Remote.UNKNOWN)
 
+    override suspend fun copyFile(
+        sourceFileId: String,
+        sourceVersionId: String?,
+        parentId: String?,
+        name: String?,
+    ): Result<com.plcoding.foldio.filemanagement.domain.CopyOutcome, DataError> =
+        Result.Failure(DataError.Remote.UNKNOWN)
+
+    override suspend fun pollCopyAsyncStatus(
+        operationId: String,
+    ): Result<com.plcoding.foldio.filemanagement.domain.FolderCopyStatus, DataError> =
+        Result.Failure(DataError.Remote.UNKNOWN)
+
     override suspend fun countChildren(parentId: String): Int = 0
 
     override suspend fun invalidateItem(itemId: String) {
