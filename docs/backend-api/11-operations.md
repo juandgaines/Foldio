@@ -46,7 +46,7 @@ List async operations on the authenticated user's account, newest first.
 | Field | Type | Notes |
 |------|------|-------|
 | `operationId` | UUID | |
-| `operationType` | `MOVE` \| `DELETE` | |
+| `operationType` | `MOVE` \| `DELETE` \| `COPY` | `COPY` is the async branch of `POST /files/{id}/copy` (folder source). |
 | `status` | `IN_PROGRESS` \| `COMPLETED` \| `FAILED` | |
 | `totalItems` | Int | |
 | `processedItems` | Int | Successes during the per-item loop. |
@@ -54,7 +54,7 @@ List async operations on the authenticated user's account, newest first.
 | `createdAt` | Instant | |
 | `completedAt` | Instant? | `null` until the operation reaches a terminal state. |
 
-The summary intentionally **does not** include the per-item failure list — fetch it through the corresponding `GET /files/batch-{move,delete}-async/{operationId}` endpoint, which returns `failedItemsDetail` plus the typed `failureKind` and (for `PRECONDITION` failures) `errorCode`.
+The summary intentionally **does not** include the per-item failure list — fetch it through the corresponding `GET /files/batch-{move,delete}-async/{operationId}` endpoint (or `GET /files/copy-async/{operationId}` for COPY operations), which returns `failedItemsDetail` plus the typed `failureKind` and (for `PRECONDITION` failures) `errorCode`.
 
 ### Pagination
 
@@ -71,7 +71,7 @@ Cursor-based, keyset-style. The cursor encodes `(createdAt, operationId)` of the
 | Need | Use |
 |------|-----|
 | Discover all of a user's async operations | `GET /operations` |
-| Poll a specific operation's progress + per-item failures | `GET /files/batch-delete-async/{operationId}` or `GET /files/batch-move-async/{operationId}` |
-| React to live progress / completion | SSE `OPERATION_PROGRESS`, `OPERATION_COMPLETED`, `OPERATION_FAILED`, per-item `ITEM_OPERATION_FAILED` |
+| Poll a specific operation's progress + per-item failures | `GET /files/batch-delete-async/{operationId}`, `GET /files/batch-move-async/{operationId}`, or `GET /files/copy-async/{operationId}` |
+| React to live progress / completion | SSE `OPERATION_PROGRESS`, `OPERATION_COMPLETED`, `OPERATION_FAILED`, per-item `ITEM_OPERATION_FAILED` (each carries `operationType`: `MOVE`, `DELETE`, or `COPY`) |
 
 `GET /operations` is the recovery path: if the user starts an async batch on phone and inspects status from desktop, this endpoint surfaces it; if the client missed `OPERATION_FAILED` over SSE, this endpoint plus the per-operation poll surfaces the same data with the same durability guarantee.

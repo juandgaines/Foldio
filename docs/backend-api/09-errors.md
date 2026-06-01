@@ -44,6 +44,7 @@ All errors return the same envelope:
 | 409 | `FILE_CIRCULAR_MOVE` | Move would place a folder inside its own subtree. | — |
 | 409 | `FILE_ACTIVE_UPLOAD` | Operation blocked by an in-progress upload session. | — |
 | 409 | `FILE_VERSION_CONFLICT` | OCC conflict (initiate-time, complete-time, or resolution). | `{ "currentVersionId", "conflictVersionId"?, "conflictDetected": ConflictDetectedPayload }` |
+| 409 | `FILE_QUOTA_EXCEEDED` | Per-file quota check failed inside a folder copy. Surfaces only as a per-item code inside `failedItemsDetail` / `ITEM_OPERATION_FAILED` during async folder copy (the request itself returns 202; aggregate quota is `STORAGE_QUOTA_EXCEEDED`). | — |
 
 ### Conflict-detected example
 

@@ -1,6 +1,6 @@
 # File Upload Flow
 
-Foldio uses a **chunked, resumable, end-to-end-encrypted upload** protocol. Files are split into fixed-size plaintext chunks on the client, each chunk is sealed with AES-256-GCM under a key derived from the user's master key, and the resulting ciphertext (nonce ‖ ciphertext ‖ tag, 28 bytes overhead per chunk) is uploaded to the server. The server stores the ciphertext, never sees the plaintext, but verifies the assembled-ciphertext SHA-256 against the value the client declared at initiation.
+Foldio uses a **chunked, resumable, end-to-end-encrypted upload** protocol. Files are split into fixed-size plaintext chunks on the client, each chunk is sealed with AES-256-GCM under a **per-version data-encryption key (DEK)** generated fresh by the client at upload time, and the resulting ciphertext (nonce ‖ ciphertext ‖ tag, 28 bytes overhead per chunk) is uploaded to the server. The DEK is wrapped under the user's master key into a small opaque blob (`wrappedDek`) and sent with `/uploads/initiate`; the server persists it on the resulting `file_versions` row but never sees the unwrapped DEK or the plaintext. The server verifies the assembled-ciphertext SHA-256 against the value the client declared at initiation. See [zero-knowledge-auth-guide-v5 §14](../zero-knowledge-auth-guide-v5.md) for the per-version DEK rationale (spec 019 / ADR-023).
 
 All upload endpoints live under `/api/v1/uploads` and require authentication.
 
@@ -16,6 +16,7 @@ client                                  server                    S3
   │       plaintextSize,                  │  CreateMultipartUpload │
   │       chunkSize, chunkCount,          │───────────────────────▶│
   │       expectedCiphertextSha256,       │                        │
+  │       wrappedDek,                     │                        │
   │       baseVersionId?,                 │                        │
   │       keepBothToken? }                │                        │
   │──────────────────────────────────────▶│                        │
@@ -78,6 +79,7 @@ Create an upload session. The client commits to the chunk plan (`chunkSize`, `ch
   "chunkSize": 5242880,
   "chunkCount": 10,
   "expectedCiphertextSha256": "abcdef1234567890…",
+  "wrappedDek": "<base64 AES-GCM wrap of the per-version DEK under the user's masterKey>",
   "baseVersionId": null,
   "keepBothToken": null
 }
@@ -94,8 +96,19 @@ Create an upload session. The client commits to the chunk plan (`chunkSize`, `ch
 | `chunkSize` | Int | Yes | Plaintext chunk size in bytes; **must equal the server's `foldio.upload.chunk-size-bytes` (currently 5,242,880)**. |
 | `chunkCount` | Int | Yes | `ceil(plaintextSize / chunkSize)`. |
 | `expectedCiphertextSha256` | String | Yes | 64 lowercase hex chars; SHA-256 over the assembled ciphertext (no `sha256:` prefix). |
+| `wrappedDek` | String | **Yes** | Base64-encoded AES-GCM ciphertext (`nonce ‖ ct ‖ tag`) of the per-version DEK under the user's masterKey. Regex `^[A-Za-z0-9+/]+={0,2}$`, ≤ 512 chars (~80 typical). Server stores opaquely; never decrypts. Spec 019 / ADR-023. See [Versions](06-versions.md) for how readers consume it. |
 | `baseVersionId` | UUID | No | If set and the target file already has a current version that doesn't match, returns `409 FILE_VERSION_CONFLICT` **before** any S3 work begins (spec 016 zero-bandwidth conflict check). |
 | `keepBothToken` | String | No | Set when re-uploading after `POST /resolve/keep-both`. Validated against `keep_both_tokens`. See [Conflict Resolution](10-conflict-resolution.md). |
+
+#### Per-version DEK note
+
+The chunk-encryption key is **not** the masterKey directly. For each upload (each new version) the client:
+
+1. Generates a fresh random 32-byte DEK,
+2. Encrypts chunks under that DEK (AES-256-GCM; AAD = chunk position only — `chunkIndex`, no `fileId`/`versionId`),
+3. AES-GCM-wraps the DEK under the masterKey → base64 → sends as `wrappedDek`.
+
+Server persists `wrappedDek` on the eventual `file_versions` row at `/complete`. On read, the version-list, the `/files/{id}/download`, and the `/versions/{vId}/download-url` endpoints all return `wrappedDek` so the client can unwrap with the masterKey and decrypt. This is what makes server-side **byte-copy** of ciphertext (restore + copy endpoints) safe under zero-knowledge — envelope identity rides in the wrap, not in the chunk AAD.
 
 **Response:** `InitiateUploadDto`
 
@@ -110,7 +123,7 @@ Create an upload session. The client commits to the chunk plan (`chunkSize`, `ch
 
 **Errors:**
 
-- `400 VALIDATION_ERROR` — missing/invalid request fields.
+- `400 VALIDATION_ERROR` — missing/invalid request fields. Includes `wrappedDek` missing, non-base64, or > 512 chars.
 - `400 FILE_TOO_LARGE` — `fileSize > 1 GB`. `details: { "maxBytes": 1073741824 }`.
 - `400 KEEP_BOTH_TOKEN_INVALID` — `keepBothToken` missing from `keep_both_tokens` or expired.
 - `409 FILE_VERSION_CONFLICT` — initiate-time OCC failed. `details: { "currentVersionId", "conflictDetected": ConflictDetectedPayload }`. See [Conflict Resolution](10-conflict-resolution.md#conflict-payload).

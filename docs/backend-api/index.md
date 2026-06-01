@@ -2,7 +2,7 @@
 
 > Base URL: `/api/v1`
 > Auth: JWT Bearer token in `Authorization` header (except public auth endpoints)
-> Last updated: 2026-05-07 (covers ZK auth + email verification + ZK content encryption + stateless conflict resolution)
+> Last updated: 2026-06-01 (per-version DEK + file/folder copy — spec 019 / ADR-023)
 
 ## Table of Contents
 
@@ -11,7 +11,7 @@
 | 0 | [API Overview](00-overview.md) | `00-overview.md` | Base URL, auth scheme, error envelope, enums, pagination, common DTOs |
 | 1 | [Authentication](01-authentication.md) | `01-authentication.md` | Zero-knowledge auth: params, register, verify, login, refresh, logout, password change (10 endpoints) |
 | 2 | [Account](02-account.md) | `02-account.md` | Get account; legacy update endpoint (2 endpoints) |
-| 3 | [Files & Folders](03-items.md) | `03-items.md` | List/create/get/update/delete, recents, sync + async batch ops, download (15 endpoints) |
+| 3 | [Files & Folders](03-items.md) | `03-items.md` | List/create/get/update/delete, recents, sync + async batch ops, file/folder copy, download (15 endpoints) |
 | 4 | [File Upload Flow](04-upload-flow.md) | `04-upload-flow.md` | Chunked encrypted upload walkthrough (5 endpoints) |
 | 5 | [SSE Events](05-sse-events.md) | `05-sse-events.md` | Real-time sync, all 13 event types, typed payloads, reconnection (2 endpoints) |
 | 6 | [Version Management](06-versions.md) | `06-versions.md` | Version history, restore, pin, cleanup (6 endpoints) |
@@ -48,6 +48,8 @@
 | POST | `/files/batch-move-async` | Yes | [Files](03-items.md) |
 | GET  | `/files/batch-delete-async/{operationId}` | Yes | [Files](03-items.md) |
 | GET  | `/files/batch-move-async/{operationId}` | Yes | [Files](03-items.md) |
+| POST | `/files/{id}/copy` | Yes | [Files](03-items.md) |
+| GET  | `/files/copy-async/{operationId}` | Yes | [Files](03-items.md) |
 | GET  | `/files/{id}/download` | Yes | [Files](03-items.md) |
 | POST | `/uploads/initiate` | Yes | [Upload](04-upload-flow.md) |
 | PUT  | `/uploads/{uploadId}/chunks/{chunkIndex}` | Yes | [Upload](04-upload-flow.md) |
@@ -71,6 +73,7 @@
 
 ## What changed since the April 2026 docs
 
+- **Per-version DEK (spec 019 / [ADR-023](../decisions/023-per-version-dek-envelope-encryption.md)).** Uploads now require a `wrappedDek` field on `/uploads/initiate` (base64 AES-GCM wrap of a fresh per-version data-encryption key under the user's masterKey). Every read endpoint that returns version info now includes `wrappedDek` + chunk geometry — see [`GET /files/{id}/download`](03-items.md#get-filesiddownload), [`FileVersionDto`](06-versions.md#fileversiondto), [`VersionDownloadUrlDto`](06-versions.md#get-content-itemsfileidversionsversioniddownload-url). New endpoint [`POST /files/{id}/copy`](03-items.md#post-filessourcefileidcopy) duplicates files (sync 200) or folders (async 202) by server-side byte-copy of ciphertext + `wrappedDek` — no client re-encryption. New [`GET /files/copy-async/{operationId}`](03-items.md#get-filescopy-asyncoperationid) polls folder-copy progress; SSE `OPERATION_*` events gain `operationType: "COPY"` alongside `MOVE`/`DELETE`. The previously-broken [`POST /content-items/{fileId}/versions/{versionId}/restore`](06-versions.md#post-content-itemsfileidversionsversionidrestore) is now correct under ZK because ciphertext + `wrappedDek` are byte-copied together. See [zero-knowledge-auth-guide-v5 §14](../zero-knowledge-auth-guide-v5.md) for the rationale.
 - **Zero-knowledge auth (specs 007 + 008).** Login no longer takes a plaintext password. The client derives an `authKey` from the password using Argon2id parameters fetched via `/auth/params`. Registration is two-phase (register → email verify) and password reset has been replaced by a token-gated `/auth/password-change` flow. See [Authentication](01-authentication.md).
 - **`/items` is now `/files`.** Every items endpoint moved. The `type` enum value `FILE` was renamed to `REGULAR`. See [Files](03-items.md).
 - **Zero-knowledge content encryption (spec 011).** Uploads carry encrypted chunks; the request DTO gained `plaintextSize`, `chunkSize`, `chunkCount`, `expectedCiphertextSha256`. See [Upload](04-upload-flow.md).

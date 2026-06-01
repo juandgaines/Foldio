@@ -35,7 +35,8 @@ List all versions of a file. Page-based pagination.
       "createdAt": "2026-05-07T10:00:00Z",
       "plaintextSize": 52428800,
       "chunkSize": 5242880,
-      "chunkCount": 10
+      "chunkCount": 10,
+      "wrappedDek": "<base64>"
     }
   ],
   "page": 0,
@@ -57,6 +58,7 @@ List all versions of a file. Page-based pagination.
 | `plaintextSize` | Long | Cleartext byte count (spec 011). |
 | `chunkSize` | Int | Plaintext chunk size used for encryption. |
 | `chunkCount` | Int | Total encrypted chunks. |
+| `wrappedDek` | String | Base64 AES-GCM wrap of the version's per-version DEK under the user's masterKey (~80 chars typical). **Always present** — every version on this backend is created via the per-version DEK flow (spec 019 / ADR-023). The client unwraps with the masterKey to derive the DEK, then decrypts chunks with AAD = chunk-position only. |
 
 ---
 
@@ -72,19 +74,24 @@ Time-limited presigned URL for the encrypted ciphertext envelope of a specific v
 ```json
 {
   "signedUrl": "https://s3.example.com/signed-url...",
-  "expiresAt": "2026-05-07T10:15:00Z"
+  "expiresAt": "2026-05-07T10:15:00Z",
+  "wrappedDek": "<base64>",
+  "chunkSize": 5242880,
+  "chunkCount": 10
 }
 ```
 
 URL TTL: 15 minutes.
 
-> The bytes are the encrypted envelope (spec 011). Combine with `plaintextSize`/`chunkSize`/`chunkCount` from `FileVersionDto` to compute Range fetch offsets and decrypt.
+> The bytes are the encrypted envelope (spec 011 + 019). `wrappedDek` is bit-identical to the value `FileVersionDto` returns for the same version. Use `chunkSize` + `chunkCount` to compute Range fetch offsets (`offset_i = i * (chunkSize + 28)`), then unwrap `wrappedDek` with the masterKey → DEK → decrypt each chunk under the DEK with AAD = chunk position. Use `plaintextSize` from the version list (still only carried on `FileVersionDto`) when you need the original cleartext size.
 
 ---
 
 ## POST `/content-items/{fileId}/versions/{versionId}/restore`
 
-Restore an old version as the new current version. This creates a **new** version entry that points to the restored content (copy-on-restore semantics — version history is never destructive).
+Restore an old version as the new current version. This creates a **new** version entry whose ciphertext **and** `wrappedDek` are byte-copied from the source version on the server (version history is never destructive).
+
+Under the per-version DEK model (spec 019 / ADR-023), this byte-copy is safe under zero-knowledge: the source's AEAD tags remain valid on the new row because envelope identity rides with `wrappedDek` (which is copied alongside), not with the chunk AAD (which authenticates chunk position only). The client does **no re-encryption** — it just fetches the new version's `wrappedDek` via the regular read paths and decrypts as usual.
 
 - **Auth:** Required
 - **Status:** `200 OK`
@@ -99,6 +106,8 @@ Restore an old version as the new current version. This creates a **new** versio
 ```
 
 **SSE event:** `ITEM_UPDATED` (no conflict event — restore is unilateral by design).
+
+> Closes the issue raised by [#185](https://github.com/PL-Coding-GmbH/Foldio/issues/185) and unblocks the SAF restore-race fix in [#178](https://github.com/PL-Coding-GmbH/Foldio/issues/178). Before per-version DEK, this endpoint was broken under zero-knowledge — it would byte-copy ciphertext sealed with the source-versionId's AAD into a new row tagged with a new versionId, causing client decrypt to fail at the AEAD-tag check. With the DEK now carried in `wrappedDek` (not in the chunk AAD), the copy is correct.
 
 ---
 
@@ -156,6 +165,8 @@ Delete all non-current, non-pinned versions for a file.
 
 ## What happened to `/fork`?
 
-The previous `POST /content-items/{id}/versions/{vId}/fork` endpoint (duplicate a version into a new file) was **removed in spec 015** because it required server-side ciphertext duplication. Under spec 011's AAD binding (Constitution §XV), the server can no longer rewrap a ciphertext for a different file ID — only the client, which has the master key, can.
+`POST /content-items/{id}/versions/{vId}/fork` was **removed in spec 015** because at the time the server could not duplicate ciphertext under zero-knowledge without client re-encryption: spec 011's AAD binding meant the server could not rewrap a ciphertext for a different file ID; only the client (which held the master key) could.
 
-Use the **KEEP_BOTH** flow for "save my version as a new file" use cases. See [Conflict Resolution](10-conflict-resolution.md#keep_both-coordinated-re-upload).
+**Per-version DEK (spec 019 / ADR-023) removes that limitation.** The spiritual successor to `/fork` is [`POST /files/{sourceFileId}/copy`](03-items.md#post-filessourcefileidcopy) — a single server-side byte-copy of ciphertext + `wrappedDek` into a brand-new file's first version, with no client re-encryption. See [Files & Folders](03-items.md) for the full endpoint shape (file → sync 200, folder → async 202).
+
+For the "save my **conflicting** version as a new file" use case specifically, **KEEP_BOTH** remains the correct flow — it's coordinated with the OCC conflict-resolution state machine, not just a copy. See [Conflict Resolution](10-conflict-resolution.md#keep_both-coordinated-re-upload).
