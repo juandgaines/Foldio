@@ -105,7 +105,7 @@ Create an upload session. The client commits to the chunk plan (`chunkSize`, `ch
 The chunk-encryption key is **not** the masterKey directly. For each upload (each new version) the client:
 
 1. Generates a fresh random 32-byte DEK,
-2. Encrypts chunks under that DEK (AES-256-GCM; AAD = chunk position only — `chunkIndex`, no `fileId`/`versionId`),
+2. Encrypts chunks under that DEK (AES-256-GCM; AAD = chunk position only — `chunkIndex`, `chunkCount`, `isLastChunk`; no `fileId`/`versionId`),
 3. AES-GCM-wraps the DEK under the masterKey → base64 → sends as `wrappedDek`.
 
 Server persists `wrappedDek` on the eventual `file_versions` row at `/complete`. On read, the version-list, the `/files/{id}/download`, and the `/versions/{vId}/download-url` endpoints all return `wrappedDek` so the client can unwrap with the masterKey and decrypt. This is what makes server-side **byte-copy** of ciphertext (restore + copy endpoints) safe under zero-knowledge — envelope identity rides in the wrap, not in the chunk AAD.

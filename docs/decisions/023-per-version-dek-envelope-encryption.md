@@ -6,7 +6,7 @@
 
 ## Context
 
-Foldio's content encryption (ADR-004 + spec 011) seals every chunk of every version of every file directly under the user's `masterKey` using AES-256-GCM with a deterministic HKDF-derived nonce and AAD = `(fileId, versionId, chunkIndex, chunkCount, isLastChunk)`. The decision rationale lived in [zero-knowledge-auth-guide-v5 §10–§11](../zero-knowledge-auth-guide-v5.md#10-section-10-the-encryption-recipe): one secret, fewer moving parts, smaller attack surface than per-file DEKs.
+Foldio's content encryption (ADR-004 + spec 011) seals every chunk of every version of every file directly under the user's `masterKey` using AES-256-GCM with a deterministic HKDF-derived nonce and AAD = `(fileId, versionId, chunkIndex, chunkCount, isLastChunk)`. The decision rationale lived in [zero-knowledge-auth-guide-v5 §10–§11](../zero-knowledge-auth-guide-v5.md#10-chunked-encryption): one secret, fewer moving parts, smaller attack surface than per-file DEKs.
 
 Two device-test cycles surfaced a structural problem with this design:
 
@@ -42,8 +42,8 @@ No new endpoint pairs. No initiate/complete redesign. The S3 `copyObject` call t
 
 ### Crypto contracts
 
-- **Wrap**: `wrappedDek = base64( AES-256-GCM( plaintext = dek, key = masterKey, iv = random12, aad = fileId ‖ versionId ) )`
-  Serialised on the wire as `nonce ‖ ciphertext ‖ tag` → base64. The AAD-binding to `(fileId, versionId)` is what neutralises §11's "DEK substitution" concern — a server that swaps a wrap between rows breaks the unwrap tag check.
+- **Wrap**: `wrappedDek = base64( AES-256-GCM( plaintext = dek, key = masterKey, iv = random12, aad = <empty> ) )`
+  Serialised on the wire as `nonce ‖ ciphertext ‖ tag` → base64. The wrap intentionally carries **no AAD binding to `(fileId, versionId)`** — that's what makes server-side byte-copy of `wrappedDek` into a new row valid. The DEK-substitution defense (§11's concern) is delivered downstream instead: a swapped `wrappedDek` either (a) was wrapped under a different masterKey and fails the unwrap tag, or (b) was wrapped by the same user but for different ciphertext, in which case the per-chunk AEAD tag fails at chunk-decrypt time. Either way the client gets a hard integrity error, not a silent corruption. See §14 of the ZK guide for the full reasoning.
 - **Chunk encryption**: AES-256-GCM under the DEK. Per-chunk random nonce (no longer HKDF-derived). **AAD = chunk position only** — `chunkIndex` (big-endian), `chunkCount`, `isLastChunk`. No `fileId` / `versionId` in the chunk AAD. This is what makes server-side byte-copy of ciphertext valid under ZK: bytes don't carry envelope identity anymore.
 - **DEK lifecycle on the client**:
   - Generated client-side at upload time (32 random bytes from a CSPRNG).
@@ -113,7 +113,7 @@ If a future iteration ships against production data, the dual-path migration des
 - Proxy-FD streaming edit (ADR-020 future hardening — still out of v1).
 - Removing the §11 / pre-§14 decrypt path from the codebase if a future iteration ships dual-path — both paths would live indefinitely.
 - Backend-side audit of every version-read endpoint to confirm `wrappedDek` is plumbed through every DTO surface (the owner's backend PR covers this; the client PR's integration tests catch any missing endpoint as an AEAD-tag failure).
-- The strategic-plan-level "dual-path migration" — not in this rollout; documented in `/Users/juandroiddev/.claude/plans/transient-squishing-crab.md` for the future-production-data case.
+- The strategic-plan-level "dual-path migration" — not in this rollout; deferred to a future ADR when production-data migration becomes relevant.
 
 ## References
 
@@ -126,4 +126,3 @@ If a future iteration ships against production data, the dual-path migration des
 - [ADR-020 — External-Edit via SAF; per-version DEK was listed there as future hardening](./020-external-edit-saf-documents-provider.md).
 - [GitHub Foldio#185 — the issue that surfaced the restore-flow ZK incompatibility](https://github.com/PL-Coding-GmbH/Foldio/issues/185).
 - [GitHub foldio-api#23 — original "client re-encrypts" backend issue; reshaped 2026-06-01 to this design](https://github.com/PL-Coding-GmbH/foldio-api/issues/23).
-- Strategic plan: `/Users/juandroiddev/.claude/plans/transient-squishing-crab.md` (this commit's documentation execution sub-plan).

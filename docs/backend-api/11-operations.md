@@ -1,6 +1,6 @@
 # Async Operations
 
-`/api/v1/operations` is a unified discovery endpoint for the user's async batch operations (move + delete). Useful for showing a "background tasks" UI, reconciling state after `FULL_SYNC_REQUIRED`, or surfacing failures that happened while the client was offline.
+`/api/v1/operations` is a unified discovery endpoint for the user's async batch operations (move, delete, and folder-copy). Useful for showing a "background tasks" UI, reconciling state after `FULL_SYNC_REQUIRED`, or surfacing failures that happened while the client was offline.
 
 > Per-item failure detail (`failedItemsDetail`) is **durable** (spec 010): it survives the 5-minute SSE retention window, persisted in `async_operation_failed_items`. Use this endpoint when you need to recover failure context the client missed over SSE.
 

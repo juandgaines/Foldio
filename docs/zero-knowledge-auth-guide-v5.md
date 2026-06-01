@@ -974,13 +974,18 @@ Result: the librarian can lift an entire version's worth of sealed envelopes + i
 
 - **"Salt substitution."** Not applicable. The §14 DEK is **fresh random 32 bytes** generated client-side per upload — there is no per-key server-stored salt and no HKDF derivation on the chunk path. The server cannot tamper with key material it doesn't hold.
 
-- **"DEK substitution."** Mitigated by AEAD-binding the wrap. The wrap is:
+- **"DEK substitution."** The wrap intentionally carries **no AAD binding** to `(fileId, versionId)` — that's what makes server-side byte-copy of `wrappedDek` valid on restore + copy. So the defense doesn't live on the wrap's AAD; it lives **downstream at the chunk decrypt step**.
 
   ```
-  wrappedDek = AES-GCM(plaintext = dek, key = masterKey, iv = random12, aad = fileId ‖ versionId)
+  wrappedDek = AES-GCM(plaintext = dek, key = masterKey, iv = random12, aad = <empty>)
   ```
 
-  If the server (or a database thief) swaps `wrappedDek` between rows, the AAD on the wrap no longer matches the row's `(fileId, versionId)` and the tag check at unwrap fails. The client never accepts a DEK that was wrapped for a different envelope. This closes the §11 attack vector without needing the masterKey to authenticate envelope identity in the chunk AAD itself.
+  Two substitution scenarios, both caught:
+
+  - **Cross-user swap** (a DB thief takes one user's `wrappedDek` and pastes it into a different user's row). Unwrap fails immediately: the wrap was made under a different masterKey; the AEAD tag check on the wrap rejects it.
+  - **Within-user swap** (the same user's `wrappedDek` from row A is pasted onto row B). Unwrap succeeds — the masterKey matches — and produces DEK<sub>A</sub>. The client then attempts to decrypt row B's chunks under DEK<sub>A</sub>; the per-chunk AEAD tag fails because the chunks were sealed under DEK<sub>B</sub>. The user sees a hard integrity failure on row B, not a silent corruption.
+
+  Either way the §11 attack vector is closed — just at a different layer than the original ADR-023 draft claimed. The wrap stays AAD-free so byte-copy works; chunk-level AEAD does the substitution-detection work.
 
 ### Rollout shape
 
@@ -1012,8 +1017,9 @@ The blast radius is one upload-pipeline change, one download-pipeline change, tw
 | Reordering / splicing chunks within one version | Caught — AAD has `chunkIndex` + `chunkCount` + `isLastChunk` | Caught — same AAD shape for position |
 | Truncation (dropping the last chunk) | Caught — `chunkCount` in AAD | Caught — `chunkCount` in AAD |
 | Server tampering with ciphertext bytes | Caught — per-chunk GCM tag | Caught — per-chunk GCM tag |
-| Server swapping wrappedDek between rows | n/a (no DEK in this design) | Caught — wrap's AAD is `(fileId ‖ versionId)`; mismatched row breaks the wrap's tag at unwrap |
-| Server "rotating" wrappedDek to one it controls | n/a | Caught — attacker doesn't have the masterKey; any DEK they wrap is wrapped under a different KEK and fails the unwrap tag |
+| Server swapping wrappedDek between rows (same user) | n/a (no DEK in this design) | Caught **downstream** — wrap succeeds at unwrap (no AAD on the wrap; masterKey matches), but the DEK doesn't match the row's ciphertext, so the per-chunk AEAD tag fails at chunk-decrypt time. Hard integrity error, not silent corruption. |
+| Server swapping wrappedDek between users | n/a | Caught at unwrap — the wrap was made under a different masterKey; AEAD tag rejects it before any DEK is produced. |
+| Server "rotating" wrappedDek to one it controls | n/a | Caught at unwrap — attacker doesn't have the user's masterKey; any wrap they construct fails the tag under the user's KEK. |
 | Server-side ciphertext byte-copy (restore + copy) | **Breaks decrypt** — the design's fatal flaw, surfaced by [#185](https://github.com/PL-Coding-GmbH/Foldio/issues/185) | **Permitted by design** — copies `(ciphertext + wrappedDek)` together; both AEAD tags (chunk + wrap) remain valid because nothing about the bytes changes |
 
 ### What the librarian sees, post-§14

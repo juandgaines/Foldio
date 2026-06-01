@@ -388,20 +388,22 @@ Poll a folder-copy operation. Mirrors `GET /files/batch-move-async/{operationId}
 ```json
 {
   "operationId": "uuid",
-  "status": "IN_PROGRESS",
+  "status": "FAILED",
   "totalItems": 42,
   "processedItems": 30,
   "failedItems": 12,
   "parentId": "uuid-or-null",
   "createdAt": "2026-05-07T10:00:00Z",
-  "completedAt": null,
-  "failureKind": null,
+  "completedAt": "2026-05-07T10:05:22Z",
+  "failureKind": "PARTIAL",
   "errorCode": null,
   "failedItemsDetail": [
     { "itemId": "uuid", "errorCode": "FILE_QUOTA_EXCEEDED", "name": "report.pdf" }
   ]
 }
 ```
+
+The example above shows a terminal `FAILED` / `PARTIAL` state (loop ran, 12 of 42 files failed). A live `IN_PROGRESS` poll would show `processedItems + failedItems < totalItems`, `status: "IN_PROGRESS"`, `completedAt: null`, `failureKind: null` — same shape as the in-progress examples in [`/files/batch-delete-async/{operationId}`](#get-filesbatch-delete-asyncoperationid).
 
 | Field | Notes |
 |------|-------|
