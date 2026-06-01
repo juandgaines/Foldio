@@ -221,15 +221,16 @@ class ExternalEditCoordinatorRestoreRaceTest {
         )
 
         assertEquals(
-            1,
+            0,
             decryptor.decryptCount,
-            "fallback path must decrypt the cached envelope against the cached " +
-                "row's currentVersionId (v-2)",
+            "post-ADR-023 the cache-hit decrypt shortcut was removed; " +
+                "fallback still resolves via loadPlaintext (Phase 6c external review fix)",
         )
         assertEquals(
-            0,
+            1,
             resolver.loadCount,
-            "no network fallback when the cache hit handled it",
+            "transient refresh failure falls back to cached row but still " +
+                "calls loadPlaintext to obtain wrappedDek for decrypt",
         )
     }
 }
