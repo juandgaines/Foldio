@@ -14,14 +14,23 @@ import kotlin.time.Instant
  * `downloads.data.dto.VersionDownloadUrlDto` — the two DTOs intentionally
  * stay separate (per-feature ownership) and both map to the shared
  * [DownloadUrlInfo] domain type.
+ *
+ * Post-ADR-023 the response carries `wrappedDek` (the per-version DEK envelope)
+ * + `chunkSize` / `chunkCount` (chunking geometry for Range fetches).
  */
 @Serializable
 internal data class VersionDownloadUrlDto(
     val signedUrl: String,
     val expiresAt: String,
+    val wrappedDek: String,
+    val chunkSize: Int,
+    val chunkCount: Int,
 )
 
 internal fun VersionDownloadUrlDto.toDomain(): DownloadUrlInfo = DownloadUrlInfo(
     url = signedUrl,
     expiresAt = Instant.parse(expiresAt),
+    wrappedDek = wrappedDek,
+    chunkSize = chunkSize,
+    chunkCount = chunkCount,
 )

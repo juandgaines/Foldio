@@ -36,6 +36,10 @@ internal data class FileVersionDto(
     val plaintextSize: Long,
     val chunkSize: Int,
     val chunkCount: Int,
+    // ADR-023: per-version DEK envelope. Always present on new uploads under
+    // the per-version DEK model — the server never strips or rewrites this
+    // field. Carried on every version row alongside the encrypted bytes.
+    val wrappedDek: String,
 )
 
 /**
@@ -90,6 +94,7 @@ internal fun FileVersionDto.toDomain(fileId: String): Version = Version(
     deviceName = deviceName,
     isPinned = isPinned,
     isCurrent = isCurrent,
+    wrappedDek = wrappedDek,
 )
 
 internal fun FileVersionDto.toEntity(fileId: String): VersionEntity = VersionEntity(
@@ -104,6 +109,7 @@ internal fun FileVersionDto.toEntity(fileId: String): VersionEntity = VersionEnt
     deviceName = deviceName,
     isPinned = isPinned,
     isCurrent = isCurrent,
+    wrappedDek = wrappedDek,
 )
 
 internal fun VersionEntity.toDomain(): Version = Version(
@@ -118,4 +124,7 @@ internal fun VersionEntity.toDomain(): Version = Version(
     deviceName = deviceName,
     isPinned = isPinned,
     isCurrent = isCurrent,
+    // Empty string for pre-migration rows (wrappedDek = null); the version
+    // history UI gates decrypt on a non-empty wrappedDek per ADR-023.
+    wrappedDek = wrappedDek.orEmpty(),
 )

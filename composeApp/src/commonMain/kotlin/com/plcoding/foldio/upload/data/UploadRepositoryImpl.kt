@@ -9,8 +9,11 @@ import com.plcoding.foldio.core.domain.crypto.ChunkCipher
 import com.plcoding.foldio.core.domain.crypto.CiphertextDigest
 import com.plcoding.foldio.core.domain.crypto.MasterKey
 import com.plcoding.foldio.core.domain.crypto.MasterKeyVault
-import com.plcoding.foldio.core.domain.crypto.chunkAad
+import com.plcoding.foldio.core.domain.crypto.chunkAadPosition
+import com.plcoding.foldio.core.domain.crypto.generateDek
+import com.plcoding.foldio.core.domain.crypto.secureRandomBytes
 import com.plcoding.foldio.core.domain.crypto.sha256Hex
+import com.plcoding.foldio.core.domain.crypto.wrapDek
 import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.Result
 import com.plcoding.foldio.filemanagement.domain.Item
@@ -197,14 +200,25 @@ internal class UploadRepositoryImpl(
             return Result.Failure(UploadError.PayloadOverflow)
         }
 
-        // ZK §10: a NEW VERSION of an existing file must be sealed against that
-        // file's EXISTING id (the server keeps it; only the version id changes).
-        // `existingFileId` is non-null only on the edit/new-version path; a fresh
-        // upload generates a brand-new file id.
+        // ADR-023: the upload path generates a brand-new fileId/versionId per
+        // upload. `existingFileId` is non-null only on the edit/new-version
+        // path; a fresh upload generates a brand-new file id. Each version
+        // gets its own random 32-byte DEK; the DEK is wrapped under the
+        // user's masterKey and sent on /uploads/initiate. Chunks are then
+        // sealed under the DEK with a random per-chunk nonce.
         val fileId = existingFileId ?: uuidFactory()
         val versionId = uuidFactory()
-        val fileIdBytes = uuidBytes(fileId)
-        val versionIdBytes = uuidBytes(versionId)
+
+        // Generate the per-version DEK BEFORE the encrypt pass so chunks are
+        // sealed under it. Held in a local val (never in a class field, never
+        // written to disk in the clear) for the duration of this call.
+        val dek = generateDek()
+        val masterKeyBytes = masterKey.copyBytes()
+        val wrappedDek = try {
+            wrapDek(dek = dek, masterKey = masterKeyBytes, chunkCipher = chunkCipher)
+        } finally {
+            masterKeyBytes.fill(0)
+        }
 
         // --- Pass 1: encrypt every chunk to the temp store, accumulating SHA-256 ---
 
@@ -214,10 +228,8 @@ internal class UploadRepositoryImpl(
         try {
             encryptAllChunks(
                 source = source,
-                masterKey = masterKey,
+                dek = dek,
                 fileId = fileId,
-                fileIdBytes = fileIdBytes,
-                versionIdBytes = versionIdBytes,
                 plaintextSize = plaintextSize,
                 chunkSize = chunkSize,
                 chunkCount = chunkCount,
@@ -226,9 +238,11 @@ internal class UploadRepositoryImpl(
             )
         } catch (e: CancellationException) {
             withContext(NonCancellable) { tempCipherStore.delete(tempHandle) }
+            dek.fill(0)
             throw e
         } catch (e: Exception) {
             withContext(NonCancellable) { tempCipherStore.delete(tempHandle) }
+            dek.fill(0)
             return Result.Failure(
                 UploadError.SourceUnreadable(cause = e, detail = "encryption pass failed"),
             )
@@ -236,12 +250,17 @@ internal class UploadRepositoryImpl(
 
         val ciphertextSha256 = digest.final()
 
+        // Drop the DEK reference — the temp ciphertext is the canonical record
+        // of "what to PUT", the wrapped DEK is on the row, and the worker
+        // unwraps it again from there on resume.
+        dek.fill(0)
+
         // --- /uploads/initiate ---
 
         val initiateRequest = InitiateUploadRequest.build(
-            // ZK §10: send the client-generated ids we sealed the nonce/AAD with so
-            // the server adopts them as canonical (decrypt-on-access derives from
-            // these). See `docs/backend-changes/initiate-adopt-client-ids.md`.
+            // ADR-023: send the client-generated ids + wrappedDek. The server
+            // stores wrappedDek on the new version row; the client side
+            // unwraps it on every read.
             fileId = fileId,
             versionId = versionId,
             fileName = source.displayName,
@@ -250,6 +269,7 @@ internal class UploadRepositoryImpl(
             parentId = parentId,
             chunkSize = chunkSize,
             ciphertextSha256 = ciphertextSha256,
+            wrappedDek = wrappedDek,
             baseVersionId = baseVersionId,
             keepBothToken = keepBothToken,
         )
@@ -297,6 +317,7 @@ internal class UploadRepositoryImpl(
                 expectedCiphertextSha256 = ciphertextSha256,
                 expiresAt = initiateResponse.expiresAt,
                 createdAt = Clock.System.now().toEpochMilliseconds(),
+                wrappedDek = wrappedDek,
             )
         )
 
@@ -391,9 +412,20 @@ internal class UploadRepositoryImpl(
                     UploadError.SourceUnreadable(detail = "no pending row for $uploadId"),
                 )
 
+            // ADR-023: re-initiate reuses the ORIGINAL wrappedDek. The temp
+            // ciphertext blob was sealed under the unwrapped form of THIS
+            // wrapped value; a fresh DEK on the new server session would
+            // make every chunk fail AEAD on read. If the row predates the
+            // ADR-023 migration (wrappedDek == null) we cannot resume — the
+            // temp blob is sealed under a now-unknowable DEK shape. Surface
+            // SessionExpired so the user re-uploads.
+            val oldWrappedDek = old.wrappedDek
+                ?: return@withContext Result.Failure(UploadError.SessionExpired)
+
             val request = InitiateUploadRequest.build(
-                // Reuse the ORIGINAL seal-time ids — the temp blob's nonce/AAD are
-                // bound to them; a fresh id would make every chunk fail INTEGRITY.
+                // Reuse the ORIGINAL seal-time ids — the temp blob's chunks are
+                // sealed against the ORIGINAL DEK; a fresh DEK or fresh id
+                // would make every chunk fail INTEGRITY on read.
                 fileId = old.fileId,
                 versionId = old.versionId,
                 fileName = old.displayName,
@@ -402,6 +434,7 @@ internal class UploadRepositoryImpl(
                 parentId = old.parentId,
                 chunkSize = old.chunkSize,
                 ciphertextSha256 = old.expectedCiphertextSha256,
+                wrappedDek = oldWrappedDek,
                 baseVersionId = old.baseVersionId,
                 keepBothToken = old.keepBothToken,
             )
@@ -556,10 +589,8 @@ internal class UploadRepositoryImpl(
 
     private suspend fun encryptAllChunks(
         source: SourceFile,
-        masterKey: MasterKey,
+        dek: ByteArray,
         fileId: String,
-        fileIdBytes: ByteArray,
-        versionIdBytes: ByteArray,
         plaintextSize: Long,
         chunkSize: Int,
         chunkCount: Int,
@@ -583,9 +614,11 @@ internal class UploadRepositoryImpl(
             check(plaintext.size == length) {
                 "SourceFile.readChunk returned ${plaintext.size}; expected $length at chunk $index"
             }
-            val nonce = chunkCipher.deriveNonce(masterKey, fileIdBytes, versionIdBytes, index)
-            val aad = chunkAad(fileIdBytes, versionIdBytes, index, chunkCount)
-            val sealed = chunkCipher.seal(masterKey, nonce, aad, plaintext)
+            // Per ADR-023: random nonce per chunk (no HKDF derivation), AAD
+            // authenticates chunk position only, key is the per-version DEK.
+            val nonce = secureRandomBytes(ChunkCipher.NONCE_BYTES)
+            val aad = chunkAadPosition(index, chunkCount)
+            val sealed = chunkCipher.seal(dek, nonce, aad, plaintext)
             val wire = sealed.toWireBytes()
             // Order matters: append AND digest in the same chunk-index order
             // so the assembled-ciphertext SHA-256 matches the server's

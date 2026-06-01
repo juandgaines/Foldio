@@ -1,44 +1,47 @@
 package com.plcoding.foldio.core.domain.crypto
 
 /**
- * Content-chunk AEAD codec for the zero-knowledge upload pipeline (R5.1).
+ * Content-chunk AEAD codec for the zero-knowledge upload pipeline.
  *
  * **Not** to be confused with `core.data.encryption.CryptoProvider` — that is
  * AES-256-CBC under an Android Keystore / iOS Keychain key and is reserved for
- * token-auth data at rest. [ChunkCipher] operates on file content bytes only,
- * uses AES-256-GCM, and consumes the in-memory [MasterKey] directly.
+ * token-auth data at rest. [ChunkCipher] operates on file content bytes only
+ * and uses AES-256-GCM.
  *
- * ## Cryptographic contract (locked, see `docs/zero-knowledge-auth-guide-v5.md` §10/§11)
+ * ## Cryptographic contract (locked, ADR-023 + ZK guide §14)
  *
- * Per Option B in §11, every chunk of every file is sealed with the user's
- * 32-byte [MasterKey] as the AES-256-GCM key. There is **no** per-file DEK
- * derivation, no `clientFileUUID`, no `deriveFileKey()` step. Uniqueness comes
- * from the deterministic nonce derivation below.
+ * Per the per-version-DEK envelope model:
  *
- * Per §10:
- *
- * - **Nonce (12 B)** = `HKDF-SHA-256(ikm = masterKey, info = fileId ‖ versionId ‖ chunkIndex, L = 12)`.
- *   Canonical `info` is exactly 36 bytes: UUIDs big-endian 16 B each + `chunkIndex`
- *   as `UInt32` big-endian 4 B. No separators, no length prefixes. HKDF salt is
- *   empty (zero-length).
- * - **AAD (41 B)** = `fileId ‖ versionId ‖ chunkIndex ‖ chunkCount ‖ isLastChunk`,
- *   with `chunkIndex` / `chunkCount` as `UInt32` big-endian and `isLastChunk`
- *   as a single byte (`0x00` / `0x01`). The reader MUST reconstruct the AAD
- *   from coordinates it independently knows — never trust label bytes from
- *   the wire.
+ * - The AES-256-GCM **key** is a per-version **DEK** (Data Encryption Key) — 32
+ *   random bytes generated client-side at upload time, wrapped under the user's
+ *   [MasterKey] as the `wrappedDek` blob, sent on the wire alongside the chunks,
+ *   and stored on the server's version row. See [wrapDek] / [unwrapDek] and
+ *   ADR-023 for the envelope contract.
+ * - **Nonce (12 B)** is **random per chunk** — read from a CSPRNG and emitted
+ *   on the wire as part of the chunk's envelope. The legacy
+ *   HKDF-derived-nonce path (pre-ADR-023) is gone for new uploads, though
+ *   [deriveNonce] remains on the interface for binary back-compat (it is no
+ *   longer called from the upload / download code path).
+ * - **AAD (9 B)** authenticates chunk **position only** — `chunkIndex` (UInt32
+ *   big-endian) ‖ `chunkCount` (UInt32 big-endian) ‖ `isLastChunk` (one byte).
+ *   See [chunkAadPosition]. The reader reconstructs the AAD locally from
+ *   coordinates it independently knows — never trust label bytes from the
+ *   wire. `fileId` / `versionId` are deliberately absent so that server-side
+ *   byte-copy of ciphertext + `wrappedDek` (the mechanism behind restore and
+ *   cross-file copy) decrypts cleanly on the new row.
  * - **Wire format** = `12-byte nonce ‖ ciphertext ‖ 16-byte AEAD tag`.
  *   Non-final chunk wire size = `chunkSize + 28`. Final chunk wire size =
  *   `(plaintextSize mod chunkSize) + 28` (or `chunkSize + 28` if the file
  *   length is an exact multiple of `chunkSize`).
  *
- * ## Determinism / resume
+ * ## Resume semantics
  *
- * [deriveNonce] is purely a function of its inputs. Re-running [seal] with
- * the same `(masterKey, fileId, versionId, chunkIndex, plaintext, aad)`
- * produces bit-identical ciphertext + tag. Resume flows re-derive the nonce
- * and AAD from the persisted `(fileId, versionId, plaintextSize, chunkSize,
- * chunkCount)` and re-encrypt skipped chunks — the server-side per-chunk
- * SHA-256 acts as the integrity guard.
+ * The persisted temp ciphertext (`pending_uploads.temporaryCipherFilePath`) is
+ * the canonical record of "what the server is expecting" for an in-flight
+ * upload. Resume reads it back verbatim and re-PUTs the missing chunks; it
+ * never re-encrypts, because the wire nonces are random and would not match.
+ * The DEK itself is recovered by unwrapping `pending_uploads.wrappedDek`
+ * under the worker-accessible masterKey slot (ADR-011).
  *
  * ## Thread safety
  *
@@ -49,26 +52,22 @@ package com.plcoding.foldio.core.domain.crypto
  *
  * ## Main-safety
  *
- * Each [seal] / [open] / [deriveNonce] call is CPU-bound (≤ a few ms on a
- * 5 MiB chunk on mid-range devices). Callers MUST dispatch to
- * `DispatcherProvider.default` — these functions are intentionally non-suspend
- * because they are pure compute, and the wrapping suspend boundary is the
- * upload pipeline's responsibility (so the dispatcher can be wrapped around
- * "read chunk + seal + write to temp file" as a single off-main unit).
+ * Each [seal] / [open] call is CPU-bound (≤ a few ms on a 5 MiB chunk on
+ * mid-range devices). Callers MUST dispatch to `DispatcherProvider.default` —
+ * these functions are intentionally non-suspend because they are pure compute,
+ * and the wrapping suspend boundary is the upload pipeline's responsibility
+ * (so the dispatcher can be wrapped around "read chunk + seal + write to temp
+ * file" as a single off-main unit).
  */
 interface ChunkCipher {
 
     /**
-     * Derives the deterministic 12-byte nonce for a chunk per ZK-guide §10.
+     * **Legacy** HKDF-derived nonce path (pre-ADR-023). Retained on the
+     * interface so existing platform actuals continue to compile, but **not**
+     * called from the upload or download paths post-migration — new uploads
+     * use random nonces from [secureRandomBytes] (AC-DEK-CRYPTO-007).
      *
-     * @param fileId Client-generated UUID, stable across resumes and persisted
-     *               in `pending_uploads`.
-     * @param versionId Client-generated UUID for the version being created.
-     *                  New file: random UUID. Update: a new random UUID
-     *                  (NOT the prior `currentVersionId`; the prior one
-     *                  becomes the `baseVersionId` sent to the server).
-     * @param chunkIndex Zero-based chunk index in `[0, chunkCount)`.
-     * @return Exactly [NONCE_BYTES] bytes.
+     * Will be removed when no production call site references it.
      */
     fun deriveNonce(
         masterKey: MasterKey,
@@ -78,13 +77,17 @@ interface ChunkCipher {
     ): ByteArray
 
     /**
-     * Seals one plaintext chunk under [masterKey] using the derived [nonce]
-     * and [aad]. Returns a [SealedChunk] that carries the nonce alongside
-     * the ciphertext + tag — use [SealedChunk.toWireBytes] for the wire
-     * envelope when a single buffer is required.
+     * Seals one plaintext chunk under a raw 32-byte AES-256-GCM [key] using the
+     * supplied [nonce] and [aad]. Returns a [SealedChunk] that carries the
+     * nonce alongside the ciphertext + tag — use [SealedChunk.toWireBytes] for
+     * the wire envelope when a single buffer is required.
+     *
+     * Post-ADR-023 the [key] is a per-version DEK (not the masterKey
+     * directly). The masterKey is used only by [wrapDek] / [unwrapDek] to
+     * envelope the DEK on the wire.
      */
     fun seal(
-        masterKey: MasterKey,
+        key: ByteArray,
         nonce: ByteArray,
         aad: ByteArray,
         plaintext: ByteArray,
@@ -94,9 +97,11 @@ interface ChunkCipher {
      * Opens a sealed chunk. Throws [AeadIntegrityException] if the tag does
      * not validate (wrong key, tampered ciphertext, tampered nonce, or
      * tampered AAD).
+     *
+     * Post-ADR-023 the [key] is the per-version DEK obtained by [unwrapDek].
      */
     fun open(
-        masterKey: MasterKey,
+        key: ByteArray,
         nonce: ByteArray,
         aad: ByteArray,
         ciphertext: ByteArray,
@@ -116,8 +121,21 @@ interface ChunkCipher {
         /** Length of the canonical `info` input to HKDF (16 + 16 + 4). */
         const val INFO_BYTES: Int = 36
 
-        /** Length of the per-chunk AAD record (16 + 16 + 4 + 4 + 1). */
+        /**
+         * **Legacy** per-chunk AAD record length (`fileId ‖ versionId ‖ chunkIndex ‖
+         * chunkCount ‖ isLastChunk`). The post-ADR-023 AAD is
+         * [AAD_POSITION_BYTES]; this constant is kept for tests pinning the
+         * old shape.
+         */
+        @Deprecated("Use AAD_POSITION_BYTES for post-ADR-023 position-only AAD.")
         const val AAD_BYTES: Int = 41
+
+        /**
+         * Length of the post-ADR-023 per-chunk AAD record:
+         * `chunkIndex (4) ‖ chunkCount (4) ‖ isLastChunk (1) = 9 bytes`. See
+         * [chunkAadPosition] for the canonical byte layout.
+         */
+        const val AAD_POSITION_BYTES: Int = 9
     }
 }
 
@@ -172,6 +190,48 @@ class AeadIntegrityException(message: String) : Exception(message)
 expect fun defaultChunkCipher(): ChunkCipher
 
 /**
+ * Builds the post-ADR-023 9-byte per-chunk AAD label:
+ * `chunkIndex (UInt32 BE, 4 B) ‖ chunkCount (UInt32 BE, 4 B) ‖ isLastChunk (1 B)`.
+ *
+ * Callers reconstruct this locally from coordinates they independently know —
+ * never from server-supplied bytes.
+ *
+ * `fileId` and `versionId` are **deliberately absent**: post-ADR-023 the
+ * envelope identity is carried by `wrappedDek` (per-version, stored on the
+ * row), not by the per-chunk AAD. This is what allows server-side ciphertext
+ * byte-copy (the mechanism behind restore and cross-file copy) to decrypt
+ * cleanly on the new row — see ADR-023 §Crypto contracts and ZK guide §14.
+ *
+ * The byte encoding is identical across Android and iOS (no endianness drift,
+ * no length prefix) per AC-DEK-CRYPTO-009 — both platforms produce the same
+ * bytes for the same `(chunkIndex, chunkCount, isLastChunk)` inputs.
+ *
+ * @throws IllegalArgumentException if [chunkIndex] is negative, [chunkCount]
+ *   is not positive, or [chunkIndex] is out of range for [chunkCount].
+ */
+fun chunkAadPosition(chunkIndex: Int, chunkCount: Int): ByteArray {
+    require(chunkIndex >= 0) { "chunkIndex must be ≥ 0, was $chunkIndex" }
+    require(chunkCount > 0) { "chunkCount must be > 0, was $chunkCount" }
+    require(chunkIndex < chunkCount) {
+        "chunkIndex ($chunkIndex) must be < chunkCount ($chunkCount)"
+    }
+    val out = ByteArray(ChunkCipher.AAD_POSITION_BYTES)
+    out[0] = ((chunkIndex ushr 24) and 0xFF).toByte()
+    out[1] = ((chunkIndex ushr 16) and 0xFF).toByte()
+    out[2] = ((chunkIndex ushr 8) and 0xFF).toByte()
+    out[3] = (chunkIndex and 0xFF).toByte()
+    out[4] = ((chunkCount ushr 24) and 0xFF).toByte()
+    out[5] = ((chunkCount ushr 16) and 0xFF).toByte()
+    out[6] = ((chunkCount ushr 8) and 0xFF).toByte()
+    out[7] = (chunkCount and 0xFF).toByte()
+    // isLastChunk derived from coords — defends against append attacks. The
+    // forger can't seal a "new last chunk" without the DEK, and the original
+    // last chunk's AAD still authenticates that it IS last.
+    out[8] = if (chunkIndex == chunkCount - 1) 0x01.toByte() else 0x00.toByte()
+    return out
+}
+
+/**
  * Builds the canonical 36-byte `info` input to HKDF per ZK-guide §10:
  * `fileId.bytes || versionId.bytes || chunkIndex.bigEndianBytes`.
  *
@@ -193,12 +253,18 @@ fun chunkNonceInfo(fileId: ByteArray, versionId: ByteArray, chunkIndex: Int): By
 }
 
 /**
- * Builds the 41-byte per-chunk AAD label per ZK-guide §10:
+ * **Legacy** 41-byte per-chunk AAD label pre-ADR-023:
  * `fileId ‖ versionId ‖ chunkIndex(U32 BE) ‖ chunkCount(U32 BE) ‖ isLastChunk(1B)`.
  *
- * Callers reconstruct this locally from coordinates they independently know —
- * never from server-supplied bytes.
+ * Use [chunkAadPosition] for the post-ADR-023 9-byte position-only AAD. This
+ * function is kept for tests that pin the legacy shape and so existing helpers
+ * still compile; it is **not** called from the upload or download paths
+ * post-migration.
  */
+@Deprecated(
+    "Use chunkAadPosition for the post-ADR-023 9-byte position-only AAD.",
+    ReplaceWith("chunkAadPosition(chunkIndex, chunkCount)"),
+)
 fun chunkAad(
     fileId: ByteArray,
     versionId: ByteArray,

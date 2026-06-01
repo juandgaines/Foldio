@@ -34,4 +34,10 @@ data class Version(
     val deviceName: String?,
     val isPinned: Boolean,
     val isCurrent: Boolean,
+    /**
+     * Base64-encoded per-version DEK envelope (ADR-023). Required to decrypt
+     * the chunks of THIS version — the client unwraps it under the in-memory
+     * masterKey to recover the AES-256-GCM key.
+     */
+    val wrappedDek: String,
 )

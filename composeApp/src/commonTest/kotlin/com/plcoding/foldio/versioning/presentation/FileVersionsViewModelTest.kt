@@ -996,6 +996,7 @@ private fun sampleVersion(
     deviceName = deviceName,
     isPinned = isPinned,
     isCurrent = isCurrent,
+    wrappedDek = "QUJDRA==",
 )
 
 /**

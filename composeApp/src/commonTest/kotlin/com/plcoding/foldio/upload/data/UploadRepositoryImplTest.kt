@@ -325,6 +325,7 @@ class UploadRepositoryImplTest {
                 expectedCiphertextSha256 = "a".repeat(64),
                 expiresAt = "2026-01-01T00:00:00Z", createdAt = 1L,
                 lastErrorCode = "SESSION_EXPIRED",
+                wrappedDek = "QUJDRA==", // any non-blank base64; reinitiate echoes it verbatim
             )
         )
         api.initiateResponse = Result.Success(
@@ -354,13 +355,16 @@ class UploadRepositoryImplTest {
         assertEquals("v-1", fresh.versionId)
         assertEquals("a".repeat(64), fresh.expectedCiphertextSha256)
 
-        // Initiate re-issued the persisted metadata verbatim.
+        // Initiate re-issued the persisted metadata verbatim — including
+        // wrappedDek (AC-DEK-UPLOAD-006): a fresh DEK on the new server
+        // session would make the temp blob's chunks fail AEAD on read.
         val req = api.initiateRequests.single()
         assertEquals("doc.pdf", req.fileName)
         assertEquals("parent-7", req.parentId)
         assertEquals("base-v", req.baseVersionId)
         assertEquals("k-tok", req.keepBothToken)
         assertEquals("a".repeat(64), req.expectedCiphertextSha256)
+        assertEquals("QUJDRA==", req.wrappedDek)
 
         // Worker enqueued on the new id; no re-encryption (no chunk PUTs here).
         assertEquals(listOf("fresh-session"), scheduler.enqueueCalls)
@@ -381,6 +385,7 @@ class UploadRepositoryImplTest {
                 expectedCiphertextSha256 = "a".repeat(64),
                 expiresAt = "2026-01-01T00:00:00Z", createdAt = 1L,
                 lastErrorCode = "SESSION_EXPIRED",
+                wrappedDek = "QUJDRA==",
             )
         )
         api.initiateResponse = Result.Failure(DataError.Remote.SERVER_ERROR)

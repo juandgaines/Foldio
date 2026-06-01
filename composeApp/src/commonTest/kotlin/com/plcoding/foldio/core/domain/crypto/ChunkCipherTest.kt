@@ -181,7 +181,7 @@ class ChunkCipherTest {
         val plaintext = ByteArray(1024) { (it % 256).toByte() }
         val nonce = cipher.deriveNonce(masterKey, fileIdA, versionIdA, 0)
         val aad = chunkAad(fileIdA, versionIdA, 0, 1)
-        val sealed = cipher.seal(masterKey, nonce, aad, plaintext)
+        val sealed = cipher.seal(masterKeyBytes, nonce, aad, plaintext)
         assertEquals(plaintext.size, sealed.ciphertext.size)
         assertEquals(ChunkCipher.TAG_BYTES, sealed.tag.size)
     }
@@ -191,7 +191,7 @@ class ChunkCipherTest {
         val plaintext = ByteArray(5000) { (it % 256).toByte() }
         val nonce = cipher.deriveNonce(masterKey, fileIdA, versionIdA, 0)
         val aad = chunkAad(fileIdA, versionIdA, 0, 1)
-        val sealed = cipher.seal(masterKey, nonce, aad, plaintext)
+        val sealed = cipher.seal(masterKeyBytes, nonce, aad, plaintext)
         // SealedChunk now carries the nonce — no need to thread it separately.
         assertContentEquals(nonce, sealed.nonce)
         val wire = sealed.toWireBytes()
@@ -212,8 +212,8 @@ class ChunkCipherTest {
         val plaintext = ByteArray(2048) { (it * 7).toByte() }
         val nonce = cipher.deriveNonce(masterKey, fileIdA, versionIdA, 0)
         val aad = chunkAad(fileIdA, versionIdA, 0, 1)
-        val sealed = cipher.seal(masterKey, nonce, aad, plaintext)
-        val recovered = cipher.open(masterKey, nonce, aad, sealed.ciphertext, sealed.tag)
+        val sealed = cipher.seal(masterKeyBytes, nonce, aad, plaintext)
+        val recovered = cipher.open(masterKeyBytes, nonce, aad, sealed.ciphertext, sealed.tag)
         assertContentEquals(plaintext, recovered)
     }
 
@@ -224,10 +224,10 @@ class ChunkCipherTest {
         val plaintext = ByteArray(64) { it.toByte() }
         val nonce = cipher.deriveNonce(masterKey, fileIdA, versionIdA, 0)
         val aad = chunkAad(fileIdA, versionIdA, 0, 1)
-        val sealed = cipher.seal(masterKey, nonce, aad, plaintext)
+        val sealed = cipher.seal(masterKeyBytes, nonce, aad, plaintext)
         val tampered = sealed.tag.copyOf().also { it[0] = (it[0].toInt() xor 0x01).toByte() }
         assertFailsWith<AeadIntegrityException> {
-            cipher.open(masterKey, nonce, aad, sealed.ciphertext, tampered)
+            cipher.open(masterKeyBytes, nonce, aad, sealed.ciphertext, tampered)
         }
     }
 
@@ -236,10 +236,10 @@ class ChunkCipherTest {
         val plaintext = ByteArray(64) { it.toByte() }
         val nonce = cipher.deriveNonce(masterKey, fileIdA, versionIdA, 0)
         val aad = chunkAad(fileIdA, versionIdA, 0, 1)
-        val sealed = cipher.seal(masterKey, nonce, aad, plaintext)
+        val sealed = cipher.seal(masterKeyBytes, nonce, aad, plaintext)
         val tampered = sealed.ciphertext.copyOf().also { it[10] = (it[10].toInt() xor 0xFF).toByte() }
         assertFailsWith<AeadIntegrityException> {
-            cipher.open(masterKey, nonce, aad, tampered, sealed.tag)
+            cipher.open(masterKeyBytes, nonce, aad, tampered, sealed.tag)
         }
     }
 
@@ -248,8 +248,8 @@ class ChunkCipherTest {
         val plaintext = ByteArray(64) { it.toByte() }
         val nonce = cipher.deriveNonce(masterKey, fileIdA, versionIdA, 0)
         val aad = chunkAad(fileIdA, versionIdA, 0, 1)
-        val sealed = cipher.seal(masterKey, nonce, aad, plaintext)
-        val wrongKey = MasterKey(ByteArray(32) { (0xAA xor it).toByte() })
+        val sealed = cipher.seal(masterKeyBytes, nonce, aad, plaintext)
+        val wrongKey = ByteArray(32) { (0xAA xor it).toByte() }
         assertFailsWith<AeadIntegrityException> {
             cipher.open(wrongKey, nonce, aad, sealed.ciphertext, sealed.tag)
         }
@@ -260,11 +260,11 @@ class ChunkCipherTest {
         val plaintext = ByteArray(64) { it.toByte() }
         val nonce = cipher.deriveNonce(masterKey, fileIdA, versionIdA, 0)
         val aad = chunkAad(fileIdA, versionIdA, 0, 2)
-        val sealed = cipher.seal(masterKey, nonce, aad, plaintext)
+        val sealed = cipher.seal(masterKeyBytes, nonce, aad, plaintext)
         // Pretend the chunk was supposed to be index 1 of 2 (last chunk).
         val wrongAad = chunkAad(fileIdA, versionIdA, 1, 2)
         assertFailsWith<AeadIntegrityException> {
-            cipher.open(masterKey, nonce, wrongAad, sealed.ciphertext, sealed.tag)
+            cipher.open(masterKeyBytes, nonce, wrongAad, sealed.ciphertext, sealed.tag)
         }
     }
 
@@ -275,8 +275,8 @@ class ChunkCipherTest {
         val plaintext = ByteArray(5000) { (it % 256).toByte() }
         val nonce = cipher.deriveNonce(masterKey, fileIdA, versionIdA, 0)
         val aad = chunkAad(fileIdA, versionIdA, 0, 1)
-        val a = cipher.seal(masterKey, nonce, aad, plaintext)
-        val b = cipher.seal(masterKey, nonce, aad, plaintext)
+        val a = cipher.seal(masterKeyBytes, nonce, aad, plaintext)
+        val b = cipher.seal(masterKeyBytes, nonce, aad, plaintext)
         assertContentEquals(a.ciphertext, b.ciphertext)
         assertContentEquals(a.tag, b.tag)
     }

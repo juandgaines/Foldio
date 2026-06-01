@@ -131,6 +131,7 @@ internal class RecordingFileDecryptor(
     override suspend fun decrypt(
         fileId: String,
         versionId: String,
+        wrappedDek: String,
         ciphertext: ByteArray,
     ): ByteArray {
         decryptCount++

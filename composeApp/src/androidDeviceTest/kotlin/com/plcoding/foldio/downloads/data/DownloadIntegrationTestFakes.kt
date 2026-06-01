@@ -54,6 +54,9 @@ internal class FakeDownloadApiService(
             DownloadUrlInfo(
                 url = "https://s3.test/$fileId/$versionId",
                 expiresAt = Instant.fromEpochMilliseconds(0),
+                wrappedDek = "QUJDRA==",
+                chunkSize = 64 * 1024,
+                chunkCount = 1,
             ),
         )
     }

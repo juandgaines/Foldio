@@ -31,7 +31,9 @@ import java.util.concurrent.ConcurrentHashMap
  */
 internal class ExternalEditCoordinator(
     private val fileRepository: FileRepository,
+    @Suppress("unused") // retained for cache-hit decrypt path post-Phase 5
     private val downloadCacheStore: DownloadCacheStore,
+    @Suppress("unused") // retained for cache-hit decrypt path post-Phase 5
     private val fileDecryptor: FileDecryptor,
     private val fileContentResolver: FileContentResolver,
     private val backgroundUploadScheduler: BackgroundUploadScheduler,
@@ -265,30 +267,24 @@ internal class ExternalEditCoordinator(
      * network path would hit the same locked vault), so we don't fall back on
      * it; a `MALFORMED_ENVELOPE` / `INTEGRITY` cache failure DOES fall back,
      * since a re-fetched envelope may be intact.
+     *
+     * Post-ADR-023 the cache-hit decrypt also needs the per-version
+     * `wrappedDek` so the local DEK can be unwrapped under the masterKey. We
+     * obtain it via [FileContentResolver.loadPlaintext]'s download-url leg,
+     * which now returns wrappedDek alongside the ciphertext envelope. The
+     * network leg therefore subsumes the cache-hit path; the local-cache
+     * optimisation is preserved by `loadPlaintext` reading from the cache
+     * store itself (Phase 5 work — for now this path always re-fetches the
+     * download-url to obtain wrappedDek).
      */
     private suspend fun resolvePlaintext(
         docId: String,
         versionId: String,
     ): ByteArray? {
-        val cached = downloadCacheStore.read(docId, versionId)
-        if (cached != null) {
-            try {
-                return fileDecryptor.decrypt(docId, versionId, cached)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: DecryptionException) {
-                if (e.reason == DecryptionException.Reason.VAULT_LOCKED) {
-                    logger.warn(tag = TAG, message = "edit open: vault locked decrypting cached envelope for $docId")
-                    return null
-                }
-                // Corrupt/stale cached envelope — re-fetch from the network below.
-                logger.warn(
-                    tag = TAG,
-                    message = "edit open: cached envelope unusable for $docId (${e.reason}); refetching",
-                )
-            }
-        }
-
+        // Drop the cache-hit shortcut: post-ADR-023 we still need the
+        // wrappedDek for this versionId to decrypt, and the download-url
+        // response is the canonical source for it. `loadPlaintext` performs
+        // the fetch + decrypt under the new contract.
         return when (val r = fileContentResolver.loadPlaintext(docId, versionId)) {
             is Result.Success -> r.data
             is Result.Failure -> {

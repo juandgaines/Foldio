@@ -719,6 +719,7 @@ class VersionRepositoryImplTest {
         deviceName = deviceName,
         isPinned = isPinned,
         isCurrent = isCurrent,
+        wrappedDek = "QUJDRA==",
     )
 
     private fun dtoLine(
@@ -732,11 +733,13 @@ class VersionRepositoryImplTest {
         plaintextSize: Long = 90L,
         chunkSize: Int = 64 * 1024,
         chunkCount: Int = 1,
+        wrappedDek: String = "QUJDRA==",
     ): String = """
         {"versionId":"$versionId","versionNumber":$versionNumber,"sizeBytes":$sizeBytes,
         ${if (deviceName != null) "\"deviceName\":\"$deviceName\"," else ""}
         "isPinned":$isPinned,"isCurrent":$isCurrent,"createdAt":"$createdAt",
-        "plaintextSize":$plaintextSize,"chunkSize":$chunkSize,"chunkCount":$chunkCount}
+        "plaintextSize":$plaintextSize,"chunkSize":$chunkSize,"chunkCount":$chunkCount,
+        "wrappedDek":"$wrappedDek"}
     """.trimIndent().replace("\n", "")
 
     // endregion

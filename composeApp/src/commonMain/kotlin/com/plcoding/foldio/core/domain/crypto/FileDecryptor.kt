@@ -7,12 +7,13 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
 /**
- * Decrypt-on-access codec for the zero-knowledge download path (R5.4 / ADR-019).
+ * Decrypt-on-access codec for the zero-knowledge download path (ADR-019 + ADR-023).
  *
  * The inverse of the [com.plcoding.foldio.upload.data.UploadRepositoryImpl]
  * encrypt pass: given the assembled ciphertext envelope of a file version
  * (every chunk's `nonce ‖ ciphertext ‖ tag` concatenated in chunk-index order,
- * exactly as the uploader streamed it to S3), reconstruct the plaintext.
+ * exactly as the uploader streamed it to S3) plus the version's `wrappedDek`,
+ * reconstruct the plaintext.
  *
  * ## Wire layout (must mirror the uploader)
  *
@@ -27,14 +28,17 @@ import kotlinx.coroutines.withContext
  * it derives the boundary from `plaintextSize`, NOT from any length field on
  * the wire.
  *
- * ## Integrity
+ * ## Integrity (ADR-023)
  *
- * Nonce and AAD are reconstructed locally per chunk via [chunkNonceInfo] /
- * [chunkAad] from `(fileId, versionId, chunkIndex, chunkCount)` — never trusted
- * from wire bytes. Any tamper (wrong key, flipped ciphertext byte, truncated /
- * reordered chunk, forged "last chunk") fails the GCM tag check in
- * [ChunkCipher.open], surfaced as [DecryptionException] with no partial
- * plaintext returned.
+ * - The **DEK** is recovered by [unwrapDek] from the supplied `wrappedDek`
+ *   under the in-memory masterKey. A wrong masterKey or a tampered wrap fails
+ *   the unwrap AEAD tag — `AeadIntegrityException` surfaces as
+ *   `DecryptionException(INTEGRITY)`.
+ * - The **per-chunk nonce** is read from the first 12 bytes of each wire
+ *   chunk (random per-chunk; no longer HKDF-derived).
+ * - The **per-chunk AAD** is reconstructed locally via [chunkAadPosition] from
+ *   `(chunkIndex, chunkCount)` only. `fileId` / `versionId` are absent — they
+ *   are no longer needed for crypto by design (ADR-023 §Crypto contracts).
  *
  * ## Main-safety
  *
@@ -45,8 +49,9 @@ import kotlinx.coroutines.withContext
  * ## Security
  *
  * Plaintext is returned only to the immediate caller (an app-private sink) and
- * must never be logged. The master key is read from [MasterKeyVault] at call
- * time and consumed within the call.
+ * must never be logged. The DEK is unwrapped once per call, held in a local
+ * variable for the duration of the decrypt loop, and goes out of scope when
+ * [decrypt] returns. The master key is read from [MasterKeyVault] at call time.
  */
 interface FileDecryptor {
 
@@ -58,13 +63,15 @@ interface FileDecryptor {
      * by the caller. The envelope is self-describing: every wire chunk is
      * `plaintextChunk + OVERHEAD_BYTES` and every chunk but the last is a full
      * `CHUNK_SIZE_BYTES`, so `chunkCount = ceil(envelope / (CHUNK_SIZE + OVERHEAD))`
-     * and `plaintextSize = envelope − chunkCount·OVERHEAD`. We do NOT trust a
-     * caller-supplied size because the item's stored `sizeBytes` is the
-     * ENCRYPTED (envelope) byte count, not the cleartext length — passing it
-     * made every decrypt fail `MALFORMED_ENVELOPE`.
+     * and `plaintextSize = envelope − chunkCount·OVERHEAD`.
      *
-     * @param fileId Canonical UUID string of the file (stable across versions).
+     * @param fileId Canonical UUID string of the file. Retained for diagnostic
+     *   logging only — not used in nonce or AAD derivation post-ADR-023.
      * @param versionId Canonical UUID string of the version being decrypted.
+     *   Retained for diagnostic logging only.
+     * @param wrappedDek Base64-encoded wrapped DEK from the server's version
+     *   metadata or download-url response. The DEK is unwrapped once and held
+     *   in RAM for the duration of this call.
      * @param ciphertext The complete encrypted envelope (every chunk's
      *   `nonce ‖ ciphertext ‖ tag` concatenated in order).
      * @return The decrypted plaintext.
@@ -74,6 +81,7 @@ interface FileDecryptor {
     suspend fun decrypt(
         fileId: String,
         versionId: String,
+        wrappedDek: String,
         ciphertext: ByteArray,
     ): ByteArray
 }
@@ -116,6 +124,7 @@ internal class DefaultFileDecryptor(
     override suspend fun decrypt(
         fileId: String,
         versionId: String,
+        wrappedDek: String,
         ciphertext: ByteArray,
     ): ByteArray = withContext(dispatchers.default) {
         val masterKey = masterKeyVault.get()
@@ -124,13 +133,34 @@ internal class DefaultFileDecryptor(
                 "master key not in memory",
             )
 
-        val fileIdBytes = uuidToBytes(fileId)
-        val versionIdBytes = uuidToBytes(versionId)
+        // Unwrap once per file-open and hold the DEK only for the decrypt loop
+        // (ADR-023 §Decision DEK lifecycle). A wrong masterKey or tampered
+        // wrap fails the AEAD tag on the wrap — surface as INTEGRITY.
+        val masterKeyBytes = masterKey.copyBytes()
+        val dek = try {
+            unwrapDek(wrappedDek, masterKeyBytes, chunkCipher)
+        } catch (e: AeadIntegrityException) {
+            throw DecryptionException(
+                DecryptionException.Reason.INTEGRITY,
+                "wrappedDek unwrap failed for $fileId/$versionId",
+                e,
+            )
+        } catch (e: IllegalArgumentException) {
+            throw DecryptionException(
+                DecryptionException.Reason.MALFORMED_ENVELOPE,
+                "malformed wrappedDek for $fileId/$versionId: ${e.message}",
+                e,
+            )
+        } finally {
+            masterKeyBytes.fill(0)
+        }
+
         val chunkSize = ChunkCipher.CHUNK_SIZE_BYTES
         val overhead = ChunkCipher.OVERHEAD_BYTES
 
         // Empty envelope → empty file.
         if (ciphertext.isEmpty()) {
+            dek.fill(0)
             return@withContext ByteArray(0)
         }
 
@@ -143,6 +173,7 @@ internal class DefaultFileDecryptor(
         val plaintextSize = ciphertext.size.toLong() - chunkCount.toLong() * overhead
         if (plaintextSize < 0) {
             // Envelope can't even hold its chunks' nonce+tag overhead → corrupt.
+            dek.fill(0)
             throw DecryptionException(
                 DecryptionException.Reason.MALFORMED_ENVELOPE,
                 "envelope ${ciphertext.size} too small for $chunkCount chunk(s) of $overhead-byte overhead",
@@ -153,56 +184,54 @@ internal class DefaultFileDecryptor(
         var wireOffset = 0
         var plainOffset = 0
 
-        for (index in 0 until chunkCount) {
-            // Long-running CPU loop on a ~1 GB file (~200 chunks); let a cancel
-            // (screen left, eviction) be observed within a chunk.
-            currentCoroutineContext().ensureActive()
+        try {
+            for (index in 0 until chunkCount) {
+                // Long-running CPU loop on a ~1 GB file (~200 chunks); let a cancel
+                // (screen left, eviction) be observed within a chunk.
+                currentCoroutineContext().ensureActive()
 
-            val plainLen = if (index == chunkCount - 1) {
-                (plaintextSize - index.toLong() * chunkSize).toInt()
-            } else {
-                chunkSize
+                val plainLen = if (index == chunkCount - 1) {
+                    (plaintextSize - index.toLong() * chunkSize).toInt()
+                } else {
+                    chunkSize
+                }
+                val wireChunkSize = plainLen + ChunkCipher.OVERHEAD_BYTES
+
+                // Per ADR-023: nonce is RANDOM per-chunk, read from wire (not
+                // HKDF-derived). AAD authenticates chunk position only.
+                val nonce = ciphertext.copyOfRange(wireOffset, wireOffset + ChunkCipher.NONCE_BYTES)
+                val ctStart = wireOffset + ChunkCipher.NONCE_BYTES
+                val ctEnd = wireOffset + wireChunkSize - ChunkCipher.TAG_BYTES
+                val ct = ciphertext.copyOfRange(ctStart, ctEnd)
+                val tag = ciphertext.copyOfRange(ctEnd, wireOffset + wireChunkSize)
+
+                val aad = chunkAadPosition(index, chunkCount)
+
+                val chunkPlain = try {
+                    chunkCipher.open(dek, nonce, aad, ct, tag)
+                } catch (e: AeadIntegrityException) {
+                    throw DecryptionException(
+                        DecryptionException.Reason.INTEGRITY,
+                        "AEAD tag failed at chunk $index",
+                        e,
+                    )
+                }
+                if (chunkPlain.size != plainLen) {
+                    throw DecryptionException(
+                        DecryptionException.Reason.MALFORMED_ENVELOPE,
+                        "chunk $index decrypted to ${chunkPlain.size}, expected $plainLen",
+                    )
+                }
+
+                chunkPlain.copyInto(plaintext, plainOffset)
+                wireOffset += wireChunkSize
+                plainOffset += plainLen
             }
-            val wireChunkSize = plainLen + ChunkCipher.OVERHEAD_BYTES
-
-            val nonce = ciphertext.copyOfRange(wireOffset, wireOffset + ChunkCipher.NONCE_BYTES)
-            val ctStart = wireOffset + ChunkCipher.NONCE_BYTES
-            val ctEnd = wireOffset + wireChunkSize - ChunkCipher.TAG_BYTES
-            val ct = ciphertext.copyOfRange(ctStart, ctEnd)
-            val tag = ciphertext.copyOfRange(ctEnd, wireOffset + wireChunkSize)
-
-            // Reconstruct nonce + AAD from coordinates we independently know.
-            val derivedNonce =
-                chunkCipher.deriveNonce(masterKey, fileIdBytes, versionIdBytes, index)
-            if (!derivedNonce.contentEquals(nonce)) {
-                // The wire nonce is deterministic — a mismatch means the blob
-                // does not belong to this (fileId, versionId, chunkIndex).
-                throw DecryptionException(
-                    DecryptionException.Reason.INTEGRITY,
-                    "nonce mismatch at chunk $index",
-                )
-            }
-            val aad = chunkAad(fileIdBytes, versionIdBytes, index, chunkCount)
-
-            val chunkPlain = try {
-                chunkCipher.open(masterKey, nonce, aad, ct, tag)
-            } catch (e: AeadIntegrityException) {
-                throw DecryptionException(
-                    DecryptionException.Reason.INTEGRITY,
-                    "AEAD tag failed at chunk $index",
-                    e,
-                )
-            }
-            if (chunkPlain.size != plainLen) {
-                throw DecryptionException(
-                    DecryptionException.Reason.MALFORMED_ENVELOPE,
-                    "chunk $index decrypted to ${chunkPlain.size}, expected $plainLen",
-                )
-            }
-
-            chunkPlain.copyInto(plaintext, plainOffset)
-            wireOffset += wireChunkSize
-            plainOffset += plainLen
+        } finally {
+            // Drop the DEK bytes (best-effort; the GC will free the array shortly
+            // after `dek` goes out of scope but explicit zero defends against
+            // post-decrypt heap dumps).
+            dek.fill(0)
         }
 
         plaintext
