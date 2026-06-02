@@ -217,7 +217,11 @@ class ExternalEditInstrumentedTest {
     @Test
     fun open_decrypts_from_cache_without_network_when_cached() = runTest {
         // S1: a download-gated file has its ciphertext envelope in the cache.
+        // Both stores must be seeded: cacheStore holds the ciphertext bytes,
+        // downloadDao holds the row with the wrappedDek that the post-ADR-023
+        // cache-hit shortcut requires to unwrap the per-version DEK.
         cacheStore.seed("doc-1", "v-1", "ciphertext-envelope".encodeToByteArray())
+        downloadDao.seedRow(fileId = "doc-1", versionId = "v-1", wrappedDek = "v1-wrap")
 
         val temp = coordinator.decryptToTemp("doc-1")
         assertNotNull(temp, "cache-hit decrypt should produce a temp")
