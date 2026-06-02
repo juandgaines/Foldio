@@ -22,11 +22,11 @@ import kotlinx.coroutines.flow.map
  *  1. R4 store wrapper: upsert / delete / observe rows from the `conflicts`
  *     table via [dao]. Unchanged from R4.
  *  2. W5' D1 EditEdit resolution: calls into [conflictApiService] for the
- *     three `/resolve/*` endpoints. Keep-Both additionally orchestrates a
+ *     three resolve endpoints. Keep-Both additionally orchestrates a
  *     brand-new background upload via [uploadRepository] / [scheduler] using
  *     the user's local plaintext recovered through [fileContentResolver].
  *  3. W5' D2 DeletedElsewhere resolution: client-side cleanup only. No
- *     server `/resolve/*` call — the file is already gone server-side and
+ *     server resolve call — the file is already gone server-side and
  *     would return 404. Cancels the now-stale pending upload, wipes cached
  *     plaintext, deletes the conflict row.
  *

@@ -11,7 +11,7 @@ import kotlinx.coroutines.flow.Flow
  * W5' extends it with the resolution surface that the
  * `ConflictResolutionDialog` calls:
  *  - [keepMine], [keepTheirs], [keepBoth] for the D1 EditEdit branch.
- *    These hit the three `/resolve/*` endpoints documented in
+ *    These hit the three resolve endpoints documented in
  *    `docs/backend-api/10-conflict-resolution.md`.
  *  - [discardLocal], [saveAsNew] for the D2 DeletedElsewhere branch.
  *    Client-side only — D2 conflicts are synthesized client-side from
@@ -74,7 +74,7 @@ interface ConflictRepository {
      * D2 "Discard" — cancels the pending update-upload for [fileId] (if
      * in-flight), wipes the cached plaintext / pending row, and deletes
      * the local conflict row. No server call — the file is already gone
-     * server-side and `/resolve/*` would return 404.
+     * server-side and any resolve call would return 404.
      */
     suspend fun discardLocal(
         fileId: String,
@@ -84,7 +84,7 @@ interface ConflictRepository {
      * D2 "Save as new" — enqueues a brand-new upload (`baseVersionId = null`,
      * `keepBothToken = null`) under a fresh `fileId` with the display name
      * `"{original} (recovered)"`, cancels the now-stale pending update-upload,
-     * and deletes the local conflict row. No server `/resolve/*` call — the
+     * and deletes the local conflict row. No server resolve call — the
      * file is gone server-side.
      */
     suspend fun saveAsNew(
