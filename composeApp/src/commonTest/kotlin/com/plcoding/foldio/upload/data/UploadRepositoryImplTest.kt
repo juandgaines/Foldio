@@ -416,41 +416,6 @@ class UploadRepositoryImplTest {
         assertEquals(emptyList<String>(), scheduler.enqueueCalls)
     }
 
-    @Test
-    fun `reinitiate returns SessionExpired when row has null wrappedDek`() = runTest {
-        // Pre-ADR-023 migration row — `wrappedDek` is nullable on the entity
-        // for the migration window, and `reinitiate` cannot reopen a session
-        // for a temp blob sealed under an unknowable DEK shape. AC-DEK-UPLOAD-006 /
-        // REG-002: the contract is to surface `SessionExpired` (not a crash or
-        // untyped error) so the VM routes the user to re-upload from source.
-        dao.upsert(
-            PendingUploadEntity(
-                uploadId = "legacy-row",
-                fileId = "f-legacy", versionId = "v-legacy",
-                plaintextSize = 4096, chunkSize = ChunkCipher.CHUNK_SIZE_BYTES,
-                chunkCount = 1, lastSuccessfulChunk = 0,
-                temporaryCipherFilePath = "mem://tmp-f-legacy",
-                displayName = "old.pdf", mimeType = "application/pdf",
-                parentId = null, baseVersionId = null, keepBothToken = null,
-                expectedCiphertextSha256 = "a".repeat(64),
-                expiresAt = "2026-01-01T00:00:00Z", createdAt = 1L,
-                lastErrorCode = "SESSION_EXPIRED",
-                wrappedDek = null, // pre-migration row
-            ),
-        )
-
-        val result = repo.reinitiate("legacy-row")
-
-        assertIs<Result.Failure<*>>(result)
-        assertEquals(UploadError.SessionExpired, result.error)
-        // No network call attempted — we can't build a valid InitiateUploadRequest
-        // without the wrappedDek, so reinitiate must short-circuit.
-        assertEquals(emptyList(), api.initiateRequests)
-        // No Worker enqueue — the row stays in a terminal state for the user
-        // to re-upload from source.
-        assertEquals(emptyList<String>(), scheduler.enqueueCalls)
-    }
-
     // ---------- Wire-format invariants (AC-R5-1-017..024) ----------
 
     @Test
@@ -769,6 +734,7 @@ class UploadRepositoryImplTest {
                 baseVersionId = null, keepBothToken = null,
                 expectedCiphertextSha256 = "0".repeat(64),
                 expiresAt = "2026-12-31T00:00:00Z", createdAt = 0L,
+                wrappedDek = "QUJDRA==",
             )
         )
         api.statusResponse = Result.Success(
@@ -793,6 +759,7 @@ class UploadRepositoryImplTest {
                 baseVersionId = null, keepBothToken = null,
                 expectedCiphertextSha256 = "0".repeat(64),
                 expiresAt = "2026-12-31T00:00:00Z", createdAt = 0L,
+                wrappedDek = "QUJDRA==",
             )
         )
         api.statusResponse = Result.Success(

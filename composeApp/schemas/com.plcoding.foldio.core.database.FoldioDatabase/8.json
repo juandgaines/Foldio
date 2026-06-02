@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 8,
-    "identityHash": "37d1194cb258af57f2941bbd4817cd83",
+    "identityHash": "0c9fe804968fe698f7f1ed04e930912e",
     "entities": [
       {
         "tableName": "db_metadata",
@@ -241,7 +241,7 @@
       },
       {
         "tableName": "pending_uploads",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`uploadId` TEXT NOT NULL, `fileId` TEXT NOT NULL, `versionId` TEXT NOT NULL, `plaintextSize` INTEGER NOT NULL, `chunkSize` INTEGER NOT NULL, `chunkCount` INTEGER NOT NULL, `lastSuccessfulChunk` INTEGER NOT NULL, `temporaryCipherFilePath` TEXT NOT NULL, `displayName` TEXT NOT NULL, `mimeType` TEXT NOT NULL, `parentId` TEXT, `baseVersionId` TEXT, `keepBothToken` TEXT, `expectedCiphertextSha256` TEXT NOT NULL, `expiresAt` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, `lastErrorCode` TEXT, `wrappedDek` TEXT, PRIMARY KEY(`uploadId`))",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`uploadId` TEXT NOT NULL, `fileId` TEXT NOT NULL, `versionId` TEXT NOT NULL, `plaintextSize` INTEGER NOT NULL, `chunkSize` INTEGER NOT NULL, `chunkCount` INTEGER NOT NULL, `lastSuccessfulChunk` INTEGER NOT NULL, `temporaryCipherFilePath` TEXT NOT NULL, `displayName` TEXT NOT NULL, `mimeType` TEXT NOT NULL, `parentId` TEXT, `baseVersionId` TEXT, `keepBothToken` TEXT, `expectedCiphertextSha256` TEXT NOT NULL, `expiresAt` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, `lastErrorCode` TEXT, `wrappedDek` TEXT NOT NULL, PRIMARY KEY(`uploadId`))",
         "fields": [
           {
             "fieldPath": "uploadId",
@@ -344,7 +344,8 @@
           {
             "fieldPath": "wrappedDek",
             "columnName": "wrappedDek",
-            "affinity": "TEXT"
+            "affinity": "TEXT",
+            "notNull": true
           }
         ],
         "primaryKey": {
@@ -457,7 +458,7 @@
       },
       {
         "tableName": "versions",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`versionId` TEXT NOT NULL, `fileId` TEXT NOT NULL, `versionNumber` INTEGER NOT NULL, `sizeBytes` INTEGER NOT NULL, `plaintextSize` INTEGER NOT NULL, `chunkSize` INTEGER NOT NULL, `chunkCount` INTEGER NOT NULL, `createdAt` INTEGER NOT NULL, `deviceName` TEXT, `isPinned` INTEGER NOT NULL, `isCurrent` INTEGER NOT NULL, `wrappedDek` TEXT, PRIMARY KEY(`versionId`))",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`versionId` TEXT NOT NULL, `fileId` TEXT NOT NULL, `versionNumber` INTEGER NOT NULL, `sizeBytes` INTEGER NOT NULL, `plaintextSize` INTEGER NOT NULL, `chunkSize` INTEGER NOT NULL, `chunkCount` INTEGER NOT NULL, `createdAt` INTEGER NOT NULL, `deviceName` TEXT, `isPinned` INTEGER NOT NULL, `isCurrent` INTEGER NOT NULL, `wrappedDek` TEXT NOT NULL, PRIMARY KEY(`versionId`))",
         "fields": [
           {
             "fieldPath": "versionId",
@@ -527,7 +528,8 @@
           {
             "fieldPath": "wrappedDek",
             "columnName": "wrappedDek",
-            "affinity": "TEXT"
+            "affinity": "TEXT",
+            "notNull": true
           }
         ],
         "primaryKey": {
@@ -551,7 +553,7 @@
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '37d1194cb258af57f2941bbd4817cd83')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '0c9fe804968fe698f7f1ed04e930912e')"
     ]
   }
 }

@@ -76,9 +76,8 @@ data class PendingUploadEntity(
      * unwraps under the worker-accessible masterKey slot after process death
      * (ADR-011).
      *
-     * Nullable so the schema migration is non-destructive: rows written
-     * pre-migration carry `null` and surface as `SessionExpired` on resume
-     * (the worker has no DEK to encrypt under). New uploads always set it.
+     * Always present — greenfield rollout, no nullable migration path
+     * (per ADR-023).
      */
-    val wrappedDek: String? = null,
+    val wrappedDek: String,
 )

@@ -169,7 +169,7 @@ class VersionMappersTest {
         deviceName: String? = "MacBook Pro",
         isPinned: Boolean = true,
         isCurrent: Boolean = false,
-        wrappedDek: String? = "QUJDRA==",
+        wrappedDek: String = "QUJDRA==",
     ): VersionEntity = VersionEntity(
         versionId = versionId,
         fileId = fileId,

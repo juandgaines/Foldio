@@ -124,7 +124,5 @@ internal fun VersionEntity.toDomain(): Version = Version(
     deviceName = deviceName,
     isPinned = isPinned,
     isCurrent = isCurrent,
-    // Empty string for pre-migration rows (wrappedDek = null); the version
-    // history UI gates decrypt on a non-empty wrappedDek per ADR-023.
-    wrappedDek = wrappedDek.orEmpty(),
+    wrappedDek = wrappedDek,
 )
