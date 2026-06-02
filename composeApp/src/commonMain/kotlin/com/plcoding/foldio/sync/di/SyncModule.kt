@@ -74,6 +74,8 @@ val syncModule = module {
             conflictRepository = get(),
             downloadsAligner = get(),
             versionRepository = get(),
+            pendingUploadDao = get(),
+            deviceIdProvider = get(),
             applicationScope = get(qualifier = ApplicationScopeQualifier),
             dispatchers = get(),
             logger = get(),

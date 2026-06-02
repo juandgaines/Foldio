@@ -4,11 +4,14 @@ import com.plcoding.foldio.auth.domain.SessionManager
 import com.plcoding.foldio.conflicts.domain.ConflictKind
 import com.plcoding.foldio.conflicts.domain.ConflictRecord
 import com.plcoding.foldio.conflicts.domain.ConflictRepository
+import com.plcoding.foldio.core.data.network.DeviceIdProvider
 import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
 import com.plcoding.foldio.core.domain.util.onFailure
 import com.plcoding.foldio.core.domain.util.onSuccess
 import com.plcoding.foldio.core.logging.FoldioLogger
 import com.plcoding.foldio.filemanagement.domain.FileRepository
+import com.plcoding.foldio.upload.data.database.PendingUploadDao
+import kotlinx.datetime.Clock
 import com.plcoding.foldio.sync.domain.SyncDispatcher
 import com.plcoding.foldio.sync.domain.SyncDispatcherEvent
 import com.plcoding.foldio.sync.domain.SyncEvent
@@ -64,9 +67,12 @@ internal class SyncEventDispatcher(
     private val conflictRepository: ConflictRepository,
     private val downloadsAligner: com.plcoding.foldio.downloads.data.DownloadsAligner,
     private val versionRepository: VersionRepository,
+    private val pendingUploadDao: PendingUploadDao,
+    private val deviceIdProvider: DeviceIdProvider,
     private val applicationScope: CoroutineScope,
     private val dispatchers: DispatcherProvider,
     private val logger: FoldioLogger,
+    private val clock: Clock = Clock.System,
 ) : SyncDispatcher {
 
     /**
@@ -169,6 +175,21 @@ internal class SyncEventDispatcher(
                 }
             }
             is SyncEvent.ItemDeleted -> {
+                // W5' D2 synthesis (Path X): if this client has a pending or
+                // failed UPDATE upload for the deleted file (i.e. baseVersionId
+                // != null on the pending row), surface a DeletedElsewhere
+                // conflict BEFORE invalidating the local cache. The conflict
+                // row carries the pending upload's metadata so the
+                // ConflictResolutionDialog can show "your version: $size
+                // $deviceName" without re-deriving anything.
+                //
+                // Only update-uploads (baseVersionId != null) qualify — a
+                // brand-new file upload (baseVersionId == null) wouldn't have
+                // surfaced as a conflict server-side either (no prior version
+                // to race against), and a FILE_DELETED on a fileId we never
+                // owned is just a normal cross-device delete.
+                synthesizeDeletedElsewhereIfNeeded(event.itemId)
+
                 invalidate(event.itemId)
                 runCatching {
                     withContext(dispatchers.io) {
@@ -271,6 +292,66 @@ internal class SyncEventDispatcher(
                     logger.debug(TAG, "Full-sync status fetch failed: $error")
                     _dispatcherEvents.trySend(SyncDispatcherEvent.FullSync(success = false))
                 }
+        }
+    }
+
+    /**
+     * W5' D2 client-side synthesis (Path X). On every FILE_DELETED SSE event,
+     * cross-reference [pendingUploadDao]: if this client has a queued or
+     * failed UPDATE upload for that fileId (i.e. `baseVersionId != null`),
+     * mint a `DeletedElsewhere` [ConflictRecord] so the user sees the
+     * conflict surface and can choose Discard / Save as new.
+     *
+     * No-op when:
+     *  - no pending upload exists for the fileId (normal cross-device delete),
+     *  - the pending upload's `baseVersionId` is null (brand-new file —
+     *    nothing to conflict against; the upload completing on an already-
+     *    deleted parent surfaces as a different upload-side error).
+     *
+     * Best-effort: a DAO failure here is logged and absorbed — the regular
+     * `invalidate(itemId)` path still runs, so the cross-device delete is
+     * still applied even if the synthesis fails.
+     */
+    private suspend fun synthesizeDeletedElsewhereIfNeeded(fileId: String) {
+        try {
+            val pending = withContext(dispatchers.io) {
+                pendingUploadDao.findByFileId(fileId)
+            } ?: return
+            val baseVersionId = pending.baseVersionId ?: return
+
+            val deviceLabel = when (deviceIdProvider.platform.wireValue) {
+                "android" -> "This Android device"
+                "ios" -> "This iPhone"
+                else -> "This device"
+            }
+            withContext(dispatchers.io) {
+                conflictRepository.upsertConflict(
+                    ConflictRecord(
+                        fileId = fileId,
+                        mineVersionId = baseVersionId,
+                        detection = ConflictRecord.Detection.DeletedElsewhere,
+                        kind = null,
+                        status = ConflictRecord.STATUS_DETECTED,
+                        detectedAt = clock.now().toString(),
+                        mineDeviceName = deviceLabel,
+                        // No "theirs" in a DeletedElsewhere conflict — the
+                        // other side IS the deletion. The dialog renders only
+                        // the local cell.
+                        theirsDeviceName = null,
+                        mineSizeBytes = pending.plaintextSize,
+                        theirsSizeBytes = null,
+                    ),
+                )
+            }
+            logger.info(
+                tag = TAG,
+                message = "Synthesized DeletedElsewhere conflict for fileId=$fileId " +
+                    "(pending uploadId=${pending.uploadId} baseVersionId=$baseVersionId)",
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            logger.warn(TAG, "synthesizeDeletedElsewhereIfNeeded failed for $fileId", e)
         }
     }
 
