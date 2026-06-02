@@ -476,6 +476,7 @@ fun FileBrowserScreen(
         FileContextMenu(
             item = state.selectedItem,
             isOffline = state.isOffline,
+            isDownloaded = state.selectedItem.id in state.downloadedFileIds,
             isEditGating = state.editGatingItemId == state.selectedItem.id,
             onDismiss = { onAction(FileBrowserAction.DismissDialog) },
             onRename = { onAction(FileBrowserAction.ShowRenameDialog(state.selectedItem)) },
@@ -1745,6 +1746,7 @@ private fun paginationFooterStateFor(
 private fun FileContextMenu(
     item: Item,
     isOffline: Boolean,
+    isDownloaded: Boolean,
     isEditGating: Boolean,
     onDismiss: () -> Unit,
     onRename: () -> Unit,
@@ -1835,9 +1837,15 @@ private fun FileContextMenu(
                 BottomSheetAction(
                     icon = Icons.Default.EditNote,
                     label = editLabel,
-                    // ADR-020: editable files only; disabled while download-gating
-                    // and while offline (the new version can't be uploaded offline).
-                    enabled = canEdit && !isOffline && !isEditGating,
+                    // ADR-020 + issue #190 follow-up: editable files only; disabled
+                    // while download-gating. Offline policy: a DOWNLOADED file can
+                    // still be edited offline — the cached envelope decrypts locally
+                    // (PR #191) and the save-back is queued through the existing
+                    // BackgroundUploadScheduler, which retries on network failure
+                    // (WorkManager backoff on Android, BGTask retry on iOS). A
+                    // NOT-downloaded file still requires network so the download-
+                    // gating fetch can run.
+                    enabled = canEdit && (isDownloaded || !isOffline) && !isEditGating,
                     onClick = onEdit,
                 ),
             )

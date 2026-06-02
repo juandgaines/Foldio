@@ -373,6 +373,72 @@ class FileBrowserViewModelTest {
     }
 
     @Test
+    fun `state downloadedFileIds reflects every COMPLETED row in the downloads feed`() = runTest {
+        val items = sampleItems(3)
+        // Start with item-0 COMPLETED, item-1 IN_PROGRESS, item-2 absent.
+        val downloads = FakeDownloadRepository(
+            initial = listOf(
+                DownloadStatus(
+                    fileId = items[0].id,
+                    versionId = items[0].currentVersionId!!,
+                    displayName = items[0].name,
+                    state = DownloadState.COMPLETED,
+                ),
+                DownloadStatus(
+                    fileId = items[1].id,
+                    versionId = items[1].currentVersionId!!,
+                    displayName = items[1].name,
+                    state = DownloadState.DOWNLOADING,
+                ),
+            ),
+        )
+        val viewModel = createViewModel(downloadRepository = downloads)
+
+        // Subscribe to state to trigger onStart {} (observersStarted gate).
+        val collector = launch { viewModel.state.toList(mutableListOf()) }
+        runCurrent()
+
+        // Only the COMPLETED row surfaces in the set.
+        assertEquals(setOf(items[0].id), viewModel.state.value.downloadedFileIds)
+
+        // item-1 transitions COMPLETED → set grows. item-2 stays absent.
+        downloads.emit(
+            listOf(
+                DownloadStatus(
+                    fileId = items[0].id,
+                    versionId = items[0].currentVersionId!!,
+                    displayName = items[0].name,
+                    state = DownloadState.COMPLETED,
+                ),
+                DownloadStatus(
+                    fileId = items[1].id,
+                    versionId = items[1].currentVersionId!!,
+                    displayName = items[1].name,
+                    state = DownloadState.COMPLETED,
+                ),
+            ),
+        )
+        runCurrent()
+        assertEquals(setOf(items[0].id, items[1].id), viewModel.state.value.downloadedFileIds)
+
+        // item-0 evicted (drops out of the feed) — set shrinks back.
+        downloads.emit(
+            listOf(
+                DownloadStatus(
+                    fileId = items[1].id,
+                    versionId = items[1].currentVersionId!!,
+                    displayName = items[1].name,
+                    state = DownloadState.COMPLETED,
+                ),
+            ),
+        )
+        runCurrent()
+        assertEquals(setOf(items[1].id), viewModel.state.value.downloadedFileIds)
+
+        collector.cancel()
+    }
+
+    @Test
     fun `edit aborts and clears gating when the queued download fails`() = runTest {
         val item = sampleItems(1).first()
         val downloads = FakeDownloadRepository()
