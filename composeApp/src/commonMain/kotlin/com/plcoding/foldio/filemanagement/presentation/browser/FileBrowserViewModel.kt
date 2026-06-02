@@ -17,6 +17,7 @@ import com.plcoding.foldio.downloads.domain.DownloadRepository
 import com.plcoding.foldio.downloads.domain.DownloadState
 import com.plcoding.foldio.externaledit.domain.EditLaunchResult
 import com.plcoding.foldio.externaledit.domain.ExternalEditor
+import com.plcoding.foldio.filemanagement.domain.CopyOutcome
 import com.plcoding.foldio.filemanagement.domain.FileKind
 import com.plcoding.foldio.filemanagement.domain.FileRepository
 import com.plcoding.foldio.filemanagement.domain.Item
@@ -340,6 +341,8 @@ class FileBrowserViewModel(
             is FileBrowserAction.OnEditClick -> onEditClick(action.item)
             // AC-005-003: open the per-file Version History screen.
             is FileBrowserAction.OnShowVersionsClick -> onShowVersionsClick(action.item)
+            // Issue #149: copy via POST /files/{sourceFileId}/copy (ADR-023).
+            is FileBrowserAction.OnCopyClick -> onCopyClick(action.item)
             FileBrowserAction.CancelAllBatchUploads -> cancelAllBatchUploads()
             is FileBrowserAction.CancelBatchUploadRow -> cancelBatchUploadRow(action.uploadId)
             is FileBrowserAction.RetryBatchUploadRow -> retryBatchUploadRow(action.uploadId)
@@ -1248,6 +1251,50 @@ class FileBrowserViewModel(
                     itemName = item.name,
                 ),
             )
+        }
+    }
+
+    /**
+     * Issue #149 — `POST /files/{sourceFileId}/copy`. Same-parent +
+     * server-defaulted name; no destination picker (the action-sheet entry is
+     * a single tap, mirroring the Rename / Delete affordances).
+     *
+     * Dual-mode outcome:
+     *  - [CopyOutcome.SyncFileCopy] (file source → 200) — Room is already
+     *    populated by [FileRepositoryImpl]; we emit a Success snackbar and
+     *    poke `_refreshSignal` so storage-usage and pager cursors re-sync.
+     *  - [CopyOutcome.AsyncFolderCopy] (folder source → 202) — emit an Info
+     *    snackbar; the SSE feed will surface progress.
+     *
+     * Failure → typed `UiText` via [toDispatchedUiText] (handles
+     * [FileManagementError.DuplicateName] / `StorageQuotaExceeded` plus the
+     * core 404/network mappings).
+     */
+    private fun onCopyClick(item: Item) {
+        dismissDialogs()
+        viewModelScope.launch {
+            fileRepository.copyFile(
+                sourceFileId = item.id,
+                sourceVersionId = null,
+                parentId = null,
+                name = null,
+            )
+                .onSuccess { outcome ->
+                    when (outcome) {
+                        is CopyOutcome.SyncFileCopy -> {
+                            eventChannel.send(FileBrowserEvent.ShowCopySuccessSnackbar)
+                            _refreshSignal.emit(Unit)
+                        }
+                        is CopyOutcome.AsyncFolderCopy -> {
+                            eventChannel.send(FileBrowserEvent.ShowCopyInflightSnackbar)
+                        }
+                    }
+                }
+                .onFailure { error ->
+                    eventChannel.send(
+                        FileBrowserEvent.ShowError(error.toDispatchedUiText()),
+                    )
+                }
         }
     }
 

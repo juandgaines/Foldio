@@ -368,6 +368,12 @@
     <string name="error_version_conflict">This item was modified elsewhere. Please refresh and try again.</string>
     <string name="error_active_upload">An upload is in progress — this action is not available</string>
 
+    <!-- Issue #149: copy action (POST /files/{sourceFileId}/copy, ADR-023). -->
+    <!-- File source → 200 sync, server already returned the new row. -->
+    <string name="file_copy_success">Copy created</string>
+    <!-- Folder source → 202 async, SSE OPERATION_PROGRESS follows. -->
+    <string name="file_copy_folder_started">Copying folder…</string>
+
     <!-- DS components: pagination footer -->
     <string name="ds_pagination_no_more_items">No more items</string>
     <string name="ds_pagination_load_more">Load more</string>

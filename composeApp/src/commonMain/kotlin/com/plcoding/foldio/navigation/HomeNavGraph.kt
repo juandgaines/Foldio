@@ -31,6 +31,8 @@ import foldio.composeapp.generated.resources.files_batch_move_error_singular
 import foldio.composeapp.generated.resources.files_batch_move_inflight_plural
 import foldio.composeapp.generated.resources.files_batch_move_inflight_singular
 import foldio.composeapp.generated.resources.files_batch_move_success
+import foldio.composeapp.generated.resources.file_copy_folder_started
+import foldio.composeapp.generated.resources.file_copy_success
 import foldio.composeapp.generated.resources.action_retry
 import foldio.composeapp.generated.resources.files_batch_retry
 import foldio.composeapp.generated.resources.snackbar_upload_failed_template
@@ -295,6 +297,28 @@ fun NavGraphBuilder.homeNavGraph(navController: NavController) {
                             } else {
                                 getString(resId, event.count, targetName)
                             },
+                            duration = SnackbarDuration.Short,
+                        )
+                    }
+                    // Issue #149: file copy (200 sync) — success snackbar
+                    // ("Copy created"). Short duration; the new row is already
+                    // visible in the pager (FileRepositoryImpl upserts Room
+                    // before returning).
+                    FileBrowserEvent.ShowCopySuccessSnackbar -> {
+                        snackbarHostState.currentSnackbarData?.dismiss()
+                        snackbarHostState.showSnackbar(
+                            message = getString(Res.string.file_copy_success),
+                            duration = SnackbarDuration.Short,
+                        )
+                    }
+                    // Issue #149: folder copy (202 async) — info snackbar
+                    // ("Copying folder…"). Short duration; SSE
+                    // `operationType="COPY"` events drive the Sync feed for
+                    // progress + completion. Intentionally NOT persistent.
+                    FileBrowserEvent.ShowCopyInflightSnackbar -> {
+                        snackbarHostState.currentSnackbarData?.dismiss()
+                        snackbarHostState.showSnackbar(
+                            message = getString(Res.string.file_copy_folder_started),
                             duration = SnackbarDuration.Short,
                         )
                     }
