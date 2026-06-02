@@ -5,8 +5,16 @@ import androidx.lifecycle.viewModelScope
 import androidx.paging.PagingData
 import androidx.paging.cachedIn
 import com.plcoding.foldio.core.data.network.NetworkObserver
+import com.plcoding.foldio.core.domain.util.DataError
+import com.plcoding.foldio.core.domain.util.Result
+import com.plcoding.foldio.core.domain.util.onFailure
+import com.plcoding.foldio.core.domain.util.onSuccess
+import com.plcoding.foldio.downloads.domain.DownloadRepository
+import com.plcoding.foldio.filemanagement.domain.CopyOutcome
 import com.plcoding.foldio.filemanagement.domain.FileRepository
+import com.plcoding.foldio.filemanagement.domain.FileType
 import com.plcoding.foldio.filemanagement.domain.Item
+import com.plcoding.foldio.filemanagement.presentation.util.toDispatchedUiText
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -49,6 +57,12 @@ import kotlinx.coroutines.launch
 class RecentsViewModel(
     private val fileRepository: FileRepository,
     private val networkObserver: NetworkObserver,
+    // Issue #182 — per-row context-menu actions dispatched from
+    // FoldioItemActionsSheet. Mirrors HomeViewModel: Copy + Delete go via
+    // FileRepository; Download via DownloadRepository (Sync feed handles
+    // progress + failures per ADR-018, so a queue failure is best-effort
+    // and does NOT raise a snackbar here).
+    private val downloadRepository: DownloadRepository,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(RecentsState())
@@ -113,6 +127,119 @@ class RecentsViewModel(
                 // anywhere else would double-fire the load.
                 viewModelScope.launch { _refreshSignal.emit(Unit) }
             }
+            // Issue #182 — per-row action-sheet wiring.
+            is RecentsAction.OnItemLongPress ->
+                _state.update { it.copy(selectedItemForActions = action.item) }
+            is RecentsAction.OnItemOverflowClick ->
+                _state.update { it.copy(selectedItemForActions = action.item) }
+            RecentsAction.DismissItemActionsSheet ->
+                _state.update { it.copy(selectedItemForActions = null) }
+            is RecentsAction.OnItemCopyClick -> onItemCopyClick(action.item)
+            is RecentsAction.OnItemDownloadClick -> onItemDownloadClick(action.item)
+            is RecentsAction.OnItemDeleteClick -> onItemDeleteClick(action.item)
+            is RecentsAction.OnItemShowVersionsClick -> onItemShowVersionsClick(action.item)
+            is RecentsAction.OnItemRenameClick -> openInFilesFor(
+                action.item,
+                RecentsEvent::OpenInFilesForRename,
+            )
+            is RecentsAction.OnItemMoveClick -> openInFilesFor(
+                action.item,
+                RecentsEvent::OpenInFilesForMove,
+            )
+            is RecentsAction.OnItemEditClick -> openInFilesFor(
+                action.item,
+                RecentsEvent::OpenInFilesForEdit,
+            )
+            is RecentsAction.OnItemShareClick -> {
+                _state.update { it.copy(selectedItemForActions = null) }
+                viewModelScope.launch { eventChannel.send(RecentsEvent.ShowShareNotYetSnackbar) }
+            }
         }
+    }
+
+    // ---- Issue #182 — per-row action handlers -----------------------------
+
+    private fun onItemCopyClick(item: Item) {
+        _state.update { it.copy(selectedItemForActions = null) }
+        viewModelScope.launch {
+            fileRepository.copyFile(
+                sourceFileId = item.id,
+                sourceVersionId = null,
+                parentId = null,
+                name = null,
+            )
+                .onSuccess { outcome ->
+                    when (outcome) {
+                        is CopyOutcome.SyncFileCopy -> {
+                            eventChannel.send(RecentsEvent.ShowCopySuccessSnackbar)
+                            // The new row is already in Room; the paging
+                            // stream sees it on the next invalidation. Emit
+                            // a refresh tick so the user sees the copy
+                            // without waiting for the next pull-to-refresh.
+                            _refreshSignal.emit(Unit)
+                        }
+                        is CopyOutcome.AsyncFolderCopy ->
+                            eventChannel.send(RecentsEvent.ShowCopyInflightSnackbar)
+                    }
+                }
+                .onFailure { error ->
+                    eventChannel.send(RecentsEvent.ShowError(error.toDispatchedUiText()))
+                }
+        }
+    }
+
+    private fun onItemDownloadClick(item: Item) {
+        _state.update { it.copy(selectedItemForActions = null) }
+        if (item.type == FileType.FOLDER) return
+        val versionId = item.currentVersionId ?: return
+        viewModelScope.launch {
+            try {
+                downloadRepository.queueDownload(item.id, versionId, item.name)
+                eventChannel.send(RecentsEvent.ShowDownloadStartedSnackbar(item.name))
+            } catch (e: Throwable) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                // Best-effort — the Sync feed surfaces a failed download row.
+            }
+        }
+    }
+
+    private fun onItemDeleteClick(item: Item) {
+        _state.update { it.copy(selectedItemForActions = null) }
+        viewModelScope.launch {
+            fileRepository.deleteItem(item.id)
+                .onSuccess {
+                    eventChannel.send(RecentsEvent.ShowDeleteSuccessSnackbar)
+                    _refreshSignal.emit(Unit)
+                }
+                .onFailure { error ->
+                    if (error == DataError.Remote.NOT_FOUND) {
+                        eventChannel.send(RecentsEvent.ShowDeleteSuccessSnackbar)
+                        _refreshSignal.emit(Unit)
+                    } else {
+                        eventChannel.send(RecentsEvent.ShowError(error.toDispatchedUiText()))
+                    }
+                }
+        }
+    }
+
+    private fun onItemShowVersionsClick(item: Item) {
+        if (item.type == FileType.FOLDER) {
+            _state.update { it.copy(selectedItemForActions = null) }
+            return
+        }
+        _state.update { it.copy(selectedItemForActions = null) }
+        viewModelScope.launch {
+            eventChannel.send(
+                RecentsEvent.NavigateToVersions(itemId = item.id, itemName = item.name),
+            )
+        }
+    }
+
+    private fun openInFilesFor(
+        item: Item,
+        eventFactory: (String, String?) -> RecentsEvent,
+    ) {
+        _state.update { it.copy(selectedItemForActions = null) }
+        viewModelScope.launch { eventChannel.send(eventFactory(item.id, item.parentId)) }
     }
 }

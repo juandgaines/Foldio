@@ -46,8 +46,10 @@ import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
+import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlin.test.assertFalse
+import app.cash.turbine.test
 
 /**
  * Presentation-layer tests for R3-introduced behavior on [FileBrowserViewModel]:
@@ -551,6 +553,125 @@ class FileBrowserViewModelTest {
         job.cancel()
     }
 
+    // --- Issue #149: Copy (POST /files/{sourceFileId}/copy, ADR-023) ----------
+
+    @Test
+    fun `OnCopyClick on a file dispatches copyFile with same-parent server-default args`() = runTest {
+        val item = sampleItems(1).first()
+        val newItem = item.copy(id = "item-0-copy", name = "Copy of Item 0", currentVersionId = "v-new")
+        val repository = FakeFileRepository().apply {
+            nextCopyFileResult = Result.Success(
+                com.plcoding.foldio.filemanagement.domain.CopyOutcome.SyncFileCopy(
+                    item = newItem,
+                    newVersionId = "v-new",
+                ),
+            )
+        }
+        val viewModel = createViewModel(fileRepository = repository)
+
+        viewModel.events.test {
+            viewModel.onAction(FileBrowserAction.OnCopyClick(item))
+
+            // First (and only) emission is the success snackbar — sync file path.
+            // The inflight snackbar must NOT appear, so the ordering is:
+            //   ShowCopySuccessSnackbar, <no further events>
+            assertIs<FileBrowserEvent.ShowCopySuccessSnackbar>(awaitItem())
+            expectNoEvents()
+        }
+
+        // 1 call, same-parent + server-default name/version.
+        assertEquals(1, repository.copyFileCalls.size)
+        val call = repository.copyFileCalls.first()
+        assertEquals(item.id, call.sourceFileId)
+        assertNull(call.sourceVersionId)
+        assertNull(call.parentId)
+        assertNull(call.name)
+    }
+
+    @Test
+    fun `OnCopyClick on a folder surfaces 202-accepted via Info snackbar`() = runTest {
+        val folder = sampleItems(1).first().copy(type = FileType.FOLDER, currentVersionId = null)
+        val repository = FakeFileRepository().apply {
+            nextCopyFileResult = Result.Success(
+                com.plcoding.foldio.filemanagement.domain.CopyOutcome.AsyncFolderCopy(
+                    handle = BatchOperationHandle(operationId = "op-cp-1", totalItems = 25),
+                ),
+            )
+        }
+        val viewModel = createViewModel(fileRepository = repository)
+
+        viewModel.events.test {
+            viewModel.onAction(FileBrowserAction.OnCopyClick(folder))
+
+            // Async folder path: ShowCopyInflightSnackbar first, then no further
+            // events (Sync feed drives the completion UX, not this VM).
+            assertIs<FileBrowserEvent.ShowCopyInflightSnackbar>(awaitItem())
+            expectNoEvents()
+        }
+
+        assertEquals(1, repository.copyFileCalls.size)
+        assertEquals(folder.id, repository.copyFileCalls.first().sourceFileId)
+    }
+
+    @Test
+    fun `OnCopyClick failure with DuplicateName surfaces ShowError`() = runTest {
+        val item = sampleItems(1).first()
+        val repository = FakeFileRepository().apply {
+            nextCopyFileResult = Result.Failure(
+                com.plcoding.foldio.filemanagement.domain.FileManagementError.DuplicateName,
+            )
+        }
+        val viewModel = createViewModel(fileRepository = repository)
+
+        viewModel.events.test {
+            viewModel.onAction(FileBrowserAction.OnCopyClick(item))
+
+            // Failure surfaces as a single ShowError emission (DuplicateName
+            // routes through FileManagementErrorToUiText.toUiText() →
+            // error_duplicate_name). No other events fire on the failure path.
+            assertIs<FileBrowserEvent.ShowError>(awaitItem())
+            expectNoEvents()
+        }
+    }
+
+    @Test
+    fun `OnCopyClick failure with StorageQuotaExceeded surfaces ShowError`() = runTest {
+        val item = sampleItems(1).first()
+        val repository = FakeFileRepository().apply {
+            nextCopyFileResult = Result.Failure(
+                com.plcoding.foldio.filemanagement.domain.FileManagementError.StorageQuotaExceeded,
+            )
+        }
+        val viewModel = createViewModel(fileRepository = repository)
+
+        viewModel.events.test {
+            viewModel.onAction(FileBrowserAction.OnCopyClick(item))
+
+            assertIs<FileBrowserEvent.ShowError>(awaitItem())
+            expectNoEvents()
+        }
+    }
+
+    @Test
+    fun `OnCopyClick failure with NOT_FOUND falls back to core mapping via ShowError`() = runTest {
+        val item = sampleItems(1).first()
+        val repository = FakeFileRepository().apply {
+            nextCopyFileResult = Result.Failure(DataError.Remote.NOT_FOUND)
+        }
+        val viewModel = createViewModel(fileRepository = repository)
+
+        viewModel.events.test {
+            viewModel.onAction(FileBrowserAction.OnCopyClick(item))
+
+            // 404 is NOT a FileManagementError variant — toDispatchedUiText() falls
+            // back to the core DataError mapping. ShowError fires; the exact UiText
+            // is a UiText.Resource (opaque) and is covered by the shared core test
+            // for DataError.toUiText.
+            assertIs<FileBrowserEvent.ShowError>(awaitItem())
+            expectNoEvents()
+        }
+    }
+
     // --- helpers --------------------------------------------------------------
 
     private fun enterSelectionWith(viewModel: FileBrowserViewModel, items: List<Item>) {
@@ -600,12 +721,22 @@ internal class FakeFileRepository : FileRepository {
     val batchDeleteAsyncCalls = mutableListOf<List<String>>()
     val batchMoveAsyncCalls = mutableListOf<Pair<List<String>, String?>>()
 
+    data class CopyFileCall(
+        val sourceFileId: String,
+        val sourceVersionId: String?,
+        val parentId: String?,
+        val name: String?,
+    )
+    val copyFileCalls = mutableListOf<CopyFileCall>()
+
     var nextBatchDeleteResult: EmptyResult<DataError> = Result.Success(Unit)
     var nextBatchMoveResult: EmptyResult<DataError> = Result.Success(Unit)
     var nextBatchDeleteAsyncResult: Result<BatchOperationHandle, DataError> =
         Result.Success(BatchOperationHandle("op-1", 0))
     var nextBatchMoveAsyncResult: Result<BatchOperationHandle, DataError> =
         Result.Success(BatchOperationHandle("op-1", 0))
+    var nextCopyFileResult: Result<com.plcoding.foldio.filemanagement.domain.CopyOutcome, DataError> =
+        Result.Failure(DataError.Remote.UNKNOWN)
 
     override fun pagedItems(
         parentId: String?,
@@ -685,8 +816,10 @@ internal class FakeFileRepository : FileRepository {
         sourceVersionId: String?,
         parentId: String?,
         name: String?,
-    ): Result<com.plcoding.foldio.filemanagement.domain.CopyOutcome, DataError> =
-        Result.Failure(DataError.Remote.UNKNOWN)
+    ): Result<com.plcoding.foldio.filemanagement.domain.CopyOutcome, DataError> {
+        copyFileCalls += CopyFileCall(sourceFileId, sourceVersionId, parentId, name)
+        return nextCopyFileResult
+    }
 
     override suspend fun pollCopyAsyncStatus(
         operationId: String,

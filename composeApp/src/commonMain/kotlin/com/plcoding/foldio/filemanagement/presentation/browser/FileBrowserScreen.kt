@@ -480,6 +480,7 @@ fun FileBrowserScreen(
             onDismiss = { onAction(FileBrowserAction.DismissDialog) },
             onRename = { onAction(FileBrowserAction.ShowRenameDialog(state.selectedItem)) },
             onMove = { onAction(FileBrowserAction.ShowMovePicker(state.selectedItem)) },
+            onCopy = { onAction(FileBrowserAction.OnCopyClick(state.selectedItem)) },
             onDelete = { onAction(FileBrowserAction.ShowDeleteDialog(state.selectedItem)) },
             onDownload = { onAction(FileBrowserAction.OnDownloadClick(state.selectedItem)) },
             onEdit = { onAction(FileBrowserAction.OnEditClick(state.selectedItem)) },
@@ -1748,6 +1749,7 @@ private fun FileContextMenu(
     onDismiss: () -> Unit,
     onRename: () -> Unit,
     onMove: () -> Unit,
+    onCopy: () -> Unit,
     onDelete: () -> Unit,
     onDownload: () -> Unit,
     onEdit: () -> Unit,
@@ -1816,7 +1818,7 @@ private fun FileContextMenu(
                     icon = Icons.Default.ContentCopy,
                     label = "Copy",
                     enabled = !isOffline,
-                    onClick = { /* Future wave */ },
+                    onClick = onCopy,
                 ),
             )
             add(

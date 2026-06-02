@@ -99,6 +99,7 @@ fun RecentsScreen(
     refreshSignal: Flow<Unit>,
     onAction: (RecentsAction) -> Unit,
     modifier: Modifier = Modifier,
+    snackbarHostState: androidx.compose.material3.SnackbarHostState? = null,
 ) {
     val items: LazyPagingItems<Item> = pagedItems.collectAsLazyPagingItems()
 
@@ -112,17 +113,64 @@ fun RecentsScreen(
 
     FoldioScaffold(
         modifier = modifier,
+        snackbarHostState = snackbarHostState,
         topBar = { RecentsTopBar() },
     ) { padding ->
-        RecentsBody(
-            state = state,
-            items = items,
-            onAction = onAction,
+        androidx.compose.foundation.layout.Box(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding),
-        )
+        ) {
+            RecentsBody(
+                state = state,
+                items = items,
+                onAction = onAction,
+                modifier = Modifier.fillMaxSize(),
+            )
+
+            // Issue #182 — per-row context-menu via FoldioItemActionsSheet.
+            // Renders over the list body when the user has long-pressed /
+            // opened the overflow on a row. Same shape as Home.
+            state.selectedItemForActions?.let { item ->
+                RecentsItemActionsSheet(item = item, onAction = onAction)
+            }
+        }
     }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun RecentsItemActionsSheet(
+    item: Item,
+    onAction: (RecentsAction) -> Unit,
+) {
+    val kind: com.plcoding.foldio.core.designsystem.components.ItemActionsKind =
+        if (item.type == FileType.FOLDER) {
+            com.plcoding.foldio.core.designsystem.components.ItemActionsKind.Folder(
+                name = item.name,
+                // Recents rows don't compute child count; leave the subtitle
+                // empty (same call as Home — follow-up will plumb the
+                // relative-time UiText).
+                subtitle = "",
+            )
+        } else {
+            com.plcoding.foldio.core.designsystem.components.ItemActionsKind.File(
+                name = item.name,
+                subtitle = "",
+                extension = item.name.substringAfterLast('.', "").ifBlank { null },
+            )
+        }
+    com.plcoding.foldio.core.designsystem.components.FoldioItemActionsSheet(
+        item = kind,
+        onRename = { onAction(RecentsAction.OnItemRenameClick(item)) },
+        onMove = { onAction(RecentsAction.OnItemMoveClick(item)) },
+        onCopy = { onAction(RecentsAction.OnItemCopyClick(item)) },
+        onDownload = { onAction(RecentsAction.OnItemDownloadClick(item)) },
+        onShare = { onAction(RecentsAction.OnItemShareClick(item)) },
+        onDelete = { onAction(RecentsAction.OnItemDeleteClick(item)) },
+        onShowVersions = { onAction(RecentsAction.OnItemShowVersionsClick(item)) },
+        onDismiss = { onAction(RecentsAction.DismissItemActionsSheet) },
+    )
 }
 
 /**
@@ -215,6 +263,7 @@ private fun RecentsPopulatedList(
             state = state,
             items = items,
             onItemClick = { onAction(RecentsAction.OnItemClick(it)) },
+            onAction = onAction,
         )
     }
 }
@@ -228,12 +277,17 @@ private fun RecentsPopulatedList(
  * the preview surface can pass `{}` without dragging the full
  * `(RecentsAction) -> Unit` shape through; the live screen passes a
  * thin lambda that dispatches [RecentsAction.OnItemClick].
+ *
+ * [onAction] is the broader dispatcher for the per-row long-press / overflow
+ * affordances (Issue #182). Screenshot previews default it to a no-op so
+ * the goldens still render the static populated state.
  */
 @Composable
 fun RecentsLoadedBody(
     state: RecentsState,
     items: LazyPagingItems<Item>,
     onItemClick: (Item) -> Unit = {},
+    onAction: (RecentsAction) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val refresh = items.loadState.refresh
@@ -306,7 +360,11 @@ fun RecentsLoadedBody(
             }
         }
 
-        recentsSectionedItems(grouped = groupedSections, onItemClick = onItemClick)
+        recentsSectionedItems(
+            grouped = groupedSections,
+            onItemClick = onItemClick,
+            onAction = onAction,
+        )
 
         // AC-W7-016a / AC-W7-016b — append spinner + end-of-list pinned at
         // the foot, same DS atom the file browser uses.
@@ -334,6 +392,7 @@ fun RecentsLoadedBody(
 private fun LazyListScope.recentsSectionedItems(
     grouped: Map<RecentSection, List<Item>>,
     onItemClick: (Item) -> Unit,
+    onAction: (RecentsAction) -> Unit,
 ) {
     RecentSection.entries.forEach { section ->
         val sectionItems = grouped[section] ?: return@forEach
@@ -355,8 +414,11 @@ private fun LazyListScope.recentsSectionedItems(
                 name = item.name,
                 metadata = formatRelativeTime(item.updatedAt),
                 onClick = { onItemClick(item) },
-                onOverflowClick = { onItemClick(item) },
-                onLongPress = { },
+                // Issue #182 — long-press / overflow open the per-row
+                // actions sheet via the shared dispatcher. Tapping the
+                // row still navigates (no change to AC-W7-007).
+                onOverflowClick = { onAction(RecentsAction.OnItemOverflowClick(item)) },
+                onLongPress = { onAction(RecentsAction.OnItemLongPress(item)) },
                 modifier = Modifier.testTag("recents-row-${item.id}"),
             )
         }

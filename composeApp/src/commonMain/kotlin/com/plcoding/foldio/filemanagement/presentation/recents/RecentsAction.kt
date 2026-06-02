@@ -5,4 +5,21 @@ import com.plcoding.foldio.filemanagement.domain.Item
 sealed interface RecentsAction {
     data class OnItemClick(val item: Item) : RecentsAction
     data object Refresh : RecentsAction
+
+    // Issue #182 — per-row context-menu via FoldioItemActionsSheet (mirrors
+    // HomeAction). Copy / Download / Delete / ShowVersions are handled
+    // directly in the VM; Rename / Move / Edit emit OpenInFilesFor* events
+    // (deferred — those affordances live in FileBrowser). Share is
+    // future-wave everywhere.
+    data class OnItemLongPress(val item: Item) : RecentsAction
+    data class OnItemOverflowClick(val item: Item) : RecentsAction
+    data object DismissItemActionsSheet : RecentsAction
+    data class OnItemCopyClick(val item: Item) : RecentsAction
+    data class OnItemDownloadClick(val item: Item) : RecentsAction
+    data class OnItemDeleteClick(val item: Item) : RecentsAction
+    data class OnItemShowVersionsClick(val item: Item) : RecentsAction
+    data class OnItemRenameClick(val item: Item) : RecentsAction
+    data class OnItemMoveClick(val item: Item) : RecentsAction
+    data class OnItemEditClick(val item: Item) : RecentsAction
+    data class OnItemShareClick(val item: Item) : RecentsAction
 }

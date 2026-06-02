@@ -34,6 +34,13 @@ data class HomeState(
      * paint with whichever data did succeed.
      */
     val isFullErrorNoCache: Boolean = false,
+    /**
+     * Issue #182 — the Recents row the user long-pressed / opened the
+     * overflow on. When non-null the `FoldioItemActionsSheet` renders for
+     * that item; each action handler in [HomeViewModel] clears this back to
+     * `null` before launching the operation so the sheet auto-dismisses.
+     */
+    val selectedItemForActions: Item? = null,
 )
 
 /**

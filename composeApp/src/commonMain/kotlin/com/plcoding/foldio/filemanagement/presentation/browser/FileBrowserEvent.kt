@@ -89,4 +89,28 @@ sealed interface FileBrowserEvent {
         val itemId: String,
         val itemName: String,
     ) : FileBrowserEvent
+
+    /**
+     * Issue #149 — file-copy success (`POST /files/{sourceFileId}/copy` → 200
+     * sync). Fired the moment the repository returns
+     * [com.plcoding.foldio.filemanagement.domain.CopyOutcome.SyncFileCopy]; the
+     * new item is already upserted in Room by [FileRepositoryImpl] so the
+     * pager surfaces it without waiting for SSE.
+     *
+     * `Kind=Success`, short duration ("Copy created").
+     */
+    data object ShowCopySuccessSnackbar : FileBrowserEvent
+
+    /**
+     * Issue #149 — folder-copy accepted (`POST /files/{sourceFileId}/copy` →
+     * 202 async). Fired the moment the repository returns
+     * [com.plcoding.foldio.filemanagement.domain.CopyOutcome.AsyncFolderCopy].
+     *
+     * `Kind=Info`, short duration ("Copying folder…"). Progress is observable
+     * in the Sync feed via the SSE `operationType="COPY"` events; this
+     * snackbar is only the in-flight acknowledgement and intentionally does
+     * NOT persist until SSE completion — see the PR body's "Contract decisions"
+     * section for the rationale.
+     */
+    data object ShowCopyInflightSnackbar : FileBrowserEvent
 }

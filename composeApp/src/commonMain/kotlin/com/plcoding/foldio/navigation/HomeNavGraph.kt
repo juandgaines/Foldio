@@ -31,6 +31,14 @@ import foldio.composeapp.generated.resources.files_batch_move_error_singular
 import foldio.composeapp.generated.resources.files_batch_move_inflight_plural
 import foldio.composeapp.generated.resources.files_batch_move_inflight_singular
 import foldio.composeapp.generated.resources.files_batch_move_success
+import foldio.composeapp.generated.resources.file_copy_folder_started
+import foldio.composeapp.generated.resources.file_copy_success
+import foldio.composeapp.generated.resources.home_download_started
+import foldio.composeapp.generated.resources.home_item_deleted
+import foldio.composeapp.generated.resources.home_open_in_files_for_edit
+import foldio.composeapp.generated.resources.home_open_in_files_for_move
+import foldio.composeapp.generated.resources.home_open_in_files_for_rename
+import foldio.composeapp.generated.resources.home_share_not_yet
 import foldio.composeapp.generated.resources.action_retry
 import foldio.composeapp.generated.resources.files_batch_retry
 import foldio.composeapp.generated.resources.snackbar_upload_failed_template
@@ -86,6 +94,12 @@ fun NavGraphBuilder.homeNavGraph(navController: NavController) {
             // observers the first time the screen subscribes here.
             val state by viewModel.state.collectAsStateWithLifecycle()
 
+            // Issue #182 — per-row action-sheet outcomes surface as snackbars
+            // here (mirrors FileBrowser's snackbarHostState wiring). Home
+            // didn't previously expose a snackbar host because no action
+            // dispatched from Home; now Copy / Delete / Download do.
+            val snackbarHostState = remember { SnackbarHostState() }
+
             ObserveAsEvents(viewModel.events) { event ->
                 when (event) {
                     HomeEvent.NavigateToRecents -> {
@@ -127,12 +141,107 @@ fun NavGraphBuilder.homeNavGraph(navController: NavController) {
                             )
                         )
                     }
+                    // Issue #182 — per-row action snackbars (Copy / Delete /
+                    // Download / Share-not-yet / Open-in-Files). All short
+                    // duration; failures use Long like FileBrowser.
+                    HomeEvent.ShowCopySuccessSnackbar -> {
+                        snackbarHostState.currentSnackbarData?.dismiss()
+                        snackbarHostState.showSnackbar(
+                            message = getString(Res.string.file_copy_success),
+                            duration = SnackbarDuration.Short,
+                        )
+                    }
+                    HomeEvent.ShowCopyInflightSnackbar -> {
+                        snackbarHostState.currentSnackbarData?.dismiss()
+                        snackbarHostState.showSnackbar(
+                            message = getString(Res.string.file_copy_folder_started),
+                            duration = SnackbarDuration.Short,
+                        )
+                    }
+                    HomeEvent.ShowDeleteSuccessSnackbar -> {
+                        snackbarHostState.currentSnackbarData?.dismiss()
+                        snackbarHostState.showSnackbar(
+                            message = getString(Res.string.home_item_deleted),
+                            duration = SnackbarDuration.Short,
+                        )
+                    }
+                    is HomeEvent.ShowDownloadStartedSnackbar -> {
+                        snackbarHostState.currentSnackbarData?.dismiss()
+                        snackbarHostState.showSnackbar(
+                            message = getString(
+                                Res.string.home_download_started,
+                                event.displayName,
+                            ),
+                            duration = SnackbarDuration.Short,
+                        )
+                    }
+                    HomeEvent.ShowShareNotYetSnackbar -> {
+                        snackbarHostState.currentSnackbarData?.dismiss()
+                        snackbarHostState.showSnackbar(
+                            message = getString(Res.string.home_share_not_yet),
+                            duration = SnackbarDuration.Short,
+                        )
+                    }
+                    is HomeEvent.ShowError -> {
+                        snackbarHostState.currentSnackbarData?.dismiss()
+                        snackbarHostState.showSnackbar(
+                            message = event.message.asStringAsync(),
+                            duration = SnackbarDuration.Long,
+                        )
+                    }
+                    // Issue #182 — Rename / Move / Edit are deferred on
+                    // Home. Route to FileBrowser at the item's parent and
+                    // surface a short toast pointing the user at the
+                    // affordance. Same `popUpTo` shape as NavigateToFile so
+                    // the user can press Back to return to Home.
+                    is HomeEvent.OpenInFilesForRename -> {
+                        navController.navigate(
+                            FileBrowserRoute(openParentId = event.parentId),
+                        ) {
+                            popUpTo<FileBrowserRoute> { inclusive = true }
+                        }
+                        snackbarHostState.showSnackbar(
+                            message = getString(Res.string.home_open_in_files_for_rename),
+                            duration = SnackbarDuration.Short,
+                        )
+                    }
+                    is HomeEvent.OpenInFilesForMove -> {
+                        navController.navigate(
+                            FileBrowserRoute(openParentId = event.parentId),
+                        ) {
+                            popUpTo<FileBrowserRoute> { inclusive = true }
+                        }
+                        snackbarHostState.showSnackbar(
+                            message = getString(Res.string.home_open_in_files_for_move),
+                            duration = SnackbarDuration.Short,
+                        )
+                    }
+                    is HomeEvent.OpenInFilesForEdit -> {
+                        navController.navigate(
+                            FileBrowserRoute(openParentId = event.parentId),
+                        ) {
+                            popUpTo<FileBrowserRoute> { inclusive = true }
+                        }
+                        snackbarHostState.showSnackbar(
+                            message = getString(Res.string.home_open_in_files_for_edit),
+                            duration = SnackbarDuration.Short,
+                        )
+                    }
+                    is HomeEvent.NavigateToVersions -> {
+                        navController.navigate(
+                            FileVersionsRoute(
+                                fileId = event.itemId,
+                                fileName = event.itemName,
+                            ),
+                        )
+                    }
                 }
             }
 
             HomeScreen(
                 state = state,
                 onAction = viewModel::onAction,
+                snackbarHostState = snackbarHostState,
             )
         }
 
@@ -298,6 +407,28 @@ fun NavGraphBuilder.homeNavGraph(navController: NavController) {
                             duration = SnackbarDuration.Short,
                         )
                     }
+                    // Issue #149: file copy (200 sync) — success snackbar
+                    // ("Copy created"). Short duration; the new row is already
+                    // visible in the pager (FileRepositoryImpl upserts Room
+                    // before returning).
+                    FileBrowserEvent.ShowCopySuccessSnackbar -> {
+                        snackbarHostState.currentSnackbarData?.dismiss()
+                        snackbarHostState.showSnackbar(
+                            message = getString(Res.string.file_copy_success),
+                            duration = SnackbarDuration.Short,
+                        )
+                    }
+                    // Issue #149: folder copy (202 async) — info snackbar
+                    // ("Copying folder…"). Short duration; SSE
+                    // `operationType="COPY"` events drive the Sync feed for
+                    // progress + completion. Intentionally NOT persistent.
+                    FileBrowserEvent.ShowCopyInflightSnackbar -> {
+                        snackbarHostState.currentSnackbarData?.dismiss()
+                        snackbarHostState.showSnackbar(
+                            message = getString(Res.string.file_copy_folder_started),
+                            duration = SnackbarDuration.Short,
+                        )
+                    }
                 }
             }
 
@@ -425,6 +556,10 @@ fun NavGraphBuilder.homeNavGraph(navController: NavController) {
             val viewModel = koinViewModel<RecentsViewModel>()
             val state by viewModel.state.collectAsStateWithLifecycle()
 
+            // Issue #182 — per-row action-sheet outcomes surface as snackbars
+            // (mirrors the Home wiring).
+            val snackbarHostState = remember { SnackbarHostState() }
+
             LaunchedEffect(Unit) { viewModel.onStart() }
 
             ObserveAsEvents(viewModel.events) { event ->
@@ -440,6 +575,93 @@ fun NavGraphBuilder.homeNavGraph(navController: NavController) {
                             popUpTo<FileBrowserRoute> { inclusive = true }
                         }
                     }
+                    // Issue #182 — per-row action snackbars (same shapes as Home).
+                    RecentsEvent.ShowCopySuccessSnackbar -> {
+                        snackbarHostState.currentSnackbarData?.dismiss()
+                        snackbarHostState.showSnackbar(
+                            message = getString(Res.string.file_copy_success),
+                            duration = SnackbarDuration.Short,
+                        )
+                    }
+                    RecentsEvent.ShowCopyInflightSnackbar -> {
+                        snackbarHostState.currentSnackbarData?.dismiss()
+                        snackbarHostState.showSnackbar(
+                            message = getString(Res.string.file_copy_folder_started),
+                            duration = SnackbarDuration.Short,
+                        )
+                    }
+                    RecentsEvent.ShowDeleteSuccessSnackbar -> {
+                        snackbarHostState.currentSnackbarData?.dismiss()
+                        snackbarHostState.showSnackbar(
+                            message = getString(Res.string.home_item_deleted),
+                            duration = SnackbarDuration.Short,
+                        )
+                    }
+                    is RecentsEvent.ShowDownloadStartedSnackbar -> {
+                        snackbarHostState.currentSnackbarData?.dismiss()
+                        snackbarHostState.showSnackbar(
+                            message = getString(
+                                Res.string.home_download_started,
+                                event.displayName,
+                            ),
+                            duration = SnackbarDuration.Short,
+                        )
+                    }
+                    RecentsEvent.ShowShareNotYetSnackbar -> {
+                        snackbarHostState.currentSnackbarData?.dismiss()
+                        snackbarHostState.showSnackbar(
+                            message = getString(Res.string.home_share_not_yet),
+                            duration = SnackbarDuration.Short,
+                        )
+                    }
+                    is RecentsEvent.ShowError -> {
+                        snackbarHostState.currentSnackbarData?.dismiss()
+                        snackbarHostState.showSnackbar(
+                            message = event.message.asStringAsync(),
+                            duration = SnackbarDuration.Long,
+                        )
+                    }
+                    is RecentsEvent.OpenInFilesForRename -> {
+                        navController.navigate(
+                            FileBrowserRoute(openParentId = event.parentId),
+                        ) {
+                            popUpTo<FileBrowserRoute> { inclusive = true }
+                        }
+                        snackbarHostState.showSnackbar(
+                            message = getString(Res.string.home_open_in_files_for_rename),
+                            duration = SnackbarDuration.Short,
+                        )
+                    }
+                    is RecentsEvent.OpenInFilesForMove -> {
+                        navController.navigate(
+                            FileBrowserRoute(openParentId = event.parentId),
+                        ) {
+                            popUpTo<FileBrowserRoute> { inclusive = true }
+                        }
+                        snackbarHostState.showSnackbar(
+                            message = getString(Res.string.home_open_in_files_for_move),
+                            duration = SnackbarDuration.Short,
+                        )
+                    }
+                    is RecentsEvent.OpenInFilesForEdit -> {
+                        navController.navigate(
+                            FileBrowserRoute(openParentId = event.parentId),
+                        ) {
+                            popUpTo<FileBrowserRoute> { inclusive = true }
+                        }
+                        snackbarHostState.showSnackbar(
+                            message = getString(Res.string.home_open_in_files_for_edit),
+                            duration = SnackbarDuration.Short,
+                        )
+                    }
+                    is RecentsEvent.NavigateToVersions -> {
+                        navController.navigate(
+                            FileVersionsRoute(
+                                fileId = event.itemId,
+                                fileName = event.itemName,
+                            ),
+                        )
+                    }
                 }
             }
 
@@ -448,6 +670,7 @@ fun NavGraphBuilder.homeNavGraph(navController: NavController) {
                 pagedItems = viewModel.pagedItems,
                 refreshSignal = viewModel.refreshSignal,
                 onAction = viewModel::onAction,
+                snackbarHostState = snackbarHostState,
             )
         }
 

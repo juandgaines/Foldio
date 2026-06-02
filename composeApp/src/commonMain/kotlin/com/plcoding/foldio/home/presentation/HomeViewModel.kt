@@ -6,8 +6,15 @@ import com.plcoding.foldio.auth.domain.SessionManager
 import com.plcoding.foldio.core.data.network.NetworkObserver
 import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.Result
+import com.plcoding.foldio.core.domain.util.onFailure
+import com.plcoding.foldio.core.domain.util.onSuccess
 import com.plcoding.foldio.core.presentation.util.toUiText
+import com.plcoding.foldio.downloads.domain.DownloadRepository
+import com.plcoding.foldio.filemanagement.domain.CopyOutcome
+import com.plcoding.foldio.filemanagement.domain.FileRepository
+import com.plcoding.foldio.filemanagement.domain.FileType
 import com.plcoding.foldio.filemanagement.domain.Item
+import com.plcoding.foldio.filemanagement.presentation.util.toDispatchedUiText
 import com.plcoding.foldio.core.domain.storage.StorageUsage
 import com.plcoding.foldio.home.domain.HomeRepository
 import com.plcoding.foldio.sync.domain.SyncRepository
@@ -30,6 +37,13 @@ class HomeViewModel(
     private val networkObserver: NetworkObserver,
     private val syncRepository: SyncRepository,
     private val sessionManager: SessionManager,
+    // Issue #182: per-row context-menu actions on Recents rows. The VM owns
+    // Copy / Download / Delete / Versions directly (mirrors FileBrowserViewModel);
+    // Rename / Move / Edit are deferred to FileBrowser by emitting OpenInFiles*
+    // events, so we don't need the dialog stack or the download-gating
+    // pipeline here.
+    private val fileRepository: FileRepository,
+    private val downloadRepository: DownloadRepository,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(HomeState())
@@ -96,7 +110,140 @@ class HomeViewModel(
                     parentId = action.item.parentId,
                 )
             )
+            // Issue #182 — item-actions sheet wiring.
+            is HomeAction.OnItemLongPress ->
+                _state.update { it.copy(selectedItemForActions = action.item) }
+            is HomeAction.OnItemOverflowClick ->
+                _state.update { it.copy(selectedItemForActions = action.item) }
+            HomeAction.DismissItemActionsSheet ->
+                _state.update { it.copy(selectedItemForActions = null) }
+            is HomeAction.OnItemCopyClick -> onItemCopyClick(action.item)
+            is HomeAction.OnItemDownloadClick -> onItemDownloadClick(action.item)
+            is HomeAction.OnItemDeleteClick -> onItemDeleteClick(action.item)
+            is HomeAction.OnItemShowVersionsClick -> onItemShowVersionsClick(action.item)
+            is HomeAction.OnItemRenameClick -> openInFilesFor(
+                action.item,
+                HomeEvent::OpenInFilesForRename,
+            )
+            is HomeAction.OnItemMoveClick -> openInFilesFor(
+                action.item,
+                HomeEvent::OpenInFilesForMove,
+            )
+            is HomeAction.OnItemEditClick -> openInFilesFor(
+                action.item,
+                HomeEvent::OpenInFilesForEdit,
+            )
+            is HomeAction.OnItemShareClick -> {
+                _state.update { it.copy(selectedItemForActions = null) }
+                dispatch(HomeEvent.ShowShareNotYetSnackbar)
+            }
         }
+    }
+
+    // ---- Issue #182 — per-row action handlers -----------------------------
+    //
+    // Each handler clears `selectedItemForActions` synchronously inside the
+    // `update {}` block so the sheet animates away immediately, then launches
+    // the suspend work. Mirrors the `dismissDialogs() + launch` shape in
+    // FileBrowserViewModel.
+
+    private fun onItemCopyClick(item: Item) {
+        _state.update { it.copy(selectedItemForActions = null) }
+        viewModelScope.launch {
+            fileRepository.copyFile(
+                sourceFileId = item.id,
+                sourceVersionId = null,
+                parentId = null,
+                name = null,
+            )
+                .onSuccess { outcome ->
+                    when (outcome) {
+                        is CopyOutcome.SyncFileCopy -> {
+                            dispatch(HomeEvent.ShowCopySuccessSnackbar)
+                            // Re-load recents so the copied row appears in
+                            // the Home preview without waiting for SSE.
+                            loadAll()
+                        }
+                        is CopyOutcome.AsyncFolderCopy ->
+                            dispatch(HomeEvent.ShowCopyInflightSnackbar)
+                    }
+                }
+                .onFailure { error ->
+                    dispatch(HomeEvent.ShowError(error.toDispatchedUiText()))
+                }
+        }
+    }
+
+    /**
+     * Same shape as `FileBrowserViewModel.onDownloadClick`: best-effort queue;
+     * the Sync feed (ADR-018) is the progress + failure surface so a
+     * Result.Failure does NOT raise a snackbar here — we only emit a single
+     * "Download queued" info snackbar on the happy path.
+     */
+    private fun onItemDownloadClick(item: Item) {
+        _state.update { it.copy(selectedItemForActions = null) }
+        if (item.type == FileType.FOLDER) return
+        val versionId = item.currentVersionId ?: return
+        viewModelScope.launch {
+            try {
+                downloadRepository.queueDownload(item.id, versionId, item.name)
+                dispatch(HomeEvent.ShowDownloadStartedSnackbar(item.name))
+            } catch (e: Throwable) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                // Best-effort — the Sync feed surfaces a failed download row.
+            }
+        }
+    }
+
+    /**
+     * Tap-through delete (no confirmation dialog) — matches the "single tap
+     * is the whole flow" contract the action sheet promises. If the user
+     * wants confirmation they can use FileBrowser, which has the full
+     * dialog. NOT_FOUND is treated as success per `FileBrowserViewModel`
+     * (AC-002-044 — item already gone server-side).
+     */
+    private fun onItemDeleteClick(item: Item) {
+        _state.update { it.copy(selectedItemForActions = null) }
+        viewModelScope.launch {
+            fileRepository.deleteItem(item.id)
+                .onSuccess {
+                    dispatch(HomeEvent.ShowDeleteSuccessSnackbar)
+                    loadAll()
+                }
+                .onFailure { error ->
+                    if (error == DataError.Remote.NOT_FOUND) {
+                        dispatch(HomeEvent.ShowDeleteSuccessSnackbar)
+                        loadAll()
+                    } else {
+                        dispatch(HomeEvent.ShowError(error.toDispatchedUiText()))
+                    }
+                }
+        }
+    }
+
+    private fun onItemShowVersionsClick(item: Item) {
+        if (item.type == FileType.FOLDER) {
+            // The sheet hides the row for folders, but defend against an
+            // unexpected dispatch (same guard FileBrowser uses).
+            _state.update { it.copy(selectedItemForActions = null) }
+            return
+        }
+        _state.update { it.copy(selectedItemForActions = null) }
+        dispatch(HomeEvent.NavigateToVersions(itemId = item.id, itemName = item.name))
+    }
+
+    /**
+     * Deferred Rename / Move / Edit. Closes the sheet, then emits the
+     * matching OpenInFilesFor* event; HomeNavGraph navigates to FileBrowser
+     * at the item's parent and shows a short "Open in Files to <action>"
+     * snackbar so the user knows where to find the affordance.
+     */
+    private fun openInFilesFor(
+        item: Item,
+        eventFactory: (String, String?) -> HomeEvent,
+    ) {
+        _state.update { it.copy(selectedItemForActions = null) }
+        dispatch(eventFactory(item.id, item.parentId))
     }
 
     private fun dispatch(event: HomeEvent) {

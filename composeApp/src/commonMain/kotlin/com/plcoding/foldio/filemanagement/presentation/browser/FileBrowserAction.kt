@@ -144,6 +144,31 @@ sealed interface FileBrowserAction {
      */
     data class OnShowVersionsClick(val item: Item) : FileBrowserAction
 
+    /**
+     * Issue #149 — copy [item] via `POST /files/{sourceFileId}/copy` (ADR-023).
+     * Same-parent + server-defaulted name ("Copy of <name>"); no destination
+     * picker, no rename step (matches the action-sheet contract — a single tap
+     * is the whole flow).
+     *
+     * Dual-mode outcome (the data layer already absorbs the 200/202 fork —
+     * see [com.plcoding.foldio.filemanagement.domain.CopyOutcome]):
+     *  - File source → 200 sync: server returns the new [Item] inline; the
+     *    repository upserts into Room so the pager surfaces the new row. The
+     *    VM emits [FileBrowserEvent.ShowCopySuccessSnackbar] + a refresh signal
+     *    so storage usage / cursor sync re-runs.
+     *  - Folder source → 202 async: server queues the deep copy. The VM emits
+     *    [FileBrowserEvent.ShowCopyInflightSnackbar] (short, info-flavoured);
+     *    progress is observable in the Sync feed via the SSE
+     *    `operationType="COPY"` events (already parsed transparently — no
+     *    feed-side change required).
+     *
+     * Carries the full [Item] (not just the id) to match sibling actions
+     * ([OnDownloadClick] / [OnEditClick] / [OnShowVersionsClick] /
+     * [ShowMovePicker]) — the action-sheet always has the resolved row in
+     * `state.selectedItem`, so the VM does not need to re-fetch.
+     */
+    data class OnCopyClick(val item: Item) : FileBrowserAction
+
     // UPG-002 R3: sort + filter (AC UPG-002-016, UPG-002-019..021)
 
     /**
