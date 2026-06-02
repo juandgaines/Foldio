@@ -880,10 +880,19 @@ fun NavGraphBuilder.homeNavGraph(navController: NavController) {
         // app-global avoids the back-stack-entry SavedStateHandle dance (and
         // its UiText.Parcelable hurdle) and keeps the snackbar attached to the
         // Sync tab where the user's attention is.
+        // REV-001 (P0 fix): the nav-level DialogProperties govern Compose
+        // Navigation's DialogNavigator back-press / scrim-tap handler, which
+        // runs BEFORE the inner BasicAlertDialog's reactive `isLoading` guard.
+        // Hard-coding both flags to `true` here used to bypass the inner
+        // guard and let users dismiss the dialog mid-API-call via system back
+        // (orphaning the in-flight resolution coroutine). Both flags are now
+        // `false` at the nav level so dismissal is owned entirely by the
+        // inner dialog — which already drives DialogProperties reactively from
+        // state.isLoading and only invokes onDismissRequest when safe.
         dialog<ConflictResolutionRoute>(
             dialogProperties = DialogProperties(
-                dismissOnBackPress = true,
-                dismissOnClickOutside = true,
+                dismissOnBackPress = false,
+                dismissOnClickOutside = false,
                 usePlatformDefaultWidth = false,
             ),
         ) { backStackEntry ->
