@@ -749,7 +749,13 @@ private class FakeSessionManager(
 
 internal class FakeFileRepositoryForHome(
     var copyResult: Result<CopyOutcome, DataError> =
-        Result.Success(CopyOutcome.SyncFileCopy(item = sampleItem(), newVersionId = "v-copy")),
+        Result.Success(
+            CopyOutcome.SyncFileCopy(
+                fileId = "item-copy",
+                newVersionId = "v-copy",
+                createdAt = "2026-06-02T12:00:00Z",
+            ),
+        ),
     var deleteResult: EmptyResult<DataError> = Result.Success(Unit),
 ) : FileRepository {
     var copyCallCount: Int = 0

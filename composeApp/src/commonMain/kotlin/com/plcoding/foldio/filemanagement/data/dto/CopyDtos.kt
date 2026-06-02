@@ -40,14 +40,31 @@ internal data class CopyFileRequest(
 )
 
 /**
- * 200 OK response shape for a FILE-source copy. The new content item is
- * returned inline (same DTO shape as `GET /files/{id}`) along with the new
- * version id.
+ * 200 OK response shape for a FILE-source copy.
+ *
+ * Per `docs/backend-api/03-items.md` and confirmed on-device against the
+ * live server (Ktor log from PR #195 device-test, 2026-06-02), the server
+ * returns ONLY the new file's identifiers — NOT the full content item:
+ *
+ * ```json
+ * { "fileId": "uuid", "versionId": "uuid", "createdAt": "iso8601" }
+ * ```
+ *
+ * The PR #190 implementation declared `item: ContentItemDto` + `newVersionId`,
+ * which caused every successful copy to fail deserialization with
+ * `JsonConvertException` ("Field 'item' is required"). The server-side copy
+ * itself succeeded; only the response decode failed, surfacing as the generic
+ * "Unknown error" snackbar even though the new file landed in the destination.
+ *
+ * The full content item is materialised into Room asynchronously by the SSE
+ * `ItemCreated` handler (which fetches `GET /files/{id}` and upserts) — the
+ * VM only needs "success" to clear the clipboard + fire the Pasted snackbar.
  */
 @Serializable
 internal data class CopyFileResultDto(
-    val item: ContentItemDto,
-    val newVersionId: String,
+    val fileId: String,
+    val versionId: String,
+    val createdAt: String,
 )
 
 /**

@@ -180,7 +180,11 @@ class RecentsViewModelTest {
         val item = sampleItem(id = "i1", parentId = "p1")
         val repo = RecordingFileRepository().apply {
             copyResult = Result.Success(
-                CopyOutcome.SyncFileCopy(item = item, newVersionId = "v-copy"),
+                CopyOutcome.SyncFileCopy(
+                    fileId = item.id,
+                    newVersionId = "v-copy",
+                    createdAt = "2026-06-02T12:00:00Z",
+                ),
             )
         }
         val clipboard = com.plcoding.foldio.filemanagement.domain.clipboard.InMemoryCopyClipboard()

@@ -368,13 +368,20 @@ internal class FileRepositoryImpl(
         return when (val r = filesApiService.copyFile(sourceFileId, request)) {
             is Result.Success -> when (val outcome = r.data) {
                 is CopyFileApiOutcome.Sync -> {
-                    // Materialise the new item in Room immediately so the
-                    // destination folder's paging surface shows it without
-                    // waiting for the SSE ITEM_CREATED round-trip. The SSE
-                    // event remains idempotent (re-upsert is a no-op).
-                    val item = outcome.dto.item.toDomain()
-                    itemDao.upsert(item.toEntity())
-                    Result.Success(CopyOutcome.SyncFileCopy(item = item, newVersionId = outcome.dto.newVersionId))
+                    // PR #195 device-test correction: the wire response is
+                    // {fileId, versionId, createdAt} — NOT a full ContentItem.
+                    // The full item is materialised into Room asynchronously
+                    // by the SSE `ItemCreated` handler (which fetches
+                    // `GET /files/{fileId}` and upserts). No eager upsert
+                    // here — there's nothing to upsert from this DTO, and
+                    // doubling up on the SSE-driven row would be redundant.
+                    Result.Success(
+                        CopyOutcome.SyncFileCopy(
+                            fileId = outcome.dto.fileId,
+                            newVersionId = outcome.dto.versionId,
+                            createdAt = outcome.dto.createdAt,
+                        ),
+                    )
                 }
                 is CopyFileApiOutcome.Async -> {
                     Result.Success(CopyOutcome.AsyncFolderCopy(handle = outcome.dto.toDomain()))

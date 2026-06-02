@@ -749,12 +749,12 @@ class FileBrowserViewModelTest {
             name = "Destination",
             type = FileType.FOLDER,
         )
-        val newItem = item.copy(id = "item-0-copy", parentId = destinationFolder.id)
         val repository = FakeFileRepository().apply {
             nextCopyFileResult = Result.Success(
                 com.plcoding.foldio.filemanagement.domain.CopyOutcome.SyncFileCopy(
-                    item = newItem,
+                    fileId = "item-0-copy",
                     newVersionId = "v-new",
+                    createdAt = "2026-06-02T12:00:00Z",
                 ),
             )
         }
@@ -783,12 +783,12 @@ class FileBrowserViewModelTest {
     @Test
     fun `OnPasteHereClick on a file success clears clipboard and emits success snackbar`() = runTest {
         val item = sampleItems(1).first()
-        val newItem = item.copy(id = "item-0-copy")
         val repository = FakeFileRepository().apply {
             nextCopyFileResult = Result.Success(
                 com.plcoding.foldio.filemanagement.domain.CopyOutcome.SyncFileCopy(
-                    item = newItem,
+                    fileId = "item-0-copy",
                     newVersionId = "v-new",
+                    createdAt = "2026-06-02T12:00:00Z",
                 ),
             )
         }
@@ -916,12 +916,12 @@ class FileBrowserViewModelTest {
             name = "Inbox",
             type = FileType.FOLDER,
         )
-        val newItem = sourceItem.copy(id = "src-copy", parentId = destinationFolder.id)
         val repository = FakeFileRepository().apply {
             nextCopyFileResult = Result.Success(
                 com.plcoding.foldio.filemanagement.domain.CopyOutcome.SyncFileCopy(
-                    item = newItem,
+                    fileId = "src-copy",
                     newVersionId = "v-new",
+                    createdAt = "2026-06-02T12:00:00Z",
                 ),
             )
         }
