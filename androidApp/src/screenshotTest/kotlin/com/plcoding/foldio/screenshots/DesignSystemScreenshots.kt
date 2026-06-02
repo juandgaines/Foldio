@@ -1502,7 +1502,7 @@ fun SyncStatusIndicatorPreview() {
 
 @PreviewTest
 @Preview(
-    name = "Snackbar - 6 kinds",
+    name = "Snackbar - 7 kinds",
     showBackground = true,
     uiMode = Configuration.UI_MODE_NIGHT_YES,
     widthDp = PREVIEW_WIDTH_PHONE,
@@ -1531,6 +1531,13 @@ fun FoldioSnackbarKindsPreview() {
                 FoldioSnackbar(
                     message = "3 of 5 uploaded",
                     kind = FoldioSnackbarKind.BULK_PARTIAL,
+                )
+                // W5' WARNING kind — foreground conflict-detected surface with a
+                // Resolve action button. Amber tint via `extended.warning`.
+                FoldioSnackbar(
+                    message = "Conflict detected on report.pdf",
+                    kind = FoldioSnackbarKind.WARNING,
+                    action = SnackbarAction(label = "Resolve", onClick = {}),
                 )
             }
         }

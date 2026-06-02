@@ -874,7 +874,7 @@ fun FoldioVersionRowPreview() {
 
 @PreviewTest
 @Preview(
-    name = "Version cell",
+    name = "Version cell — D1 pair",
     showBackground = true,
     uiMode = Configuration.UI_MODE_NIGHT_YES,
 )
@@ -882,6 +882,8 @@ fun FoldioVersionRowPreview() {
 fun FoldioVersionCellPreview() {
     FoldioTheme(darkTheme = true) {
         DarkSurfacePart2 {
+            // W5' D1 layout: two fluid-width cells split via Modifier.weight(1f),
+            // non-interactive (onClick = null per design cache §1 DESIGN INTENT).
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FoldioVersionCell(
                     kind = VersionCellKind.YOURS,
@@ -890,7 +892,7 @@ fun FoldioVersionCellPreview() {
                     timestamp = "Mar 15, 2:34 PM",
                     sizeLabel = "2.1 MB",
                     isSelected = false,
-                    onClick = {},
+                    modifier = Modifier.weight(1f),
                 )
                 FoldioVersionCell(
                     kind = VersionCellKind.THEIRS,
@@ -899,9 +901,94 @@ fun FoldioVersionCellPreview() {
                     timestamp = "Mar 15, 3:12 PM",
                     sizeLabel = "2.3 MB",
                     isSelected = true,
-                    onClick = {},
+                    modifier = Modifier.weight(1f),
                 )
             }
+        }
+    }
+}
+
+/**
+ * W5' D2 single-cell preview — YOURS_LOCAL kind, fills available width, the
+ * cell-side of the deleted-elsewhere flow. Mirrors Figma `1536:8742`.
+ */
+@PreviewTest
+@Preview(
+    name = "Version cell — D2 yours-local",
+    showBackground = true,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+)
+@Composable
+fun FoldioVersionCellYoursLocalPreview() {
+    FoldioTheme(darkTheme = true) {
+        DarkSurfacePart2 {
+            FoldioVersionCell(
+                kind = VersionCellKind.YOURS_LOCAL,
+                deviceName = "iPhone 15",
+                deviceKind = VersionDeviceKind.PHONE,
+                timestamp = "Mar 15, 4:18 PM",
+                sizeLabel = "2.3 MB",
+                isSelected = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// W5' ConflictResolutionDialog goldens (Figma 1537:8727 / 1537:8754).
+// The renderable inner body (Surface + Column) is exposed by
+// `ConflictResolutionDialogPreviewBody` since BasicAlertDialog's window
+// wrapper is unrendered in a preview surface.
+// ---------------------------------------------------------------------------
+
+@PreviewTest
+@Preview(
+    name = "Conflict resolution — D1 EditEdit",
+    showBackground = true,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+)
+@Composable
+fun ConflictResolutionDialogD1Preview() {
+    FoldioTheme(darkTheme = true) {
+        DarkSurfacePart2 {
+            com.plcoding.foldio.conflicts.presentation.ConflictResolutionDialogPreviewBody(
+                state = com.plcoding.foldio.conflicts.presentation.previewStateEditEdit,
+            )
+        }
+    }
+}
+
+@PreviewTest
+@Preview(
+    name = "Conflict resolution — D2 DeletedElsewhere",
+    showBackground = true,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+)
+@Composable
+fun ConflictResolutionDialogD2Preview() {
+    FoldioTheme(darkTheme = true) {
+        DarkSurfacePart2 {
+            com.plcoding.foldio.conflicts.presentation.ConflictResolutionDialogPreviewBody(
+                state = com.plcoding.foldio.conflicts.presentation.previewStateDeletedElsewhere,
+            )
+        }
+    }
+}
+
+@PreviewTest
+@Preview(
+    name = "Conflict resolution — D1 loading",
+    showBackground = true,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+)
+@Composable
+fun ConflictResolutionDialogD1LoadingPreview() {
+    FoldioTheme(darkTheme = true) {
+        DarkSurfacePart2 {
+            com.plcoding.foldio.conflicts.presentation.ConflictResolutionDialogPreviewBody(
+                state = com.plcoding.foldio.conflicts.presentation.previewStateLoadingD1,
+            )
         }
     }
 }
