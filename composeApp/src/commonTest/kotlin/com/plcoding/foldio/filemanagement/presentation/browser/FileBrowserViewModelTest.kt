@@ -766,8 +766,11 @@ class FileBrowserViewModelTest {
             assertIs<FileBrowserEvent.ShowClipboardStagedSnackbar>(awaitItem())
             // Navigate into destination folder (no event).
             viewModel.onAction(FileBrowserAction.NavigateToFolder(destinationFolder))
-            // Paste fires the network + success snackbar.
+            // polish-5: paste fires the upfront "Copying…" inflight snackbar
+            // synchronously with the pasteInFlight flag flipping on, then
+            // the terminal success snackbar once copyFile returns.
             viewModel.onAction(FileBrowserAction.OnPasteHereClick)
+            assertIs<FileBrowserEvent.ShowCopyInflightSnackbar>(awaitItem())
             assertIs<FileBrowserEvent.ShowCopySuccessSnackbar>(awaitItem())
             expectNoEvents()
         }
@@ -781,7 +784,7 @@ class FileBrowserViewModelTest {
     }
 
     @Test
-    fun `OnPasteHereClick on a file success clears clipboard and emits success snackbar`() = runTest {
+    fun `OnPasteHereClick on a file success fires inflight then success and clears clipboard`() = runTest {
         val item = sampleItems(1).first()
         val repository = FakeFileRepository().apply {
             nextCopyFileResult = Result.Success(
@@ -799,18 +802,26 @@ class FileBrowserViewModelTest {
             // polish-1 staged snackbar first.
             assertIs<FileBrowserEvent.ShowClipboardStagedSnackbar>(awaitItem())
             assertEquals(item.id, viewModel.state.value.clipboardItem?.fileId)
+            assertFalse(viewModel.state.value.pasteInFlight)
 
             viewModel.onAction(FileBrowserAction.OnPasteHereClick)
+            // polish-5: inflight snackbar fires AND pasteInFlight flips to
+            // true before copyFile returns; the eager state update is what
+            // the screen reads to hide the Paste here pill mid-call.
+            assertIs<FileBrowserEvent.ShowCopyInflightSnackbar>(awaitItem())
+            // Terminal: success snackbar replaces the inflight one once
+            // copyFile resolves. pasteInFlight flips back to false here too.
             assertIs<FileBrowserEvent.ShowCopySuccessSnackbar>(awaitItem())
             expectNoEvents()
         }
 
         // Auto-clear on success — user has to re-Copy to paste again.
         assertNull(viewModel.state.value.clipboardItem)
+        assertFalse(viewModel.state.value.pasteInFlight)
     }
 
     @Test
-    fun `OnPasteHereClick on a folder success emits inflight snackbar and clears clipboard`() = runTest {
+    fun `OnPasteHereClick on a folder success fires inflight only and clears clipboard`() = runTest {
         val folder = sampleItems(1).first().copy(type = FileType.FOLDER, currentVersionId = null)
         val repository = FakeFileRepository().apply {
             nextCopyFileResult = Result.Success(
@@ -826,17 +837,24 @@ class FileBrowserViewModelTest {
             // polish-1 staged snackbar.
             assertIs<FileBrowserEvent.ShowClipboardStagedSnackbar>(awaitItem())
             viewModel.onAction(FileBrowserAction.OnPasteHereClick)
+            // polish-5: folder 202 path emits ONLY the upfront inflight
+            // "Copying…" snackbar. The Sync feed (ADR-018) surfaces the
+            // async operation's progress + completion separately via
+            // operationType="COPY" SSE events.
             assertIs<FileBrowserEvent.ShowCopyInflightSnackbar>(awaitItem())
             expectNoEvents()
         }
 
         assertEquals(1, repository.copyFileCalls.size)
         assertEquals(folder.id, repository.copyFileCalls.first().sourceFileId)
+        // Clipboard cleared + pasteInFlight reset (the 202 accepted is a
+        // terminal in-app outcome; the Sync feed owns the actual progress).
         assertNull(viewModel.state.value.clipboardItem)
+        assertFalse(viewModel.state.value.pasteInFlight)
     }
 
     @Test
-    fun `OnPasteHereClick failure with DuplicateName surfaces ShowError and KEEPS clipboard armed`() = runTest {
+    fun `OnPasteHereClick failure with DuplicateName fires inflight then ShowError and KEEPS clipboard armed`() = runTest {
         val item = sampleItems(1).first()
         val repository = FakeFileRepository().apply {
             nextCopyFileResult = Result.Failure(
@@ -851,6 +869,9 @@ class FileBrowserViewModelTest {
             assertEquals(item.id, viewModel.state.value.clipboardItem?.fileId)
 
             viewModel.onAction(FileBrowserAction.OnPasteHereClick)
+            // polish-5: inflight fires first, then the typed error replaces
+            // it once the failure resolves.
+            assertIs<FileBrowserEvent.ShowCopyInflightSnackbar>(awaitItem())
             assertIs<FileBrowserEvent.ShowError>(awaitItem())
             expectNoEvents()
         }
@@ -859,6 +880,8 @@ class FileBrowserViewModelTest {
         // and retry the paste — the canonical DUPLICATE_NAME case is "user
         // pasted into the source folder, try a different destination."
         assertEquals(item.id, viewModel.state.value.clipboardItem?.fileId)
+        // pasteInFlight reset so the Paste here pill re-appears.
+        assertFalse(viewModel.state.value.pasteInFlight)
     }
 
     @Test
@@ -875,10 +898,13 @@ class FileBrowserViewModelTest {
             viewModel.onAction(FileBrowserAction.OnCopyClick(item))
             assertIs<FileBrowserEvent.ShowClipboardStagedSnackbar>(awaitItem())
             viewModel.onAction(FileBrowserAction.OnPasteHereClick)
+            // polish-5: inflight first, then error.
+            assertIs<FileBrowserEvent.ShowCopyInflightSnackbar>(awaitItem())
             assertIs<FileBrowserEvent.ShowError>(awaitItem())
             expectNoEvents()
         }
         assertEquals(item.id, viewModel.state.value.clipboardItem?.fileId)
+        assertFalse(viewModel.state.value.pasteInFlight)
     }
 
     @Test
@@ -895,12 +921,15 @@ class FileBrowserViewModelTest {
             viewModel.onAction(FileBrowserAction.OnPasteHereClick)
             // 404 routes through the core DataError mapping (the source file
             // was deleted between Copy and Paste — typical scenario).
+            // polish-5: inflight fires before the failure resolves.
+            assertIs<FileBrowserEvent.ShowCopyInflightSnackbar>(awaitItem())
             assertIs<FileBrowserEvent.ShowError>(awaitItem())
             expectNoEvents()
         }
         // Source-was-deleted case: clipboard still armed; user can clear
         // manually by re-copying a different item, or wait for v1.1 X gesture.
         assertEquals(item.id, viewModel.state.value.clipboardItem?.fileId)
+        assertFalse(viewModel.state.value.pasteInFlight)
     }
 
     @Test
@@ -943,6 +972,8 @@ class FileBrowserViewModelTest {
 
         viewModel.events.test {
             viewModel.onAction(FileBrowserAction.OnPasteHereClick)
+            // polish-5: inflight then terminal success.
+            assertIs<FileBrowserEvent.ShowCopyInflightSnackbar>(awaitItem())
             assertIs<FileBrowserEvent.ShowCopySuccessSnackbar>(awaitItem())
             expectNoEvents()
         }

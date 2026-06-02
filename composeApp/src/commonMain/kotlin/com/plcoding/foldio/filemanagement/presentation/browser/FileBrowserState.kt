@@ -239,6 +239,23 @@ data class FileBrowserState(
      * auto-clear on successful paste, no UI cancel gesture).
      */
     val clipboardItem: ClipboardItem? = null,
+    /**
+     * Issue #194 polish-5 — true while the Paste here API call is in flight.
+     * Flipped on at the start of `onPasteHereClick`, off again on terminal
+     * (success or failure). The screen renders the Paste here pill only when
+     * `clipboardItem != null && !pasteInFlight` — so the pill **disappears
+     * the moment** the user taps it (prevents double-tap + matches the
+     * Figma frame 42 → 43 transition where the destination view replaces
+     * the pill once the paste fires). The inflight Info snackbar fires
+     * synchronously with this flag flipping on; the terminal success/error
+     * snackbar replaces it once the API returns.
+     *
+     * On failure the flag flips back to false (Paste here re-appears) so
+     * the user can retry without re-staging. On success the flag flips back
+     * AND [clipboardItem] is cleared, so the FAB slot rehydrates with the
+     * upload affordance.
+     */
+    val pasteInFlight: Boolean = false,
 )
 
 /**

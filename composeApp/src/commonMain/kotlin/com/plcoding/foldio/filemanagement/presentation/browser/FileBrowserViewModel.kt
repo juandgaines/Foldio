@@ -1355,8 +1355,22 @@ class FileBrowserViewModel(
         // Home / Recents that hasn't propagated through the mirror yet still
         // pastes correctly.
         val clipboard = copyClipboard.clipboard.value ?: return
+        // Idempotent guard — if the user somehow re-triggers OnPasteHereClick
+        // (e.g. via testTag-driven UI test) while a paste is already running,
+        // do nothing rather than fire a second copyFile.
+        if (_state.value.pasteInFlight) return
         val destinationParentId = _state.value.currentFolder?.id
+        // Issue #194 polish-5: flip the flag synchronously so the screen
+        // hides the Paste here pill BEFORE the API call begins — prevents
+        // double-tap, matches the Figma frame 42 → 43 transition.
+        _state.update { it.copy(pasteInFlight = true) }
         viewModelScope.launch {
+            // Fire the generic "Copying…" inflight snackbar first. The
+            // terminal success / error snackbar replaces it once copyFile
+            // returns. For folder (202 async) sources, this remains the
+            // last in-app snackbar — the Sync feed surfaces progress +
+            // completion separately via the SSE OPERATION_* events.
+            eventChannel.send(FileBrowserEvent.ShowCopyInflightSnackbar)
             fileRepository.copyFile(
                 sourceFileId = clipboard.fileId,
                 sourceVersionId = null,
@@ -1364,25 +1378,32 @@ class FileBrowserViewModel(
                 name = null,
             )
                 .onSuccess { outcome ->
-                    // Clear clipboard on either success branch — paste fired,
-                    // user can re-Copy if they want to paste again elsewhere.
-                    // Clearing the singleton also drains the local mirror via
-                    // observeClipboard.
+                    // Clear clipboard + drop the inflight flag on either
+                    // success branch — paste fired, user can re-Copy if they
+                    // want to paste again elsewhere. Clearing the singleton
+                    // also drains the local mirror via observeClipboard.
                     copyClipboard.clear()
+                    _state.update { it.copy(pasteInFlight = false) }
                     when (outcome) {
                         is CopyOutcome.SyncFileCopy -> {
                             eventChannel.send(FileBrowserEvent.ShowCopySuccessSnackbar)
                             _refreshSignal.emit(Unit)
                         }
                         is CopyOutcome.AsyncFolderCopy -> {
-                            eventChannel.send(FileBrowserEvent.ShowCopyInflightSnackbar)
+                            // No second snackbar here — the upfront inflight
+                            // "Copying…" already informed the user. The Sync
+                            // feed (ADR-018) is the canonical progress
+                            // surface for the async 202 path.
                         }
                     }
                 }
                 .onFailure { error ->
-                    // Intentionally NOT clearing the clipboard — the user
-                    // might want to retry the paste in a different folder
-                    // (typical case: DUPLICATE_NAME on paste-into-source).
+                    // Drop the inflight flag so the Paste here pill re-appears
+                    // and the user can retry (or × to clear). Clipboard is
+                    // intentionally NOT cleared — the canonical
+                    // DUPLICATE_NAME case is "user pasted into the source
+                    // folder, try a different destination."
+                    _state.update { it.copy(pasteInFlight = false) }
                     eventChannel.send(
                         FileBrowserEvent.ShowError(error.toDispatchedUiText()),
                     )

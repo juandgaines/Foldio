@@ -31,9 +31,9 @@ import foldio.composeapp.generated.resources.files_batch_move_error_singular
 import foldio.composeapp.generated.resources.files_batch_move_inflight_plural
 import foldio.composeapp.generated.resources.files_batch_move_inflight_singular
 import foldio.composeapp.generated.resources.files_batch_move_success
-import foldio.composeapp.generated.resources.file_copy_folder_started
 import foldio.composeapp.generated.resources.file_copy_staged_snackbar
 import foldio.composeapp.generated.resources.file_copy_success
+import foldio.composeapp.generated.resources.file_paste_inflight_snackbar
 import foldio.composeapp.generated.resources.home_download_started
 import foldio.composeapp.generated.resources.home_item_deleted
 import foldio.composeapp.generated.resources.home_open_in_files_for_edit
@@ -416,14 +416,20 @@ fun NavGraphBuilder.homeNavGraph(navController: NavController) {
                             duration = SnackbarDuration.Short,
                         )
                     }
-                    // Issue #149: folder copy (202 async) — info snackbar
-                    // ("Copying folder…"). Short duration; SSE
-                    // `operationType="COPY"` events drive the Sync feed for
-                    // progress + completion. Intentionally NOT persistent.
+                    // Issue #194 polish-5 — generic inflight "Copying…"
+                    // snackbar fired by [FileBrowserViewModel.onPasteHereClick]
+                    // the moment the user taps Paste here. Replaces the old
+                    // folder-only "Copying folder…" copy — the inflight
+                    // surface is now identical for file (200 sync) and
+                    // folder (202 async) sources. Once the operation
+                    // terminates, the file path's success/failure snackbar
+                    // replaces this one; the folder path's progress is
+                    // surfaced separately in the Sync feed via
+                    // `operationType="COPY"` SSE events.
                     FileBrowserEvent.ShowCopyInflightSnackbar -> {
                         snackbarHostState.currentSnackbarData?.dismiss()
                         snackbarHostState.showSnackbar(
-                            message = getString(Res.string.file_copy_folder_started),
+                            message = getString(Res.string.file_paste_inflight_snackbar),
                             duration = SnackbarDuration.Short,
                         )
                     }

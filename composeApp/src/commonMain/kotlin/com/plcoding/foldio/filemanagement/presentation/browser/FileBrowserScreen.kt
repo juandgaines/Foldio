@@ -485,12 +485,18 @@ fun FileBrowserScreen(
         // Scaffold's `padding` already includes the nav-bar / safeDrawing
         // inset, so the pill sits above the bottom-nav rail without any
         // extra inset math.
-        state.clipboardItem?.let { armed ->
+        // Issue #194 polish-5: hide the Paste here pill the moment the user
+        // taps it — `pasteInFlight` flips true synchronously in the VM
+        // before the API call starts. The inflight "Copying…" snackbar fires
+        // alongside; on success the clipboard clears (pill stays gone +
+        // FAB rehydrates); on failure pasteInFlight flips back to false
+        // (pill returns, clipboard still armed for retry).
+        if (state.clipboardItem != null && !state.pasteInFlight) {
             FoldioPasteHereButton(
                 onClick = { onAction(FileBrowserAction.OnPasteHereClick) },
                 onClear = { onAction(FileBrowserAction.ClearClipboard) },
                 contentDescription = pasteHereContentDescription(
-                    displayName = armed.displayName,
+                    displayName = state.clipboardItem.displayName,
                 ),
                 modifier = Modifier
                     .align(Alignment.BottomCenter)

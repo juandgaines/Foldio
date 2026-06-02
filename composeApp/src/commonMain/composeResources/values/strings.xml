@@ -374,8 +374,14 @@
          system confirms. Folder copy stays "Copying folder…" because the
          async 202 path is still in-flight when we surface the snackbar. -->
     <string name="file_copy_success">Pasted</string>
-    <!-- Folder source → 202 async, SSE OPERATION_PROGRESS follows. -->
-    <string name="file_copy_folder_started">Copying folder…</string>
+    <!-- Issue #194 polish-5 — generic inflight Info snackbar fired the moment
+         Paste here is tapped. Replaces the old file_copy_folder_started
+         (which was folder-specific "Copying folder…"). Now works for both
+         file (200 sync) and folder (202 async) paste paths — the
+         distinction only matters once the operation terminates, at which
+         point the file path fires file_copy_success / "Pasted" and the
+         folder path's progress is surfaced in the Sync feed. -->
+    <string name="file_paste_inflight_snackbar">Copying…</string>
     <!-- Issue #194 — label on the floating Paste here button (Figma 1173:5192).
          Renders when state.clipboardItem != null. -->
     <string name="file_paste_action_paste_here">Paste here</string>
