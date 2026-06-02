@@ -20,6 +20,7 @@ import com.plcoding.foldio.externaledit.domain.ExternalEditor
 import com.plcoding.foldio.filemanagement.domain.CopyOutcome
 import com.plcoding.foldio.filemanagement.domain.FileKind
 import com.plcoding.foldio.filemanagement.domain.FileRepository
+import com.plcoding.foldio.filemanagement.domain.clipboard.CopyClipboard
 import com.plcoding.foldio.filemanagement.domain.Item
 import com.plcoding.foldio.filemanagement.domain.FileType
 import com.plcoding.foldio.filemanagement.domain.SortBy
@@ -103,6 +104,15 @@ class FileBrowserViewModel(
      * External-Edit feature (androidMain real impl / iosMain no-op).
      */
     private val externalEditor: ExternalEditor,
+    /**
+     * Issue #194 (scope correction) — app-global Copy clipboard. Mirrored into
+     * [FileBrowserState.clipboardItem] by [observeClipboard] so the existing
+     * screen wire-up doesn't need to know whether the clipboard is local or
+     * shared. The Paste here action reads `copyClipboard.clipboard.value`
+     * directly; on success it calls [CopyClipboard.clear] which drains the
+     * mirror back to null.
+     */
+    private val copyClipboard: CopyClipboard,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(FileBrowserState())
@@ -128,6 +138,15 @@ class FileBrowserViewModel(
      * accumulated").
      */
     private var observersStarted = false
+
+    init {
+        // Issue #194 (scope correction): start the clipboard mirror at VM
+        // construction so `state.value.clipboardItem` reflects the singleton
+        // even when no UI has subscribed yet. Other observers (network /
+        // sync / etc.) are subscription-gated via .onStart{} above — they
+        // only matter while the screen is rendered.
+        observeClipboard()
+    }
 
     val state: StateFlow<FileBrowserState> = _state
         .onStart {
@@ -166,6 +185,13 @@ class FileBrowserViewModel(
             // network failure (WorkManager backoff / BGTask), so the upload
             // completes when the device returns online.
             observeDownloadedFiles()
+            // Note: clipboard mirroring (observeClipboard) lives in init {}
+            // rather than this .onStart{} block — the StateFlow upstream is
+            // .stateIn(WhileSubscribed), so .onStart only fires while a
+            // subscriber is attached. The Paste here button must light up
+            // the moment the user navigates into Files after staging from
+            // Home / Recents, even if they haven't yet rendered the screen.
+            // Tying the mirror to VM lifetime makes that work.
             // Note: aggregator feed (onTerminal + onProgress) is owned by
             // GlobalBatchUploadSheetHost in App.kt — a VM-scoped feed would
             // die when the user navigates away from Files, leaving sheet
@@ -348,8 +374,14 @@ class FileBrowserViewModel(
             is FileBrowserAction.OnEditClick -> onEditClick(action.item)
             // AC-005-003: open the per-file Version History screen.
             is FileBrowserAction.OnShowVersionsClick -> onShowVersionsClick(action.item)
-            // Issue #149: copy via POST /files/{sourceFileId}/copy (ADR-023).
+            // Issue #194: stage the clipboard for the Copy → Paste here flow.
+            // The actual POST /files/{id}/copy fires later from OnPasteHereClick.
+            // ClipboardItem is staged into the app-global CopyClipboard singleton
+            // so a Copy initiated from Home / Recents shows the Paste here button
+            // here on the Files screen.
             is FileBrowserAction.OnCopyClick -> onCopyClick(action.item)
+            FileBrowserAction.OnPasteHereClick -> onPasteHereClick()
+            FileBrowserAction.ClearClipboard -> copyClipboard.clear()
             FileBrowserAction.CancelAllBatchUploads -> cancelAllBatchUploads()
             is FileBrowserAction.CancelBatchUploadRow -> cancelBatchUploadRow(action.uploadId)
             is FileBrowserAction.RetryBatchUploadRow -> retryBatchUploadRow(action.uploadId)
@@ -1262,42 +1294,116 @@ class FileBrowserViewModel(
     }
 
     /**
-     * Issue #149 — `POST /files/{sourceFileId}/copy`. Same-parent +
-     * server-defaulted name; no destination picker (the action-sheet entry is
-     * a single tap, mirroring the Rename / Delete affordances).
+     * Issue #194 — **stages** [item] into [FileBrowserState.clipboardItem] per
+     * the Figma `1173:5025` Copy → Paste here flow. Does NOT call the network.
      *
-     * Dual-mode outcome:
-     *  - [CopyOutcome.SyncFileCopy] (file source → 200) — Room is already
-     *    populated by [FileRepositoryImpl]; we emit a Success snackbar and
-     *    poke `_refreshSignal` so storage-usage and pager cursors re-sync.
-     *  - [CopyOutcome.AsyncFolderCopy] (folder source → 202) — emit an Info
-     *    snackbar; the SSE feed will surface progress.
+     * Compare PR #190 / Issue #149 behaviour (which is the regression site):
+     * that implementation called `fileRepository.copyFile(..., parentId = null)`
+     * synchronously here, landing every copy in the source folder with the
+     * server-default "Copy of <name>". The user had no way to pick a
+     * destination. The new contract is "stage now, paste later" — the paste is
+     * what hits the network, with `parentId = state.currentFolder?.id` so the
+     * user picks where the copy lands.
      *
-     * Failure → typed `UiText` via [toDispatchedUiText] (handles
-     * [FileManagementError.DuplicateName] / `StorageQuotaExceeded` plus the
-     * core 404/network mappings).
+     * Side effects:
+     *  - Dismiss the actions sheet so the user immediately sees the floating
+     *    **Paste here** button take its place (rendered by the screen when
+     *    `state.clipboardItem != null`).
+     *  - Issue #194 polish-1: stage-time Info snackbar so the user gets the
+     *    same confirmation no matter which surface (Home / Recents / Files)
+     *    the Copy was tapped from.
      */
     private fun onCopyClick(item: Item) {
         dismissDialogs()
+        copyClipboard.stage(
+            ClipboardItem(
+                fileId = item.id,
+                displayName = item.name,
+                kind = item.type,
+            ),
+        )
+        // The observeClipboard collector mirrors the singleton into
+        // _state.clipboardItem on the next tick so the Paste here button
+        // appears on this screen. Other screens (Home / Recents) ignore the
+        // mirror — they don't render Paste here.
         viewModelScope.launch {
+            eventChannel.send(
+                FileBrowserEvent.ShowClipboardStagedSnackbar(displayName = item.name),
+            )
+        }
+    }
+
+    /**
+     * Issue #194 — fire `POST /files/{clipboard.fileId}/copy` with
+     * `parentId = state.currentFolder?.id`. Bound to the floating **Paste here**
+     * button surfaced by [FileBrowserScreen] while [FileBrowserState.clipboardItem]
+     * is armed. No-op when the clipboard is empty (defensive guard — the
+     * button is hidden in that case).
+     *
+     * Auto-clears clipboard on success (both file and folder paths). On
+     * failure the clipboard stays armed so the user can navigate elsewhere
+     * and retry — DUPLICATE_NAME on paste-to-source-folder is the canonical
+     * "wrong destination, try again" case (per Q5 in the issue body: let the
+     * server reject; no client-side pre-validation).
+     *
+     * Outcome paths mirror PR #186's [CopyOutcome] fork — the only diff vs the
+     * old immediate-fire `onCopyClick` is the source of `parentId` (now the
+     * user-chosen current folder) and the clipboard side effects.
+     */
+    private fun onPasteHereClick() {
+        // Read directly from the app-global singleton so a Copy fired from
+        // Home / Recents that hasn't propagated through the mirror yet still
+        // pastes correctly.
+        val clipboard = copyClipboard.clipboard.value ?: return
+        // Idempotent guard — if the user somehow re-triggers OnPasteHereClick
+        // (e.g. via testTag-driven UI test) while a paste is already running,
+        // do nothing rather than fire a second copyFile.
+        if (_state.value.pasteInFlight) return
+        val destinationParentId = _state.value.currentFolder?.id
+        // Issue #194 polish-5: flip the flag synchronously so the screen
+        // hides the Paste here pill BEFORE the API call begins — prevents
+        // double-tap, matches the Figma frame 42 → 43 transition.
+        _state.update { it.copy(pasteInFlight = true) }
+        viewModelScope.launch {
+            // Fire the generic "Copying…" inflight snackbar first. The
+            // terminal success / error snackbar replaces it once copyFile
+            // returns. For folder (202 async) sources, this remains the
+            // last in-app snackbar — the Sync feed surfaces progress +
+            // completion separately via the SSE OPERATION_* events.
+            eventChannel.send(FileBrowserEvent.ShowCopyInflightSnackbar)
             fileRepository.copyFile(
-                sourceFileId = item.id,
+                sourceFileId = clipboard.fileId,
                 sourceVersionId = null,
-                parentId = null,
+                parentId = destinationParentId,
                 name = null,
             )
                 .onSuccess { outcome ->
+                    // Clear clipboard + drop the inflight flag on either
+                    // success branch — paste fired, user can re-Copy if they
+                    // want to paste again elsewhere. Clearing the singleton
+                    // also drains the local mirror via observeClipboard.
+                    copyClipboard.clear()
+                    _state.update { it.copy(pasteInFlight = false) }
                     when (outcome) {
                         is CopyOutcome.SyncFileCopy -> {
                             eventChannel.send(FileBrowserEvent.ShowCopySuccessSnackbar)
                             _refreshSignal.emit(Unit)
                         }
                         is CopyOutcome.AsyncFolderCopy -> {
-                            eventChannel.send(FileBrowserEvent.ShowCopyInflightSnackbar)
+                            // No second snackbar here — the upfront inflight
+                            // "Copying…" already informed the user. The Sync
+                            // feed (ADR-018) is the canonical progress
+                            // surface for the async 202 path.
                         }
                     }
                 }
                 .onFailure { error ->
+                    // Drop the inflight flag so the Paste here pill re-appears
+                    // and the user can retry (or × to clear). Clipboard is
+                    // intentionally NOT cleared — the canonical
+                    // DUPLICATE_NAME case is "user pasted into the source
+                    // folder, try a different destination."
+                    _state.update { it.copy(pasteInFlight = false) }
                     eventChannel.send(
                         FileBrowserEvent.ShowError(error.toDispatchedUiText()),
                     )
@@ -1439,6 +1545,22 @@ class FileBrowserViewModel(
             .distinctUntilChanged()
             .onEach { ids ->
                 _state.update { it.copy(downloadedFileIds = ids) }
+            }
+            .launchIn(viewModelScope)
+    }
+
+    /**
+     * Issue #194 (scope correction): mirror the app-global [CopyClipboard]
+     * into [FileBrowserState.clipboardItem] so the screen's existing wire-up
+     * (which reads `state.clipboardItem != null` to swap the FAB → Paste here
+     * button) continues to work whether the Copy was fired here, from Home,
+     * or from Recents. Coalesced via StateFlow contract — no extra
+     * `distinctUntilChanged` needed.
+     */
+    private fun observeClipboard() {
+        copyClipboard.clipboard
+            .onEach { entry ->
+                _state.update { it.copy(clipboardItem = entry) }
             }
             .launchIn(viewModelScope)
     }

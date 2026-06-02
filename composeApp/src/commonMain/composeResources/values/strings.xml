@@ -368,11 +368,34 @@
     <string name="error_version_conflict">This item was modified elsewhere. Please refresh and try again.</string>
     <string name="error_active_upload">An upload is in progress — this action is not available</string>
 
-    <!-- Issue #149: copy action (POST /files/{sourceFileId}/copy, ADR-023). -->
-    <!-- File source → 200 sync, server already returned the new row. -->
-    <string name="file_copy_success">Copy created</string>
-    <!-- Folder source → 202 async, SSE OPERATION_PROGRESS follows. -->
-    <string name="file_copy_folder_started">Copying folder…</string>
+    <!-- Issue #149 / #194: copy → paste here flow (POST /files/{sourceFileId}/copy, ADR-023).
+         Figma 1173:5025 renamed the file success snackbar from "Copy created"
+         to "Pasted" — the user kicked off the paste, so that's what the
+         system confirms. Folder copy stays "Copying folder…" because the
+         async 202 path is still in-flight when we surface the snackbar. -->
+    <string name="file_copy_success">Pasted</string>
+    <!-- Issue #194 polish-5 — generic inflight Info snackbar fired the moment
+         Paste here is tapped. Replaces the old file_copy_folder_started
+         (which was folder-specific "Copying folder…"). Now works for both
+         file (200 sync) and folder (202 async) paste paths — the
+         distinction only matters once the operation terminates, at which
+         point the file path fires file_copy_success / "Pasted" and the
+         folder path's progress is surfaced in the Sync feed. -->
+    <string name="file_paste_inflight_snackbar">Copying…</string>
+    <!-- Issue #194 — label on the floating Paste here button (Figma 1173:5192).
+         Renders when state.clipboardItem != null. -->
+    <string name="file_paste_action_paste_here">Paste here</string>
+    <!-- Issue #194 — content description for the same button so TalkBack /
+         VoiceOver announces the action intent including the staged file name. -->
+    <string name="cd_paste_here_with_name">Paste %1$s here</string>
+    <!-- Issue #194 polish-1 — stage-time Info snackbar fired from any Copy
+         affordance (Home / Recents / Files). The %1$s is the staged file's
+         display name. Figma 1173:5025 does not depict this snackbar; reuse
+         the generic Info kind until a dedicated frame lands. -->
+    <string name="file_copy_staged_snackbar">%1$s ready to paste in Files</string>
+    <!-- Issue #194 polish-2 — a11y for the trailing X icon on the Paste here
+         pill that clears the staged clipboard without pasting. -->
+    <string name="cd_clear_clipboard">Clear clipboard</string>
 
     <!-- Issue #182: per-row context-menu on Home + Recents.
          Delete success: matches the singular FileBrowser "deleted" snackbar.

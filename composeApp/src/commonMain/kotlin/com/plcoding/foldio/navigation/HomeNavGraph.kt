@@ -31,8 +31,9 @@ import foldio.composeapp.generated.resources.files_batch_move_error_singular
 import foldio.composeapp.generated.resources.files_batch_move_inflight_plural
 import foldio.composeapp.generated.resources.files_batch_move_inflight_singular
 import foldio.composeapp.generated.resources.files_batch_move_success
-import foldio.composeapp.generated.resources.file_copy_folder_started
+import foldio.composeapp.generated.resources.file_copy_staged_snackbar
 import foldio.composeapp.generated.resources.file_copy_success
+import foldio.composeapp.generated.resources.file_paste_inflight_snackbar
 import foldio.composeapp.generated.resources.home_download_started
 import foldio.composeapp.generated.resources.home_item_deleted
 import foldio.composeapp.generated.resources.home_open_in_files_for_edit
@@ -141,20 +142,17 @@ fun NavGraphBuilder.homeNavGraph(navController: NavController) {
                             )
                         )
                     }
-                    // Issue #182 — per-row action snackbars (Copy / Delete /
+                    // Issue #182 — per-row action snackbars (Delete /
                     // Download / Share-not-yet / Open-in-Files). All short
                     // duration; failures use Long like FileBrowser.
-                    HomeEvent.ShowCopySuccessSnackbar -> {
+                    // Issue #194 polish-1: stage-time Info snackbar.
+                    is HomeEvent.ShowClipboardStagedSnackbar -> {
                         snackbarHostState.currentSnackbarData?.dismiss()
                         snackbarHostState.showSnackbar(
-                            message = getString(Res.string.file_copy_success),
-                            duration = SnackbarDuration.Short,
-                        )
-                    }
-                    HomeEvent.ShowCopyInflightSnackbar -> {
-                        snackbarHostState.currentSnackbarData?.dismiss()
-                        snackbarHostState.showSnackbar(
-                            message = getString(Res.string.file_copy_folder_started),
+                            message = getString(
+                                Res.string.file_copy_staged_snackbar,
+                                event.displayName,
+                            ),
                             duration = SnackbarDuration.Short,
                         )
                     }
@@ -418,14 +416,34 @@ fun NavGraphBuilder.homeNavGraph(navController: NavController) {
                             duration = SnackbarDuration.Short,
                         )
                     }
-                    // Issue #149: folder copy (202 async) — info snackbar
-                    // ("Copying folder…"). Short duration; SSE
-                    // `operationType="COPY"` events drive the Sync feed for
-                    // progress + completion. Intentionally NOT persistent.
+                    // Issue #194 polish-5 — generic inflight "Copying…"
+                    // snackbar fired by [FileBrowserViewModel.onPasteHereClick]
+                    // the moment the user taps Paste here. Replaces the old
+                    // folder-only "Copying folder…" copy — the inflight
+                    // surface is now identical for file (200 sync) and
+                    // folder (202 async) sources. Once the operation
+                    // terminates, the file path's success/failure snackbar
+                    // replaces this one; the folder path's progress is
+                    // surfaced separately in the Sync feed via
+                    // `operationType="COPY"` SSE events.
                     FileBrowserEvent.ShowCopyInflightSnackbar -> {
                         snackbarHostState.currentSnackbarData?.dismiss()
                         snackbarHostState.showSnackbar(
-                            message = getString(Res.string.file_copy_folder_started),
+                            message = getString(Res.string.file_paste_inflight_snackbar),
+                            duration = SnackbarDuration.Short,
+                        )
+                    }
+                    // Issue #194 polish-1: stage-time Info snackbar fired the
+                    // moment the user taps Copy on a Files row. Confirms the
+                    // clipboard is armed before the user navigates to the
+                    // destination folder + taps Paste here.
+                    is FileBrowserEvent.ShowClipboardStagedSnackbar -> {
+                        snackbarHostState.currentSnackbarData?.dismiss()
+                        snackbarHostState.showSnackbar(
+                            message = getString(
+                                Res.string.file_copy_staged_snackbar,
+                                event.displayName,
+                            ),
                             duration = SnackbarDuration.Short,
                         )
                     }
@@ -576,17 +594,14 @@ fun NavGraphBuilder.homeNavGraph(navController: NavController) {
                         }
                     }
                     // Issue #182 — per-row action snackbars (same shapes as Home).
-                    RecentsEvent.ShowCopySuccessSnackbar -> {
+                    // Issue #194 polish-1: stage-time Info snackbar.
+                    is RecentsEvent.ShowClipboardStagedSnackbar -> {
                         snackbarHostState.currentSnackbarData?.dismiss()
                         snackbarHostState.showSnackbar(
-                            message = getString(Res.string.file_copy_success),
-                            duration = SnackbarDuration.Short,
-                        )
-                    }
-                    RecentsEvent.ShowCopyInflightSnackbar -> {
-                        snackbarHostState.currentSnackbarData?.dismiss()
-                        snackbarHostState.showSnackbar(
-                            message = getString(Res.string.file_copy_folder_started),
+                            message = getString(
+                                Res.string.file_copy_staged_snackbar,
+                                event.displayName,
+                            ),
                             duration = SnackbarDuration.Short,
                         )
                     }

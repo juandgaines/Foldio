@@ -40,27 +40,67 @@ internal data class CopyFileRequest(
 )
 
 /**
- * 200 OK response shape for a FILE-source copy. The new content item is
- * returned inline (same DTO shape as `GET /files/{id}`) along with the new
- * version id.
+ * 200 OK response shape for a FILE-source copy.
+ *
+ * Per `docs/backend-api/03-items.md` and confirmed on-device against the
+ * live server (Ktor log from PR #195 device-test, 2026-06-02), the server
+ * returns ONLY the new file's identifiers — NOT the full content item:
+ *
+ * ```json
+ * { "fileId": "uuid", "versionId": "uuid", "createdAt": "iso8601" }
+ * ```
+ *
+ * The PR #190 implementation declared `item: ContentItemDto` + `newVersionId`,
+ * which caused every successful copy to fail deserialization with
+ * `JsonConvertException` ("Field 'item' is required"). The server-side copy
+ * itself succeeded; only the response decode failed, surfacing as the generic
+ * "Unknown error" snackbar even though the new file landed in the destination.
+ *
+ * The full content item is materialised into Room asynchronously by the SSE
+ * `ItemCreated` handler (which fetches `GET /files/{id}` and upserts) — the
+ * VM only needs "success" to clear the clipboard + fire the Pasted snackbar.
  */
 @Serializable
 internal data class CopyFileResultDto(
-    val item: ContentItemDto,
-    val newVersionId: String,
+    val fileId: String,
+    val versionId: String,
+    val createdAt: String,
 )
 
 /**
- * 202 Accepted response shape for a FOLDER-source copy. The recursive copy
- * runs asynchronously server-side; the client follows progress via SSE
- * (`OPERATION_PROGRESS` / `OPERATION_COMPLETED` / `OPERATION_FAILED` with
- * `operationType = "COPY"`) or polls [FolderCopyStatusDto].
+ * 202 Accepted response shape for a FOLDER-source copy.
+ *
+ * Per `docs/backend-api/03-items.md` and confirmed on-device against the
+ * live server (Ktor log from PR #195 device-test, 2026-06-02 — third
+ * DTO retest after `ad33ca3`):
+ *
+ * ```json
+ * {
+ *   "operationId": "uuid",
+ *   "status": "IN_PROGRESS",
+ *   "totalItems": 42,
+ *   "parentId": "uuid-or-null",
+ *   "createdAt": "2026-05-07T10:00:00Z"
+ * }
+ * ```
+ *
+ * The PR #186 implementation declared `sourceFolderId: String` (client
+ * invention not on the wire) and was MISSING `totalItems` (which is on the
+ * wire). Every successful 202 response failed deserialization with
+ * `JsonConvertException` ("Field 'sourceFolderId' is required") and
+ * surfaced as the generic "Unknown error" snackbar — same class of bug as
+ * the `CopyFileResultDto` fix in `ad33ca3`, just on the folder path.
+ *
+ * The recursive copy runs asynchronously server-side; the client follows
+ * progress via SSE (`OPERATION_PROGRESS` / `OPERATION_COMPLETED` /
+ * `OPERATION_FAILED` with `operationType = "COPY"`) or polls
+ * [FolderCopyStatusDto].
  */
 @Serializable
 internal data class FolderCopyAcceptedDto(
     val operationId: String,
     val status: String,
-    val sourceFolderId: String,
+    val totalItems: Int,
     val parentId: String? = null,
     val createdAt: String,
 )
@@ -68,12 +108,31 @@ internal data class FolderCopyAcceptedDto(
 /**
  * `GET /files/copy-async/{operationId}` poll response.
  *
- * Mirrors the [BatchMoveStatusDto] shape but adds `newFolderId` (populated on
- * COMPLETED for FOLDER sources so the UI can navigate to the new root) and
- * `targetParentId` (the destination folder the user picked).
+ * Per `docs/backend-api/03-items.md`:
  *
- * `status` is one of `IN_PROGRESS | COMPLETED | FAILED`. `failureKind` is null
- * until terminal — then `PRECONDITION` (rejected before the loop) or
+ * ```json
+ * {
+ *   "operationId": "uuid",
+ *   "status": "IN_PROGRESS|COMPLETED|FAILED",
+ *   "totalItems": 42,
+ *   "processedItems": 30,
+ *   "failedItems": 12,
+ *   "parentId": "uuid-or-null",
+ *   "createdAt": "2026-05-07T10:00:00Z",
+ *   "completedAt": "2026-05-07T10:05:22Z",
+ *   "failureKind": "PARTIAL",
+ *   "errorCode": null,
+ *   "failedItemsDetail": [ ... ]
+ * }
+ * ```
+ *
+ * PR #186 also declared `sourceFolderId` (NOT on the wire — same invention
+ * as on [FolderCopyAcceptedDto]) and `newFolderId` (also NOT on the wire —
+ * the server doesn't return it; the destination root is the `parentId` the
+ * caller passed in). Both removed in the audit on top of `bd83992`.
+ *
+ * `status` is one of `IN_PROGRESS | COMPLETED | FAILED`. `failureKind` is
+ * null until terminal — then `PRECONDITION` (rejected before the loop) or
  * `PARTIAL` (some descendant items failed). `errorCode` is set for
  * preconditions; per-item failures ride on `failedItemsDetail`.
  */
@@ -84,9 +143,7 @@ internal data class FolderCopyStatusDto(
     val totalItems: Int,
     val processedItems: Int,
     val failedItems: Int,
-    val sourceFolderId: String,
     val parentId: String? = null,
-    val newFolderId: String? = null,
     val createdAt: String,
     val completedAt: String? = null,
     val failureKind: String? = null,

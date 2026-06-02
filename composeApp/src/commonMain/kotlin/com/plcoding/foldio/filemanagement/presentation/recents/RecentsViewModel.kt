@@ -10,10 +10,11 @@ import com.plcoding.foldio.core.domain.util.Result
 import com.plcoding.foldio.core.domain.util.onFailure
 import com.plcoding.foldio.core.domain.util.onSuccess
 import com.plcoding.foldio.downloads.domain.DownloadRepository
-import com.plcoding.foldio.filemanagement.domain.CopyOutcome
 import com.plcoding.foldio.filemanagement.domain.FileRepository
 import com.plcoding.foldio.filemanagement.domain.FileType
 import com.plcoding.foldio.filemanagement.domain.Item
+import com.plcoding.foldio.filemanagement.domain.clipboard.CopyClipboard
+import com.plcoding.foldio.filemanagement.presentation.browser.ClipboardItem
 import com.plcoding.foldio.filemanagement.presentation.util.toDispatchedUiText
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
@@ -63,6 +64,13 @@ class RecentsViewModel(
     // progress + failures per ADR-018, so a queue failure is best-effort
     // and does NOT raise a snackbar here).
     private val downloadRepository: DownloadRepository,
+    /**
+     * Issue #194 (scope correction) — Copy on the Recents action-sheet stages
+     * the item into the app-global clipboard. Like Home, Recents does NOT
+     * render a Paste here button (no `currentFolder` context for the
+     * destination); the user navigates to Files to consume the clipboard.
+     */
+    private val copyClipboard: CopyClipboard,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(RecentsState())
@@ -159,32 +167,32 @@ class RecentsViewModel(
 
     // ---- Issue #182 — per-row action handlers -----------------------------
 
+    /**
+     * Issue #194 (scope correction) — Copy on Recents stages the item into
+     * the app-global [CopyClipboard]; no API call. The user navigates to
+     * Files and taps **Paste here** (Files-only, owns the destination
+     * folder). Pre-#194 this immediately fired `fileRepository.copyFile` with
+     * `parentId = null` (same-folder server-default), which surfaced the
+     * broken backend copy on Recents where the user couldn't choose a
+     * destination.
+     *
+     * Issue #194 polish-1: also emits a stage-time Info snackbar so the user
+     * gets immediate confirmation that the clipboard armed — same event
+     * across Files / Home / Recents.
+     */
     private fun onItemCopyClick(item: Item) {
         _state.update { it.copy(selectedItemForActions = null) }
+        copyClipboard.stage(
+            ClipboardItem(
+                fileId = item.id,
+                displayName = item.name,
+                kind = item.type,
+            ),
+        )
         viewModelScope.launch {
-            fileRepository.copyFile(
-                sourceFileId = item.id,
-                sourceVersionId = null,
-                parentId = null,
-                name = null,
+            eventChannel.send(
+                RecentsEvent.ShowClipboardStagedSnackbar(displayName = item.name),
             )
-                .onSuccess { outcome ->
-                    when (outcome) {
-                        is CopyOutcome.SyncFileCopy -> {
-                            eventChannel.send(RecentsEvent.ShowCopySuccessSnackbar)
-                            // The new row is already in Room; the paging
-                            // stream sees it on the next invalidation. Emit
-                            // a refresh tick so the user sees the copy
-                            // without waiting for the next pull-to-refresh.
-                            _refreshSignal.emit(Unit)
-                        }
-                        is CopyOutcome.AsyncFolderCopy ->
-                            eventChannel.send(RecentsEvent.ShowCopyInflightSnackbar)
-                    }
-                }
-                .onFailure { error ->
-                    eventChannel.send(RecentsEvent.ShowError(error.toDispatchedUiText()))
-                }
         }
     }
 

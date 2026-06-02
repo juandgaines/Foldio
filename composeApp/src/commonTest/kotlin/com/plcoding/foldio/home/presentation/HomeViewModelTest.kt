@@ -400,13 +400,10 @@ class HomeViewModelTest {
     }
 
     @Test
-    fun `OnItemCopyClick on Success emits ShowCopySuccessSnackbar and clears sheet`() = runTest {
+    fun `OnItemCopyClick stages the clipboard and does NOT call copyFile`() = runTest {
         val item = sampleItem()
-        val fileRepo = FakeFileRepositoryForHome(
-            copyResult = Result.Success(
-                CopyOutcome.SyncFileCopy(item = item, newVersionId = "v-copy"),
-            ),
-        )
+        val fileRepo = FakeFileRepositoryForHome()
+        val clipboard = com.plcoding.foldio.filemanagement.domain.clipboard.InMemoryCopyClipboard()
         val vm = homeVm(
             homeRepository = FakeHomeRepository(
                 storageResult = Result.Success(sampleStorage()),
@@ -416,6 +413,7 @@ class HomeViewModelTest {
             syncRepository = FakeSyncRepository(SyncStatus.SYNCED),
             sessionManager = FakeSessionManager(email = "jane@example.com"),
             fileRepository = fileRepo,
+            copyClipboard = clipboard,
         )
         val job = subscribe(vm, this)
         advanceUntilIdle()
@@ -423,37 +421,22 @@ class HomeViewModelTest {
         vm.onAction(HomeAction.OnItemCopyClick(item))
         advanceUntilIdle()
 
-        assertEquals(1, fileRepo.copyCallCount, "FileRepository.copyFile must be called once")
-        assertEquals(item.id, fileRepo.lastCopySourceFileId)
+        // Issue #194: Copy on Home no longer fires the network — it stages to
+        // the app-global clipboard. The Paste here button on Files (the only
+        // surface with a meaningful currentFolder) is what fires copy.
+        assertEquals(0, fileRepo.copyCallCount, "Copy must NOT hit the API from Home")
+        val staged = clipboard.clipboard.value
+        assertEquals(item.id, staged?.fileId)
+        assertEquals(item.name, staged?.displayName)
         assertNull(vm.state.value.selectedItemForActions, "sheet must dismiss on action")
-        assertEquals(HomeEvent.ShowCopySuccessSnackbar, vm.events.first())
-        job.cancel()
-    }
-
-    @Test
-    fun `OnItemCopyClick on Failure emits ShowError snackbar`() = runTest {
-        val item = sampleItem()
-        val fileRepo = FakeFileRepositoryForHome(
-            copyResult = Result.Failure(DataError.Remote.SERVER_ERROR),
-        )
-        val vm = homeVm(
-            homeRepository = FakeHomeRepository(
-                storageResult = Result.Success(sampleStorage()),
-                recentsResult = Result.Success(listOf(item)),
-            ),
-            networkObserver = FakeNetworkObserver(connected = true),
-            syncRepository = FakeSyncRepository(SyncStatus.SYNCED),
-            sessionManager = FakeSessionManager(email = "jane@example.com"),
-            fileRepository = fileRepo,
-        )
-        val job = subscribe(vm, this)
-        advanceUntilIdle()
-
-        vm.onAction(HomeAction.OnItemCopyClick(item))
-        advanceUntilIdle()
-
+        // Issue #194 polish-1: stage-time Info snackbar so the user knows the
+        // clipboard armed.
         val event = vm.events.first()
-        assertTrue(event is HomeEvent.ShowError, "Failure must surface ShowError; got $event")
+        assertTrue(
+            event is HomeEvent.ShowClipboardStagedSnackbar,
+            "expected ShowClipboardStagedSnackbar; got $event",
+        )
+        assertEquals(item.name, (event as HomeEvent.ShowClipboardStagedSnackbar).displayName)
         job.cancel()
     }
 
@@ -766,7 +749,13 @@ private class FakeSessionManager(
 
 internal class FakeFileRepositoryForHome(
     var copyResult: Result<CopyOutcome, DataError> =
-        Result.Success(CopyOutcome.SyncFileCopy(item = sampleItem(), newVersionId = "v-copy")),
+        Result.Success(
+            CopyOutcome.SyncFileCopy(
+                fileId = "item-copy",
+                newVersionId = "v-copy",
+                createdAt = "2026-06-02T12:00:00Z",
+            ),
+        ),
     var deleteResult: EmptyResult<DataError> = Result.Success(Unit),
 ) : FileRepository {
     var copyCallCount: Int = 0
@@ -908,6 +897,8 @@ internal fun homeVm(
     sessionManager: SessionManager,
     fileRepository: FileRepository = FakeFileRepositoryForHome(),
     downloadRepository: DownloadRepository = FakeDownloadRepositoryForHome(),
+    copyClipboard: com.plcoding.foldio.filemanagement.domain.clipboard.CopyClipboard =
+        com.plcoding.foldio.filemanagement.domain.clipboard.InMemoryCopyClipboard(),
 ): HomeViewModel = HomeViewModel(
     homeRepository = homeRepository,
     networkObserver = networkObserver,
@@ -915,4 +906,5 @@ internal fun homeVm(
     sessionManager = sessionManager,
     fileRepository = fileRepository,
     downloadRepository = downloadRepository,
+    copyClipboard = copyClipboard,
 )

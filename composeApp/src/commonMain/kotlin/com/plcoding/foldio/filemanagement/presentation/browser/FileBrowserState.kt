@@ -221,6 +221,41 @@ data class FileBrowserState(
      * selected item.
      */
     val editGatingItemId: String? = null,
+    /**
+     * Issue #194 — armed clipboard item for the Copy → Paste here flow per Figma
+     * `1173:5025`. Non-null = floating Paste here button renders (above bottom-
+     * nav, replacing the upload FAB while armed). Null = no clipboard, default
+     * FAB visible.
+     *
+     * After the scope correction landed (PR #195 feedback): this field is a
+     * **mirror** of the app-global
+     * [com.plcoding.foldio.filemanagement.domain.clipboard.CopyClipboard]
+     * singleton, kept in lockstep via the VM's `observeClipboard` collector
+     * (started in `init {}` so it tracks even before the screen subscribes).
+     * The mirror exists so the screen's existing `state.clipboardItem != null`
+     * wire-up keeps working without exposing a second flow; the source of
+     * truth is the singleton, which Home + Recents also stage into. See
+     * [ClipboardItem] for v1 scope decisions (single item, in-memory only,
+     * auto-clear on successful paste, no UI cancel gesture).
+     */
+    val clipboardItem: ClipboardItem? = null,
+    /**
+     * Issue #194 polish-5 — true while the Paste here API call is in flight.
+     * Flipped on at the start of `onPasteHereClick`, off again on terminal
+     * (success or failure). The screen renders the Paste here pill only when
+     * `clipboardItem != null && !pasteInFlight` — so the pill **disappears
+     * the moment** the user taps it (prevents double-tap + matches the
+     * Figma frame 42 → 43 transition where the destination view replaces
+     * the pill once the paste fires). The inflight Info snackbar fires
+     * synchronously with this flag flipping on; the terminal success/error
+     * snackbar replaces it once the API returns.
+     *
+     * On failure the flag flips back to false (Paste here re-appears) so
+     * the user can retry without re-staging. On success the flag flips back
+     * AND [clipboardItem] is cleared, so the FAB slot rehydrates with the
+     * upload affordance.
+     */
+    val pasteInFlight: Boolean = false,
 )
 
 /**

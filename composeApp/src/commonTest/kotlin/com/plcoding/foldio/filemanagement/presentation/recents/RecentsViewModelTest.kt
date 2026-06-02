@@ -69,11 +69,14 @@ class RecentsViewModelTest {
         repository: RecordingFileRepository = RecordingFileRepository(),
         networkObserver: FakeNetworkObserver = FakeNetworkObserver(initial = true),
         downloadRepository: FakeDownloadRepositoryForRecents = FakeDownloadRepositoryForRecents(),
+        copyClipboard: com.plcoding.foldio.filemanagement.domain.clipboard.CopyClipboard =
+            com.plcoding.foldio.filemanagement.domain.clipboard.InMemoryCopyClipboard(),
     ): Triple<RecentsViewModel, RecordingFileRepository, FakeDownloadRepositoryForRecents> {
         val vm = RecentsViewModel(
             fileRepository = repository,
             networkObserver = networkObserver,
             downloadRepository = downloadRepository,
+            copyClipboard = copyClipboard,
         )
         return Triple(vm, repository, downloadRepository)
     }
@@ -173,43 +176,48 @@ class RecentsViewModelTest {
     }
 
     @Test
-    fun `OnItemCopyClick on Success emits ShowCopySuccessSnackbar and clears sheet`() = runTest(dispatcher) {
+    fun `OnItemCopyClick stages the clipboard and does NOT call copyFile`() = runTest(dispatcher) {
         val item = sampleItem(id = "i1", parentId = "p1")
         val repo = RecordingFileRepository().apply {
             copyResult = Result.Success(
-                CopyOutcome.SyncFileCopy(item = item, newVersionId = "v-copy"),
+                CopyOutcome.SyncFileCopy(
+                    fileId = item.id,
+                    newVersionId = "v-copy",
+                    createdAt = "2026-06-02T12:00:00Z",
+                ),
             )
         }
-        val (vm, _, _) = viewModel(repository = repo)
+        val clipboard = com.plcoding.foldio.filemanagement.domain.clipboard.InMemoryCopyClipboard()
+        val (vm, _, _) = viewModel(repository = repo, copyClipboard = clipboard)
 
+        // Issue #194 polish-1: stage-time Info snackbar so the user knows the
+        // clipboard armed. Drain it via Turbine — the channel is RENDEZVOUS
+        // so the VM's send suspends until we collect.
         val eventDeferred = launch {
             val event = vm.events.first()
-            assertEquals(RecentsEvent.ShowCopySuccessSnackbar, event)
+            assertTrue(
+                event is RecentsEvent.ShowClipboardStagedSnackbar,
+                "expected ShowClipboardStagedSnackbar; got $event",
+            )
+            assertEquals(
+                item.name,
+                (event as RecentsEvent.ShowClipboardStagedSnackbar).displayName,
+            )
         }
+
         vm.onAction(RecentsAction.OnItemCopyClick(item))
         dispatcher.scheduler.advanceUntilIdle()
         eventDeferred.join()
 
-        assertEquals(1, repo.copyCallCount)
-        assertEquals(item.id, repo.lastCopySourceFileId)
+        // Issue #194: Copy on Recents no longer fires the network — it stages
+        // to the app-global clipboard. The Paste here button on Files (the
+        // only surface with a meaningful currentFolder) is what fires copy.
+        assertEquals(0, repo.copyCallCount, "Copy must NOT hit the API from Recents")
+        val staged = clipboard.clipboard.value
+        assertEquals(item.id, staged?.fileId)
+        assertEquals(item.name, staged?.displayName)
+        // Sheet dismisses on Copy tap.
         assertEquals(null, vm.state.value.selectedItemForActions)
-    }
-
-    @Test
-    fun `OnItemCopyClick on Failure emits ShowError`() = runTest(dispatcher) {
-        val item = sampleItem(id = "i1", parentId = "p1")
-        val repo = RecordingFileRepository().apply {
-            copyResult = Result.Failure(DataError.Remote.SERVER_ERROR)
-        }
-        val (vm, _, _) = viewModel(repository = repo)
-
-        val eventDeferred = launch {
-            val event = vm.events.first()
-            assertTrue(event is RecentsEvent.ShowError, "expected ShowError; got $event")
-        }
-        vm.onAction(RecentsAction.OnItemCopyClick(item))
-        dispatcher.scheduler.advanceUntilIdle()
-        eventDeferred.join()
     }
 
     @Test

@@ -10,10 +10,11 @@ import com.plcoding.foldio.core.domain.util.onFailure
 import com.plcoding.foldio.core.domain.util.onSuccess
 import com.plcoding.foldio.core.presentation.util.toUiText
 import com.plcoding.foldio.downloads.domain.DownloadRepository
-import com.plcoding.foldio.filemanagement.domain.CopyOutcome
 import com.plcoding.foldio.filemanagement.domain.FileRepository
 import com.plcoding.foldio.filemanagement.domain.FileType
 import com.plcoding.foldio.filemanagement.domain.Item
+import com.plcoding.foldio.filemanagement.domain.clipboard.CopyClipboard
+import com.plcoding.foldio.filemanagement.presentation.browser.ClipboardItem
 import com.plcoding.foldio.filemanagement.presentation.util.toDispatchedUiText
 import com.plcoding.foldio.core.domain.storage.StorageUsage
 import com.plcoding.foldio.home.domain.HomeRepository
@@ -44,6 +45,14 @@ class HomeViewModel(
     // pipeline here.
     private val fileRepository: FileRepository,
     private val downloadRepository: DownloadRepository,
+    /**
+     * Issue #194 (scope correction) — Copy on the Home action-sheet stages
+     * the item into the app-global clipboard. The Paste here button is
+     * Files-only (Files is the only surface with a meaningful `currentFolder`
+     * for the destination), so Home doesn't render any paste UI; the user
+     * navigates to Files to consume the clipboard.
+     */
+    private val copyClipboard: CopyClipboard,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(HomeState())
@@ -147,31 +156,30 @@ class HomeViewModel(
     // the suspend work. Mirrors the `dismissDialogs() + launch` shape in
     // FileBrowserViewModel.
 
+    /**
+     * Issue #194 (scope correction) — Copy on Home stages the item into the
+     * app-global [CopyClipboard]; no API call. The user then navigates to
+     * Files and taps **Paste here** (Files-only — that surface owns the
+     * destination folder). Pre-#194 this immediately fired
+     * `fileRepository.copyFile` with `parentId = null` (same-folder
+     * server-default), which both made the destination unpredictable and
+     * surfaced the broken backend copy endpoint via Home where the user
+     * couldn't recover.
+     *
+     * Issue #194 polish-1: also emits a stage-time Info snackbar so the user
+     * gets immediate confirmation that the clipboard armed — same event
+     * across Files / Home / Recents.
+     */
     private fun onItemCopyClick(item: Item) {
         _state.update { it.copy(selectedItemForActions = null) }
-        viewModelScope.launch {
-            fileRepository.copyFile(
-                sourceFileId = item.id,
-                sourceVersionId = null,
-                parentId = null,
-                name = null,
-            )
-                .onSuccess { outcome ->
-                    when (outcome) {
-                        is CopyOutcome.SyncFileCopy -> {
-                            dispatch(HomeEvent.ShowCopySuccessSnackbar)
-                            // Re-load recents so the copied row appears in
-                            // the Home preview without waiting for SSE.
-                            loadAll()
-                        }
-                        is CopyOutcome.AsyncFolderCopy ->
-                            dispatch(HomeEvent.ShowCopyInflightSnackbar)
-                    }
-                }
-                .onFailure { error ->
-                    dispatch(HomeEvent.ShowError(error.toDispatchedUiText()))
-                }
-        }
+        copyClipboard.stage(
+            ClipboardItem(
+                fileId = item.id,
+                displayName = item.name,
+                kind = item.type,
+            ),
+        )
+        dispatch(HomeEvent.ShowClipboardStagedSnackbar(displayName = item.name))
     }
 
     /**

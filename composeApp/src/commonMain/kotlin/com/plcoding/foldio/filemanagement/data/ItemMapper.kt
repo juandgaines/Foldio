@@ -122,10 +122,12 @@ internal fun BatchFailedItemDto.toDomain(): BatchFailedItem = BatchFailedItem(
 )
 
 internal fun FolderCopyAcceptedDto.toDomain(): BatchOperationHandle =
-    // Folder copy returns no totalItems up-front (the server enumerates
-    // descendants asynchronously); UI surfaces "starting…" until SSE /
-    // status carries the real count.
-    BatchOperationHandle(operationId = operationId, totalItems = 0)
+    // PR #195 audit (third DTO retest atop `bd83992`): `totalItems` IS on
+    // the wire — pre-fix the DTO declared `sourceFolderId` (a client
+    // invention) and was MISSING `totalItems`, so the mapper hardcoded 0
+    // and the UI never had the real count. Now threads the server-supplied
+    // value through to `BatchOperationHandle.totalItems`.
+    BatchOperationHandle(operationId = operationId, totalItems = totalItems)
 
 internal fun FolderCopyStatusDto.toDomain(): FolderCopyStatus =
     FolderCopyStatus(
@@ -134,7 +136,6 @@ internal fun FolderCopyStatusDto.toDomain(): FolderCopyStatus =
         totalItems = totalItems,
         processedItems = processedItems,
         failedItemsCount = failedItems,
-        newFolderId = newFolderId,
         failureKind = parseBatchFailureKind(failureKind),
         errorCode = errorCode,
         failedItems = failedItemsDetail.map { it.toDomain() },

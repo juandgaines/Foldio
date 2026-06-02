@@ -27,10 +27,19 @@ sealed interface HomeEvent {
     // these as snackbars over Home (matching the FileBrowser convention).
     // -----------------------------------------------------------------
 
-    /** Issue #149 — file source → 200 sync; new row already in Room. */
-    data object ShowCopySuccessSnackbar : HomeEvent
-    /** Issue #149 — folder source → 202 async; SSE COPY events follow. */
-    data object ShowCopyInflightSnackbar : HomeEvent
+    // Issue #194 (scope correction): Copy on Home now stages to the app-
+    // global clipboard and fires no snackbar — the visible Paste here button
+    // on Files is the confirmation. ShowCopySuccessSnackbar and
+    // ShowCopyInflightSnackbar are no longer emitted from Home and have been
+    // removed.
+    /**
+     * Issue #194 polish-1 — fired the moment Copy is tapped on a Home row
+     * after [com.plcoding.foldio.filemanagement.domain.clipboard.CopyClipboard.stage].
+     * The NavGraph renders an Info snackbar carrying the staged file name so
+     * the user knows the clipboard is armed without needing to navigate to
+     * Files yet.
+     */
+    data class ShowClipboardStagedSnackbar(val displayName: String) : HomeEvent
     /** Delete succeeded — same shape as FileBrowser's single-delete success. */
     data object ShowDeleteSuccessSnackbar : HomeEvent
     /** Download queued — Sync feed surfaces the progress row (ADR-018). */

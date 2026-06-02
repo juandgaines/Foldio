@@ -79,6 +79,7 @@ import com.plcoding.foldio.filemanagement.presentation.util.toDispatchedUiText
 import foldio.composeapp.generated.resources.Res
 import foldio.composeapp.generated.resources.cancel_button
 import foldio.composeapp.generated.resources.cd_new_folder
+import foldio.composeapp.generated.resources.cd_paste_here_with_name
 import foldio.composeapp.generated.resources.cd_upload_fab
 import foldio.composeapp.generated.resources.delete_file_body
 import foldio.composeapp.generated.resources.external_edit_preparing
@@ -141,6 +142,7 @@ import com.plcoding.foldio.core.designsystem.components.FoldioDialogKind
 import com.plcoding.foldio.core.designsystem.components.FoldioEmptyState
 import com.plcoding.foldio.core.designsystem.components.FoldioErrorState
 import com.plcoding.foldio.core.designsystem.components.FoldioFab
+import com.plcoding.foldio.core.designsystem.components.FoldioPasteHereButton
 import com.plcoding.foldio.core.designsystem.components.FoldioGridCard
 import com.plcoding.foldio.core.designsystem.components.FoldioPaginationFooter
 import com.plcoding.foldio.core.designsystem.components.FoldioPullToRefresh
@@ -304,17 +306,27 @@ fun FileBrowserScreen(
             // count text but not the Delete affordance. Hide the FAB while
             // selection mode is active; "Create folder" is meaningless in
             // that context anyway.
-            if (!state.isSelectionMode) {
-                // R5.2a: FAB is the upload affordance. The default DS icon is
-                // `Icons.Default.Add` (DS source-of-truth at Figma 813:265 —
-                // see r5-2a-upload-trigger.md §1); we override the content
-                // description so TalkBack/VoiceOver announces upload intent
-                // instead of the generic "Add" used elsewhere.
+            //
+            // Issue #194 polish-3: while the Files clipboard is armed, hide
+            // the upload FAB and render the bottom-CENTER Paste here pill as
+            // a separate overlay inside the scaffold body (NOT in this slot —
+            // the slot is bottom-end). Per Figma 1173:5192 the pill sits at
+            // (125, 719) in a 390-wide frame → bottom-center, not bottom-end.
+            // Frame 42 shows the FAB hidden when the pill is up, matching
+            // the gesture-focus rationale ("user initiated a copy intent;
+            // next expected gesture is the paste").
+            if (!state.isSelectionMode && state.clipboardItem == null) {
+                // R5.2a: FAB is the upload affordance. The default DS icon
+                // is `Icons.Default.Add` (DS source-of-truth at Figma
+                // 813:265 — see r5-2a-upload-trigger.md §1); we override
+                // the content description so TalkBack/VoiceOver announces
+                // upload intent instead of the generic "Add" used elsewhere.
                 FoldioFab(
                     onClick = { onAction(FileBrowserAction.OnFabClick) },
                     enabled = !state.isOffline,
-                    // Track B test-infra: stable id so `FileBrowserRobot` can
-                    // locate the upload FAB without depending on icon CD copy.
+                    // Track B test-infra: stable id so `FileBrowserRobot`
+                    // can locate the upload FAB without depending on icon
+                    // CD copy.
                     modifier = Modifier.testTag(FileBrowserTestTags.UPLOAD_FAB),
                     icon = {
                         Icon(
@@ -461,6 +473,35 @@ fun FileBrowserScreen(
                 dragState = state.dragState,
                 chipOffset = internalDragChipOffset,
                 items = items,
+            )
+        }
+
+        // Issue #194 polish-3: bottom-CENTER Paste here pill per Figma
+        // 1173:5192's (125, 719) position in a 390-wide phone frame. The
+        // scaffold's `floatingActionButton` slot is bottom-end, which was
+        // the v1 mistake — we render the pill as our own overlay aligned
+        // bottom-center inside the scaffold body so it sits at the same
+        // y-baseline the FAB normally would but centred horizontally.
+        // Scaffold's `padding` already includes the nav-bar / safeDrawing
+        // inset, so the pill sits above the bottom-nav rail without any
+        // extra inset math.
+        // Issue #194 polish-5: hide the Paste here pill the moment the user
+        // taps it — `pasteInFlight` flips true synchronously in the VM
+        // before the API call starts. The inflight "Copying…" snackbar fires
+        // alongside; on success the clipboard clears (pill stays gone +
+        // FAB rehydrates); on failure pasteInFlight flips back to false
+        // (pill returns, clipboard still armed for retry).
+        if (state.clipboardItem != null && !state.pasteInFlight) {
+            FoldioPasteHereButton(
+                onClick = { onAction(FileBrowserAction.OnPasteHereClick) },
+                onClear = { onAction(FileBrowserAction.ClearClipboard) },
+                contentDescription = pasteHereContentDescription(
+                    displayName = state.clipboardItem.displayName,
+                ),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 16.dp)
+                    .testTag(FileBrowserTestTags.PASTE_HERE_BUTTON),
             )
         }
       }
@@ -786,6 +827,16 @@ private fun formatSortChipLabel(sortBy: SortBy, sortOrder: SortOrder): String {
 
 @Composable
 private fun formatKindChipLabel(kind: FileKind?): String = kindLabel(kind)
+
+/**
+ * Issue #194 — accessibility label for the Paste here button that embeds the
+ * staged file name. The visible label stays "Paste here" (Figma 1173:5192);
+ * TalkBack / VoiceOver announces "Paste contract.pdf here" so the user knows
+ * which item is about to be pasted without re-opening the actions sheet.
+ */
+@Composable
+private fun pasteHereContentDescription(displayName: String): String =
+    stringResource(Res.string.cd_paste_here_with_name, displayName)
 
 @Composable
 private fun sortOptionLabel(sortBy: SortBy): String = stringResource(
@@ -2011,6 +2062,13 @@ private val SortOrderSaver: Saver<SortOrder, String> = Saver(
  */
 object FileBrowserTestTags {
     const val UPLOAD_FAB: String = "fileBrowserUploadFab"
+    /**
+     * Issue #194 — floating **Paste here** button rendered above the bottom-
+     * nav while [FileBrowserState.clipboardItem] is non-null. Stable id so
+     * UI tests / `FileBrowserRobot` can drive the paste without depending
+     * on the localised label.
+     */
+    const val PASTE_HERE_BUTTON: String = "fileBrowserPasteHereButton"
 }
 
 private val KindFilterSaver: Saver<FileKind?, String> = Saver(

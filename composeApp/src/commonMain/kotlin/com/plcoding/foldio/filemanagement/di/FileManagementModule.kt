@@ -11,6 +11,8 @@ import com.plcoding.foldio.filemanagement.data.RecentSearchesRepositoryImpl
 import com.plcoding.foldio.filemanagement.domain.FileRepository
 import com.plcoding.foldio.filemanagement.domain.ItemPathResolver
 import com.plcoding.foldio.filemanagement.domain.RecentSearchesRepository
+import com.plcoding.foldio.filemanagement.domain.clipboard.CopyClipboard
+import com.plcoding.foldio.filemanagement.domain.clipboard.InMemoryCopyClipboard
 import com.plcoding.foldio.filemanagement.presentation.browser.BatchUploadAggregator
 import com.plcoding.foldio.filemanagement.presentation.browser.FileBrowserViewModel
 import com.plcoding.foldio.filemanagement.presentation.move.MovePickerViewModel
@@ -47,6 +49,11 @@ val fileManagementModule = module {
     // scope would have produced a fresh aggregator on every screen
     // re-entry and lost the in-flight rows.
     single { BatchUploadAggregator() }
+    // Issue #194 (scope correction) — app-global single-item Copy clipboard.
+    // Process-scoped so Home / Recents Copy stages can hand off to the
+    // FileBrowser Paste here action across a nav transition. Cleared on
+    // successful paste only; no persistence across app restarts.
+    single<CopyClipboard> { InMemoryCopyClipboard() }
     viewModelOf(::FileBrowserViewModel)
     // R5.2d review follow-up — the app-global batch-upload sheet host
     // delegates to this ViewModel, which owns BOTH the action surface

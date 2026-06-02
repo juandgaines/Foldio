@@ -253,6 +253,57 @@ fun FileBrowserSubfolderLightPreview() {
     }
 }
 
+// Issue #194 — clipboard armed state: floating Paste here pill replaces the
+// upload FAB while a Copy is staged. Matches Figma 1173:5131 / frame 42.
+
+@PreviewTest
+@Preview(name = "FileBrowser - PasteHere - Light", showBackground = true)
+@Composable
+fun FileBrowserPasteHereLightPreview() {
+    FoldioTheme(darkTheme = false) {
+        FileBrowserScreen(
+            state = FileBrowserState(
+                currentFolder = sampleFolder("f1", "Documents"),
+                clipboardItem = com.plcoding.foldio.filemanagement.presentation.browser.ClipboardItem(
+                    fileId = "src-1",
+                    displayName = "contract.pdf",
+                    kind = com.plcoding.foldio.filemanagement.domain.FileType.REGULAR,
+                ),
+            ),
+            pagedItems = flowOf(emptyPagingData()),
+            refreshSignal = emptyFlow(),
+            onAction = {},
+            snackbarHostState = remember { SnackbarHostState() },
+        )
+    }
+}
+
+@PreviewTest
+@Preview(
+    name = "FileBrowser - PasteHere - Dark",
+    showBackground = true,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+)
+@Composable
+fun FileBrowserPasteHereDarkPreview() {
+    FoldioTheme(darkTheme = true) {
+        FileBrowserScreen(
+            state = FileBrowserState(
+                currentFolder = sampleFolder("f1", "Documents"),
+                clipboardItem = com.plcoding.foldio.filemanagement.presentation.browser.ClipboardItem(
+                    fileId = "src-1",
+                    displayName = "contract.pdf",
+                    kind = com.plcoding.foldio.filemanagement.domain.FileType.REGULAR,
+                ),
+            ),
+            pagedItems = flowOf(emptyPagingData()),
+            refreshSignal = emptyFlow(),
+            onAction = {},
+            snackbarHostState = remember { SnackbarHostState() },
+        )
+    }
+}
+
 // ---------------------------------------------------------------------------
 // SearchScreen — W6 variants per `docs/design-cache/search.md`. Variant A
 // (recents) is out-of-scope per W6 (no consumer wire-up for the recent-

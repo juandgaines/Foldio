@@ -145,29 +145,68 @@ sealed interface FileBrowserAction {
     data class OnShowVersionsClick(val item: Item) : FileBrowserAction
 
     /**
-     * Issue #149 — copy [item] via `POST /files/{sourceFileId}/copy` (ADR-023).
-     * Same-parent + server-defaulted name ("Copy of <name>"); no destination
-     * picker, no rename step (matches the action-sheet contract — a single tap
-     * is the whole flow).
+     * Issue #194 — **stages** [item] into the in-memory clipboard
+     * ([FileBrowserState.clipboardItem]) per the Figma `1173:5025` Copy → Paste
+     * here flow. **Does NOT** call `POST /files/{id}/copy` — that fires later
+     * from [OnPasteHereClick] with the user-chosen destination folder.
      *
-     * Dual-mode outcome (the data layer already absorbs the 200/202 fork —
-     * see [com.plcoding.foldio.filemanagement.domain.CopyOutcome]):
-     *  - File source → 200 sync: server returns the new [Item] inline; the
-     *    repository upserts into Room so the pager surfaces the new row. The
-     *    VM emits [FileBrowserEvent.ShowCopySuccessSnackbar] + a refresh signal
-     *    so storage usage / cursor sync re-runs.
-     *  - Folder source → 202 async: server queues the deep copy. The VM emits
-     *    [FileBrowserEvent.ShowCopyInflightSnackbar] (short, info-flavoured);
-     *    progress is observable in the Sync feed via the SSE
-     *    `operationType="COPY"` events (already parsed transparently — no
-     *    feed-side change required).
+     * Semantics change vs PR #190 (which dispatched the network request on
+     * Copy with `parentId = null` / same-parent + server-default name). The
+     * regression that motivated #194 was that users had no way to pick the
+     * destination — every copy landed in the source folder. The new flow:
      *
-     * Carries the full [Item] (not just the id) to match sibling actions
-     * ([OnDownloadClick] / [OnEditClick] / [OnShowVersionsClick] /
-     * [ShowMovePicker]) — the action-sheet always has the resolved row in
-     * `state.selectedItem`, so the VM does not need to re-fetch.
+     *  1. **OnCopyClick** → stage clipboard + dismiss the actions sheet. No
+     *     repo call. Floating **Paste here** button appears in
+     *     [FileBrowserScreen] above the bottom-nav.
+     *  2. User navigates anywhere within Files (clipboard persists across
+     *     folder navigation; it's bound to the VM, not the current folder).
+     *  3. **[OnPasteHereClick]** → fires `copyFile(sourceFileId = clipboard.fileId,
+     *     parentId = currentFolder?.id, ...)`. On success the clipboard auto-
+     *     clears + success snackbar; on failure the clipboard stays armed so
+     *     the user can retry in a different folder.
+     *
+     * Folder source uses the same clipboard flow — tap Copy on a folder →
+     * stage; Paste here → fires the copy returning 202 + the existing
+     * `CopyOutcome.AsyncFolderCopy` path + info snackbar
+     * ([FileBrowserEvent.ShowCopyInflightSnackbar]).
      */
     data class OnCopyClick(val item: Item) : FileBrowserAction
+
+    /**
+     * Issue #194 — fires `POST /files/{clipboard.fileId}/copy` with
+     * `parentId = state.currentFolder?.id`. Reads
+     * [FileBrowserState.clipboardItem] for the source file id + kind. No-op
+     * when the clipboard is empty (defensive — the UI hides the Paste here
+     * button while empty, so this should be unreachable through the normal
+     * surface).
+     *
+     * Outcome paths match the data-layer [com.plcoding.foldio.filemanagement.domain.CopyOutcome]
+     * fork from PR #186:
+     *  - `SyncFileCopy` (file source → 200) → clear clipboard, emit
+     *    [FileBrowserEvent.ShowCopySuccessSnackbar], poke `_refreshSignal` so
+     *    storage usage / pager cursors re-sync.
+     *  - `AsyncFolderCopy` (folder source → 202) → clear clipboard, emit
+     *    [FileBrowserEvent.ShowCopyInflightSnackbar]. Sync feed surfaces
+     *    progress via the existing `operationType="COPY"` SSE events.
+     *  - Failure (e.g. 409 DUPLICATE_NAME when pasting into the source folder,
+     *    409 STORAGE_QUOTA_EXCEEDED, 404 NOT_FOUND) → emit
+     *    [FileBrowserEvent.ShowError]; clipboard is intentionally NOT cleared
+     *    so the user can navigate elsewhere and retry.
+     *
+     * Paste-on-self-folder (same parent) is allowed to round-trip to the
+     * server; the existing 409 `FILE_DUPLICATE_NAME` → `DuplicateName` mapping
+     * surfaces the typed error. No client-side pre-validation per the v1
+     * scope decisions.
+     */
+    data object OnPasteHereClick : FileBrowserAction
+
+    /**
+     * Issue #194 — explicit clipboard clear. No UI affordance in v1 (per
+     * scope decision: no cancel gesture; clipboard stays armed until paste
+     * succeeds or VM dies). Public as a test seam + future-proofing for the
+     * v1.1 long-press-X / undo affordance designer requested.
+     */
+    data object ClearClipboard : FileBrowserAction
 
     // UPG-002 R3: sort + filter (AC UPG-002-016, UPG-002-019..021)
 
