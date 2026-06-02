@@ -185,7 +185,21 @@ actual val platformModule: Module = module {
             logger = get(),
         )
     }
-    single<ExternalEditor> { AndroidExternalEditor(androidContext(), get<BiometricActivityHolder>(), get()) }
+    // SAF save-as bridge for AndroidExternalEditor.download (W5' preview
+    // pivot, closes #172). Process-scoped because the picker launch is bound
+    // to a short-lived Activity, but the editor is a `single` — same
+    // indirection precedent as BiometricActivityHolder.
+    single { com.plcoding.foldio.externaledit.data.SafSaveAsBridge(get()) }
+    single<ExternalEditor> {
+        AndroidExternalEditor(
+            context = androidContext(),
+            activityHolder = get<BiometricActivityHolder>(),
+            saveAsBridge = get(),
+            applicationScope = get(qualifier = ApplicationScopeQualifier),
+            dispatchers = get<DispatcherProvider>(),
+            logger = get(),
+        )
+    }
 
     // Orphan-temp sweep runs at boot: createdAtStart constructs the sweeper
     // during initKoin, whose init launches the directory walk off the main
