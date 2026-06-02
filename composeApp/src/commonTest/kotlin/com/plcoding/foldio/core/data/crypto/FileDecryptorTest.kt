@@ -1,5 +1,17 @@
-package com.plcoding.foldio.core.domain.crypto
+package com.plcoding.foldio.core.data.crypto
 
+import com.plcoding.foldio.core.domain.crypto.AeadIntegrityException
+import com.plcoding.foldio.core.domain.crypto.ChunkCipher
+import com.plcoding.foldio.core.domain.crypto.DEK_BYTES
+import com.plcoding.foldio.core.domain.crypto.DecryptionException
+import com.plcoding.foldio.core.domain.crypto.InMemoryMasterKeyVault
+import com.plcoding.foldio.core.domain.crypto.MasterKey
+import com.plcoding.foldio.core.domain.crypto.MasterKeyVault
+import com.plcoding.foldio.core.domain.crypto.chunkAadPosition
+import com.plcoding.foldio.core.domain.crypto.defaultChunkCipher
+import com.plcoding.foldio.core.domain.crypto.generateDek
+import com.plcoding.foldio.core.domain.crypto.secureRandomBytes
+import com.plcoding.foldio.core.domain.crypto.wrapDek
 import com.plcoding.foldio.core.test.TestDispatcherProvider
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
