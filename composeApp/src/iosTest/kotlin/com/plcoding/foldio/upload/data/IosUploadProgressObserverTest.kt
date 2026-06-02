@@ -195,6 +195,7 @@ class IosUploadProgressObserverTest {
 private class NoopPendingUploadDao : PendingUploadDao {
     override suspend fun upsert(entity: PendingUploadEntity) = Unit
     override suspend fun findById(uploadId: String): PendingUploadEntity? = null
+    override suspend fun findByFileId(fileId: String): PendingUploadEntity? = null
     override suspend fun findAll(): List<PendingUploadEntity> = emptyList()
     override fun observeAll(): Flow<List<PendingUploadEntity>> = flowOf(emptyList())
     override suspend fun setLastSuccessfulChunk(uploadId: String, index: Int) = Unit

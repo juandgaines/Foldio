@@ -271,6 +271,8 @@ private class BatchFakePendingUploadDao : PendingUploadDao {
     private val rows = mutableMapOf<String, PendingUploadEntity>()
     override suspend fun upsert(entity: PendingUploadEntity) { rows[entity.uploadId] = entity }
     override suspend fun findById(uploadId: String): PendingUploadEntity? = rows[uploadId]
+    override suspend fun findByFileId(fileId: String): PendingUploadEntity? =
+        rows.values.filter { it.fileId == fileId }.maxByOrNull { it.createdAt }
     override suspend fun findAll(): List<PendingUploadEntity> = rows.values.sortedBy { it.createdAt }
     override fun observeAll(): kotlinx.coroutines.flow.Flow<List<PendingUploadEntity>> =
         kotlinx.coroutines.flow.flowOf(rows.values.sortedBy { it.createdAt })
