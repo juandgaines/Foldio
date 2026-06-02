@@ -55,6 +55,51 @@ interface ExternalEditor {
         mimeType: String,
         plaintextSize: Long,
     ): EditLaunchResult
+
+    /**
+     * Opens [fileId]'s [versionId] in an external **viewer** (read-only). Same
+     * `FoldioDocumentsProvider` decrypt-on-open path as [edit], but the intent
+     * is `ACTION_VIEW`, only `FLAG_GRANT_READ_URI_PERMISSION` is granted, and
+     * no close-listener is attached — closing the viewer never mints a new
+     * version (W5' preview pivot; closes issue #165).
+     *
+     * @param fileId stable vault entry id; doubles as the SAF document id.
+     * @param versionId the version to view; encoded into the SAF doc id so past
+     *   versions resolve correctly (the provider already keys on versionId).
+     * @param displayName file name surfaced to the viewer.
+     * @param mimeType MIME type used to resolve the viewer + tag the grant.
+     * @param plaintextSize cleartext byte count, needed for ciphertext-envelope
+     *   chunk math when the provider decrypts on `openDocument`.
+     * @return how the launch resolved — [ViewLaunchResult].
+     */
+    suspend fun view(
+        fileId: String,
+        versionId: String,
+        displayName: String,
+        mimeType: String,
+        plaintextSize: Long,
+    ): ViewLaunchResult
+
+    /**
+     * Saves [fileId]'s [versionId] to a user-picked destination via SAF
+     * `ACTION_CREATE_DOCUMENT`. The decrypted plaintext is copied to the chosen
+     * destination URI; the source temp plaintext is wiped immediately after the
+     * copy completes (no plaintext left behind, per spec-015 §15.2).
+     *
+     * Unlike [view] / [edit], this does NOT route through
+     * `FoldioDocumentsProvider` for the destination — it writes directly to the
+     * user-selected SAF URI. The source side still uses the existing cache-hit
+     * decrypt path (closes issue #172).
+     *
+     * @return how the launch resolved — [DownloadLaunchResult].
+     */
+    suspend fun download(
+        fileId: String,
+        versionId: String,
+        displayName: String,
+        mimeType: String,
+        plaintextSize: Long,
+    ): DownloadLaunchResult
 }
 
 /**
@@ -71,3 +116,27 @@ interface ExternalEditor {
  *    generic edit-failed message.
  */
 enum class EditLaunchResult { LAUNCHED, NO_APP, FAILED }
+
+/**
+ * Outcome of an [ExternalEditor.view] launch (W5' preview pivot).
+ *
+ *  - [LAUNCHED] — an external viewer accepted `ACTION_VIEW`.
+ *  - [NO_APP] — no installed app can view this MIME type; call site shows
+ *    "no app to view".
+ *  - [FAILED] — any other launch failure (no foreground Activity, decrypt
+ *    failure, or the iOS no-op which cannot launch a viewer).
+ */
+enum class ViewLaunchResult { LAUNCHED, NO_APP, FAILED }
+
+/**
+ * Outcome of an [ExternalEditor.download] launch (W5' preview pivot).
+ *
+ *  - [LAUNCHED] — the SAF picker opened and the copy is in flight (or
+ *    completed). The call site does not block on the actual copy.
+ *  - [CANCELLED] — the user dismissed the SAF picker before choosing a
+ *    destination. No bytes were written. Optional terminal — Android may
+ *    surface this as [FAILED] depending on the SAF flow chosen.
+ *  - [FAILED] — any other launch / copy failure (no foreground Activity,
+ *    decrypt failure, write error, or the iOS no-op).
+ */
+enum class DownloadLaunchResult { LAUNCHED, CANCELLED, FAILED }
