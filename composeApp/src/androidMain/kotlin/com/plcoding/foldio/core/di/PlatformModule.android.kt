@@ -176,6 +176,7 @@ actual val platformModule: Module = module {
         ExternalEditCoordinator(
             fileRepository = get(),
             downloadCacheStore = get(),
+            downloadDao = get(),
             fileDecryptor = get(),
             fileContentResolver = get(),
             backgroundUploadScheduler = get(),

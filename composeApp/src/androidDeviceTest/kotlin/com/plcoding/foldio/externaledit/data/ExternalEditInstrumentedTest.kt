@@ -48,6 +48,7 @@ class ExternalEditInstrumentedTest {
     private lateinit var scheduler: RecordingBackgroundUploadScheduler
     private lateinit var cacheStore: FakeDownloadCacheStore
     private lateinit var decryptor: RecordingFileDecryptor
+    private lateinit var downloadDao: FakeDownloadDao
     private lateinit var coordinator: ExternalEditCoordinator
     private lateinit var fakeFiles: FakeFileRepository
 
@@ -60,12 +61,14 @@ class ExternalEditInstrumentedTest {
         scheduler = RecordingBackgroundUploadScheduler()
         cacheStore = FakeDownloadCacheStore()
         decryptor = RecordingFileDecryptor()
+        downloadDao = FakeDownloadDao()
         val dispatchers = TestDispatchers()
         val editTempStore = EditTempStore(context, silentLogger)
         fakeFiles = FakeFileRepository(mutableMapOf("doc-1" to item))
         coordinator = ExternalEditCoordinator(
             fileRepository = fakeFiles,
             downloadCacheStore = cacheStore,
+            downloadDao = downloadDao,
             fileDecryptor = decryptor,
             fileContentResolver = resolver,
             backgroundUploadScheduler = scheduler,
@@ -214,7 +217,11 @@ class ExternalEditInstrumentedTest {
     @Test
     fun open_decrypts_from_cache_without_network_when_cached() = runTest {
         // S1: a download-gated file has its ciphertext envelope in the cache.
+        // Both stores must be seeded: cacheStore holds the ciphertext bytes,
+        // downloadDao holds the row with the wrappedDek that the post-ADR-023
+        // cache-hit shortcut requires to unwrap the per-version DEK.
         cacheStore.seed("doc-1", "v-1", "ciphertext-envelope".encodeToByteArray())
+        downloadDao.seedRow(fileId = "doc-1", versionId = "v-1", wrappedDek = "v1-wrap")
 
         val temp = coordinator.decryptToTemp("doc-1")
         assertNotNull(temp, "cache-hit decrypt should produce a temp")

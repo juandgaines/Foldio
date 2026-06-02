@@ -31,9 +31,8 @@ import java.util.concurrent.ConcurrentHashMap
  */
 internal class ExternalEditCoordinator(
     private val fileRepository: FileRepository,
-    @Suppress("unused") // retained for cache-hit decrypt path post-Phase 5
     private val downloadCacheStore: DownloadCacheStore,
-    @Suppress("unused") // retained for cache-hit decrypt path post-Phase 5
+    private val downloadDao: com.plcoding.foldio.downloads.data.database.DownloadDao,
     private val fileDecryptor: FileDecryptor,
     private val fileContentResolver: FileContentResolver,
     private val backgroundUploadScheduler: BackgroundUploadScheduler,
@@ -259,32 +258,85 @@ internal class ExternalEditCoordinator(
      * failure so the caller fails the open.
      *
      *  1. **Cache hit:** decrypt the cached envelope locally via [FileDecryptor]
-     *     — no network. This is the common path because Edit is download-gated.
-     *  2. **Cache miss / corrupt cached envelope:** fall back to
-     *     [FileContentResolver.loadPlaintext] (presigned-URL fetch + decrypt).
+     *     using the per-version `wrappedDek` persisted on the `downloads` row
+     *     (ADR-023) — no network. This is the common path because Edit is
+     *     download-gated.
+     *  2. **Cache miss / corrupt cached envelope / row missing the wrap (legacy
+     *     pre-v9 row, see [Migration_8_9] — default-empty `wrappedDek`):** fall
+     *     back to [FileContentResolver.loadPlaintext] (presigned-URL fetch +
+     *     decrypt), which now returns `wrappedDek` from the download-url
+     *     response (ADR-023).
      *
      * A `VAULT_LOCKED` decrypt failure on the cached envelope is terminal (the
      * network path would hit the same locked vault), so we don't fall back on
      * it; a `MALFORMED_ENVELOPE` / `INTEGRITY` cache failure DOES fall back,
      * since a re-fetched envelope may be intact.
      *
-     * Post-ADR-023 the cache-hit decrypt also needs the per-version
-     * `wrappedDek` so the local DEK can be unwrapped under the masterKey. We
-     * obtain it via [FileContentResolver.loadPlaintext]'s download-url leg,
-     * which now returns wrappedDek alongside the ciphertext envelope. The
-     * network leg therefore subsumes the cache-hit path; the local-cache
-     * optimisation is preserved by `loadPlaintext` reading from the cache
-     * store itself (Phase 5 work — for now this path always re-fetches the
-     * download-url to obtain wrappedDek).
+     * Closes issue #188 — the per-version DEK migration (PR #186) had
+     * temporarily disabled this shortcut because `wrappedDek` was not yet
+     * persisted on the cached row. With the v8→v9 migration adding the
+     * `wrappedDek` column and [DownloadRepositoryImpl] persisting it on the
+     * COMPLETED upsert, the offline cache-hit path is whole again.
+     *
+     * Defense-in-depth: a within-user DEK substitution at the cache layer
+     * (an attacker swapping a different version's `wrappedDek` onto this row)
+     * is detected at chunk decrypt time — the AEAD tag on each chunk fails to
+     * validate under a DEK that wasn't used to seal the ciphertext. The
+     * resulting [DecryptionException(INTEGRITY)] propagates here as an
+     * un-handled throw (we don't try/catch the cache-hit decrypt — same
+     * contract as the loadPlaintext path which lets [DecryptionException]
+     * surface to the caller of [decryptToTemp]).
      */
     private suspend fun resolvePlaintext(
         docId: String,
         versionId: String,
     ): ByteArray? {
-        // Drop the cache-hit shortcut: post-ADR-023 we still need the
-        // wrappedDek for this versionId to decrypt, and the download-url
-        // response is the canonical source for it. `loadPlaintext` performs
-        // the fetch + decrypt under the new contract.
+        // Cache-hit shortcut: if the at-rest ciphertext AND the per-version
+        // wrappedDek are both present locally, decrypt offline. No network.
+        val cacheRow = downloadDao.byFileId(docId)
+        if (cacheRow != null &&
+            cacheRow.versionId == versionId &&
+            cacheRow.wrappedDek.isNotEmpty()
+        ) {
+            val ciphertext = downloadCacheStore.read(docId, versionId)
+            if (ciphertext != null) {
+                try {
+                    return fileDecryptor.decrypt(
+                        fileId = docId,
+                        versionId = versionId,
+                        wrappedDek = cacheRow.wrappedDek,
+                        ciphertext = ciphertext,
+                    )
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: DecryptionException) {
+                    // VAULT_LOCKED is terminal — the network path would hit
+                    // the same locked vault, so don't fall back.
+                    if (e.reason == DecryptionException.Reason.VAULT_LOCKED) {
+                        logger.warn(
+                            tag = TAG,
+                            message = "edit open: cache-hit decrypt VAULT_LOCKED for $docId — terminal",
+                        )
+                        return null
+                    }
+                    // MALFORMED_ENVELOPE / INTEGRITY: the cached bytes or DEK
+                    // could be corrupt or substituted (within-user DEK
+                    // substitution surfaces here under the per-chunk AEAD).
+                    // Fall through to network leg — a re-fetched envelope +
+                    // wrappedDek may be intact. If the attack persists
+                    // server-side, the network leg will also fail.
+                    logger.warn(
+                        tag = TAG,
+                        message = "edit open: cache-hit decrypt failed reason=${e.reason} " +
+                            "for $docId — falling back to network leg",
+                    )
+                }
+            }
+        }
+
+        // Cache miss / corrupt cached envelope / legacy pre-v9 row with
+        // empty wrappedDek: fetch over the network. `loadPlaintext` returns
+        // wrappedDek from the download-url response (ADR-023).
         return when (val r = fileContentResolver.loadPlaintext(docId, versionId)) {
             is Result.Success -> r.data
             is Result.Failure -> {

@@ -47,6 +47,16 @@ import androidx.room.PrimaryKey
  *    so a restored row can show the real reason after process death (the
  *    transient failure is gone after a restart). Null while QUEUED / DOWNLOADING /
  *    COMPLETED or never failed.
+ *  - `wrappedDek` — base64 AES-GCM wrap of the per-version DEK under the user's
+ *    masterKey (ADR-023). Persisted alongside the cached ciphertext at COMPLETED
+ *    so the External-Edit cache-hit decrypt path (issue #188) can recover the
+ *    DEK locally without a network round-trip to `/download-url`. Empty string
+ *    ('') while DOWNLOADING / QUEUED / FAILED — the COMPLETED transition is the
+ *    only writer. Greenfield rollout (matching PR #189 / `versions` /
+ *    `pending_uploads`): non-null with `DEFAULT ''` migration so any
+ *    pre-migration row surfaces as `MALFORMED_ENVELOPE` at decrypt time and the
+ *    user evicts + re-downloads — there should be no pre-migration rows in
+ *    practice (backend is pre-production).
  *
  * The whole `FoldioDatabase` is SQLCipher-encrypted at rest (see
  * `DatabaseFactory.android.kt` / `.ios.kt`), so these file names / structure
@@ -70,4 +80,5 @@ data class DownloadEntity(
     val createdAt: Long,
     val lastAccessedAt: Long?,
     val errorReason: String?,
+    val wrappedDek: String,
 )

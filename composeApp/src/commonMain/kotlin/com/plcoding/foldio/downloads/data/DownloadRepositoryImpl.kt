@@ -89,11 +89,12 @@ internal class DownloadRepositoryImpl(
                 createdAt = existing?.createdAt ?: now,
                 lastAccessedAt = existing?.lastAccessedAt,
                 errorReason = null,
+                wrappedDek = "",
             )
         )
 
-        val envelope = when (val fetched = fetchWithUrlRefresh(fileId, versionId)) {
-            is Result.Success -> fetched.data
+        val (envelope, wrappedDek) = when (val fetched = fetchWithUrlRefresh(fileId, versionId)) {
+            is Result.Success -> fetched.data.ciphertext to fetched.data.wrappedDek
             is Result.Failure -> {
                 markFailed(downloadId, fileId, versionId, displayName, now, fetched.error)
                 return Result.Failure(fetched.error)
@@ -133,6 +134,7 @@ internal class DownloadRepositoryImpl(
                     createdAt = existing?.createdAt ?: now,
                     lastAccessedAt = existing?.lastAccessedAt,
                     errorReason = null,
+                    wrappedDek = wrappedDek,
                 )
             )
         } catch (e: CancellationException) {
@@ -194,25 +196,34 @@ internal class DownloadRepositoryImpl(
                 createdAt = createdAt,
                 lastAccessedAt = null,
                 errorReason = error.toString(),
+                wrappedDek = "",
             )
         )
     }
 
     /**
-     * Fetches the ciphertext, transparently re-requesting the presigned URL
-     * once if the first fetch reports it expired (403/404 against the 15-min
-     * S3 TTL). Mirrors `DefaultFileContentResolver.fetchWithUrlRefresh`.
+     * Fetches the ciphertext + the per-version `wrappedDek` from the
+     * `/download-url` response (ADR-023), transparently re-requesting the
+     * presigned URL once if the first fetch reports it expired (403/404 against
+     * the 15-min S3 TTL). Mirrors `DefaultFileContentResolver.fetchWithUrlRefresh`.
+     *
+     * Returns both so the COMPLETED upsert can persist `wrappedDek` on the
+     * `downloads` row — that's what enables the External-Edit cache-hit
+     * shortcut to decrypt offline (issue #188) without re-issuing the
+     * `download-url` call on every open.
      */
     private suspend fun fetchWithUrlRefresh(
         fileId: String,
         versionId: String,
-    ): Result<ByteArray, DataError> {
+    ): Result<FetchedEnvelope, DataError> {
         val firstUrl = when (val r = apiService.getDownloadUrl(fileId, versionId)) {
             is Result.Success -> r.data
             is Result.Failure -> return Result.Failure(r.error)
         }
         when (val r = apiService.fetchCiphertext(firstUrl.url)) {
-            is Result.Success -> return Result.Success(r.data)
+            is Result.Success -> return Result.Success(
+                FetchedEnvelope(ciphertext = r.data, wrappedDek = firstUrl.wrappedDek),
+            )
             is Result.Failure -> {
                 val expired = r.error == DataError.Remote.FORBIDDEN ||
                     r.error == DataError.Remote.NOT_FOUND
@@ -223,8 +234,19 @@ internal class DownloadRepositoryImpl(
             is Result.Success -> r.data
             is Result.Failure -> return Result.Failure(r.error)
         }
-        return apiService.fetchCiphertext(freshUrl.url)
+        return when (val r = apiService.fetchCiphertext(freshUrl.url)) {
+            is Result.Success -> Result.Success(
+                FetchedEnvelope(ciphertext = r.data, wrappedDek = freshUrl.wrappedDek),
+            )
+            is Result.Failure -> Result.Failure(r.error)
+        }
     }
+
+    /** Ciphertext envelope + the per-version DEK envelope needed to decrypt it. */
+    private data class FetchedEnvelope(
+        val ciphertext: ByteArray,
+        val wrappedDek: String,
+    )
 
     private fun DownloadEntity.toDomain(): DownloadStatus {
         val domainState = state.toStateOrNull() ?: DownloadState.FAILED

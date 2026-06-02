@@ -68,6 +68,7 @@ class ExternalEditCoordinatorRestoreRaceTest {
     private lateinit var scheduler: RecordingBackgroundUploadScheduler
     private lateinit var cacheStore: FakeDownloadCacheStore
     private lateinit var decryptor: RecordingFileDecryptor
+    private lateinit var downloadDao: FakeDownloadDao
     private lateinit var coordinator: ExternalEditCoordinator
     private lateinit var fakeFiles: FakeFileRepository
 
@@ -82,12 +83,14 @@ class ExternalEditCoordinatorRestoreRaceTest {
         scheduler = RecordingBackgroundUploadScheduler()
         cacheStore = FakeDownloadCacheStore()
         decryptor = RecordingFileDecryptor()
+        downloadDao = FakeDownloadDao()
         val dispatchers = TestDispatchers()
         val editTempStore = EditTempStore(context, silentLogger)
         fakeFiles = FakeFileRepository(mutableMapOf("doc-1" to preRestore))
         coordinator = ExternalEditCoordinator(
             fileRepository = fakeFiles,
             downloadCacheStore = cacheStore,
+            downloadDao = downloadDao,
             fileDecryptor = decryptor,
             fileContentResolver = resolver,
             backgroundUploadScheduler = scheduler,
@@ -211,6 +214,11 @@ class ExternalEditCoordinatorRestoreRaceTest {
         // open — the cached row may still be the current version, in which
         // case the decrypt will succeed and the edit goes through.
         cacheStore.seed("doc-1", "v-2", "v2-envelope".encodeToByteArray())
+        // Issue #188: post-restoration of the cache-hit shortcut, the
+        // wrappedDek lives on the `downloads` row. Stage a row whose
+        // versionId matches the cached envelope so the cache-hit path can
+        // unwrap the DEK locally without a network round-trip.
+        downloadDao.seedRow(fileId = "doc-1", versionId = "v-2", wrappedDek = "v2-wrap")
         fakeFiles.refreshItemError = DataError.Remote.NO_INTERNET
 
         val temp = coordinator.decryptToTemp("doc-1")
@@ -220,17 +228,110 @@ class ExternalEditCoordinatorRestoreRaceTest {
                 "immediately fail the open — the cached version may still be current",
         )
 
+        // Issue #188: cache-hit decrypt restored. With wrappedDek now
+        // persisted on the row, the offline path completes without firing
+        // a `download-url` request.
+        assertEquals(
+            1,
+            decryptor.decryptCount,
+            "cache-hit decrypt shortcut restored (issue #188): the row's " +
+                "wrappedDek lets the local envelope decrypt without network",
+        )
+        assertEquals(
+            "v2-wrap",
+            decryptor.lastWrappedDek,
+            "the unwrap MUST use the row's persisted wrappedDek, not a " +
+                "network-fetched one",
+        )
+        assertEquals(
+            0,
+            resolver.loadCount,
+            "with the cache-hit shortcut restored, the network leg must NOT " +
+                "fire when both the ciphertext envelope and wrappedDek are " +
+                "present locally",
+        )
+    }
+
+    @Test
+    fun decryptToTemp_falls_through_to_network_when_cache_row_has_empty_wrappedDek() = runTest {
+        // Issue #188 — legacy pre-v9 path: a row that survived the v8→v9
+        // migration carries `wrappedDek = ""` (the DEFAULT '' clause). The
+        // cache-hit shortcut MUST skip such rows and fall through to the
+        // network leg so the user's previously-downloaded files don't
+        // suddenly fail to open. The next download will repopulate
+        // `wrappedDek` and restore the offline shortcut for that file.
+        cacheStore.seed("doc-1", "v-2", "v2-envelope".encodeToByteArray())
+        downloadDao.seedRow(fileId = "doc-1", versionId = "v-2", wrappedDek = "")
+        fakeFiles.refreshItemError = DataError.Remote.NO_INTERNET
+
+        val temp = coordinator.decryptToTemp("doc-1")
+        assertNotNull(temp, "legacy-row fallback must still complete the open via network")
+
         assertEquals(
             0,
             decryptor.decryptCount,
-            "post-ADR-023 the cache-hit decrypt shortcut was removed; " +
-                "fallback still resolves via loadPlaintext (Phase 6c external review fix)",
+            "the cache-hit decryptor must NOT be invoked with an empty wrap — " +
+                "fallback to network leg is the only safe path",
         )
         assertEquals(
             1,
             resolver.loadCount,
-            "transient refresh failure falls back to cached row but still " +
-                "calls loadPlaintext to obtain wrappedDek for decrypt",
+            "legacy row triggers the network leg which fetches wrappedDek " +
+                "from /download-url",
+        )
+    }
+
+    @Test
+    fun decryptToTemp_within_user_dek_substitution_surfaces_as_integrity_failure() = runTest {
+        // Defense-in-depth (ADR-023 §Crypto contracts, surface #3 — new with
+        // issue #188): an attacker swaps the `wrappedDek` on the downloads
+        // row with one from a different version. The unwrap step succeeds
+        // (same masterKey owns both wraps), but per-chunk AEAD validation
+        // fails because the recovered DEK doesn't match the ciphertext's
+        // sealing DEK. `DefaultFileDecryptor.decrypt` throws
+        // DecryptionException(INTEGRITY); the cache-hit path falls through
+        // to the network leg, which will encounter the SAME substituted
+        // wrap server-side (if persisted there) or the correct wrap (if the
+        // substitution was local-only). Either way, the local cache cannot
+        // silently serve a wrong-DEK-but-validated plaintext.
+        //
+        // The fake's RecordingFileContentResolver returns a fixed plaintext
+        // on the fallback path so the test stays focused on the cache-hit
+        // INTEGRITY surface — the production fallback would re-fetch
+        // wrappedDek over the wire and either succeed (substitution was
+        // local) or fail with the same INTEGRITY error.
+        cacheStore.seed("doc-1", "v-2", "v2-envelope".encodeToByteArray())
+        downloadDao.seedRow(fileId = "doc-1", versionId = "v-2", wrappedDek = "swapped-wrap")
+        // Mid-flight refresh succeeds so we stay on the cache-hit path.
+        fakeFiles.refreshItemOverride = stubItem(id = "doc-1", currentVersionId = "v-2")
+        // Stage the chunk AEAD failure that surfaces when a wrap doesn't
+        // match the sealing DEK. Per ADR-023 this is the within-user DEK
+        // substitution defense.
+        decryptor.nextThrow = com.plcoding.foldio.core.domain.crypto.DecryptionException(
+            reason = com.plcoding.foldio.core.domain.crypto.DecryptionException.Reason.INTEGRITY,
+            message = "chunk 0 AEAD tag failed under swapped wrap",
+        )
+
+        coordinator.decryptToTemp("doc-1")
+
+        assertEquals(
+            1,
+            decryptor.decryptCount,
+            "cache-hit attempt MUST run and surface the AEAD failure — " +
+                "this is the third place (after upload + download) where " +
+                "within-user DEK substitution is detected at decrypt time",
+        )
+        assertEquals(
+            "swapped-wrap",
+            decryptor.lastWrappedDek,
+            "the unwrap attempt used the substituted wrap stored on the row",
+        )
+        assertEquals(
+            1,
+            resolver.loadCount,
+            "INTEGRITY on cache-hit falls through to the network leg — " +
+                "a re-fetched envelope + wrap may still decrypt cleanly if " +
+                "the substitution was local-only",
         )
     }
 }

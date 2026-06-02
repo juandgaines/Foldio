@@ -67,6 +67,45 @@ class DownloadRepositoryImplTest {
     }
 
     @Test
+    fun `queueDownload persists wrappedDek on the row so cache-hit decrypt works offline`() = runTest {
+        // Issue #188 / ADR-023: the per-version DEK envelope from the
+        // /download-url response MUST be persisted on the `downloads` row so
+        // External-Edit's cache-hit decrypt path can unwrap the DEK offline
+        // without a fresh /download-url round-trip on every open.
+        val envelope = ByteArray(40)
+        val api = FakeDownloadApiService(envelope = envelope, wrappedDek = "QkVFRkRFQUQ=")
+        val repo = repo(api)
+
+        val result = repo.queueDownload(fileId, versionId, displayName)
+
+        assertIs<Result.Success<Unit>>(result)
+        val row = dao.byFileId(fileId)
+        assertEquals(
+            "QkVFRkRFQUQ=",
+            row?.wrappedDek,
+            "wrappedDek from /download-url MUST be persisted on the COMPLETED row",
+        )
+    }
+
+    @Test
+    fun `queueDownload marks FAILED with empty wrappedDek so no half-state row leaks`() = runTest {
+        // The DOWNLOADING row and the FAILED terminal row both carry
+        // wrappedDek = "" — the COMPLETED transition is the ONLY writer of a
+        // real wrap. Pin this invariant so a future refactor doesn't
+        // accidentally bleed a partial wrap onto a FAILED row.
+        val api = FakeDownloadApiService(
+            urlResult = Result.Failure(DataError.Remote.SERVER_ERROR),
+        )
+        val repo = repo(api)
+
+        repo.queueDownload(fileId, versionId, displayName)
+
+        val row = dao.byFileId(fileId)
+        assertEquals(DownloadState.FAILED.name, row?.state)
+        assertEquals("", row?.wrappedDek, "FAILED rows must carry an empty wrap")
+    }
+
+    @Test
     fun `queueDownload is idempotent when already completed`() = runTest {
         val api = FakeDownloadApiService(envelope = ByteArray(50))
         val repo = repo(api)
@@ -97,6 +136,7 @@ class DownloadRepositoryImplTest {
                 createdAt = 0L,
                 lastAccessedAt = null,
                 errorReason = null,
+                wrappedDek = "",
             )
         )
         val api = FakeDownloadApiService(envelope = ByteArray(10))
@@ -168,6 +208,7 @@ class DownloadRepositoryImplTest {
 private class FakeDownloadApiService(
     private val envelope: ByteArray = ByteArray(0),
     private val urlResult: Result<DownloadUrlInfo, DataError>? = null,
+    private val wrappedDek: String = "QUJDRA==",
 ) : DownloadApiService(httpClient = NoopHttpClient) {
 
     var getUrlCalls = 0
@@ -182,7 +223,7 @@ private class FakeDownloadApiService(
             DownloadUrlInfo(
                 url = "https://s3.test/blob",
                 expiresAt = Instant.fromEpochSeconds(0),
-                wrappedDek = "QUJDRA==",
+                wrappedDek = wrappedDek,
                 chunkSize = 64 * 1024,
                 chunkCount = 1,
             ),
