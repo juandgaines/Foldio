@@ -348,8 +348,11 @@ class FileBrowserViewModel(
             is FileBrowserAction.OnEditClick -> onEditClick(action.item)
             // AC-005-003: open the per-file Version History screen.
             is FileBrowserAction.OnShowVersionsClick -> onShowVersionsClick(action.item)
-            // Issue #149: copy via POST /files/{sourceFileId}/copy (ADR-023).
+            // Issue #194: stage the clipboard for the Copy → Paste here flow.
+            // The actual POST /files/{id}/copy fires later from OnPasteHereClick.
             is FileBrowserAction.OnCopyClick -> onCopyClick(action.item)
+            FileBrowserAction.OnPasteHereClick -> onPasteHereClick()
+            FileBrowserAction.ClearClipboard -> _state.update { it.copy(clipboardItem = null) }
             FileBrowserAction.CancelAllBatchUploads -> cancelAllBatchUploads()
             is FileBrowserAction.CancelBatchUploadRow -> cancelBatchUploadRow(action.uploadId)
             is FileBrowserAction.RetryBatchUploadRow -> retryBatchUploadRow(action.uploadId)
@@ -1262,31 +1265,68 @@ class FileBrowserViewModel(
     }
 
     /**
-     * Issue #149 — `POST /files/{sourceFileId}/copy`. Same-parent +
-     * server-defaulted name; no destination picker (the action-sheet entry is
-     * a single tap, mirroring the Rename / Delete affordances).
+     * Issue #194 — **stages** [item] into [FileBrowserState.clipboardItem] per
+     * the Figma `1173:5025` Copy → Paste here flow. Does NOT call the network.
      *
-     * Dual-mode outcome:
-     *  - [CopyOutcome.SyncFileCopy] (file source → 200) — Room is already
-     *    populated by [FileRepositoryImpl]; we emit a Success snackbar and
-     *    poke `_refreshSignal` so storage-usage and pager cursors re-sync.
-     *  - [CopyOutcome.AsyncFolderCopy] (folder source → 202) — emit an Info
-     *    snackbar; the SSE feed will surface progress.
+     * Compare PR #190 / Issue #149 behaviour (which is the regression site):
+     * that implementation called `fileRepository.copyFile(..., parentId = null)`
+     * synchronously here, landing every copy in the source folder with the
+     * server-default "Copy of <name>". The user had no way to pick a
+     * destination. The new contract is "stage now, paste later" — the paste is
+     * what hits the network, with `parentId = state.currentFolder?.id` so the
+     * user picks where the copy lands.
      *
-     * Failure → typed `UiText` via [toDispatchedUiText] (handles
-     * [FileManagementError.DuplicateName] / `StorageQuotaExceeded` plus the
-     * core 404/network mappings).
+     * Side effects:
+     *  - Dismiss the actions sheet so the user immediately sees the floating
+     *    **Paste here** button take its place (rendered by the screen when
+     *    `state.clipboardItem != null`).
+     *  - No snackbar — the visual cue is the FAB swap. Per the team-lead
+     *    decision a stage-time hint snackbar would just be noise.
      */
     private fun onCopyClick(item: Item) {
         dismissDialogs()
+        _state.update {
+            it.copy(
+                clipboardItem = ClipboardItem(
+                    fileId = item.id,
+                    displayName = item.name,
+                    kind = item.type,
+                ),
+            )
+        }
+    }
+
+    /**
+     * Issue #194 — fire `POST /files/{clipboard.fileId}/copy` with
+     * `parentId = state.currentFolder?.id`. Bound to the floating **Paste here**
+     * button surfaced by [FileBrowserScreen] while [FileBrowserState.clipboardItem]
+     * is armed. No-op when the clipboard is empty (defensive guard — the
+     * button is hidden in that case).
+     *
+     * Auto-clears clipboard on success (both file and folder paths). On
+     * failure the clipboard stays armed so the user can navigate elsewhere
+     * and retry — DUPLICATE_NAME on paste-to-source-folder is the canonical
+     * "wrong destination, try again" case (per Q5 in the issue body: let the
+     * server reject; no client-side pre-validation).
+     *
+     * Outcome paths mirror PR #186's [CopyOutcome] fork — the only diff vs the
+     * old immediate-fire `onCopyClick` is the source of `parentId` (now the
+     * user-chosen current folder) and the clipboard side effects.
+     */
+    private fun onPasteHereClick() {
+        val clipboard = _state.value.clipboardItem ?: return
+        val destinationParentId = _state.value.currentFolder?.id
         viewModelScope.launch {
             fileRepository.copyFile(
-                sourceFileId = item.id,
+                sourceFileId = clipboard.fileId,
                 sourceVersionId = null,
-                parentId = null,
+                parentId = destinationParentId,
                 name = null,
             )
                 .onSuccess { outcome ->
+                    // Clear clipboard on either success branch — paste fired,
+                    // user can re-Copy if they want to paste again elsewhere.
+                    _state.update { it.copy(clipboardItem = null) }
                     when (outcome) {
                         is CopyOutcome.SyncFileCopy -> {
                             eventChannel.send(FileBrowserEvent.ShowCopySuccessSnackbar)
@@ -1298,6 +1338,9 @@ class FileBrowserViewModel(
                     }
                 }
                 .onFailure { error ->
+                    // Intentionally NOT clearing the clipboard — the user
+                    // might want to retry the paste in a different folder
+                    // (typical case: DUPLICATE_NAME on paste-into-source).
                     eventChannel.send(
                         FileBrowserEvent.ShowError(error.toDispatchedUiText()),
                     )

@@ -221,6 +221,14 @@ data class FileBrowserState(
      * selected item.
      */
     val editGatingItemId: String? = null,
+    /**
+     * Issue #194 — armed clipboard item for the Copy → Paste here flow per Figma
+     * `1173:5025`. Non-null = floating Paste here button renders (above bottom-
+     * nav, replacing the upload FAB while armed). Null = no clipboard, default
+     * FAB visible. See [ClipboardItem] for v1 scope decisions (single item,
+     * FileBrowser-only, no persistence, auto-clear on successful paste only).
+     */
+    val clipboardItem: ClipboardItem? = null,
 )
 
 /**
