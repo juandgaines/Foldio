@@ -8,6 +8,9 @@ import com.plcoding.foldio.core.domain.crypto.FileDecryptor
 import com.plcoding.foldio.core.domain.util.Result
 import com.plcoding.foldio.downloads.data.DownloadCacheStore
 import com.plcoding.foldio.downloads.data.FileContentResolver
+import com.plcoding.foldio.downloads.data.database.DownloadDao
+import com.plcoding.foldio.downloads.data.database.DownloadEntity
+import kotlinx.coroutines.flow.MutableStateFlow
 import com.plcoding.foldio.filemanagement.domain.BatchOperationHandle
 import com.plcoding.foldio.filemanagement.domain.BatchOperationStatus
 import com.plcoding.foldio.filemanagement.domain.FileKind
@@ -83,6 +86,55 @@ internal class RecordingFileContentResolver(
 }
 
 /**
+ * In-memory [DownloadDao] for the External-Edit tests. Mirrors the production
+ * DAO contract for `byFileId` (the External-Edit cache-hit decrypt path's only
+ * reader). Use [seedRow] to stage a row with the per-version `wrappedDek` the
+ * cache-hit path needs.
+ */
+internal class FakeDownloadDao : DownloadDao {
+    private val rows = MutableStateFlow<List<DownloadEntity>>(emptyList())
+
+    fun seedRow(
+        fileId: String,
+        versionId: String,
+        wrappedDek: String,
+    ) {
+        rows.value = rows.value.filterNot { it.fileId == fileId } + DownloadEntity(
+            downloadId = "fake-$fileId",
+            fileId = fileId,
+            versionId = versionId,
+            displayName = "fake.bin",
+            state = "COMPLETED",
+            bytesDownloaded = 0L,
+            totalBytes = null,
+            localCiphertextPath = "file://fake/$fileId-$versionId",
+            sizeBytes = null,
+            createdAt = 0L,
+            lastAccessedAt = null,
+            errorReason = null,
+            wrappedDek = wrappedDek,
+        )
+    }
+
+    override suspend fun upsert(entity: DownloadEntity) {
+        rows.value = rows.value.filterNot { it.downloadId == entity.downloadId } + entity
+    }
+
+    override fun observeAll(): kotlinx.coroutines.flow.Flow<List<DownloadEntity>> = rows
+
+    override suspend fun byFileId(fileId: String): DownloadEntity? =
+        rows.value.firstOrNull { it.fileId == fileId }
+
+    override suspend fun touchLastAccessed(fileId: String, timestamp: Long) = Unit
+
+    override suspend fun updateDisplayNameIfPresent(fileId: String, displayName: String) = Unit
+
+    override suspend fun delete(fileId: String) {
+        rows.value = rows.value.filterNot { it.fileId == fileId }
+    }
+}
+
+/**
  * In-memory [DownloadCacheStore]. Seed via [seed] to simulate a download-gated
  * cache hit; an absent key is a miss. Records read calls so a test can assert
  * cache-first behaviour.
@@ -127,6 +179,16 @@ internal class RecordingFileDecryptor(
 ) : FileDecryptor {
     var decryptCount = 0
         private set
+    /** The `wrappedDek` passed to the most recent [decrypt] call. Lets the #188
+     *  cache-hit test assert the row's `wrappedDek` is what gets unwrapped. */
+    var lastWrappedDek: String? = null
+        private set
+    var lastVersionId: String? = null
+        private set
+
+    /** When non-null, the next [decrypt] call throws this — used by the #188
+     *  within-user DEK substitution test (chunk AEAD fails under a swapped wrap). */
+    var nextThrow: com.plcoding.foldio.core.domain.crypto.DecryptionException? = null
 
     override suspend fun decrypt(
         fileId: String,
@@ -135,6 +197,12 @@ internal class RecordingFileDecryptor(
         ciphertext: ByteArray,
     ): ByteArray {
         decryptCount++
+        lastWrappedDek = wrappedDek
+        lastVersionId = versionId
+        nextThrow?.let {
+            nextThrow = null
+            throw it
+        }
         return plaintext
     }
 }

@@ -11,6 +11,7 @@ import com.plcoding.foldio.upload.data.database.MIGRATION_3_4
 import com.plcoding.foldio.upload.data.database.MIGRATION_4_5
 import com.plcoding.foldio.upload.data.database.MIGRATION_7_8
 import com.plcoding.foldio.downloads.data.database.MIGRATION_5_6
+import com.plcoding.foldio.downloads.data.database.MIGRATION_8_9
 import com.plcoding.foldio.versioning.data.database.MIGRATION_6_7
 import com.plcoding.foldio.core.domain.crypto.MasterKeyStore
 import com.plcoding.foldio.core.data.coroutines.StandardDispatcherProvider
@@ -93,6 +94,7 @@ val coreModule = module {
                 MIGRATION_5_6,
                 MIGRATION_6_7,
                 MIGRATION_7_8,
+                MIGRATION_8_9,
             )
             // NB: do NOT add `.fallbackToDestructiveMigration(...)` here. With
             // `items` and `conflicts` populated post-Wave 2/3, `recent_searches`

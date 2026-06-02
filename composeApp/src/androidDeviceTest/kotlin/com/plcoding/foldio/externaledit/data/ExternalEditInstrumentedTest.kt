@@ -48,6 +48,7 @@ class ExternalEditInstrumentedTest {
     private lateinit var scheduler: RecordingBackgroundUploadScheduler
     private lateinit var cacheStore: FakeDownloadCacheStore
     private lateinit var decryptor: RecordingFileDecryptor
+    private lateinit var downloadDao: FakeDownloadDao
     private lateinit var coordinator: ExternalEditCoordinator
     private lateinit var fakeFiles: FakeFileRepository
 
@@ -60,12 +61,14 @@ class ExternalEditInstrumentedTest {
         scheduler = RecordingBackgroundUploadScheduler()
         cacheStore = FakeDownloadCacheStore()
         decryptor = RecordingFileDecryptor()
+        downloadDao = FakeDownloadDao()
         val dispatchers = TestDispatchers()
         val editTempStore = EditTempStore(context, silentLogger)
         fakeFiles = FakeFileRepository(mutableMapOf("doc-1" to item))
         coordinator = ExternalEditCoordinator(
             fileRepository = fakeFiles,
             downloadCacheStore = cacheStore,
+            downloadDao = downloadDao,
             fileDecryptor = decryptor,
             fileContentResolver = resolver,
             backgroundUploadScheduler = scheduler,

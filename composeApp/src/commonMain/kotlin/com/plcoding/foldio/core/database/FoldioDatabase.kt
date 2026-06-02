@@ -30,7 +30,7 @@ import com.plcoding.foldio.versioning.data.database.VersionEntity
         DownloadEntity::class,
         VersionEntity::class,
     ],
-    version = 8
+    version = 9
 )
 @ConstructedBy(FoldioDatabaseConstructor::class)
 abstract class FoldioDatabase : RoomDatabase() {
