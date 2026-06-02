@@ -1,0 +1,300 @@
+package com.plcoding.foldio.conflicts.presentation
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.plcoding.foldio.conflicts.domain.ConflictRecord
+import com.plcoding.foldio.conflicts.domain.ConflictRepository
+import com.plcoding.foldio.conflicts.domain.ConflictResolutionError
+import com.plcoding.foldio.core.designsystem.components.VersionDeviceKind
+import com.plcoding.foldio.core.domain.util.Result
+import com.plcoding.foldio.core.presentation.util.UiText
+import com.plcoding.foldio.core.presentation.util.formatFileSize
+import com.plcoding.foldio.filemanagement.domain.FileRepository
+import foldio.composeapp.generated.resources.Res
+import foldio.composeapp.generated.resources.conflict_d2_discard_snackbar
+import foldio.composeapp.generated.resources.conflict_d2_save_as_new_snackbar
+import foldio.composeapp.generated.resources.conflict_resolved_keep_both_snackbar
+import foldio.composeapp.generated.resources.conflict_resolved_keep_mine_snackbar
+import foldio.composeapp.generated.resources.conflict_resolved_keep_theirs_snackbar
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.onStart
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+/**
+ * ViewModel for the W5' conflict-resolution modal dialog.
+ *
+ * Lifecycle:
+ *  - Constructed with a primitive `fileId` (extracted at the nav `composable<>`
+ *    layer per [[feedback_presentation_patterns]] — no `SavedStateHandle`, no
+ *    Route imports).
+ *  - On first [state] subscription, loads the `ConflictRecord` from
+ *    [ConflictRepository.observeConflicts] (Room-backed; AC-W5p-PERF-001
+ *    300ms target is met because we read locally, not over the wire) and
+ *    pre-formats both [VersionCellData] rows.
+ *  - The dialog's variant (D1 EditEdit / D2 DeletedElsewhere) is driven by
+ *    `ConflictRecord.Detection` — the dialog does an exhaustive `when` on it,
+ *    not on `theirsVersionId == null`.
+ *
+ * Resolution actions ([OnKeepMine] / [OnKeepBoth] / [OnKeepTheirs] / [OnDiscard]
+ * / [OnSaveAsNew]) follow the same pattern:
+ *  1. Set `isLoading = true` (disables CTAs + × per AC-W5p-B-011).
+ *  2. Call the repository.
+ *  3. On Success → emit [ConflictResolutionEvent.DismissWithSuccess] with the
+ *     correct snackbar string for the chosen flow.
+ *  4. On Failure → emit [ConflictResolutionEvent.ShowError] mapped via
+ *     [toConflictResolutionUiText]; KEEP the dialog open (AC-W5p-B-043).
+ *  5. Always clear `isLoading` in `finally`.
+ *
+ * The VM never imports nav Route classes; the host extracts the route at the
+ * `composable<>` layer and passes `fileId` via Koin `parametersOf(...)`.
+ *
+ * StateFlow pattern matches [[feedback_vm_onstart_pattern]] — bootstrap inside
+ * the `_state.onStart {}` flow operator, guarded by [observersStarted] to
+ * survive `WhileSubscribed` grace re-subscriptions.
+ */
+internal class ConflictResolutionViewModel(
+    private val fileId: String,
+    private val conflictRepository: ConflictRepository,
+    private val fileRepository: FileRepository,
+) : ViewModel() {
+
+    private val _state = MutableStateFlow(ConflictResolutionState(fileId = fileId))
+
+    /**
+     * Latest [ConflictRecord] snapshot for [fileId]. Held in addition to
+     * [_state] so the resolution actions have access to opaque IDs
+     * ([ConflictRecord.mineVersionId], [ConflictRecord.Detection.EditEdit.theirsVersionId])
+     * that the UI [ConflictResolutionState] deliberately doesn't carry (state
+     * holds rendering data, not wire ids).
+     */
+    private var latestRecord: ConflictRecord? = null
+
+    private var observersStarted = false
+
+    val state: StateFlow<ConflictResolutionState> = _state
+        .onStart {
+            if (observersStarted) return@onStart
+            observersStarted = true
+            loadConflict()
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(SUBSCRIPTION_TIMEOUT_MS),
+            initialValue = _state.value,
+        )
+
+    private val eventChannel = Channel<ConflictResolutionEvent>(capacity = Channel.BUFFERED)
+    val events = eventChannel.receiveAsFlow()
+
+    fun onAction(action: ConflictResolutionAction) {
+        when (action) {
+            ConflictResolutionAction.OnKeepMine -> keepMine()
+            ConflictResolutionAction.OnKeepBoth -> keepBoth()
+            ConflictResolutionAction.OnKeepTheirs -> keepTheirs()
+            ConflictResolutionAction.OnDiscard -> discardLocal()
+            ConflictResolutionAction.OnSaveAsNew -> saveAsNew()
+            ConflictResolutionAction.OnDismiss -> dispatch(ConflictResolutionEvent.Dismiss)
+        }
+    }
+
+    // ------------------------------------------------------------------------
+    // Bootstrap
+    // ------------------------------------------------------------------------
+
+    /**
+     * One-shot Room read of the `ConflictRecord` for [fileId]. Uses `.first {}`
+     * because the dialog needs the data once at open; subsequent SSE-driven
+     * mutations (e.g. a parallel device resolved this conflict) surface via the
+     * Sync screen's collector, which dismisses the dialog through the nav stack
+     * when the conflict disappears from the durable feed (host responsibility).
+     *
+     * A missing record (`null`) flags [ConflictResolutionState.isMissing] so the
+     * dialog renders a small "no longer available" state instead of hanging.
+     */
+    private fun loadConflict() {
+        viewModelScope.launch {
+            val record = conflictRepository.observeConflicts()
+                .first()
+                .firstOrNull { it.fileId == fileId }
+            if (record == null) {
+                _state.update { it.copy(isMissing = true) }
+                return@launch
+            }
+            latestRecord = record
+            // Resolve the file display name from FileRepository (Room-only;
+            // the conflicting file is already cached because the device synced
+            // it). A miss falls back to empty — the dialog substitutes a
+            // generic name.
+            val fileName = fileRepository.getCachedItem(fileId)?.name ?: ""
+            _state.update {
+                it.copy(
+                    fileName = fileName,
+                    detection = record.detection,
+                    mineCell = record.toMineCell(),
+                    theirsCell = record.toTheirsCellOrNull(),
+                )
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------------
+    // Resolution actions
+    // ------------------------------------------------------------------------
+
+    private fun keepMine() {
+        val record = currentRecordOrNull() ?: return
+        val mineVersionId = record.mineVersionId ?: return
+        val detection = record.detection as? ConflictRecord.Detection.EditEdit ?: return
+        // baseVersionId is the EditEdit theirs side per docs/backend-api/10-conflict-resolution.md
+        // ("the version the user is competing against"). The repository implementation owns the
+        // exact wire mapping; the VM only forwards the three opaque ids.
+        launchResolution(
+            successMessage = UiText.Resource(Res.string.conflict_resolved_keep_mine_snackbar),
+        ) {
+            conflictRepository.keepMine(
+                fileId = fileId,
+                mineVersionId = mineVersionId,
+                baseVersionId = detection.theirsVersionId,
+            )
+        }
+    }
+
+    private fun keepTheirs() {
+        val record = currentRecordOrNull() ?: return
+        val detection = record.detection as? ConflictRecord.Detection.EditEdit ?: return
+        launchResolution(
+            successMessage = UiText.Resource(Res.string.conflict_resolved_keep_theirs_snackbar),
+        ) {
+            conflictRepository.keepTheirs(
+                fileId = fileId,
+                baseVersionId = detection.theirsVersionId,
+            )
+        }
+    }
+
+    private fun keepBoth() {
+        val record = currentRecordOrNull() ?: return
+        val mineVersionId = record.mineVersionId ?: return
+        val detection = record.detection as? ConflictRecord.Detection.EditEdit ?: return
+        launchResolution(
+            successMessage = UiText.Resource(Res.string.conflict_resolved_keep_both_snackbar),
+        ) {
+            conflictRepository.keepBoth(
+                fileId = fileId,
+                mineVersionId = mineVersionId,
+                baseVersionId = detection.theirsVersionId,
+            )
+        }
+    }
+
+    private fun discardLocal() {
+        // D2 — no server call (the file is already gone). Repository wipes the
+        // pending upload row + cached plaintext + conflict row.
+        launchResolution(
+            successMessage = UiText.Resource(Res.string.conflict_d2_discard_snackbar),
+        ) {
+            conflictRepository.discardLocal(fileId)
+        }
+    }
+
+    private fun saveAsNew() {
+        // D2 — client-side enqueue of a brand-new upload under "{original} (recovered)".
+        launchResolution(
+            successMessage = UiText.Resource(Res.string.conflict_d2_save_as_new_snackbar),
+        ) {
+            conflictRepository.saveAsNew(fileId)
+        }
+    }
+
+    /**
+     * Common launch wrapper for the five resolution paths. Sets the loading
+     * flag before the call, surfaces success / failure via one-shot events,
+     * keeps the dialog open on failure (AC-W5p-B-043), and always clears the
+     * flag — including on a `CancellationException`, which is rethrown so VM
+     * teardown cancels in-flight resolutions cleanly.
+     */
+    private fun launchResolution(
+        successMessage: UiText,
+        operation: suspend () -> Result<Unit, ConflictResolutionError>,
+    ) {
+        if (_state.value.isLoading) return
+        _state.update { it.copy(isLoading = true) }
+        viewModelScope.launch {
+            try {
+                when (val result = operation()) {
+                    is Result.Success -> dispatch(
+                        ConflictResolutionEvent.DismissWithSuccess(successMessage),
+                    )
+                    is Result.Failure -> dispatch(
+                        ConflictResolutionEvent.ShowError(
+                            message = result.error.toConflictResolutionUiText(),
+                        ),
+                    )
+                }
+            } finally {
+                _state.update { it.copy(isLoading = false) }
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------------
+    // Helpers
+    // ------------------------------------------------------------------------
+
+    private fun currentRecordOrNull(): ConflictRecord? = latestRecord
+
+    private companion object {
+        const val SUBSCRIPTION_TIMEOUT_MS = 5_000L
+    }
+
+    private fun dispatch(event: ConflictResolutionEvent) {
+        viewModelScope.launch { eventChannel.send(event) }
+    }
+
+    // ------------------------------------------------------------------------
+    // Mapping helpers
+    // ------------------------------------------------------------------------
+
+    private fun ConflictRecord.toMineCell(): VersionCellData {
+        return VersionCellData(
+            deviceName = UiText.DynamicString(mineDeviceName.orEmpty()),
+            deviceKind = deviceKindFor(mineDeviceName),
+            timestamp = UiText.DynamicString(detectedAt),
+            sizeLabel = UiText.DynamicString(formatFileSize(mineSizeBytes ?: 0L)),
+        )
+    }
+
+    private fun ConflictRecord.toTheirsCellOrNull(): VersionCellData? {
+        if (detection !is ConflictRecord.Detection.EditEdit) return null
+        return VersionCellData(
+            deviceName = UiText.DynamicString(theirsDeviceName.orEmpty()),
+            deviceKind = deviceKindFor(theirsDeviceName),
+            timestamp = UiText.DynamicString(detectedAt),
+            sizeLabel = UiText.DynamicString(formatFileSize(theirsSizeBytes ?: 0L)),
+        )
+    }
+
+    /**
+     * Heuristic device-kind derivation — mirrors [com.plcoding.foldio.versioning.presentation.FileVersionsViewModel]
+     * since the backend doesn't yet expose a structured device-class field.
+     * `null` / unrecognised → OTHER (renders the generic Devices glyph).
+     */
+    private fun deviceKindFor(deviceName: String?): VersionDeviceKind {
+        val lower = deviceName?.lowercase() ?: return VersionDeviceKind.OTHER
+        return when {
+            "mac" in lower || "book" in lower || "laptop" in lower ||
+                "windows" in lower || "linux" in lower -> VersionDeviceKind.LAPTOP
+            "ipad" in lower || "tablet" in lower -> VersionDeviceKind.TABLET
+            "iphone" in lower || "pixel" in lower || "phone" in lower ||
+                "android" in lower || "galaxy" in lower -> VersionDeviceKind.PHONE
+            else -> VersionDeviceKind.OTHER
+        }
+    }
+}
