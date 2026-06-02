@@ -397,3 +397,78 @@ internal class FakeFileRepository(
     }
     override suspend fun invalidateAll() = Unit
 }
+
+/**
+ * Cache-only [com.plcoding.foldio.versioning.domain.VersionRepository] fake for
+ * the W5' preview pivot (#165 / #172). Only [getCachedVersions] is exercised
+ * by the External-Edit coordinator (used by `cachedVersion(...)` to look up
+ * a past version's plaintext size for the SAF queryDocument cursor). Every
+ * other repository surface area is unused here.
+ */
+internal class FakeVersionRepository(
+    val versionsByFile: MutableMap<String, List<com.plcoding.foldio.versioning.domain.Version>> = mutableMapOf(),
+) : com.plcoding.foldio.versioning.domain.VersionRepository {
+
+    override fun observeVersions(fileId: String): kotlinx.coroutines.flow.Flow<List<com.plcoding.foldio.versioning.domain.Version>> =
+        kotlinx.coroutines.flow.emptyFlow()
+
+    override suspend fun getCachedVersions(fileId: String): List<com.plcoding.foldio.versioning.domain.Version> =
+        versionsByFile[fileId].orEmpty()
+
+    override suspend fun refreshVersions(fileId: String): Result<Unit, DataError> =
+        Result.Failure(DataError.Local.UNKNOWN)
+
+    override suspend fun onItemUpdated(fileId: String) = Unit
+
+    override suspend fun getDownloadUrl(
+        fileId: String,
+        versionId: String,
+    ): Result<com.plcoding.foldio.downloads.domain.DownloadUrlInfo, DataError> =
+        Result.Failure(DataError.Local.UNKNOWN)
+
+    override suspend fun restoreVersion(
+        fileId: String,
+        versionId: String,
+    ): Result<Unit, DataError> =
+        Result.Failure(DataError.Local.UNKNOWN)
+
+    override suspend fun setPinned(
+        fileId: String,
+        versionId: String,
+        pinned: Boolean,
+    ): Result<Unit, DataError> =
+        Result.Failure(DataError.Local.UNKNOWN)
+
+    override suspend fun deleteVersion(
+        fileId: String,
+        versionId: String,
+    ): Result<Unit, DataError> =
+        Result.Failure(DataError.Local.UNKNOWN)
+
+    override suspend fun cleanupNonPinnedVersions(fileId: String): Result<Int, DataError> =
+        Result.Failure(DataError.Local.UNKNOWN)
+}
+
+/** Stub [com.plcoding.foldio.versioning.domain.Version] for past-version tests. */
+internal fun stubVersion(
+    id: String = "v-1",
+    fileId: String = "doc-1",
+    versionNumber: Int = 1,
+    plaintextSize: Long = 42L,
+    wrappedDek: String = "wrap-$id",
+    isCurrent: Boolean = false,
+): com.plcoding.foldio.versioning.domain.Version =
+    com.plcoding.foldio.versioning.domain.Version(
+        id = id,
+        fileId = fileId,
+        versionNumber = versionNumber,
+        sizeBytes = plaintextSize + 32, // envelope size > plaintext (AEAD overhead)
+        plaintextSize = plaintextSize,
+        chunkSize = 1024 * 1024,
+        chunkCount = 1,
+        createdAt = Instant.fromEpochSeconds(1_700_000_000L),
+        deviceName = "Test Device",
+        isPinned = false,
+        isCurrent = isCurrent,
+        wrappedDek = wrappedDek,
+    )

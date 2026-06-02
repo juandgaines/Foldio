@@ -89,6 +89,7 @@ class ExternalEditCoordinatorRestoreRaceTest {
         fakeFiles = FakeFileRepository(mutableMapOf("doc-1" to preRestore))
         coordinator = ExternalEditCoordinator(
             fileRepository = fakeFiles,
+            versionRepository = FakeVersionRepository(),
             downloadCacheStore = cacheStore,
             downloadDao = downloadDao,
             fileDecryptor = decryptor,

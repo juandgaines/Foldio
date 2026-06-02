@@ -51,6 +51,7 @@ class ExternalEditInstrumentedTest {
     private lateinit var downloadDao: FakeDownloadDao
     private lateinit var coordinator: ExternalEditCoordinator
     private lateinit var fakeFiles: FakeFileRepository
+    private lateinit var fakeVersions: FakeVersionRepository
 
     @Before
     fun setUp() {
@@ -65,8 +66,21 @@ class ExternalEditInstrumentedTest {
         val dispatchers = TestDispatchers()
         val editTempStore = EditTempStore(context, silentLogger)
         fakeFiles = FakeFileRepository(mutableMapOf("doc-1" to item))
+        // Past-version metadata for the W5' preview pivot (#165 / #172). The
+        // current Item's plaintext size is the encrypted envelope on S3; for a
+        // past-version queryDocument we want the cleartext byte count, which
+        // lives on the cached Version row.
+        fakeVersions = FakeVersionRepository(
+            versionsByFile = mutableMapOf(
+                "doc-1" to listOf(
+                    stubVersion(id = "v-current", fileId = "doc-1", versionNumber = 2, plaintextSize = 42L, isCurrent = true),
+                    stubVersion(id = "v-past", fileId = "doc-1", versionNumber = 1, plaintextSize = 17L),
+                ),
+            ).toMutableMap(),
+        )
         coordinator = ExternalEditCoordinator(
             fileRepository = fakeFiles,
+            versionRepository = fakeVersions,
             downloadCacheStore = cacheStore,
             downloadDao = downloadDao,
             fileDecryptor = decryptor,
@@ -239,5 +253,106 @@ class ExternalEditInstrumentedTest {
         assertEquals(1, cacheStore.readCount, "cache must be consulted first")
         assertEquals(0, decryptor.decryptCount, "no local decrypt on a cache miss")
         assertEquals(1, resolver.loadCount, "cache miss must fall back to loadPlaintext")
+    }
+
+    // ──────────────────────────────────────────────────────────────────────
+    // W5' preview pivot — past-version docId parsing (#165 / #172).
+    // ──────────────────────────────────────────────────────────────────────
+
+    @Test
+    fun queryDocument_past_version_reports_version_plaintext_size_and_read_only_flags() {
+        // Composite docId "$fileId#$versionId" → SAF cursor must report the
+        // version-specific plaintext size (17L from the seeded v-past) and
+        // omit FLAG_SUPPORTS_WRITE so the viewer can't write back.
+        val provider = FoldioDocumentsProvider()
+
+        val cursor = provider.queryDocument("doc-1#v-past", null)
+        assertTrue(cursor.moveToFirst(), "expected one metadata row for past version")
+
+        fun col(name: String) = cursor.getColumnIndex(name)
+        // The provider must echo the FULL composite docId back so SAF routes
+        // openDocument callbacks through the same parser.
+        assertEquals("doc-1#v-past", cursor.getString(col(Document.COLUMN_DOCUMENT_ID)))
+        assertEquals("notes.txt", cursor.getString(col(Document.COLUMN_DISPLAY_NAME)))
+        assertEquals(17L, cursor.getLong(col(Document.COLUMN_SIZE)), )
+        val flags = cursor.getInt(col(Document.COLUMN_FLAGS))
+        assertTrue(
+            flags and Document.FLAG_SUPPORTS_WRITE == 0,
+            "past-version queryDocument must NOT advertise FLAG_SUPPORTS_WRITE — " +
+                "the historical version is immutable and a write-mode open would " +
+                "incoherently mint a new version of an old one.",
+        )
+        cursor.close()
+
+        assertEquals(0, resolver.loadCount, "metadata query must not decrypt")
+    }
+
+    @Test
+    fun queryDocument_legacy_bare_fileId_still_writable_and_uses_item_size() {
+        // Back-compat: a docId with no '#' separator is the original Edit
+        // shape (no versionId encoded). Cursor must report FLAG_SUPPORTS_WRITE
+        // and use the parent Item's size, not any version's plaintextSize.
+        val provider = FoldioDocumentsProvider()
+
+        val cursor = provider.queryDocument("doc-1", null)
+        assertTrue(cursor.moveToFirst())
+
+        fun col(name: String) = cursor.getColumnIndex(name)
+        assertEquals("doc-1", cursor.getString(col(Document.COLUMN_DOCUMENT_ID)))
+        assertEquals(42L, cursor.getLong(col(Document.COLUMN_SIZE)))
+        val flags = cursor.getInt(col(Document.COLUMN_FLAGS))
+        assertTrue(
+            flags and Document.FLAG_SUPPORTS_WRITE != 0,
+            "legacy bare-fileId docId must keep current-version Edit semantics " +
+                "(write support; close-listener captures the new version)",
+        )
+        cursor.close()
+    }
+
+    @Test
+    fun decryptToTempForVersion_targets_requested_version_not_currentVersionId() = runTest {
+        // The decisive past-version test: requesting v-past must drive the
+        // network leg with versionId = "v-past", not currentVersionId.
+        val temp = coordinator.decryptToTempForVersion("doc-1", "v-past")
+        assertNotNull(temp, "past-version decrypt should produce a temp")
+
+        assertEquals(
+            "v-past",
+            resolver.lastVersionId,
+            "loadPlaintext must be called with the explicit past versionId — " +
+                "the file's current versionId would silently substitute the wrong " +
+                "version's bytes.",
+        )
+        // No pin, no upload-on-close — past-version opens are read-only.
+        assertEquals(
+            0,
+            scheduler.enqueueExternalEditCount,
+            "decrypt-only for past version must not enqueue an upload",
+        )
+        // Per-version temp file path so a concurrent Edit of the current
+        // version doesn't share storage with the View of v-past.
+        val pastTemp = EditTempStore(context, silentLogger)
+            .tempFileFor(ExternalEditCoordinator.composeDocId("doc-1", "v-past"))
+        assertEquals(pastTemp.absolutePath, temp.absolutePath)
+        // Clean up.
+        EditTempStore(context, silentLogger).wipe(temp)
+    }
+
+    @Test
+    fun docId_parse_round_trips_through_compose() {
+        // Canonical compose/parse pair lives on the coordinator's companion;
+        // tested here because the provider + editor BOTH route through it.
+        val composite = ExternalEditCoordinator.composeDocId("file-uuid", "v-7")
+        assertEquals("file-uuid#v-7", composite)
+
+        val (fileId, versionId) = ExternalEditCoordinator.parseDocId(composite)
+        assertEquals("file-uuid", fileId)
+        assertEquals("v-7", versionId)
+
+        // Legacy bare-fileId form: parse returns null versionId so the
+        // provider routes through the original Edit current-version path.
+        val (legacyFile, legacyVersion) = ExternalEditCoordinator.parseDocId("file-uuid")
+        assertEquals("file-uuid", legacyFile)
+        assertEquals(null, legacyVersion)
     }
 }
