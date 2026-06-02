@@ -141,23 +141,14 @@ fun NavGraphBuilder.homeNavGraph(navController: NavController) {
                             )
                         )
                     }
-                    // Issue #182 — per-row action snackbars (Copy / Delete /
+                    // Issue #182 — per-row action snackbars (Delete /
                     // Download / Share-not-yet / Open-in-Files). All short
                     // duration; failures use Long like FileBrowser.
-                    HomeEvent.ShowCopySuccessSnackbar -> {
-                        snackbarHostState.currentSnackbarData?.dismiss()
-                        snackbarHostState.showSnackbar(
-                            message = getString(Res.string.file_copy_success),
-                            duration = SnackbarDuration.Short,
-                        )
-                    }
-                    HomeEvent.ShowCopyInflightSnackbar -> {
-                        snackbarHostState.currentSnackbarData?.dismiss()
-                        snackbarHostState.showSnackbar(
-                            message = getString(Res.string.file_copy_folder_started),
-                            duration = SnackbarDuration.Short,
-                        )
-                    }
+                    // Issue #194 (scope correction): Copy on Home no longer
+                    // emits a snackbar — it stages to the app-global clipboard
+                    // and the Paste here button on Files is the user-facing
+                    // confirmation. ShowCopySuccessSnackbar /
+                    // ShowCopyInflightSnackbar branches removed.
                     HomeEvent.ShowDeleteSuccessSnackbar -> {
                         snackbarHostState.currentSnackbarData?.dismiss()
                         snackbarHostState.showSnackbar(
@@ -576,20 +567,10 @@ fun NavGraphBuilder.homeNavGraph(navController: NavController) {
                         }
                     }
                     // Issue #182 — per-row action snackbars (same shapes as Home).
-                    RecentsEvent.ShowCopySuccessSnackbar -> {
-                        snackbarHostState.currentSnackbarData?.dismiss()
-                        snackbarHostState.showSnackbar(
-                            message = getString(Res.string.file_copy_success),
-                            duration = SnackbarDuration.Short,
-                        )
-                    }
-                    RecentsEvent.ShowCopyInflightSnackbar -> {
-                        snackbarHostState.currentSnackbarData?.dismiss()
-                        snackbarHostState.showSnackbar(
-                            message = getString(Res.string.file_copy_folder_started),
-                            duration = SnackbarDuration.Short,
-                        )
-                    }
+                    // Issue #194 (scope correction): Copy on Recents no longer
+                    // emits a snackbar — stages to the app-global clipboard
+                    // for paste on Files. ShowCopySuccessSnackbar /
+                    // ShowCopyInflightSnackbar branches removed.
                     RecentsEvent.ShowDeleteSuccessSnackbar -> {
                         snackbarHostState.currentSnackbarData?.dismiss()
                         snackbarHostState.showSnackbar(

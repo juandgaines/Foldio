@@ -6,8 +6,11 @@ sealed interface RecentsEvent {
     data class NavigateToItem(val itemId: String, val parentId: String?) : RecentsEvent
 
     // Issue #182 — per-row action-sheet outcomes. Mirrors HomeEvent.
-    data object ShowCopySuccessSnackbar : RecentsEvent
-    data object ShowCopyInflightSnackbar : RecentsEvent
+    // Issue #194 (scope correction): Copy stages to the app-global clipboard
+    // and fires no snackbar from Recents — the visible Paste here button on
+    // Files is the user-facing confirmation. ShowCopySuccessSnackbar and
+    // ShowCopyInflightSnackbar are no longer emitted from Recents and have
+    // been removed.
     data object ShowDeleteSuccessSnackbar : RecentsEvent
     data class ShowDownloadStartedSnackbar(val displayName: String) : RecentsEvent
     data class ShowError(val message: UiText) : RecentsEvent

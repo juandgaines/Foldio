@@ -225,8 +225,18 @@ data class FileBrowserState(
      * Issue #194 — armed clipboard item for the Copy → Paste here flow per Figma
      * `1173:5025`. Non-null = floating Paste here button renders (above bottom-
      * nav, replacing the upload FAB while armed). Null = no clipboard, default
-     * FAB visible. See [ClipboardItem] for v1 scope decisions (single item,
-     * FileBrowser-only, no persistence, auto-clear on successful paste only).
+     * FAB visible.
+     *
+     * After the scope correction landed (PR #195 feedback): this field is a
+     * **mirror** of the app-global
+     * [com.plcoding.foldio.filemanagement.domain.clipboard.CopyClipboard]
+     * singleton, kept in lockstep via the VM's `observeClipboard` collector
+     * (started in `init {}` so it tracks even before the screen subscribes).
+     * The mirror exists so the screen's existing `state.clipboardItem != null`
+     * wire-up keeps working without exposing a second flow; the source of
+     * truth is the singleton, which Home + Recents also stage into. See
+     * [ClipboardItem] for v1 scope decisions (single item, in-memory only,
+     * auto-clear on successful paste, no UI cancel gesture).
      */
     val clipboardItem: ClipboardItem? = null,
 )

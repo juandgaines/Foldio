@@ -83,6 +83,8 @@ class FileBrowserViewModelTest {
         uploadProgressObserver: FakeUploadProgressObserver = FakeUploadProgressObserver(),
         downloadRepository: FakeDownloadRepository = FakeDownloadRepository(),
         externalEditor: FakeExternalEditor = FakeExternalEditor(),
+        copyClipboard: com.plcoding.foldio.filemanagement.domain.clipboard.CopyClipboard =
+            com.plcoding.foldio.filemanagement.domain.clipboard.InMemoryCopyClipboard(),
     ) = FileBrowserViewModel(
         fileRepository = fileRepository,
         networkObserver = networkObserver,
@@ -93,6 +95,7 @@ class FileBrowserViewModelTest {
         batchUploadAggregator = BatchUploadAggregator(),
         downloadRepository = downloadRepository,
         externalEditor = externalEditor,
+        copyClipboard = copyClipboard,
     )
 
     // --- UPG-002-015 / UPG-002-016: Sort state transitions -------------------
@@ -871,6 +874,59 @@ class FileBrowserViewModelTest {
         // Source-was-deleted case: clipboard still armed; user can clear
         // manually by re-copying a different item, or wait for v1.1 X gesture.
         assertEquals(item.id, viewModel.state.value.clipboardItem?.fileId)
+    }
+
+    @Test
+    fun `external stage via shared CopyClipboard surfaces Paste here on Files`() = runTest {
+        // Simulates the cross-VM flow: Home / Recents call CopyClipboard.stage
+        // directly (no FileBrowser action involved) → the FileBrowser VM's
+        // observeClipboard mirror fires → state.clipboardItem reflects it →
+        // OnPasteHereClick fires copyFile with current folder.
+        val clipboard = com.plcoding.foldio.filemanagement.domain.clipboard.InMemoryCopyClipboard()
+        val sourceItem = sampleItems(1).first()
+        val destinationFolder = sampleItems(1).first().copy(
+            id = "destination",
+            name = "Inbox",
+            type = FileType.FOLDER,
+        )
+        val newItem = sourceItem.copy(id = "src-copy", parentId = destinationFolder.id)
+        val repository = FakeFileRepository().apply {
+            nextCopyFileResult = Result.Success(
+                com.plcoding.foldio.filemanagement.domain.CopyOutcome.SyncFileCopy(
+                    item = newItem,
+                    newVersionId = "v-new",
+                ),
+            )
+        }
+        val viewModel = createViewModel(
+            fileRepository = repository,
+            copyClipboard = clipboard,
+        )
+
+        // External stage — emulating Home or Recents.
+        clipboard.stage(
+            com.plcoding.foldio.filemanagement.presentation.browser.ClipboardItem(
+                fileId = sourceItem.id,
+                displayName = sourceItem.name,
+                kind = sourceItem.type,
+            ),
+        )
+        // Navigate inside Files to a destination folder.
+        viewModel.onAction(FileBrowserAction.NavigateToFolder(destinationFolder))
+
+        viewModel.events.test {
+            viewModel.onAction(FileBrowserAction.OnPasteHereClick)
+            assertIs<FileBrowserEvent.ShowCopySuccessSnackbar>(awaitItem())
+            expectNoEvents()
+        }
+
+        // Single API call, with parentId = the folder the user paste-ed into.
+        assertEquals(1, repository.copyFileCalls.size)
+        val call = repository.copyFileCalls.first()
+        assertEquals(sourceItem.id, call.sourceFileId)
+        assertEquals(destinationFolder.id, call.parentId)
+        // Clipboard auto-cleared on success.
+        assertNull(clipboard.clipboard.value)
     }
 
     @Test
