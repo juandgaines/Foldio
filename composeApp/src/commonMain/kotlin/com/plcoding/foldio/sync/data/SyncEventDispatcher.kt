@@ -283,7 +283,7 @@ internal class SyncEventDispatcher(
                 ConflictRecord(
                     fileId = event.fileId,
                     mineVersionId = event.mineVersionId,
-                    theirsVersionId = event.theirsVersionId,
+                    detection = ConflictRecord.Detection.EditEdit(event.theirsVersionId),
                     kind = null,
                     status = ConflictRecord.STATUS_DETECTED,
                     detectedAt = event.mineModifiedAt

@@ -8,12 +8,22 @@ import androidx.room.PrimaryKey
  * semantics enforced by the PK constraint (UPG-R4-011). Room auto-indexes
  * primary-key columns, so no explicit `@Index` is needed for the
  * `deleteConflict(fileId)` and upsert lookups R4 performs.
+ *
+ * ## W5' schema (v9 → v10)
+ *
+ * Splits the original `theirsVersionId: String` (NOT NULL) into a typed pair:
+ *  - [detectionKind] — `"EDIT_EDIT"` or `"DELETED_ELSEWHERE"` per
+ *    `ConflictRecord.Companion.DETECTION_*`. Migration_9_10 backfills existing
+ *    rows with the EDIT_EDIT default (R4 only modeled the D1 path).
+ *  - [theirsVersionId] — now nullable; null for `DELETED_ELSEWHERE`, non-null
+ *    for `EDIT_EDIT`. The mapper enforces this invariant at the domain boundary.
  */
 @Entity(tableName = "conflicts")
 data class ConflictEntity(
     @PrimaryKey val fileId: String,
     val mineVersionId: String?,
-    val theirsVersionId: String,
+    val theirsVersionId: String?,
+    val detectionKind: String,
     val kind: String?,
     val status: String,
     val detectedAt: String,

@@ -1570,7 +1570,7 @@ private fun conflictRecord(
 ): ConflictRecord = ConflictRecord(
     fileId = fileId,
     mineVersionId = "mine-$fileId",
-    theirsVersionId = "theirs-$fileId",
+    detection = ConflictRecord.Detection.EditEdit(theirsVersionId = "theirs-$fileId"),
     kind = null,
     status = status,
     detectedAt = "1970-01-01T00:00:00Z",

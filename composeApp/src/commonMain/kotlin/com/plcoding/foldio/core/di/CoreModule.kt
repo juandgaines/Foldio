@@ -6,6 +6,7 @@ import com.plcoding.foldio.auth.data.token.installTokenInterceptor
 import com.plcoding.foldio.auth.domain.SessionEventBus
 import com.plcoding.foldio.auth.domain.SessionManager
 import com.plcoding.foldio.conflicts.data.database.MIGRATION_1_2
+import com.plcoding.foldio.conflicts.data.database.MIGRATION_9_10
 import com.plcoding.foldio.filemanagement.data.database.MIGRATION_2_3
 import com.plcoding.foldio.upload.data.database.MIGRATION_3_4
 import com.plcoding.foldio.upload.data.database.MIGRATION_4_5
@@ -95,6 +96,7 @@ val coreModule = module {
                 MIGRATION_6_7,
                 MIGRATION_7_8,
                 MIGRATION_8_9,
+                MIGRATION_9_10,
             )
             // NB: do NOT add `.fallbackToDestructiveMigration(...)` here. With
             // `items` and `conflicts` populated post-Wave 2/3, `recent_searches`
