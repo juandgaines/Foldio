@@ -4,3 +4,4 @@
 - [R5.2b Worker Key Slot Acceptance](r5_2b_acceptance_verification.md) — PASS-WITH-NOTES at HEAD f26147d: 43 PASS, 3 FAIL (non-blocking infra), 7 SKIP; all SECURITY+LIFECYCLE pass; cleared for merge
 - [W5a-1 Sync Shell Acceptance](w5a1_sync_shell_verification.md) — 38 PASS, 1 PARTIAL (synced-empty copy divergence), 0 FAIL; cleared for merge pending deviation record
 - [W5a-2 Transfers Feed Acceptance](w5a2_transfers_feed_verification.md) — 53 PASS, 0 FAIL, 1 PARTIAL (TAB-001 tablet layout deferred to W6); cleared for merge with 2 deviation records
+- [AC-005 File Versioning Acceptance](ac005_file_versioning_verification.md) — ACCEPTED-WITH-DEVIATIONS at HEAD da67502: 56 PASS, 3 PARTIAL (pagination/preview/URL-retry), 0 FAIL; cleared for merge

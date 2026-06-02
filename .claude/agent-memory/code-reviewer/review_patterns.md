@@ -362,6 +362,35 @@ These came out of the maintainer's line-by-line review of PR #110. Add them to t
 
 ---
 
+## ADR-023 Per-version DEK Migration Review (2026-06-01) — confirmed patterns
+
+### Crypto migration: test must be updated when crypto contract changes
+
+When a migration changes a crypto primitive from deterministic (HKDF-derived nonces) to random (CSPRNG nonces), any test that previously asserted "same plaintext → same ciphertext" will ALWAYS fail after the migration and must be updated to test the correct invariant (RESUME identity: re-PUT uses the same bytes, not re-encrypt-to-same-result).
+
+**Why:** `UploadRepositoryImplTest` `same plaintext seals to byte-identical ciphertext` was written for the HKDF model and not updated when random nonces were introduced. It will fail in CI forever.
+
+**How to apply:** When reviewing a crypto migration, search for tests that call `contentEquals` or `assertContentEquals` between two independently-encrypted payloads. If both calls went through `upload()` or `seal()` with random nonces, flag as P1 BUG/CORRECTNESS — the test is broken and will fail.
+
+### DEK lifecycle wipe pattern
+
+The standard defensive memory hygiene for DEK bytes post-ADR-023:
+1. `encryptAllChunks`: wipe `dek.fill(0)` at end of pass AND in both `CancellationException` and generic `Exception` catch blocks
+2. `DefaultFileDecryptor.decrypt`: wipe in `finally` block AND on early-return for empty envelope
+3. `masterKeyBytes` copies: always wiped in `finally` after use
+
+Flag any post-DEK upload or decrypt path where `dek.fill(0)` is not present in all early-exit branches.
+
+### `reinitiate` null `wrappedDek` → `SessionExpired` requires a test
+
+The migration-window guard in `UploadRepositoryImpl.reinitiate` (pre-migration rows with `wrappedDek == null` returning `SessionExpired`) is a correctness invariant that must be pinned with an explicit test, not just code inspection. It's the only path a user with an in-flight pre-migration upload can hit.
+
+### `STORAGE_QUOTA_EXCEEDED` 409 mapping must be in `parseConflictError`
+
+The shared `parseConflictError` function in `FilesApiService` is called for ALL 409 responses on copy, rename, move, and delete. Any new 409 error code introduced by a new endpoint (e.g., `STORAGE_QUOTA_EXCEEDED` for copy) must be added to this function's `when` branch. KDoc claims on the endpoint method are not sufficient — verify the implementation.
+
+---
+
 ## UPG-R4 SSE Typed Payloads Review (2026-05-12) — confirmed patterns
 
 ### Koin binding: concrete class alongside interface when using `createdAtStart`
