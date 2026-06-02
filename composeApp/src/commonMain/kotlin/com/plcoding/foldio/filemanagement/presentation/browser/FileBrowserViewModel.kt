@@ -43,6 +43,8 @@ import foldio.composeapp.generated.resources.batch_upload_too_large_template
 import foldio.composeapp.generated.resources.external_edit_download_failed
 import foldio.composeapp.generated.resources.external_edit_failed
 import foldio.composeapp.generated.resources.external_edit_no_app
+import foldio.composeapp.generated.resources.external_view_failed
+import foldio.composeapp.generated.resources.external_view_no_app
 import foldio.composeapp.generated.resources.external_edit_offline_unavailable
 import foldio.composeapp.generated.resources.files_batch_failed
 import foldio.composeapp.generated.resources.files_batch_move_target_fallback
@@ -1063,10 +1065,64 @@ class FileBrowserViewModel(
         }
         when (item.type) {
             FileType.FOLDER -> navigateToFolder(item)
-            FileType.REGULAR -> {
-                viewModelScope.launch {
-                    eventChannel.send(FileBrowserEvent.NavigateToFileDetail(item.id))
+            FileType.REGULAR -> launchExternalView(item)
+        }
+    }
+
+    /**
+     * W5' single-tap pivot (#179) — tapping a FILE row routes to the platform
+     * handler via [ExternalEditor.view] (same flow as the Edit action minus
+     * the upload-on-close listener). Folders are unchanged — they still
+     * navigate into the browser via [onItemClick] above. The prior
+     * `FileBrowserEvent.NavigateToFileDetail` event was a no-op in the
+     * NavGraph (no detail screen exists), so this is the first live file-open
+     * surface on the Browser.
+     *
+     * Per AC-W5p-A-008: `LAUNCHED` shows no UI; `NO_APP` surfaces
+     * `external_view_no_app`; `FAILED` surfaces `external_view_failed`
+     * parameterised with the filename. Mirrors the structure of `editFile`.
+     */
+    private fun launchExternalView(item: Item) {
+        viewModelScope.launch {
+            try {
+                when (
+                    externalEditor.view(
+                        fileId = item.id,
+                        versionId = item.currentVersionId ?: "",
+                        displayName = item.name,
+                        mimeType = item.mimeType ?: DEFAULT_EDIT_MIME_TYPE,
+                        plaintextSize = item.sizeBytes ?: 0L,
+                    )
+                ) {
+                    com.plcoding.foldio.externaledit.domain.ViewLaunchResult.LAUNCHED -> Unit
+                    com.plcoding.foldio.externaledit.domain.ViewLaunchResult.NO_APP ->
+                        eventChannel.send(
+                            FileBrowserEvent.ShowError(
+                                UiText.Resource(
+                                    Res.string.external_view_no_app,
+                                ),
+                            ),
+                        )
+                    com.plcoding.foldio.externaledit.domain.ViewLaunchResult.FAILED ->
+                        eventChannel.send(
+                            FileBrowserEvent.ShowError(
+                                UiText.Resource(
+                                    Res.string.external_view_failed,
+                                    arrayOf(item.name),
+                                ),
+                            ),
+                        )
                 }
+            } catch (e: Throwable) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                eventChannel.send(
+                    FileBrowserEvent.ShowError(
+                        UiText.Resource(
+                            Res.string.external_view_failed,
+                            arrayOf(item.name),
+                        ),
+                    ),
+                )
             }
         }
     }

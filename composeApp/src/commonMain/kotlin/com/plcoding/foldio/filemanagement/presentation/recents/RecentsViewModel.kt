@@ -27,6 +27,9 @@ import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import foldio.composeapp.generated.resources.Res
+import foldio.composeapp.generated.resources.external_view_failed
+import foldio.composeapp.generated.resources.external_view_no_app
 
 /**
  * W7 standalone Recents tab ViewModel.
@@ -71,6 +74,13 @@ class RecentsViewModel(
      * destination); the user navigates to Files to consume the clipboard.
      */
     private val copyClipboard: CopyClipboard,
+    /**
+     * W5' preview pivot (#179) — single-tap on a Recents row launches the
+     * platform handler via [com.plcoding.foldio.externaledit.domain.ExternalEditor.view].
+     * Folders are not surfaced in Recents in practice; if encountered the
+     * tap falls through to the legacy `NavigateToItem` event.
+     */
+    private val externalEditor: com.plcoding.foldio.externaledit.domain.ExternalEditor,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(RecentsState())
@@ -119,16 +129,7 @@ class RecentsViewModel(
 
     fun onAction(action: RecentsAction) {
         when (action) {
-            is RecentsAction.OnItemClick -> {
-                viewModelScope.launch {
-                    eventChannel.send(
-                        RecentsEvent.NavigateToItem(
-                            itemId = action.item.id,
-                            parentId = action.item.parentId,
-                        )
-                    )
-                }
-            }
+            is RecentsAction.OnItemClick -> launchExternalView(action.item)
             RecentsAction.Refresh -> {
                 // Emit a refresh tick; the screen's LaunchedEffect calls
                 // `items.refresh()` on receipt. Calling `items.refresh()`
@@ -180,6 +181,68 @@ class RecentsViewModel(
      * gets immediate confirmation that the clipboard armed — same event
      * across Files / Home / Recents.
      */
+    /**
+     * W5' single-tap pivot (#179) — tapping a Recents row routes a FILE to the
+     * platform handler via [com.plcoding.foldio.externaledit.domain.ExternalEditor.view].
+     * A FOLDER (rare in Recents) falls through to the legacy
+     * [RecentsEvent.NavigateToItem] event so the user still has a path forward.
+     *
+     * Per AC-W5p-A-008: `LAUNCHED` shows no UI; `NO_APP` / `FAILED` surface
+     * snackbar messages via [RecentsEvent.ShowError].
+     */
+    private fun launchExternalView(item: Item) {
+        if (item.type == FileType.FOLDER) {
+            viewModelScope.launch {
+                eventChannel.send(
+                    RecentsEvent.NavigateToItem(itemId = item.id, parentId = item.parentId),
+                )
+            }
+            return
+        }
+        viewModelScope.launch {
+            try {
+                when (
+                    externalEditor.view(
+                        fileId = item.id,
+                        versionId = item.currentVersionId ?: "",
+                        displayName = item.name,
+                        mimeType = item.mimeType ?: RECENTS_DEFAULT_VIEW_MIME_TYPE,
+                        plaintextSize = item.sizeBytes ?: 0L,
+                    )
+                ) {
+                    com.plcoding.foldio.externaledit.domain.ViewLaunchResult.LAUNCHED -> Unit
+                    com.plcoding.foldio.externaledit.domain.ViewLaunchResult.NO_APP ->
+                        eventChannel.send(
+                            RecentsEvent.ShowError(
+                                com.plcoding.foldio.core.presentation.util.UiText.Resource(
+                                    Res.string.external_view_no_app,
+                                ),
+                            ),
+                        )
+                    com.plcoding.foldio.externaledit.domain.ViewLaunchResult.FAILED ->
+                        eventChannel.send(
+                            RecentsEvent.ShowError(
+                                com.plcoding.foldio.core.presentation.util.UiText.Resource(
+                                    Res.string.external_view_failed,
+                                    arrayOf(item.name),
+                                ),
+                            ),
+                        )
+                }
+            } catch (e: Throwable) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                eventChannel.send(
+                    RecentsEvent.ShowError(
+                        com.plcoding.foldio.core.presentation.util.UiText.Resource(
+                            Res.string.external_view_failed,
+                            arrayOf(item.name),
+                        ),
+                    ),
+                )
+            }
+        }
+    }
+
     private fun onItemCopyClick(item: Item) {
         _state.update { it.copy(selectedItemForActions = null) }
         copyClipboard.stage(
@@ -249,5 +312,15 @@ class RecentsViewModel(
     ) {
         _state.update { it.copy(selectedItemForActions = null) }
         viewModelScope.launch { eventChannel.send(eventFactory(item.id, item.parentId)) }
+    }
+
+    private companion object {
+        /**
+         * Fallback MIME type when an [Item.mimeType] is null — mirrors the
+         * FileBrowser external-edit fallback. `application/octet-stream` lets
+         * the Android picker fall back to a chooser of any installed app
+         * rather than NO_APP-ing immediately.
+         */
+        const val RECENTS_DEFAULT_VIEW_MIME_TYPE = "application/octet-stream"
     }
 }

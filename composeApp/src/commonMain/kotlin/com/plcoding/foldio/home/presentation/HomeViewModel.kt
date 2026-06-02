@@ -32,6 +32,9 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import foldio.composeapp.generated.resources.Res
+import foldio.composeapp.generated.resources.external_view_failed
+import foldio.composeapp.generated.resources.external_view_no_app
 
 class HomeViewModel(
     private val homeRepository: HomeRepository,
@@ -53,6 +56,13 @@ class HomeViewModel(
      * navigates to Files to consume the clipboard.
      */
     private val copyClipboard: CopyClipboard,
+    /**
+     * W5' preview pivot (#179) — single-tap on a Recents file row delegates
+     * to the platform handler via [ExternalEditor.view]. Folders are not
+     * present on Home; if encountered the handler falls through to the
+     * legacy navigation behavior.
+     */
+    private val externalEditor: com.plcoding.foldio.externaledit.domain.ExternalEditor,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(HomeState())
@@ -113,12 +123,7 @@ class HomeViewModel(
             HomeAction.OnAccountClick -> dispatch(HomeEvent.NavigateToAccount)
             HomeAction.OnSearchClick -> dispatch(HomeEvent.NavigateToSearch)
             HomeAction.OnGoToOfflineFiles -> dispatch(HomeEvent.NavigateToOfflineFiles)
-            is HomeAction.OnFileClick -> dispatch(
-                HomeEvent.NavigateToFile(
-                    itemId = action.item.id,
-                    parentId = action.item.parentId,
-                )
-            )
+            is HomeAction.OnFileClick -> launchExternalView(action.item)
             // Issue #182 — item-actions sheet wiring.
             is HomeAction.OnItemLongPress ->
                 _state.update { it.copy(selectedItemForActions = action.item) }
@@ -256,6 +261,63 @@ class HomeViewModel(
 
     private fun dispatch(event: HomeEvent) {
         viewModelScope.launch { eventChannel.send(event) }
+    }
+
+    /**
+     * W5' single-tap pivot (#179) — tapping a Recents row routes the file to
+     * the platform handler via [ExternalEditor.view]. Folders never appear
+     * in Recents in practice; if one does, we fall back to the legacy
+     * navigation event so the user still has a path forward. Per
+     * AC-W5p-A-008: `LAUNCHED` shows no UI; `NO_APP` / `FAILED` surface
+     * snackbar messages identical to the FileBrowser path.
+     */
+    private fun launchExternalView(item: Item) {
+        if (item.type == FileType.FOLDER) {
+            dispatch(HomeEvent.NavigateToFile(itemId = item.id, parentId = item.parentId))
+            return
+        }
+        viewModelScope.launch {
+            try {
+                when (
+                    externalEditor.view(
+                        fileId = item.id,
+                        versionId = item.currentVersionId ?: "",
+                        displayName = item.name,
+                        mimeType = item.mimeType ?: HOME_DEFAULT_VIEW_MIME_TYPE,
+                        plaintextSize = item.sizeBytes ?: 0L,
+                    )
+                ) {
+                    com.plcoding.foldio.externaledit.domain.ViewLaunchResult.LAUNCHED -> Unit
+                    com.plcoding.foldio.externaledit.domain.ViewLaunchResult.NO_APP ->
+                        dispatch(
+                            HomeEvent.ShowError(
+                                com.plcoding.foldio.core.presentation.util.UiText.Resource(
+                                    Res.string.external_view_no_app,
+                                ),
+                            ),
+                        )
+                    com.plcoding.foldio.externaledit.domain.ViewLaunchResult.FAILED ->
+                        dispatch(
+                            HomeEvent.ShowError(
+                                com.plcoding.foldio.core.presentation.util.UiText.Resource(
+                                    Res.string.external_view_failed,
+                                    arrayOf(item.name),
+                                ),
+                            ),
+                        )
+                }
+            } catch (e: Throwable) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                dispatch(
+                    HomeEvent.ShowError(
+                        com.plcoding.foldio.core.presentation.util.UiText.Resource(
+                            Res.string.external_view_failed,
+                            arrayOf(item.name),
+                        ),
+                    ),
+                )
+            }
+        }
     }
 
     private fun observeNetworkStatus() {
@@ -397,5 +459,13 @@ class HomeViewModel(
     private companion object {
         // Mirrors FileBrowserViewModel's grace window.
         const val SUBSCRIPTION_TIMEOUT_MS = 5_000L
+
+        /**
+         * Fallback MIME type when an [Item.mimeType] is null — mirrors the
+         * FileBrowser external-edit fallback. `application/octet-stream` lets
+         * the Android picker fall back to a chooser of any installed app
+         * rather than NO_APP-ing immediately.
+         */
+        const val HOME_DEFAULT_VIEW_MIME_TYPE = "application/octet-stream"
     }
 }

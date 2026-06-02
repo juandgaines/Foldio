@@ -899,6 +899,8 @@ internal fun homeVm(
     downloadRepository: DownloadRepository = FakeDownloadRepositoryForHome(),
     copyClipboard: com.plcoding.foldio.filemanagement.domain.clipboard.CopyClipboard =
         com.plcoding.foldio.filemanagement.domain.clipboard.InMemoryCopyClipboard(),
+    externalEditor: com.plcoding.foldio.externaledit.domain.ExternalEditor =
+        com.plcoding.foldio.externaledit.fakes.FakeExternalEditor(),
 ): HomeViewModel = HomeViewModel(
     homeRepository = homeRepository,
     networkObserver = networkObserver,
@@ -907,4 +909,5 @@ internal fun homeVm(
     fileRepository = fileRepository,
     downloadRepository = downloadRepository,
     copyClipboard = copyClipboard,
+    externalEditor = externalEditor,
 )

@@ -77,6 +77,7 @@ class RecentsViewModelTest {
             networkObserver = networkObserver,
             downloadRepository = downloadRepository,
             copyClipboard = copyClipboard,
+            externalEditor = com.plcoding.foldio.externaledit.fakes.FakeExternalEditor(),
         )
         return Triple(vm, repository, downloadRepository)
     }
@@ -105,36 +106,59 @@ class RecentsViewModelTest {
     }
 
     @Test
-    fun `OnItemClick emits NavigateToItem with the item parent`() = runTest(dispatcher) {
-        val (vm, _, _) = viewModel()
+    fun `OnItemClick on a file invokes ExternalEditor view`() = runTest(dispatcher) {
+        // W5' single-tap pivot (#179) — file taps route to ExternalEditor.view
+        // rather than emitting NavigateToItem. Folders still navigate (covered
+        // by `OnItemClick on a folder still emits NavigateToItem`).
+        val fakeEditor = com.plcoding.foldio.externaledit.fakes.FakeExternalEditor()
+        val repo = RecordingFileRepository()
+        val vm = RecentsViewModel(
+            fileRepository = repo,
+            networkObserver = FakeNetworkObserver(initial = true),
+            downloadRepository = FakeDownloadRepositoryForRecents(),
+            copyClipboard = com.plcoding.foldio.filemanagement.domain.clipboard.InMemoryCopyClipboard(),
+            externalEditor = fakeEditor,
+        )
         val item = sampleItem(id = "id-1", parentId = "folder-abc")
-
-        val eventDeferred = launch {
-            val event = vm.events.first()
-            assertTrue(event is RecentsEvent.NavigateToItem)
-            assertEquals("id-1", event.itemId)
-            assertEquals("folder-abc", event.parentId)
-        }
 
         vm.onAction(RecentsAction.OnItemClick(item))
         dispatcher.scheduler.advanceUntilIdle()
-        eventDeferred.join()
+
+        assertEquals(1, fakeEditor.viewed.size, "view() invoked exactly once")
+        val call = fakeEditor.viewed.first()
+        assertEquals("id-1", call.fileId)
     }
 
     @Test
-    fun `OnItemClick on a root-level item emits NavigateToItem with null parentId`() = runTest(dispatcher) {
-        val (vm, _, _) = viewModel()
-        val rootItem = sampleItem(id = "id-2", parentId = null)
+    fun `OnItemClick on a folder still emits NavigateToItem`() = runTest(dispatcher) {
+        // W5' carry-over — folder taps in Recents (rare in practice) still
+        // route to the legacy NavigateToItem event so the user has a path
+        // forward. ExternalEditor.view is NOT invoked for folders.
+        val fakeEditor = com.plcoding.foldio.externaledit.fakes.FakeExternalEditor()
+        val vm = RecentsViewModel(
+            fileRepository = RecordingFileRepository(),
+            networkObserver = FakeNetworkObserver(initial = true),
+            downloadRepository = FakeDownloadRepositoryForRecents(),
+            copyClipboard = com.plcoding.foldio.filemanagement.domain.clipboard.InMemoryCopyClipboard(),
+            externalEditor = fakeEditor,
+        )
+        val folder = sampleItem(
+            id = "folder-1",
+            parentId = null,
+            type = com.plcoding.foldio.filemanagement.domain.FileType.FOLDER,
+        )
 
         val eventDeferred = launch {
             val event = vm.events.first()
             assertTrue(event is RecentsEvent.NavigateToItem)
-            assertEquals(null, event.parentId)
+            assertEquals("folder-1", event.itemId)
         }
 
-        vm.onAction(RecentsAction.OnItemClick(rootItem))
+        vm.onAction(RecentsAction.OnItemClick(folder))
         dispatcher.scheduler.advanceUntilIdle()
         eventDeferred.join()
+
+        assertEquals(0, fakeEditor.viewed.size, "folder taps must not invoke ExternalEditor.view")
     }
 
     @Test
@@ -344,10 +368,12 @@ class RecentsViewModelTest {
 private fun sampleItem(
     id: String,
     parentId: String?,
+    type: com.plcoding.foldio.filemanagement.domain.FileType =
+        com.plcoding.foldio.filemanagement.domain.FileType.REGULAR,
 ): Item = Item(
     id = id,
     name = "$id.pdf",
-    type = com.plcoding.foldio.filemanagement.domain.FileType.REGULAR,
+    type = type,
     parentId = parentId,
     mimeType = "application/pdf",
     sizeBytes = 1_000L,
