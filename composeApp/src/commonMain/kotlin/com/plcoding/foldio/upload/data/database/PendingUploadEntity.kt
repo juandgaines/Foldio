@@ -19,9 +19,8 @@ import androidx.room.PrimaryKey
  * Stored columns (per R5.1 delta § Resume semantics):
  *
  *  - `uploadId` — server-side session id, PK.
- *  - `fileId` / `versionId` — 36-char canonical UUID strings; converted to
- *    16-byte big-endian arrays at the call site via [com.plcoding.foldio.upload.data.uuidBytes].
- *    Stored as strings (not BLOB) so the table is human-debuggable.
+ *  - `fileId` / `versionId` — 36-char canonical UUID strings, stored as TEXT
+ *    (not BLOB) so the table is human-debuggable.
  *  - `plaintextSize`, `chunkSize`, `chunkCount` — chunking plan.
  *  - `lastSuccessfulChunk` — local mirror of the server's resume cursor.
  *    Updated after each successful chunk PUT so a cold start can resume
