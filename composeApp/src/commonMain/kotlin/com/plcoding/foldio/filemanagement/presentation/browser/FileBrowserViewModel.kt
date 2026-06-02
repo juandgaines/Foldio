@@ -1308,7 +1308,13 @@ class FileBrowserViewModel(
     private fun onEditClick(item: Item) {
         if (item.type == FileType.FOLDER) return
         val versionId = item.currentVersionId ?: return
-        if (_state.value.isOffline) {
+        // Issue #190 follow-up: offline edit is allowed on a downloaded file
+        // (the cached envelope decrypts locally via PR #191; the save-back is
+        // queued through BackgroundUploadScheduler which retries on network
+        // failure). Bounce ONLY when offline AND not-downloaded — the
+        // download-gating path below needs network to fetch the envelope.
+        val isDownloadedNow = item.id in _state.value.downloadedFileIds
+        if (_state.value.isOffline && !isDownloadedNow) {
             dismissDialogs()
             viewModelScope.launch {
                 eventChannel.send(

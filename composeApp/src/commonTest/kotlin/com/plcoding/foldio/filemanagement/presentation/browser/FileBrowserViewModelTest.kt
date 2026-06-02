@@ -496,9 +496,9 @@ class FileBrowserViewModelTest {
     }
 
     @Test
-    fun `edit while offline surfaces an error and never queues or edits`() = runTest {
+    fun `edit while offline AND not downloaded surfaces an error and never queues or edits`() = runTest {
         val item = sampleItems(1).first()
-        val downloads = FakeDownloadRepository()
+        val downloads = FakeDownloadRepository() // empty feed → not downloaded
         val editor = FakeExternalEditor()
         val viewModel = createViewModel(
             networkObserver = FakeNetworkObserver(initial = false),
@@ -515,6 +515,46 @@ class FileBrowserViewModelTest {
 
         assertTrue(downloads.queued.isEmpty())
         assertTrue(editor.edited.isEmpty())
+        assertNull(viewModel.state.value.editGatingItemId)
+    }
+
+    @Test
+    fun `edit while offline AND downloaded proceeds straight to the editor`() = runTest {
+        // Issue #190 follow-up: a downloaded file is offline-editable.
+        // Save-back goes through BackgroundUploadScheduler (Worker retries
+        // until network returns).
+        val item = sampleItems(1).first()
+        val downloads = FakeDownloadRepository(
+            initial = listOf(
+                DownloadStatus(
+                    fileId = item.id,
+                    versionId = item.currentVersionId!!,
+                    displayName = item.name,
+                    state = DownloadState.COMPLETED,
+                ),
+            ),
+        )
+        val editor = FakeExternalEditor()
+        val viewModel = createViewModel(
+            networkObserver = FakeNetworkObserver(initial = false),
+            downloadRepository = downloads,
+            externalEditor = editor,
+        )
+        runCurrent()
+        assertTrue(viewModel.state.value.isOffline, "precondition: VM must be offline")
+        assertTrue(
+            item.id in viewModel.state.value.downloadedFileIds,
+            "precondition: VM must observe the downloaded file",
+        )
+
+        viewModel.onAction(FileBrowserAction.OnEditClick(item))
+        runCurrent()
+
+        // No download queued (already cached). No error event. Editor invoked
+        // exactly once with the canonical args.
+        assertTrue(downloads.queued.isEmpty(), "downloaded file must not be re-queued")
+        assertEquals(1, editor.edited.size)
+        assertEquals(item.id, editor.edited.single().fileId)
         assertNull(viewModel.state.value.editGatingItemId)
     }
 
