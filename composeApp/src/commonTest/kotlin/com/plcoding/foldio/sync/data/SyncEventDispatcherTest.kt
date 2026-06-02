@@ -473,6 +473,10 @@ class SyncEventDispatcherTest {
             ),
         versionRepository: com.plcoding.foldio.versioning.domain.VersionRepository =
             NoOpVersionRepository,
+        pendingUploadDao: com.plcoding.foldio.upload.data.database.PendingUploadDao =
+            NoOpPendingUploadDao,
+        deviceIdProvider: com.plcoding.foldio.core.data.network.DeviceIdProvider =
+            FakeDeviceIdProvider,
         scope: CoroutineScope,
     ): SyncEventDispatcher = SyncEventDispatcher(
         syncRepository = FakeSyncRepository(events),
@@ -489,6 +493,8 @@ class SyncEventDispatcherTest {
         conflictRepository = conflictRepository,
         downloadsAligner = downloadsAligner,
         versionRepository = versionRepository,
+        pendingUploadDao = pendingUploadDao,
+        deviceIdProvider = deviceIdProvider,
         applicationScope = scope,
         dispatchers = TestDispatcherProvider(),
         logger = NoOpLogger,
@@ -600,6 +606,26 @@ private class FakeConflictRepository : ConflictRepository {
     }
 
     override fun observeConflicts(): Flow<List<ConflictRecord>> = flowOf(emptyList())
+
+    override suspend fun keepMine(
+        fileId: String,
+        baseVersionId: String,
+        mineVersionId: String,
+    ) = Result.Success(Unit)
+
+    override suspend fun keepTheirs(
+        fileId: String,
+        baseVersionId: String,
+    ) = Result.Success(Unit)
+
+    override suspend fun keepBoth(
+        fileId: String,
+        baseVersionId: String,
+        mineVersionId: String,
+    ) = Result.Success(Unit)
+
+    override suspend fun discardLocal(fileId: String) = Result.Success(Unit)
+    override suspend fun saveAsNew(fileId: String) = Result.Success(Unit)
 }
 
 private class FakeSyncRepository(
@@ -718,6 +744,27 @@ private class RecordingFileRepository : FileRepository {
     override suspend fun invalidateAll() {
         invalidateAllCallCount++
     }
+}
+
+/** No-op [com.plcoding.foldio.upload.data.database.PendingUploadDao] for tests
+ *  that don't care about the D2 synthesis path — every query returns null. */
+internal object NoOpPendingUploadDao : com.plcoding.foldio.upload.data.database.PendingUploadDao {
+    override suspend fun upsert(entity: com.plcoding.foldio.upload.data.database.PendingUploadEntity) = Unit
+    override suspend fun findById(uploadId: String) = null
+    override suspend fun findByFileId(fileId: String) = null
+    override suspend fun findAll(): List<com.plcoding.foldio.upload.data.database.PendingUploadEntity> = emptyList()
+    override fun observeAll(): Flow<List<com.plcoding.foldio.upload.data.database.PendingUploadEntity>> = flowOf(emptyList())
+    override suspend fun setLastSuccessfulChunk(uploadId: String, index: Int) = Unit
+    override suspend fun setLastErrorCode(uploadId: String, code: String?) = Unit
+    override suspend fun delete(uploadId: String) = Unit
+}
+
+/** Default test [com.plcoding.foldio.core.data.network.DeviceIdProvider] for
+ *  the dispatcher tests that don't care about platform-specific labels. */
+internal object FakeDeviceIdProvider : com.plcoding.foldio.core.data.network.DeviceIdProvider {
+    override val platform: com.plcoding.foldio.core.data.network.DevicePlatform =
+        com.plcoding.foldio.core.data.network.DevicePlatform.ANDROID
+    override fun deviceId(): String = "test-device-id"
 }
 
 // endregion

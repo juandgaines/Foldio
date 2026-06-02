@@ -14,6 +14,26 @@ interface PendingUploadDao {
     @Query("SELECT * FROM pending_uploads WHERE uploadId = :uploadId")
     suspend fun findById(uploadId: String): PendingUploadEntity?
 
+    /**
+     * W5' D2 path — look up the most recent in-flight upload session for a
+     * given fileId. Used by `SyncEventDispatcher` to synthesize a
+     * `DeletedElsewhere` conflict when a `FILE_DELETED` SSE event arrives for a
+     * fileId with a queued update-upload (`baseVersionId != null`), and by
+     * `ConflictRepositoryImpl.discardLocal` / `saveAsNew` to recover the
+     * pending row's metadata. The `pending_uploads` table is indexed on
+     * `fileId` already; this query is a single-row lookup in the typical
+     * 0..1-row-per-fileId case.
+     *
+     * ORDER BY `createdAt DESC` so a (rare) double-queue race surfaces the
+     * most-recent pending row — the older row's Worker is already cancelled
+     * or about to terminate.
+     */
+    @Query(
+        "SELECT * FROM pending_uploads WHERE fileId = :fileId " +
+            "ORDER BY createdAt DESC LIMIT 1"
+    )
+    suspend fun findByFileId(fileId: String): PendingUploadEntity?
+
     @Query("SELECT * FROM pending_uploads ORDER BY createdAt ASC")
     suspend fun findAll(): List<PendingUploadEntity>
 
