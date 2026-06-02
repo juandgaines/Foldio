@@ -18,10 +18,7 @@ package com.plcoding.foldio.core.domain.crypto
  *   and stored on the server's version row. See [wrapDek] / [unwrapDek] and
  *   ADR-023 for the envelope contract.
  * - **Nonce (12 B)** is **random per chunk** — read from a CSPRNG and emitted
- *   on the wire as part of the chunk's envelope. The legacy
- *   HKDF-derived-nonce path (pre-ADR-023) is gone for new uploads, though
- *   [deriveNonce] remains on the interface for binary back-compat (it is no
- *   longer called from the upload / download code path).
+ *   on the wire as part of the chunk's envelope.
  * - **AAD (9 B)** authenticates chunk **position only** — `chunkIndex` (UInt32
  *   big-endian) ‖ `chunkCount` (UInt32 big-endian) ‖ `isLastChunk` (one byte).
  *   See [chunkAadPosition]. The reader reconstructs the AAD locally from
@@ -60,21 +57,6 @@ package com.plcoding.foldio.core.domain.crypto
  * file" as a single off-main unit).
  */
 interface ChunkCipher {
-
-    /**
-     * **Legacy** HKDF-derived nonce path (pre-ADR-023). Retained on the
-     * interface so existing platform actuals continue to compile, but **not**
-     * called from the upload or download paths post-migration — new uploads
-     * use random nonces from [secureRandomBytes] (AC-DEK-CRYPTO-007).
-     *
-     * Will be removed when no production call site references it.
-     */
-    fun deriveNonce(
-        masterKey: MasterKey,
-        fileId: ByteArray,
-        versionId: ByteArray,
-        chunkIndex: Int,
-    ): ByteArray
 
     /**
      * Seals one plaintext chunk under a raw 32-byte AES-256-GCM [key] using the
@@ -118,20 +100,8 @@ interface ChunkCipher {
         /** Server-mandated plaintext chunk size — `foldio.upload.chunk-size-bytes`. */
         const val CHUNK_SIZE_BYTES: Int = 5_242_880
 
-        /** Length of the canonical `info` input to HKDF (16 + 16 + 4). */
-        const val INFO_BYTES: Int = 36
-
         /**
-         * **Legacy** per-chunk AAD record length (`fileId ‖ versionId ‖ chunkIndex ‖
-         * chunkCount ‖ isLastChunk`). The post-ADR-023 AAD is
-         * [AAD_POSITION_BYTES]; this constant is kept for tests pinning the
-         * old shape.
-         */
-        @Deprecated("Use AAD_POSITION_BYTES for post-ADR-023 position-only AAD.")
-        const val AAD_BYTES: Int = 41
-
-        /**
-         * Length of the post-ADR-023 per-chunk AAD record:
+         * Per-chunk AAD record length:
          * `chunkIndex (4) ‖ chunkCount (4) ‖ isLastChunk (1) = 9 bytes`. See
          * [chunkAadPosition] for the canonical byte layout.
          */
@@ -231,69 +201,3 @@ fun chunkAadPosition(chunkIndex: Int, chunkCount: Int): ByteArray {
     return out
 }
 
-/**
- * Builds the canonical 36-byte `info` input to HKDF per ZK-guide §10:
- * `fileId.bytes || versionId.bytes || chunkIndex.bigEndianBytes`.
- *
- * @throws IllegalArgumentException if either UUID byte array is not 16 bytes.
- */
-fun chunkNonceInfo(fileId: ByteArray, versionId: ByteArray, chunkIndex: Int): ByteArray {
-    require(fileId.size == 16) { "fileId must be 16 bytes, was ${fileId.size}" }
-    require(versionId.size == 16) { "versionId must be 16 bytes, was ${versionId.size}" }
-    require(chunkIndex >= 0) { "chunkIndex must be ≥ 0, was $chunkIndex" }
-    val out = ByteArray(ChunkCipher.INFO_BYTES)
-    fileId.copyInto(out, 0)
-    versionId.copyInto(out, 16)
-    // chunkIndex as UInt32 big-endian
-    out[32] = ((chunkIndex ushr 24) and 0xFF).toByte()
-    out[33] = ((chunkIndex ushr 16) and 0xFF).toByte()
-    out[34] = ((chunkIndex ushr 8) and 0xFF).toByte()
-    out[35] = (chunkIndex and 0xFF).toByte()
-    return out
-}
-
-/**
- * **Legacy** 41-byte per-chunk AAD label pre-ADR-023:
- * `fileId ‖ versionId ‖ chunkIndex(U32 BE) ‖ chunkCount(U32 BE) ‖ isLastChunk(1B)`.
- *
- * Use [chunkAadPosition] for the post-ADR-023 9-byte position-only AAD. This
- * function is kept for tests that pin the legacy shape and so existing helpers
- * still compile; it is **not** called from the upload or download paths
- * post-migration.
- */
-@Deprecated(
-    "Use chunkAadPosition for the post-ADR-023 9-byte position-only AAD.",
-    ReplaceWith("chunkAadPosition(chunkIndex, chunkCount)"),
-)
-fun chunkAad(
-    fileId: ByteArray,
-    versionId: ByteArray,
-    chunkIndex: Int,
-    chunkCount: Int,
-): ByteArray {
-    require(fileId.size == 16) { "fileId must be 16 bytes, was ${fileId.size}" }
-    require(versionId.size == 16) { "versionId must be 16 bytes, was ${versionId.size}" }
-    require(chunkIndex >= 0) { "chunkIndex must be ≥ 0, was $chunkIndex" }
-    require(chunkCount > 0) { "chunkCount must be > 0, was $chunkCount" }
-    require(chunkIndex < chunkCount) {
-        "chunkIndex ($chunkIndex) must be < chunkCount ($chunkCount)"
-    }
-    val out = ByteArray(ChunkCipher.AAD_BYTES)
-    fileId.copyInto(out, 0)
-    versionId.copyInto(out, 16)
-    out[32] = ((chunkIndex ushr 24) and 0xFF).toByte()
-    out[33] = ((chunkIndex ushr 16) and 0xFF).toByte()
-    out[34] = ((chunkIndex ushr 8) and 0xFF).toByte()
-    out[35] = (chunkIndex and 0xFF).toByte()
-    out[36] = ((chunkCount ushr 24) and 0xFF).toByte()
-    out[37] = ((chunkCount ushr 16) and 0xFF).toByte()
-    out[38] = ((chunkCount ushr 8) and 0xFF).toByte()
-    out[39] = (chunkCount and 0xFF).toByte()
-    // out[40] = isLastChunk (ZK-guide §10, 41st byte of AAD). Derived from
-    // (chunkIndex, chunkCount) — not passed as a separate parameter — because
-    // it's a function of coords the caller already supplies. Defends against
-    // append attacks: a forged "new last chunk" can't be sealed without the
-    // master key, and the original last chunk's AAD still says it's last.
-    out[40] = if (chunkIndex == chunkCount - 1) 0x01.toByte() else 0x00.toByte()
-    return out
-}

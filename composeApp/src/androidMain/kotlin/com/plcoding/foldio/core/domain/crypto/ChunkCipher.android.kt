@@ -1,46 +1,16 @@
 package com.plcoding.foldio.core.domain.crypto
 
-import org.bouncycastle.crypto.digests.SHA256Digest
-import org.bouncycastle.crypto.generators.HKDFBytesGenerator
-import org.bouncycastle.crypto.params.HKDFParameters
 import javax.crypto.AEADBadTagException
 import javax.crypto.Cipher
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
 /**
- * Android [ChunkCipher] backed by JCE (`AES/GCM/NoPadding`) for the AEAD and
- * BouncyCastle's [HKDFBytesGenerator] for the nonce derivation.
- *
- * Why BouncyCastle for HKDF: the JDK ships HMAC-SHA-256 but not RFC 5869 HKDF
- * as a top-level primitive — HKDF would otherwise be hand-rolled
- * `extract = HMAC(salt, ikm)` + `expand = HMAC(prk, T(n-1) || info || n)`,
- * which is exactly what we want to avoid per the "no hand-rolled crypto"
- * project rule. BouncyCastle is already on the classpath for Argon2id.
+ * Android [ChunkCipher] backed by JCE (`AES/GCM/NoPadding`).
  */
 actual fun defaultChunkCipher(): ChunkCipher = AndroidChunkCipher()
 
 internal class AndroidChunkCipher : ChunkCipher {
-
-    override fun deriveNonce(
-        masterKey: MasterKey,
-        fileId: ByteArray,
-        versionId: ByteArray,
-        chunkIndex: Int,
-    ): ByteArray {
-        val info = chunkNonceInfo(fileId, versionId, chunkIndex)
-        val ikm = masterKey.copyBytes()
-        try {
-            val hkdf = HKDFBytesGenerator(SHA256Digest())
-            // RFC 5869: salt is allowed to be empty; the ZK-guide spec uses an empty salt.
-            hkdf.init(HKDFParameters(ikm, EMPTY_SALT, info))
-            val out = ByteArray(ChunkCipher.NONCE_BYTES)
-            hkdf.generateBytes(out, 0, out.size)
-            return out
-        } finally {
-            ikm.fill(0)
-        }
-    }
 
     override fun seal(
         key: ByteArray,
@@ -115,6 +85,5 @@ internal class AndroidChunkCipher : ChunkCipher {
         const val AES_GCM_NO_PADDING = "AES/GCM/NoPadding"
         const val GCM_TAG_BITS = 128
         const val AES_256_KEY_BYTES = 32
-        val EMPTY_SALT = ByteArray(0)
     }
 }

@@ -1,7 +1,7 @@
 package com.plcoding.foldio.downloads.di
 
+import com.plcoding.foldio.core.data.crypto.DefaultFileDecryptor
 import com.plcoding.foldio.core.database.FoldioDatabase
-import com.plcoding.foldio.core.domain.crypto.DefaultFileDecryptor
 import com.plcoding.foldio.core.domain.crypto.FileDecryptor
 import com.plcoding.foldio.downloads.data.DefaultFileContentResolver
 import com.plcoding.foldio.downloads.data.DownloadApiService
@@ -22,10 +22,11 @@ import org.koin.dsl.module
  * extends this file (DownloadRepository impl, v6 DAO, ViewModels) without
  * touching `initKoin`.
  *
- * [FileDecryptor] itself is a `core/domain/crypto` type (it's master-key crypto,
- * symmetric with the upload-side `ChunkCipher`), but its binding belongs to the
- * download flow that introduced the need — keeping core's module free of
- * download-specific wiring.
+ * [FileDecryptor] is a `core/domain/crypto` interface (it's master-key crypto,
+ * symmetric with the upload-side `ChunkCipher`); the implementation
+ * [DefaultFileDecryptor] lives in `core/data/crypto` per Clean Architecture
+ * layering. The Koin binding belongs to the download flow that introduced
+ * the need — keeping core's module free of download-specific wiring.
  */
 val downloadsModule: Module = module {
     single<FileDecryptor> {

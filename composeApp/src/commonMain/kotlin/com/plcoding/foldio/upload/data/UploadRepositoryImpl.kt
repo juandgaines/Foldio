@@ -415,13 +415,7 @@ internal class UploadRepositoryImpl(
             // ADR-023: re-initiate reuses the ORIGINAL wrappedDek. The temp
             // ciphertext blob was sealed under the unwrapped form of THIS
             // wrapped value; a fresh DEK on the new server session would
-            // make every chunk fail AEAD on read. If the row predates the
-            // ADR-023 migration (wrappedDek == null) we cannot resume — the
-            // temp blob is sealed under a now-unknowable DEK shape. Surface
-            // SessionExpired so the user re-uploads.
-            val oldWrappedDek = old.wrappedDek
-                ?: return@withContext Result.Failure(UploadError.SessionExpired)
-
+            // make every chunk fail AEAD on read.
             val request = InitiateUploadRequest.build(
                 // Reuse the ORIGINAL seal-time ids — the temp blob's chunks are
                 // sealed against the ORIGINAL DEK; a fresh DEK or fresh id
@@ -434,7 +428,7 @@ internal class UploadRepositoryImpl(
                 parentId = old.parentId,
                 chunkSize = old.chunkSize,
                 ciphertextSha256 = old.expectedCiphertextSha256,
-                wrappedDek = oldWrappedDek,
+                wrappedDek = old.wrappedDek,
                 baseVersionId = old.baseVersionId,
                 keepBothToken = old.keepBothToken,
             )

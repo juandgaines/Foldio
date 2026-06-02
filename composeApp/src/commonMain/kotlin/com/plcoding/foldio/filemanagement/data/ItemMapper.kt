@@ -7,6 +7,8 @@ import com.plcoding.foldio.filemanagement.data.dto.BatchFailedItemDto
 import com.plcoding.foldio.filemanagement.data.dto.BatchMoveAcceptedDto
 import com.plcoding.foldio.filemanagement.data.dto.BatchMoveStatusDto
 import com.plcoding.foldio.filemanagement.data.dto.ContentItemDto
+import com.plcoding.foldio.filemanagement.data.dto.FolderCopyAcceptedDto
+import com.plcoding.foldio.filemanagement.data.dto.FolderCopyStatusDto
 import com.plcoding.foldio.filemanagement.data.dto.PaginatedItemsDto
 import com.plcoding.foldio.filemanagement.domain.BatchFailedItem
 import com.plcoding.foldio.filemanagement.domain.BatchFailureKind
@@ -15,6 +17,7 @@ import com.plcoding.foldio.filemanagement.domain.BatchOperationStatus
 import com.plcoding.foldio.filemanagement.domain.BatchStatus
 import com.plcoding.foldio.filemanagement.domain.FileKind
 import com.plcoding.foldio.filemanagement.domain.FileType
+import com.plcoding.foldio.filemanagement.domain.FolderCopyStatus
 import com.plcoding.foldio.filemanagement.domain.Item
 import com.plcoding.foldio.filemanagement.domain.PaginatedItems
 import kotlin.time.Instant
@@ -118,14 +121,14 @@ internal fun BatchFailedItemDto.toDomain(): BatchFailedItem = BatchFailedItem(
     name = name,
 )
 
-internal fun com.plcoding.foldio.filemanagement.data.dto.FolderCopyAcceptedDto.toDomain(): BatchOperationHandle =
+internal fun FolderCopyAcceptedDto.toDomain(): BatchOperationHandle =
     // Folder copy returns no totalItems up-front (the server enumerates
     // descendants asynchronously); UI surfaces "starting…" until SSE /
     // status carries the real count.
     BatchOperationHandle(operationId = operationId, totalItems = 0)
 
-internal fun com.plcoding.foldio.filemanagement.data.dto.FolderCopyStatusDto.toDomain(): com.plcoding.foldio.filemanagement.domain.FolderCopyStatus =
-    com.plcoding.foldio.filemanagement.domain.FolderCopyStatus(
+internal fun FolderCopyStatusDto.toDomain(): FolderCopyStatus =
+    FolderCopyStatus(
         operationId = operationId,
         status = parseBatchStatus(status),
         totalItems = totalItems,
