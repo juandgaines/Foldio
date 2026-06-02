@@ -520,7 +520,7 @@ private fun stubItem(
     updatedAt = kotlin.time.Instant.fromEpochSeconds(1_700_001_000L),
 )
 
-private object NoOpDownloadDao : com.plcoding.foldio.downloads.data.database.DownloadDao {
+internal object NoOpDownloadDao : com.plcoding.foldio.downloads.data.database.DownloadDao {
     override suspend fun upsert(entity: com.plcoding.foldio.downloads.data.database.DownloadEntity) = Unit
     override fun observeAll() = kotlinx.coroutines.flow.flowOf(emptyList<com.plcoding.foldio.downloads.data.database.DownloadEntity>())
     override suspend fun byFileId(fileId: String): com.plcoding.foldio.downloads.data.database.DownloadEntity? = null
@@ -529,7 +529,7 @@ private object NoOpDownloadDao : com.plcoding.foldio.downloads.data.database.Dow
     override suspend fun delete(fileId: String) = Unit
 }
 
-private object NoOpDownloadRepository : com.plcoding.foldio.downloads.domain.DownloadRepository {
+internal object NoOpDownloadRepository : com.plcoding.foldio.downloads.domain.DownloadRepository {
     override suspend fun queueDownload(fileId: String, versionId: String, displayName: String) = Result.Success(Unit)
     override suspend fun pauseDownload(fileId: String) = Result.Success(Unit)
     override suspend fun cancelDownload(fileId: String) = Unit
@@ -542,7 +542,7 @@ private object NoOpDownloadRepository : com.plcoding.foldio.downloads.domain.Dow
  * `onItemUpdated` hook fires on ITEM_UPDATED. The other surface area isn't
  * exercised here (those tests belong in versioning/data/).
  */
-private object NoOpVersionRepository : com.plcoding.foldio.versioning.domain.VersionRepository {
+internal object NoOpVersionRepository : com.plcoding.foldio.versioning.domain.VersionRepository {
     override fun observeVersions(fileId: String) =
         kotlinx.coroutines.flow.flowOf(emptyList<com.plcoding.foldio.versioning.domain.Version>())
     override suspend fun getCachedVersions(fileId: String): List<com.plcoding.foldio.versioning.domain.Version> = emptyList()
