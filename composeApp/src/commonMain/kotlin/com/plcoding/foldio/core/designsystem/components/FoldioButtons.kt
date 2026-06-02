@@ -12,33 +12,57 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 import com.plcoding.foldio.core.designsystem.theme.FoldioTheme
 
 /**
  * Size axis for all four Foldio button kinds. Default = 48dp / 160dp min-width
  * (Figma button frame `817:198`). XS = 22dp / 64dp min-width — used for
- * compact secondary actions (chip-like dismiss/inline). Label typography stays
- * Inter Semi Bold 15 in both sizes per Figma; only the height + min-width
- * shrink.
+ * compact secondary actions (chip-like dismiss/inline). S = 36dp / 64dp
+ * min-width — used for tight CTA rows where the Default 15sp label wraps
+ * (e.g. the 3-button D1 conflict-resolution row at 340dp dialog width;
+ * Figma `1537:8727` renders the three CTAs single-line at ~36dp).
+ *
+ * Label typography stays Inter Semi Bold 15 (`labelLarge`) at Default + XS to
+ * keep the chip-style affordance crisp; **S shrinks to `labelMedium`** (12sp
+ * Medium) so three weight(1f) buttons can fit a 340dp parent without wrapping.
  */
 enum class FoldioButtonSize {
     Default,
+    S,
     XS,
 }
 
 private val FoldioButtonSize.minHeight
     get() = when (this) {
         FoldioButtonSize.Default -> 48.dp
+        FoldioButtonSize.S -> 36.dp
         FoldioButtonSize.XS -> 22.dp
     }
 
 private val FoldioButtonSize.minWidth
     get() = when (this) {
         FoldioButtonSize.Default -> 160.dp
+        FoldioButtonSize.S -> 64.dp
         FoldioButtonSize.XS -> 64.dp
+    }
+
+/**
+ * Per-size label style. Default + XS keep the canonical `labelLarge` (15sp
+ * SemiBold). S drops to `labelMedium` (12sp Medium) so labels fit at narrow
+ * widths — see Figma `1537:8727` D1 button row.
+ */
+private val FoldioButtonSize.labelStyle: TextStyle
+    @Composable
+    @ReadOnlyComposable
+    get() = when (this) {
+        FoldioButtonSize.Default,
+        FoldioButtonSize.XS -> MaterialTheme.typography.labelLarge
+        FoldioButtonSize.S -> MaterialTheme.typography.labelMedium
     }
 
 @Composable
@@ -73,7 +97,7 @@ fun FoldioPrimaryButton(
                 strokeWidth = 2.dp
             )
         } else {
-            Text(text)
+            Text(text, style = size.labelStyle, maxLines = 1)
         }
     }
 }
@@ -116,7 +140,7 @@ fun FoldioSecondaryButton(
                 strokeWidth = 2.dp
             )
         } else {
-            Text(text)
+            Text(text, style = size.labelStyle, maxLines = 1)
         }
     }
 }
@@ -151,7 +175,12 @@ fun FoldioDestructiveButton(
                 strokeWidth = 2.dp
             )
         } else {
-            Text(text, color = MaterialTheme.colorScheme.onError)
+            Text(
+                text,
+                color = MaterialTheme.colorScheme.onError,
+                style = size.labelStyle,
+                maxLines = 1,
+            )
         }
     }
 }
@@ -196,7 +225,7 @@ fun FoldioGhostButton(
                 strokeWidth = 2.dp
             )
         } else {
-            Text(text)
+            Text(text, style = size.labelStyle, maxLines = 1)
         }
     }
 }

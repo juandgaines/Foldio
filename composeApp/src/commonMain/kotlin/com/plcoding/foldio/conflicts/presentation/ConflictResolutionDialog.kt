@@ -26,6 +26,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import com.plcoding.foldio.conflicts.domain.ConflictRecord
+import com.plcoding.foldio.core.designsystem.components.FoldioButtonSize
 import com.plcoding.foldio.core.designsystem.components.FoldioPrimaryButton
 import com.plcoding.foldio.core.designsystem.components.FoldioSecondaryButton
 import com.plcoding.foldio.core.designsystem.components.FoldioVersionCell
@@ -176,23 +177,29 @@ private fun EditEditBody(
         }
     }
 
+    // DES-001 — three weight(1f) buttons in a 340dp dialog wrap labels at the
+    // Default 15sp / 48dp size. FoldioButtonSize.S drops the label to
+    // labelMedium (12sp) + 36dp min-height so each CTA renders single-line.
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         FoldioSecondaryButton(
             text = stringResource(Res.string.conflict_keep_mine),
             onClick = { onAction(ConflictResolutionAction.OnKeepMine) },
             enabled = !state.isLoading,
+            size = FoldioButtonSize.S,
             modifier = Modifier.weight(1f),
         )
         FoldioSecondaryButton(
             text = stringResource(Res.string.conflict_keep_both),
             onClick = { onAction(ConflictResolutionAction.OnKeepBoth) },
             enabled = !state.isLoading,
+            size = FoldioButtonSize.S,
             modifier = Modifier.weight(1f),
         )
         FoldioPrimaryButton(
             text = stringResource(Res.string.conflict_use_server),
             onClick = { onAction(ConflictResolutionAction.OnKeepTheirs) },
             enabled = !state.isLoading,
+            size = FoldioButtonSize.S,
             modifier = Modifier.weight(1f),
         )
     }
@@ -229,17 +236,22 @@ private fun DeletedElsewhereBody(
         )
     }
 
+    // DES-001 — D2 keeps the same compact button size as D1 for visual
+    // consistency (two weight(1f) buttons fit fine at 15sp, but matching D1
+    // here means the two dialogs read at the same typographic weight).
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         FoldioSecondaryButton(
             text = stringResource(Res.string.conflict_discard),
             onClick = { onAction(ConflictResolutionAction.OnDiscard) },
             enabled = !state.isLoading,
+            size = FoldioButtonSize.S,
             modifier = Modifier.weight(1f),
         )
         FoldioPrimaryButton(
             text = stringResource(Res.string.conflict_save_as_new),
             onClick = { onAction(ConflictResolutionAction.OnSaveAsNew) },
             enabled = !state.isLoading,
+            size = FoldioButtonSize.S,
             modifier = Modifier.weight(1f),
         )
     }

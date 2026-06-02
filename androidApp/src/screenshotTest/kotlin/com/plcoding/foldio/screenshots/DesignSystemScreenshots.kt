@@ -400,6 +400,63 @@ fun FoldioDestructiveButtonXsPreview() {
     }
 }
 
+// DES-001 — FoldioButtonSize.S coverage. Used by ConflictResolutionDialog
+// (D1 three-CTA row at 340dp dialog width) and any other tight CTA row that
+// cannot fit the Default 15sp label without wrapping. Drops the label to
+// labelMedium (12sp Medium) + 36dp min-height; min-width stays 64dp.
+@PreviewTest
+@Preview(
+    name = "Button - S sizes",
+    showBackground = true,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+)
+@Composable
+fun FoldioButtonSPreview() {
+    FoldioTheme(darkTheme = true) {
+        DarkSurface {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                FoldioPrimaryButton(
+                    text = "Use Server",
+                    onClick = {},
+                    size = com.plcoding.foldio.core.designsystem.components.FoldioButtonSize.S,
+                )
+                FoldioSecondaryButton(
+                    text = "Keep Mine",
+                    onClick = {},
+                    size = com.plcoding.foldio.core.designsystem.components.FoldioButtonSize.S,
+                )
+                FoldioSecondaryButton(
+                    text = "Keep Both",
+                    onClick = {},
+                    size = com.plcoding.foldio.core.designsystem.components.FoldioButtonSize.S,
+                )
+                FoldioGhostButton(
+                    text = "Action",
+                    onClick = {},
+                    size = com.plcoding.foldio.core.designsystem.components.FoldioButtonSize.S,
+                )
+                FoldioDestructiveButton(
+                    text = "Discard",
+                    onClick = {},
+                    size = com.plcoding.foldio.core.designsystem.components.FoldioButtonSize.S,
+                )
+                FoldioPrimaryButton(
+                    text = "Loading",
+                    onClick = {},
+                    isLoading = true,
+                    size = com.plcoding.foldio.core.designsystem.components.FoldioButtonSize.S,
+                )
+                FoldioPrimaryButton(
+                    text = "Off",
+                    onClick = {},
+                    enabled = false,
+                    size = com.plcoding.foldio.core.designsystem.components.FoldioButtonSize.S,
+                )
+            }
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Switch / Selection rows / Segmented toggle (FoldioSwitch, FoldioSelectionRows,
 // FoldioSegmentedToggle)
