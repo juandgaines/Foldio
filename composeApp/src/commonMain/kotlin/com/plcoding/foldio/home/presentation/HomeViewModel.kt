@@ -160,12 +160,15 @@ class HomeViewModel(
      * Issue #194 (scope correction) — Copy on Home stages the item into the
      * app-global [CopyClipboard]; no API call. The user then navigates to
      * Files and taps **Paste here** (Files-only — that surface owns the
-     * destination folder). No success snackbar fires on stage; the visual
-     * cue is "next time the user opens Files, the Paste here button is
-     * waiting". Pre-#194 this immediately fired `fileRepository.copyFile`
-     * with `parentId = null` (same-folder server-default), which both made
-     * the destination unpredictable and surfaced the broken backend copy
-     * endpoint via Home where the user couldn't recover.
+     * destination folder). Pre-#194 this immediately fired
+     * `fileRepository.copyFile` with `parentId = null` (same-folder
+     * server-default), which both made the destination unpredictable and
+     * surfaced the broken backend copy endpoint via Home where the user
+     * couldn't recover.
+     *
+     * Issue #194 polish-1: also emits a stage-time Info snackbar so the user
+     * gets immediate confirmation that the clipboard armed — same event
+     * across Files / Home / Recents.
      */
     private fun onItemCopyClick(item: Item) {
         _state.update { it.copy(selectedItemForActions = null) }
@@ -176,6 +179,7 @@ class HomeViewModel(
                 kind = item.type,
             ),
         )
+        dispatch(HomeEvent.ShowClipboardStagedSnackbar(displayName = item.name))
     }
 
     /**

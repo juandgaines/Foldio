@@ -1309,8 +1309,9 @@ class FileBrowserViewModel(
      *  - Dismiss the actions sheet so the user immediately sees the floating
      *    **Paste here** button take its place (rendered by the screen when
      *    `state.clipboardItem != null`).
-     *  - No snackbar — the visual cue is the FAB swap. Per the team-lead
-     *    decision a stage-time hint snackbar would just be noise.
+     *  - Issue #194 polish-1: stage-time Info snackbar so the user gets the
+     *    same confirmation no matter which surface (Home / Recents / Files)
+     *    the Copy was tapped from.
      */
     private fun onCopyClick(item: Item) {
         dismissDialogs()
@@ -1325,6 +1326,11 @@ class FileBrowserViewModel(
         // _state.clipboardItem on the next tick so the Paste here button
         // appears on this screen. Other screens (Home / Recents) ignore the
         // mirror — they don't render Paste here.
+        viewModelScope.launch {
+            eventChannel.send(
+                FileBrowserEvent.ShowClipboardStagedSnackbar(displayName = item.name),
+            )
+        }
     }
 
     /**

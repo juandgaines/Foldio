@@ -113,4 +113,13 @@ sealed interface FileBrowserEvent {
      * section for the rationale.
      */
     data object ShowCopyInflightSnackbar : FileBrowserEvent
+
+    /**
+     * Issue #194 polish-1 — fired the moment Copy is tapped on a Files row
+     * after [com.plcoding.foldio.filemanagement.domain.clipboard.CopyClipboard.stage].
+     * Mirrors the Home / Recents variants so all three surfaces give the same
+     * stage-time feedback. `Kind=Info`, carries the staged file's display name
+     * for the formatted snackbar copy.
+     */
+    data class ShowClipboardStagedSnackbar(val displayName: String) : FileBrowserEvent
 }

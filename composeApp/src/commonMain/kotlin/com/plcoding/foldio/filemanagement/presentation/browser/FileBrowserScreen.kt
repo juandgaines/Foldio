@@ -307,49 +307,39 @@ fun FileBrowserScreen(
             // selection mode is active; "Create folder" is meaningless in
             // that context anyway.
             //
-            // Issue #194: while the Files clipboard is armed, the Paste here
-            // pill takes the FAB's slot per Figma 1173:5131 / frame 42 (which
-            // renders only the Paste here button, not the upload FAB). The
-            // user already initiated a copy intent and the next expected
-            // gesture is the paste — keeping the upload FAB alongside would
-            // dilute the primary affordance.
-            when {
-                state.isSelectionMode -> Unit
-                state.clipboardItem != null -> {
-                    FoldioPasteHereButton(
-                        onClick = { onAction(FileBrowserAction.OnPasteHereClick) },
-                        modifier = Modifier.testTag(FileBrowserTestTags.PASTE_HERE_BUTTON),
-                        contentDescription = pasteHereContentDescription(
-                            displayName = state.clipboardItem.displayName,
-                        ),
-                    )
-                }
-                else -> {
-                    // R5.2a: FAB is the upload affordance. The default DS icon
-                    // is `Icons.Default.Add` (DS source-of-truth at Figma
-                    // 813:265 — see r5-2a-upload-trigger.md §1); we override
-                    // the content description so TalkBack/VoiceOver announces
-                    // upload intent instead of the generic "Add" used elsewhere.
-                    FoldioFab(
-                        onClick = { onAction(FileBrowserAction.OnFabClick) },
-                        enabled = !state.isOffline,
-                        // Track B test-infra: stable id so `FileBrowserRobot`
-                        // can locate the upload FAB without depending on icon
-                        // CD copy.
-                        modifier = Modifier.testTag(FileBrowserTestTags.UPLOAD_FAB),
-                        icon = {
-                            Icon(
-                                imageVector = Icons.Default.Add,
-                                contentDescription = stringResource(Res.string.cd_upload_fab),
-                                tint = if (!state.isOffline) {
-                                    MaterialTheme.colorScheme.onPrimary
-                                } else {
-                                    MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.6f)
-                                },
-                            )
-                        },
-                    )
-                }
+            // Issue #194 polish-3: while the Files clipboard is armed, hide
+            // the upload FAB and render the bottom-CENTER Paste here pill as
+            // a separate overlay inside the scaffold body (NOT in this slot —
+            // the slot is bottom-end). Per Figma 1173:5192 the pill sits at
+            // (125, 719) in a 390-wide frame → bottom-center, not bottom-end.
+            // Frame 42 shows the FAB hidden when the pill is up, matching
+            // the gesture-focus rationale ("user initiated a copy intent;
+            // next expected gesture is the paste").
+            if (!state.isSelectionMode && state.clipboardItem == null) {
+                // R5.2a: FAB is the upload affordance. The default DS icon
+                // is `Icons.Default.Add` (DS source-of-truth at Figma
+                // 813:265 — see r5-2a-upload-trigger.md §1); we override
+                // the content description so TalkBack/VoiceOver announces
+                // upload intent instead of the generic "Add" used elsewhere.
+                FoldioFab(
+                    onClick = { onAction(FileBrowserAction.OnFabClick) },
+                    enabled = !state.isOffline,
+                    // Track B test-infra: stable id so `FileBrowserRobot`
+                    // can locate the upload FAB without depending on icon
+                    // CD copy.
+                    modifier = Modifier.testTag(FileBrowserTestTags.UPLOAD_FAB),
+                    icon = {
+                        Icon(
+                            imageVector = Icons.Default.Add,
+                            contentDescription = stringResource(Res.string.cd_upload_fab),
+                            tint = if (!state.isOffline) {
+                                MaterialTheme.colorScheme.onPrimary
+                            } else {
+                                MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.6f)
+                            },
+                        )
+                    },
+                )
             }
         },
     ) { padding ->
@@ -483,6 +473,29 @@ fun FileBrowserScreen(
                 dragState = state.dragState,
                 chipOffset = internalDragChipOffset,
                 items = items,
+            )
+        }
+
+        // Issue #194 polish-3: bottom-CENTER Paste here pill per Figma
+        // 1173:5192's (125, 719) position in a 390-wide phone frame. The
+        // scaffold's `floatingActionButton` slot is bottom-end, which was
+        // the v1 mistake — we render the pill as our own overlay aligned
+        // bottom-center inside the scaffold body so it sits at the same
+        // y-baseline the FAB normally would but centred horizontally.
+        // Scaffold's `padding` already includes the nav-bar / safeDrawing
+        // inset, so the pill sits above the bottom-nav rail without any
+        // extra inset math.
+        state.clipboardItem?.let { armed ->
+            FoldioPasteHereButton(
+                onClick = { onAction(FileBrowserAction.OnPasteHereClick) },
+                onClear = { onAction(FileBrowserAction.ClearClipboard) },
+                contentDescription = pasteHereContentDescription(
+                    displayName = armed.displayName,
+                ),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 16.dp)
+                    .testTag(FileBrowserTestTags.PASTE_HERE_BUTTON),
             )
         }
       }

@@ -694,6 +694,24 @@ class FileBrowserViewModelTest {
     }
 
     @Test
+    fun `OnCopyClick emits ShowClipboardStagedSnackbar with the display name`() = runTest {
+        // Issue #194 polish-1: stage-time Info snackbar is the user-facing
+        // confirmation that the clipboard armed. The snackbar must fire on
+        // EVERY Copy surface (Files / Home / Recents); this asserts the
+        // Files-side emission.
+        val item = sampleItems(1).first().copy(name = "contract.pdf")
+        val viewModel = createViewModel()
+
+        viewModel.events.test {
+            viewModel.onAction(FileBrowserAction.OnCopyClick(item))
+            val event = awaitItem()
+            assertIs<FileBrowserEvent.ShowClipboardStagedSnackbar>(event)
+            assertEquals("contract.pdf", event.displayName)
+            expectNoEvents()
+        }
+    }
+
+    @Test
     fun `OnCopyClick on a folder stages the clipboard the same way`() = runTest {
         val folder = sampleItems(1).first().copy(type = FileType.FOLDER, currentVersionId = null)
         val repository = FakeFileRepository()
@@ -742,11 +760,13 @@ class FileBrowserViewModelTest {
         }
         val viewModel = createViewModel(fileRepository = repository)
 
-        // Stage clipboard, then navigate into destination folder, then paste.
-        viewModel.onAction(FileBrowserAction.OnCopyClick(item))
-        viewModel.onAction(FileBrowserAction.NavigateToFolder(destinationFolder))
-
         viewModel.events.test {
+            // Stage clipboard — fires polish-1 ShowClipboardStagedSnackbar.
+            viewModel.onAction(FileBrowserAction.OnCopyClick(item))
+            assertIs<FileBrowserEvent.ShowClipboardStagedSnackbar>(awaitItem())
+            // Navigate into destination folder (no event).
+            viewModel.onAction(FileBrowserAction.NavigateToFolder(destinationFolder))
+            // Paste fires the network + success snackbar.
             viewModel.onAction(FileBrowserAction.OnPasteHereClick)
             assertIs<FileBrowserEvent.ShowCopySuccessSnackbar>(awaitItem())
             expectNoEvents()
@@ -774,10 +794,12 @@ class FileBrowserViewModelTest {
         }
         val viewModel = createViewModel(fileRepository = repository)
 
-        viewModel.onAction(FileBrowserAction.OnCopyClick(item))
-        assertEquals(item.id, viewModel.state.value.clipboardItem?.fileId)
-
         viewModel.events.test {
+            viewModel.onAction(FileBrowserAction.OnCopyClick(item))
+            // polish-1 staged snackbar first.
+            assertIs<FileBrowserEvent.ShowClipboardStagedSnackbar>(awaitItem())
+            assertEquals(item.id, viewModel.state.value.clipboardItem?.fileId)
+
             viewModel.onAction(FileBrowserAction.OnPasteHereClick)
             assertIs<FileBrowserEvent.ShowCopySuccessSnackbar>(awaitItem())
             expectNoEvents()
@@ -799,8 +821,10 @@ class FileBrowserViewModelTest {
         }
         val viewModel = createViewModel(fileRepository = repository)
 
-        viewModel.onAction(FileBrowserAction.OnCopyClick(folder))
         viewModel.events.test {
+            viewModel.onAction(FileBrowserAction.OnCopyClick(folder))
+            // polish-1 staged snackbar.
+            assertIs<FileBrowserEvent.ShowClipboardStagedSnackbar>(awaitItem())
             viewModel.onAction(FileBrowserAction.OnPasteHereClick)
             assertIs<FileBrowserEvent.ShowCopyInflightSnackbar>(awaitItem())
             expectNoEvents()
@@ -821,10 +845,11 @@ class FileBrowserViewModelTest {
         }
         val viewModel = createViewModel(fileRepository = repository)
 
-        viewModel.onAction(FileBrowserAction.OnCopyClick(item))
-        assertEquals(item.id, viewModel.state.value.clipboardItem?.fileId)
-
         viewModel.events.test {
+            viewModel.onAction(FileBrowserAction.OnCopyClick(item))
+            assertIs<FileBrowserEvent.ShowClipboardStagedSnackbar>(awaitItem())
+            assertEquals(item.id, viewModel.state.value.clipboardItem?.fileId)
+
             viewModel.onAction(FileBrowserAction.OnPasteHereClick)
             assertIs<FileBrowserEvent.ShowError>(awaitItem())
             expectNoEvents()
@@ -846,8 +871,9 @@ class FileBrowserViewModelTest {
         }
         val viewModel = createViewModel(fileRepository = repository)
 
-        viewModel.onAction(FileBrowserAction.OnCopyClick(item))
         viewModel.events.test {
+            viewModel.onAction(FileBrowserAction.OnCopyClick(item))
+            assertIs<FileBrowserEvent.ShowClipboardStagedSnackbar>(awaitItem())
             viewModel.onAction(FileBrowserAction.OnPasteHereClick)
             assertIs<FileBrowserEvent.ShowError>(awaitItem())
             expectNoEvents()
@@ -863,8 +889,9 @@ class FileBrowserViewModelTest {
         }
         val viewModel = createViewModel(fileRepository = repository)
 
-        viewModel.onAction(FileBrowserAction.OnCopyClick(item))
         viewModel.events.test {
+            viewModel.onAction(FileBrowserAction.OnCopyClick(item))
+            assertIs<FileBrowserEvent.ShowClipboardStagedSnackbar>(awaitItem())
             viewModel.onAction(FileBrowserAction.OnPasteHereClick)
             // 404 routes through the core DataError mapping (the source file
             // was deleted between Copy and Paste — typical scenario).
@@ -930,15 +957,37 @@ class FileBrowserViewModelTest {
     }
 
     @Test
-    fun `ClearClipboard action clears the clipboard`() = runTest {
+    fun `ClearClipboard action clears the clipboard and OnPasteHereClick becomes a no-op`() = runTest {
         val item = sampleItems(1).first()
-        val viewModel = createViewModel()
+        val clipboard = com.plcoding.foldio.filemanagement.domain.clipboard.InMemoryCopyClipboard()
+        val repository = FakeFileRepository()
+        val viewModel = createViewModel(
+            fileRepository = repository,
+            copyClipboard = clipboard,
+        )
 
-        viewModel.onAction(FileBrowserAction.OnCopyClick(item))
-        assertEquals(item.id, viewModel.state.value.clipboardItem?.fileId)
+        viewModel.events.test {
+            viewModel.onAction(FileBrowserAction.OnCopyClick(item))
+            // Drain the polish-1 staged snackbar so the channel doesn't back
+            // up during the rest of the test.
+            assertIs<FileBrowserEvent.ShowClipboardStagedSnackbar>(awaitItem())
+            assertEquals(item.id, viewModel.state.value.clipboardItem?.fileId)
+            assertEquals(item.id, clipboard.clipboard.value?.fileId)
 
-        viewModel.onAction(FileBrowserAction.ClearClipboard)
-        assertNull(viewModel.state.value.clipboardItem)
+            // polish-2 X clear gesture: ClearClipboard fires CopyClipboard.clear()
+            // (the singleton), which drains the mirror back to null on the next
+            // observeClipboard tick.
+            viewModel.onAction(FileBrowserAction.ClearClipboard)
+            assertNull(viewModel.state.value.clipboardItem)
+            assertNull(clipboard.clipboard.value)
+
+            // OnPasteHereClick after the clipboard is empty must be a no-op —
+            // no network call, no events emitted.
+            viewModel.onAction(FileBrowserAction.OnPasteHereClick)
+            expectNoEvents()
+        }
+
+        assertEquals(0, repository.copyFileCalls.size)
     }
 
     // --- helpers --------------------------------------------------------------

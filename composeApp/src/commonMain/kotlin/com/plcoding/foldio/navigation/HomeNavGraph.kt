@@ -32,6 +32,7 @@ import foldio.composeapp.generated.resources.files_batch_move_inflight_plural
 import foldio.composeapp.generated.resources.files_batch_move_inflight_singular
 import foldio.composeapp.generated.resources.files_batch_move_success
 import foldio.composeapp.generated.resources.file_copy_folder_started
+import foldio.composeapp.generated.resources.file_copy_staged_snackbar
 import foldio.composeapp.generated.resources.file_copy_success
 import foldio.composeapp.generated.resources.home_download_started
 import foldio.composeapp.generated.resources.home_item_deleted
@@ -144,11 +145,17 @@ fun NavGraphBuilder.homeNavGraph(navController: NavController) {
                     // Issue #182 — per-row action snackbars (Delete /
                     // Download / Share-not-yet / Open-in-Files). All short
                     // duration; failures use Long like FileBrowser.
-                    // Issue #194 (scope correction): Copy on Home no longer
-                    // emits a snackbar — it stages to the app-global clipboard
-                    // and the Paste here button on Files is the user-facing
-                    // confirmation. ShowCopySuccessSnackbar /
-                    // ShowCopyInflightSnackbar branches removed.
+                    // Issue #194 polish-1: stage-time Info snackbar.
+                    is HomeEvent.ShowClipboardStagedSnackbar -> {
+                        snackbarHostState.currentSnackbarData?.dismiss()
+                        snackbarHostState.showSnackbar(
+                            message = getString(
+                                Res.string.file_copy_staged_snackbar,
+                                event.displayName,
+                            ),
+                            duration = SnackbarDuration.Short,
+                        )
+                    }
                     HomeEvent.ShowDeleteSuccessSnackbar -> {
                         snackbarHostState.currentSnackbarData?.dismiss()
                         snackbarHostState.showSnackbar(
@@ -420,6 +427,20 @@ fun NavGraphBuilder.homeNavGraph(navController: NavController) {
                             duration = SnackbarDuration.Short,
                         )
                     }
+                    // Issue #194 polish-1: stage-time Info snackbar fired the
+                    // moment the user taps Copy on a Files row. Confirms the
+                    // clipboard is armed before the user navigates to the
+                    // destination folder + taps Paste here.
+                    is FileBrowserEvent.ShowClipboardStagedSnackbar -> {
+                        snackbarHostState.currentSnackbarData?.dismiss()
+                        snackbarHostState.showSnackbar(
+                            message = getString(
+                                Res.string.file_copy_staged_snackbar,
+                                event.displayName,
+                            ),
+                            duration = SnackbarDuration.Short,
+                        )
+                    }
                 }
             }
 
@@ -567,10 +588,17 @@ fun NavGraphBuilder.homeNavGraph(navController: NavController) {
                         }
                     }
                     // Issue #182 — per-row action snackbars (same shapes as Home).
-                    // Issue #194 (scope correction): Copy on Recents no longer
-                    // emits a snackbar — stages to the app-global clipboard
-                    // for paste on Files. ShowCopySuccessSnackbar /
-                    // ShowCopyInflightSnackbar branches removed.
+                    // Issue #194 polish-1: stage-time Info snackbar.
+                    is RecentsEvent.ShowClipboardStagedSnackbar -> {
+                        snackbarHostState.currentSnackbarData?.dismiss()
+                        snackbarHostState.showSnackbar(
+                            message = getString(
+                                Res.string.file_copy_staged_snackbar,
+                                event.displayName,
+                            ),
+                            duration = SnackbarDuration.Short,
+                        )
+                    }
                     RecentsEvent.ShowDeleteSuccessSnackbar -> {
                         snackbarHostState.currentSnackbarData?.dismiss()
                         snackbarHostState.showSnackbar(

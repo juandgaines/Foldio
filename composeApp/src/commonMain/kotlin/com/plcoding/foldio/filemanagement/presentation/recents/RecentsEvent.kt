@@ -11,6 +11,14 @@ sealed interface RecentsEvent {
     // Files is the user-facing confirmation. ShowCopySuccessSnackbar and
     // ShowCopyInflightSnackbar are no longer emitted from Recents and have
     // been removed.
+    /**
+     * Issue #194 polish-1 — fired the moment Copy is tapped on a Recents row
+     * after [com.plcoding.foldio.filemanagement.domain.clipboard.CopyClipboard.stage].
+     * The NavGraph renders an Info snackbar carrying the staged file name so
+     * the user knows the clipboard is armed without needing to navigate to
+     * Files yet.
+     */
+    data class ShowClipboardStagedSnackbar(val displayName: String) : RecentsEvent
     data object ShowDeleteSuccessSnackbar : RecentsEvent
     data class ShowDownloadStartedSnackbar(val displayName: String) : RecentsEvent
     data class ShowError(val message: UiText) : RecentsEvent

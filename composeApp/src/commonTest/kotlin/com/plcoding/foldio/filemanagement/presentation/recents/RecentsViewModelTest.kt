@@ -186,8 +186,24 @@ class RecentsViewModelTest {
         val clipboard = com.plcoding.foldio.filemanagement.domain.clipboard.InMemoryCopyClipboard()
         val (vm, _, _) = viewModel(repository = repo, copyClipboard = clipboard)
 
+        // Issue #194 polish-1: stage-time Info snackbar so the user knows the
+        // clipboard armed. Drain it via Turbine — the channel is RENDEZVOUS
+        // so the VM's send suspends until we collect.
+        val eventDeferred = launch {
+            val event = vm.events.first()
+            assertTrue(
+                event is RecentsEvent.ShowClipboardStagedSnackbar,
+                "expected ShowClipboardStagedSnackbar; got $event",
+            )
+            assertEquals(
+                item.name,
+                (event as RecentsEvent.ShowClipboardStagedSnackbar).displayName,
+            )
+        }
+
         vm.onAction(RecentsAction.OnItemCopyClick(item))
         dispatcher.scheduler.advanceUntilIdle()
+        eventDeferred.join()
 
         // Issue #194: Copy on Recents no longer fires the network — it stages
         // to the app-global clipboard. The Paste here button on Files (the

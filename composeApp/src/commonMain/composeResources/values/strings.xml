@@ -382,6 +382,14 @@
     <!-- Issue #194 — content description for the same button so TalkBack /
          VoiceOver announces the action intent including the staged file name. -->
     <string name="cd_paste_here_with_name">Paste %1$s here</string>
+    <!-- Issue #194 polish-1 — stage-time Info snackbar fired from any Copy
+         affordance (Home / Recents / Files). The %1$s is the staged file's
+         display name. Figma 1173:5025 does not depict this snackbar; reuse
+         the generic Info kind until a dedicated frame lands. -->
+    <string name="file_copy_staged_snackbar">%1$s ready to paste in Files</string>
+    <!-- Issue #194 polish-2 — a11y for the trailing X icon on the Paste here
+         pill that clears the staged clipboard without pasting. -->
+    <string name="cd_clear_clipboard">Clear clipboard</string>
 
     <!-- Issue #182: per-row context-menu on Home + Recents.
          Delete success: matches the singular FileBrowser "deleted" snackbar.

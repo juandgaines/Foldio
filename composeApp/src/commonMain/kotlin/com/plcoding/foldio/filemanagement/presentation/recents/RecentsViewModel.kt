@@ -171,10 +171,14 @@ class RecentsViewModel(
      * Issue #194 (scope correction) — Copy on Recents stages the item into
      * the app-global [CopyClipboard]; no API call. The user navigates to
      * Files and taps **Paste here** (Files-only, owns the destination
-     * folder). No snackbar fires on stage. Pre-#194 this immediately fired
-     * `fileRepository.copyFile` with `parentId = null` (same-folder
-     * server-default), which surfaced the broken backend copy on Recents
-     * where the user couldn't choose a destination.
+     * folder). Pre-#194 this immediately fired `fileRepository.copyFile` with
+     * `parentId = null` (same-folder server-default), which surfaced the
+     * broken backend copy on Recents where the user couldn't choose a
+     * destination.
+     *
+     * Issue #194 polish-1: also emits a stage-time Info snackbar so the user
+     * gets immediate confirmation that the clipboard armed — same event
+     * across Files / Home / Recents.
      */
     private fun onItemCopyClick(item: Item) {
         _state.update { it.copy(selectedItemForActions = null) }
@@ -185,6 +189,11 @@ class RecentsViewModel(
                 kind = item.type,
             ),
         )
+        viewModelScope.launch {
+            eventChannel.send(
+                RecentsEvent.ShowClipboardStagedSnackbar(displayName = item.name),
+            )
+        }
     }
 
     private fun onItemDownloadClick(item: Item) {

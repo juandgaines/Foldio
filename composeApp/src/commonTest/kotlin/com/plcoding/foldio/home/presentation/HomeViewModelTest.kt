@@ -429,6 +429,14 @@ class HomeViewModelTest {
         assertEquals(item.id, staged?.fileId)
         assertEquals(item.name, staged?.displayName)
         assertNull(vm.state.value.selectedItemForActions, "sheet must dismiss on action")
+        // Issue #194 polish-1: stage-time Info snackbar so the user knows the
+        // clipboard armed.
+        val event = vm.events.first()
+        assertTrue(
+            event is HomeEvent.ShowClipboardStagedSnackbar,
+            "expected ShowClipboardStagedSnackbar; got $event",
+        )
+        assertEquals(item.name, (event as HomeEvent.ShowClipboardStagedSnackbar).displayName)
         job.cancel()
     }
 
