@@ -46,8 +46,10 @@ import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
+import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlin.test.assertFalse
+import app.cash.turbine.test
 
 /**
  * Presentation-layer tests for R3-introduced behavior on [FileBrowserViewModel]:
@@ -566,11 +568,16 @@ class FileBrowserViewModelTest {
             )
         }
         val viewModel = createViewModel(fileRepository = repository)
-        val events = mutableListOf<FileBrowserEvent>()
-        val job = launch { viewModel.events.toList(events) }
 
-        viewModel.onAction(FileBrowserAction.OnCopyClick(item))
-        runCurrent()
+        viewModel.events.test {
+            viewModel.onAction(FileBrowserAction.OnCopyClick(item))
+
+            // First (and only) emission is the success snackbar — sync file path.
+            // The inflight snackbar must NOT appear, so the ordering is:
+            //   ShowCopySuccessSnackbar, <no further events>
+            assertIs<FileBrowserEvent.ShowCopySuccessSnackbar>(awaitItem())
+            expectNoEvents()
+        }
 
         // 1 call, same-parent + server-default name/version.
         assertEquals(1, repository.copyFileCalls.size)
@@ -579,18 +586,6 @@ class FileBrowserViewModelTest {
         assertNull(call.sourceVersionId)
         assertNull(call.parentId)
         assertNull(call.name)
-
-        // Success surfaces as ShowCopySuccessSnackbar (sync file path).
-        assertTrue(
-            events.any { it is FileBrowserEvent.ShowCopySuccessSnackbar },
-            "expected ShowCopySuccessSnackbar for sync file outcome, got $events",
-        )
-        // No info snackbar fired (async folder path is separate).
-        assertTrue(
-            events.none { it is FileBrowserEvent.ShowCopyInflightSnackbar },
-            "ShowCopyInflightSnackbar must NOT fire on file outcome",
-        )
-        job.cancel()
     }
 
     @Test
@@ -604,26 +599,18 @@ class FileBrowserViewModelTest {
             )
         }
         val viewModel = createViewModel(fileRepository = repository)
-        val events = mutableListOf<FileBrowserEvent>()
-        val job = launch { viewModel.events.toList(events) }
 
-        viewModel.onAction(FileBrowserAction.OnCopyClick(folder))
-        runCurrent()
+        viewModel.events.test {
+            viewModel.onAction(FileBrowserAction.OnCopyClick(folder))
+
+            // Async folder path: ShowCopyInflightSnackbar first, then no further
+            // events (Sync feed drives the completion UX, not this VM).
+            assertIs<FileBrowserEvent.ShowCopyInflightSnackbar>(awaitItem())
+            expectNoEvents()
+        }
 
         assertEquals(1, repository.copyFileCalls.size)
         assertEquals(folder.id, repository.copyFileCalls.first().sourceFileId)
-
-        // Async folder path surfaces as ShowCopyInflightSnackbar.
-        assertTrue(
-            events.any { it is FileBrowserEvent.ShowCopyInflightSnackbar },
-            "expected ShowCopyInflightSnackbar for async folder outcome, got $events",
-        )
-        // Success snackbar must NOT fire — Sync feed drives completion UX.
-        assertTrue(
-            events.none { it is FileBrowserEvent.ShowCopySuccessSnackbar },
-            "ShowCopySuccessSnackbar must NOT fire on async folder outcome",
-        )
-        job.cancel()
     }
 
     @Test
@@ -635,18 +622,16 @@ class FileBrowserViewModelTest {
             )
         }
         val viewModel = createViewModel(fileRepository = repository)
-        val events = mutableListOf<FileBrowserEvent>()
-        val job = launch { viewModel.events.toList(events) }
 
-        viewModel.onAction(FileBrowserAction.OnCopyClick(item))
-        runCurrent()
+        viewModel.events.test {
+            viewModel.onAction(FileBrowserAction.OnCopyClick(item))
 
-        val errors = events.filterIsInstance<FileBrowserEvent.ShowError>()
-        assertEquals(1, errors.size, "expected exactly one ShowError, got $events")
-        // The UiText itself is opaque (UiText.Resource) but its presence here
-        // pins the typed-error → snackbar path. DuplicateName routes through
-        // FileManagementErrorToUiText.toUiText() → error_duplicate_name.
-        job.cancel()
+            // Failure surfaces as a single ShowError emission (DuplicateName
+            // routes through FileManagementErrorToUiText.toUiText() →
+            // error_duplicate_name). No other events fire on the failure path.
+            assertIs<FileBrowserEvent.ShowError>(awaitItem())
+            expectNoEvents()
+        }
     }
 
     @Test
@@ -658,15 +643,13 @@ class FileBrowserViewModelTest {
             )
         }
         val viewModel = createViewModel(fileRepository = repository)
-        val events = mutableListOf<FileBrowserEvent>()
-        val job = launch { viewModel.events.toList(events) }
 
-        viewModel.onAction(FileBrowserAction.OnCopyClick(item))
-        runCurrent()
+        viewModel.events.test {
+            viewModel.onAction(FileBrowserAction.OnCopyClick(item))
 
-        val errors = events.filterIsInstance<FileBrowserEvent.ShowError>()
-        assertEquals(1, errors.size, "expected exactly one ShowError, got $events")
-        job.cancel()
+            assertIs<FileBrowserEvent.ShowError>(awaitItem())
+            expectNoEvents()
+        }
     }
 
     @Test
@@ -676,19 +659,17 @@ class FileBrowserViewModelTest {
             nextCopyFileResult = Result.Failure(DataError.Remote.NOT_FOUND)
         }
         val viewModel = createViewModel(fileRepository = repository)
-        val events = mutableListOf<FileBrowserEvent>()
-        val job = launch { viewModel.events.toList(events) }
 
-        viewModel.onAction(FileBrowserAction.OnCopyClick(item))
-        runCurrent()
+        viewModel.events.test {
+            viewModel.onAction(FileBrowserAction.OnCopyClick(item))
 
-        // 404 is NOT a FileManagementError variant — toDispatchedUiText() falls
-        // back to the core DataError mapping. We assert ShowError fires; the
-        // exact UiText is a UiText.Resource (opaque) and is covered by the
-        // shared core test for DataError.toUiText.
-        val errors = events.filterIsInstance<FileBrowserEvent.ShowError>()
-        assertEquals(1, errors.size, "expected exactly one ShowError for 404, got $events")
-        job.cancel()
+            // 404 is NOT a FileManagementError variant — toDispatchedUiText() falls
+            // back to the core DataError mapping. ShowError fires; the exact UiText
+            // is a UiText.Resource (opaque) and is covered by the shared core test
+            // for DataError.toUiText.
+            assertIs<FileBrowserEvent.ShowError>(awaitItem())
+            expectNoEvents()
+        }
     }
 
     // --- helpers --------------------------------------------------------------
