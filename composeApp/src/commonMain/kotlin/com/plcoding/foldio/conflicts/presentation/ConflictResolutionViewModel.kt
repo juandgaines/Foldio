@@ -16,6 +16,7 @@ import foldio.composeapp.generated.resources.conflict_d2_save_as_new_snackbar
 import foldio.composeapp.generated.resources.conflict_resolved_keep_both_snackbar
 import foldio.composeapp.generated.resources.conflict_resolved_keep_mine_snackbar
 import foldio.composeapp.generated.resources.conflict_resolved_keep_theirs_snackbar
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -238,6 +239,13 @@ internal class ConflictResolutionViewModel(
                         ),
                     )
                 }
+            } catch (e: CancellationException) {
+                // REV-002 — explicit rethrow per [[feedback_data_layer_patterns]];
+                // structured concurrency would propagate it anyway through the
+                // finally block below, but the explicit guard documents intent
+                // and matches the convention used in ConflictRepositoryImpl /
+                // SyncEventDispatcher.
+                throw e
             } finally {
                 _state.update { it.copy(isLoading = false) }
             }
