@@ -702,7 +702,7 @@
     <string name="offline_files_remove_a11y">Remove offline copy of %1$s</string>
     <!-- Phase 6c (PR #126-4): feed-level failure snackbar so the screen doesn't
          silently hang on the loading skeleton when the downloads flow throws. -->
-    <string name="offline_files_feed_error">Couldn\'t load offline files. Please try again.</string>
+    <string name="offline_files_feed_error">Couldn't load offline files. Please try again.</string>
     <string name="offline_files_empty_title">No offline files</string>
     <string name="offline_files_empty_subtitle">Files you download for offline access will appear here.</string>
 
@@ -724,8 +724,8 @@
     <string name="versions_overflow_cleanup">Delete old versions</string>
     <string name="versions_offline_read_only_banner">Read-only — connect to restore, pin, or delete versions.</string>
     <string name="versions_error_retry">Retry</string>
-    <string name="versions_error_load_failed">Couldn\'t load version history.</string>
-    <string name="versions_error_load_failed_with_cache">Couldn\'t refresh version history. Showing your last update.</string>
+    <string name="versions_error_load_failed">Couldn't load version history.</string>
+    <string name="versions_error_load_failed_with_cache">Couldn't refresh version history. Showing your last update.</string>
 
     <!-- Row + actions sheet text -->
     <string name="versions_unknown_device">Unknown device</string>
@@ -765,7 +765,7 @@
     <string name="versions_snackbar_cleanup_done">%1$d versions deleted.</string>
     <string name="versions_snackbar_cleanup_done_one">1 version deleted.</string>
     <string name="versions_snackbar_cleanup_none">No old versions to delete.</string>
-    <string name="versions_snackbar_action_failed">Couldn\'t complete that action. Please try again.</string>
+    <string name="versions_snackbar_action_failed">Couldn't complete that action. Please try again.</string>
     <string name="versions_snackbar_preview_unavailable">This version is no longer available.</string>
     <string name="versions_snackbar_preview_offline">Connect to preview this version.</string>
     <string name="versions_snackbar_delete_current_blocked">The current version cannot be deleted — upload a new version or restore a previous one to replace it.</string>
@@ -775,7 +775,45 @@
     <string name="versions_loading_more">Loading more versions…</string>
 
     <!-- DS atom labels for version-cell (conflict-resolution, NOT used by AC-005 — re-skin only).
-         Per design cache §5.3: states are labelled YOUR VERSION / SERVER VERSION. -->
+         Per design cache §5.3: states are labelled YOUR VERSION / SERVER VERSION /
+         YOUR LOCAL VERSION (D2 deleted-elsewhere). -->
     <string name="ds_version_cell_yours">YOUR VERSION</string>
     <string name="ds_version_cell_theirs">SERVER VERSION</string>
+    <string name="ds_version_cell_yours_local">YOUR LOCAL VERSION</string>
+
+    <!-- W5' Conflict resolution dialog (D1 EditEdit + D2 DeletedElsewhere).
+         Per docs/design-cache/w5-prime-conflicts.md §1 / §2. Bare apostrophes
+         only (Compose Multiplatform strings.xml does not honour aapt2 \' escapes). -->
+    <string name="conflict_dialog_d1_title">Resolve conflict</string>
+    <string name="conflict_dialog_d1_subtitle">%1$s · Modified on 2 devices</string>
+    <string name="conflict_dialog_d2_title">File deleted elsewhere</string>
+    <string name="conflict_dialog_d2_subtitle">%1$s was deleted from another device. Your local edits aren't saved.</string>
+    <string name="conflict_dialog_close_a11y">Close conflict resolution dialog</string>
+    <string name="conflict_keep_mine">Keep Mine</string>
+    <string name="conflict_keep_both">Keep Both</string>
+    <string name="conflict_use_server">Use Server</string>
+    <string name="conflict_discard">Discard</string>
+    <string name="conflict_save_as_new">Save as new</string>
+
+    <!-- W5' post-resolution snackbars. -->
+    <string name="conflict_resolved_keep_mine_snackbar">Conflict resolved — keeping your version</string>
+    <string name="conflict_resolved_keep_theirs_snackbar">Conflict resolved — server version kept</string>
+    <string name="conflict_resolved_keep_both_snackbar">Saving both versions</string>
+    <string name="conflict_d2_discard_snackbar">Local changes discarded</string>
+    <string name="conflict_d2_save_as_new_snackbar">Saved as new file</string>
+    <string name="conflict_stale_retry_snackbar">Sync state changed — try resolving again</string>
+    <string name="conflict_keep_both_token_invalid_snackbar">This conflict was already resolved on another device</string>
+    <string name="conflict_resolution_offline">Reconnect to resolve this conflict</string>
+    <string name="conflict_resolution_generic_error">Couldn't resolve conflict — try again</string>
+    <string name="conflict_resolution_not_found">This conflict is no longer available</string>
+
+    <!-- W5' foreground conflict-detected snackbar (Kind=WARNING + Resolve action). -->
+    <string name="conflict_detected_foreground_snackbar">Conflict detected on %1$s</string>
+    <string name="conflict_resolve_action">Resolve</string>
+
+    <!-- W5' preview pivot — single-tap file → external viewer. -->
+    <string name="external_view_no_app">No app available to open this file.</string>
+    <string name="external_view_failed">Couldn't open %1$s.</string>
+    <string name="external_view_offline_unavailable">Connect to view this file.</string>
+    <string name="external_download_failed">Couldn't download %1$s.</string>
 </resources>
