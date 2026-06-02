@@ -39,6 +39,8 @@ import com.plcoding.foldio.core.designsystem.components.HorizontalSpacer
 import com.plcoding.foldio.core.designsystem.components.FoldioErrorState
 import com.plcoding.foldio.core.designsystem.components.FoldioFileKind
 import com.plcoding.foldio.core.designsystem.components.FoldioInlineCard
+import com.plcoding.foldio.core.designsystem.components.FoldioItemActionsSheet
+import com.plcoding.foldio.core.designsystem.components.ItemActionsKind
 import com.plcoding.foldio.core.designsystem.components.FoldioListSectionHeader
 import com.plcoding.foldio.core.designsystem.components.FoldioLoadingIndicator
 import com.plcoding.foldio.core.designsystem.components.FoldioOperationsPill
@@ -58,6 +60,7 @@ import com.plcoding.foldio.core.designsystem.util.DeviceConfiguration
 import com.plcoding.foldio.core.designsystem.util.currentDeviceConfiguration
 import com.plcoding.foldio.filemanagement.domain.FileKind
 import com.plcoding.foldio.filemanagement.domain.FileType
+import com.plcoding.foldio.filemanagement.domain.Item
 import com.plcoding.foldio.core.domain.storage.StorageUsage
 import com.plcoding.foldio.core.presentation.util.formatRelativeTime
 import com.plcoding.foldio.sync.domain.SyncStatus
@@ -93,9 +96,11 @@ fun HomeScreen(
     state: HomeState,
     onAction: (HomeAction) -> Unit,
     modifier: Modifier = Modifier,
+    snackbarHostState: androidx.compose.material3.SnackbarHostState? = null,
 ) {
     FoldioScaffold(
         modifier = modifier,
+        snackbarHostState = snackbarHostState,
         topBar = {
             // AC-W6-002: top-bar Search icon sits to the left of the avatar.
             // Routes via HomeAction.OnSearchClick → HomeEvent.NavigateToSearch
@@ -158,8 +163,58 @@ fun HomeScreen(
                     }
                 }
             }
+
+            // Issue #182 — per-row context-menu via FoldioItemActionsSheet.
+            // Rendered over the body when the user has long-pressed / opened
+            // the overflow on a Recents row. Always overlays the Box so the
+            // sheet is reachable from any body branch (it only renders when
+            // the gate is non-null, so the initial-loading / full-error
+            // branches are unaffected).
+            state.selectedItemForActions?.let { item ->
+                HomeItemActionsSheet(item = item, onAction = onAction)
+            }
         }
     }
+}
+
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+private fun HomeItemActionsSheet(
+    item: Item,
+    onAction: (HomeAction) -> Unit,
+) {
+    val kind: ItemActionsKind = if (item.type == FileType.FOLDER) {
+        ItemActionsKind.Folder(
+            name = item.name,
+            // Home doesn't compute child count / mtime for folders; pass an
+            // empty subtitle (the DS sheet tolerates an empty subtitle —
+            // the trailing Text just renders blank without a dot separator).
+            subtitle = "",
+        )
+    } else {
+        ItemActionsKind.File(
+            name = item.name,
+            // Same — Home rows surface a relative time, but the sheet
+            // header re-renders that later. Empty for now; follow-up can
+            // plumb `formatRelativeTime(item.updatedAt)` once we move that
+            // helper into a UiText-aware form.
+            subtitle = "",
+            extension = item.name.substringAfterLast('.', "").ifBlank { null },
+        )
+    }
+    FoldioItemActionsSheet(
+        item = kind,
+        onRename = { onAction(HomeAction.OnItemRenameClick(item)) },
+        onMove = { onAction(HomeAction.OnItemMoveClick(item)) },
+        onCopy = { onAction(HomeAction.OnItemCopyClick(item)) },
+        onDownload = { onAction(HomeAction.OnItemDownloadClick(item)) },
+        // Share is "future wave" everywhere; surface the not-yet snackbar
+        // instead of leaving the row inert (which would look broken to QA).
+        onShare = { onAction(HomeAction.OnItemShareClick(item)) },
+        onDelete = { onAction(HomeAction.OnItemDeleteClick(item)) },
+        onShowVersions = { onAction(HomeAction.OnItemShowVersionsClick(item)) },
+        onDismiss = { onAction(HomeAction.DismissItemActionsSheet) },
+    )
 }
 
 /**
@@ -439,8 +494,8 @@ private fun androidx.compose.foundation.lazy.LazyListScope.recentsItems(
                 name = item.name,
                 metadata = formatRelativeTime(item.updatedAt),
                 onClick = { onAction(HomeAction.OnFileClick(item)) },
-                onOverflowClick = {},
-                onLongPress = {},
+                onOverflowClick = { onAction(HomeAction.OnItemOverflowClick(item)) },
+                onLongPress = { onAction(HomeAction.OnItemLongPress(item)) },
             )
         }
     }

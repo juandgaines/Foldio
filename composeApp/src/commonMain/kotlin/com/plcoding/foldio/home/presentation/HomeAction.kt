@@ -13,6 +13,38 @@ sealed interface HomeAction {
     data object OnStorageWarningClick : HomeAction
     data class OnFileClick(val item: Item) : HomeAction
 
+    // Issue #182 — per-row context-menu via FoldioItemActionsSheet (the DS
+    // canonical actions sheet). Long-press OR tap on the overflow opens the
+    // sheet by setting [HomeState.selectedItemForActions]; the sheet then
+    // dispatches the typed action below per row.
+    /** Long-press on a Recents row — opens the actions sheet for [item]. */
+    data class OnItemLongPress(val item: Item) : HomeAction
+    /** Tap on the per-row overflow (kebab) — opens the actions sheet for [item]. */
+    data class OnItemOverflowClick(val item: Item) : HomeAction
+    /** Sheet drag-to-dismiss / scrim tap — clears the active selection. */
+    data object DismissItemActionsSheet : HomeAction
+    /** Sheet "Copy" row — calls `FileRepository.copyFile`. Files + folders. */
+    data class OnItemCopyClick(val item: Item) : HomeAction
+    /** Sheet "Download" row — calls `DownloadRepository.queueDownload`. Files only. */
+    data class OnItemDownloadClick(val item: Item) : HomeAction
+    /** Sheet "Delete" row — calls `FileRepository.deleteItem`. */
+    data class OnItemDeleteClick(val item: Item) : HomeAction
+    /** Sheet "Versions" row — navigates to the Versions screen. Files only. */
+    data class OnItemShowVersionsClick(val item: Item) : HomeAction
+    /**
+     * Sheet "Rename" row — deferred on Home; navigates to Files at the item's
+     * parent and surfaces a "Open in Files to rename" snackbar so the user can
+     * complete the action there. Inline rename dialog on Home is a follow-up
+     * (would duplicate the FileBrowser dialog + DataError mapping).
+     */
+    data class OnItemRenameClick(val item: Item) : HomeAction
+    /** Sheet "Move" row — deferred on Home (same rationale as Rename). */
+    data class OnItemMoveClick(val item: Item) : HomeAction
+    /** Sheet "Edit" row — deferred on Home (External-Edit download-gating lives in FileBrowser). */
+    data class OnItemEditClick(val item: Item) : HomeAction
+    /** Sheet "Share" row — future wave everywhere; surfaces an info snackbar. */
+    data class OnItemShareClick(val item: Item) : HomeAction
+
     // PR #63 fix-loop-2 additions
     /** Tap on the top-bar avatar — opens the account / settings surface. */
     data object OnAccountClick : HomeAction

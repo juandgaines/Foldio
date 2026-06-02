@@ -374,6 +374,18 @@
     <!-- Folder source → 202 async, SSE OPERATION_PROGRESS follows. -->
     <string name="file_copy_folder_started">Copying folder…</string>
 
+    <!-- Issue #182: per-row context-menu on Home + Recents.
+         Delete success: matches the singular FileBrowser "deleted" snackbar.
+         Download started: short info snackbar; Sync feed shows progress.
+         Share / Edit on Home + Recents are deferred (future wave or
+         FileBrowser-only); the user is told where to go. -->
+    <string name="home_item_deleted">Item deleted</string>
+    <string name="home_download_started">Downloading "%1$s"…</string>
+    <string name="home_share_not_yet">Share is not available yet</string>
+    <string name="home_open_in_files_for_rename">Open in Files to rename</string>
+    <string name="home_open_in_files_for_move">Open in Files to move</string>
+    <string name="home_open_in_files_for_edit">Open in Files to edit</string>
+
     <!-- DS components: pagination footer -->
     <string name="ds_pagination_no_more_items">No more items</string>
     <string name="ds_pagination_load_more">Load more</string>

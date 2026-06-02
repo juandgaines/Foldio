@@ -1,5 +1,7 @@
 package com.plcoding.foldio.filemanagement.presentation.recents
 
+import com.plcoding.foldio.filemanagement.domain.Item
+
 /**
  * State for the standalone Recents tab. After the W7 Paging 3 migration the
  * items list itself lives in `RecentsViewModel.pagedItems`
@@ -8,9 +10,16 @@ package com.plcoding.foldio.filemanagement.presentation.recents
  * loading / error / empty branches.
  *
  * This state only carries cross-cutting flags that the paging stream cannot
- * express on its own — currently just [isOffline], which drives the
- * Figma Screen 6 inline-card banner.
+ * express on its own — currently [isOffline] for the offline banner, plus
+ * Issue #182's per-row action-sheet selection.
  */
 data class RecentsState(
     val isOffline: Boolean = false,
+    /**
+     * Issue #182 — the row the user long-pressed / opened the overflow on.
+     * Non-null while the `FoldioItemActionsSheet` is displayed. Each VM
+     * handler clears this to `null` before launching the operation so the
+     * sheet auto-dismisses.
+     */
+    val selectedItemForActions: Item? = null,
 )
