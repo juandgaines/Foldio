@@ -11,7 +11,6 @@ import com.plcoding.foldio.core.domain.util.onSuccess
 import com.plcoding.foldio.core.logging.FoldioLogger
 import com.plcoding.foldio.filemanagement.domain.FileRepository
 import com.plcoding.foldio.upload.data.database.PendingUploadDao
-import kotlinx.datetime.Clock
 import com.plcoding.foldio.sync.domain.SyncDispatcher
 import com.plcoding.foldio.sync.domain.SyncDispatcherEvent
 import com.plcoding.foldio.sync.domain.SyncEvent
@@ -28,6 +27,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlin.time.Clock
 
 /**
  * Long-lived consumer of [SyncRepository.events]. Translates SSE events into local
