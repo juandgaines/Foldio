@@ -373,6 +373,72 @@ class FileBrowserViewModelTest {
     }
 
     @Test
+    fun `state downloadedFileIds reflects every COMPLETED row in the downloads feed`() = runTest {
+        val items = sampleItems(3)
+        // Start with item-0 COMPLETED, item-1 IN_PROGRESS, item-2 absent.
+        val downloads = FakeDownloadRepository(
+            initial = listOf(
+                DownloadStatus(
+                    fileId = items[0].id,
+                    versionId = items[0].currentVersionId!!,
+                    displayName = items[0].name,
+                    state = DownloadState.COMPLETED,
+                ),
+                DownloadStatus(
+                    fileId = items[1].id,
+                    versionId = items[1].currentVersionId!!,
+                    displayName = items[1].name,
+                    state = DownloadState.DOWNLOADING,
+                ),
+            ),
+        )
+        val viewModel = createViewModel(downloadRepository = downloads)
+
+        // Subscribe to state to trigger onStart {} (observersStarted gate).
+        val collector = launch { viewModel.state.toList(mutableListOf()) }
+        runCurrent()
+
+        // Only the COMPLETED row surfaces in the set.
+        assertEquals(setOf(items[0].id), viewModel.state.value.downloadedFileIds)
+
+        // item-1 transitions COMPLETED → set grows. item-2 stays absent.
+        downloads.emit(
+            listOf(
+                DownloadStatus(
+                    fileId = items[0].id,
+                    versionId = items[0].currentVersionId!!,
+                    displayName = items[0].name,
+                    state = DownloadState.COMPLETED,
+                ),
+                DownloadStatus(
+                    fileId = items[1].id,
+                    versionId = items[1].currentVersionId!!,
+                    displayName = items[1].name,
+                    state = DownloadState.COMPLETED,
+                ),
+            ),
+        )
+        runCurrent()
+        assertEquals(setOf(items[0].id, items[1].id), viewModel.state.value.downloadedFileIds)
+
+        // item-0 evicted (drops out of the feed) — set shrinks back.
+        downloads.emit(
+            listOf(
+                DownloadStatus(
+                    fileId = items[1].id,
+                    versionId = items[1].currentVersionId!!,
+                    displayName = items[1].name,
+                    state = DownloadState.COMPLETED,
+                ),
+            ),
+        )
+        runCurrent()
+        assertEquals(setOf(items[1].id), viewModel.state.value.downloadedFileIds)
+
+        collector.cancel()
+    }
+
+    @Test
     fun `edit aborts and clears gating when the queued download fails`() = runTest {
         val item = sampleItems(1).first()
         val downloads = FakeDownloadRepository()
@@ -430,9 +496,9 @@ class FileBrowserViewModelTest {
     }
 
     @Test
-    fun `edit while offline surfaces an error and never queues or edits`() = runTest {
+    fun `edit while offline AND not downloaded surfaces an error and never queues or edits`() = runTest {
         val item = sampleItems(1).first()
-        val downloads = FakeDownloadRepository()
+        val downloads = FakeDownloadRepository() // empty feed → not downloaded
         val editor = FakeExternalEditor()
         val viewModel = createViewModel(
             networkObserver = FakeNetworkObserver(initial = false),
@@ -449,6 +515,46 @@ class FileBrowserViewModelTest {
 
         assertTrue(downloads.queued.isEmpty())
         assertTrue(editor.edited.isEmpty())
+        assertNull(viewModel.state.value.editGatingItemId)
+    }
+
+    @Test
+    fun `edit while offline AND downloaded proceeds straight to the editor`() = runTest {
+        // Issue #190 follow-up: a downloaded file is offline-editable.
+        // Save-back goes through BackgroundUploadScheduler (Worker retries
+        // until network returns).
+        val item = sampleItems(1).first()
+        val downloads = FakeDownloadRepository(
+            initial = listOf(
+                DownloadStatus(
+                    fileId = item.id,
+                    versionId = item.currentVersionId!!,
+                    displayName = item.name,
+                    state = DownloadState.COMPLETED,
+                ),
+            ),
+        )
+        val editor = FakeExternalEditor()
+        val viewModel = createViewModel(
+            networkObserver = FakeNetworkObserver(initial = false),
+            downloadRepository = downloads,
+            externalEditor = editor,
+        )
+        runCurrent()
+        assertTrue(viewModel.state.value.isOffline, "precondition: VM must be offline")
+        assertTrue(
+            item.id in viewModel.state.value.downloadedFileIds,
+            "precondition: VM must observe the downloaded file",
+        )
+
+        viewModel.onAction(FileBrowserAction.OnEditClick(item))
+        runCurrent()
+
+        // No download queued (already cached). No error event. Editor invoked
+        // exactly once with the canonical args.
+        assertTrue(downloads.queued.isEmpty(), "downloaded file must not be re-queued")
+        assertEquals(1, editor.edited.size)
+        assertEquals(item.id, editor.edited.single().fileId)
         assertNull(viewModel.state.value.editGatingItemId)
     }
 

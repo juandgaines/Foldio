@@ -159,6 +159,13 @@ class FileBrowserViewModel(
             // uploaded file. ITEM_CREATED is the authoritative server-side
             // signal that doesn't depend on Worker liveness.
             observeItemCreatedSyncEvents()
+            // Issue #190 follow-up: track which files are downloaded so the
+            // offline-Edit gate in FileContextMenu can let the user edit a
+            // downloaded file while offline. Save-back goes through the
+            // existing BackgroundUploadScheduler; the Worker retries on
+            // network failure (WorkManager backoff / BGTask), so the upload
+            // completes when the device returns online.
+            observeDownloadedFiles()
             // Note: aggregator feed (onTerminal + onProgress) is owned by
             // GlobalBatchUploadSheetHost in App.kt — a VM-scoped feed would
             // die when the user navigates away from Files, leaving sheet
@@ -1301,7 +1308,13 @@ class FileBrowserViewModel(
     private fun onEditClick(item: Item) {
         if (item.type == FileType.FOLDER) return
         val versionId = item.currentVersionId ?: return
-        if (_state.value.isOffline) {
+        // Issue #190 follow-up: offline edit is allowed on a downloaded file
+        // (the cached envelope decrypts locally via PR #191; the save-back is
+        // queued through BackgroundUploadScheduler which retries on network
+        // failure). Bounce ONLY when offline AND not-downloaded — the
+        // download-gating path below needs network to fetch the envelope.
+        val isDownloadedNow = item.id in _state.value.downloadedFileIds
+        if (_state.value.isOffline && !isDownloadedNow) {
             dismissDialogs()
             viewModelScope.launch {
                 eventChannel.send(
@@ -1405,6 +1418,30 @@ class FileBrowserViewModel(
     private suspend fun isDownloaded(fileId: String): Boolean =
         downloadRepository.observeDownloads().first()
             .any { it.fileId == fileId && it.state == DownloadState.COMPLETED }
+
+    /**
+     * Issue #190 follow-up: continuously mirror the set of COMPLETED-state
+     * download rows into `state.downloadedFileIds` so the offline-Edit gate
+     * in `FileContextMenu` can permit Edit on downloaded files while offline.
+     *
+     * Idempotent on the `observersStarted` guard; cancelled with the VM
+     * scope. Re-keys the set whenever a download enters or leaves
+     * COMPLETED.
+     */
+    private fun observeDownloadedFiles() {
+        downloadRepository.observeDownloads()
+            .map { statuses ->
+                statuses.asSequence()
+                    .filter { it.state == DownloadState.COMPLETED }
+                    .map { it.fileId }
+                    .toSet()
+            }
+            .distinctUntilChanged()
+            .onEach { ids ->
+                _state.update { it.copy(downloadedFileIds = ids) }
+            }
+            .launchIn(viewModelScope)
+    }
 
     /**
      * Track D: suspend until [fileId] reaches a terminal download state.

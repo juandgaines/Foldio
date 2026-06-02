@@ -21,6 +21,19 @@ data class FileBrowserState(
     val viewMode: ViewMode = ViewMode.LIST,
     val storageUsage: StorageUsage? = null,
     val isOffline: Boolean = false,
+    /**
+     * Snapshot of file IDs that have a COMPLETED row in the downloads feed
+     * right now (offline-available locally). Drives the offline-Edit gate
+     * in `FileContextMenu`: a downloaded file can be edited offline even
+     * when [isOffline] is true — the save-back goes through the existing
+     * `BackgroundUploadScheduler` which retries on network failure
+     * (WorkManager backoff on Android, BGTask retry on iOS).
+     *
+     * Sourced from `DownloadRepository.observeDownloads()`; updated as
+     * statuses transition into / out of COMPLETED. Empty until the first
+     * observation tick.
+     */
+    val downloadedFileIds: Set<String> = emptySet(),
     val selectedItem: Item? = null,
     val showCreateFolderDialog: Boolean = false,
     val showRenameDialog: Boolean = false,
