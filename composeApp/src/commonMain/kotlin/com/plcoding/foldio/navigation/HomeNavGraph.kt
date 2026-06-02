@@ -15,8 +15,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavController
 import androidx.navigation.NavGraphBuilder
 import androidx.navigation.compose.composable
+import androidx.navigation.compose.dialog
 import androidx.navigation.navigation
 import androidx.navigation.toRoute
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.material3.SnackbarResult
 import com.plcoding.foldio.core.presentation.util.ObserveAsEvents
 import foldio.composeapp.generated.resources.Res
@@ -824,8 +826,23 @@ fun NavGraphBuilder.homeNavGraph(navController: NavController) {
             // handles teardown/re-subscribe — no imperative onStart() call.
             val state by viewModel.state.collectAsStateWithLifecycle()
             val snackbarHostState = remember { SnackbarHostState() }
+            // W5' relay (see ConflictResolutionSnackbarRelay KDoc) — drains
+            // resolution-outcome snackbars produced by the modal dialog into
+            // the Sync tab's own SnackbarHost.
+            val conflictResolutionRelay =
+                koinInject<com.plcoding.foldio.conflicts.presentation.ConflictResolutionSnackbarRelay>()
+            ObserveAsEvents(conflictResolutionRelay.events) { event ->
+                snackbarHostState.currentSnackbarData?.dismiss()
+                snackbarHostState.showSnackbar(
+                    FoldioSnackbarVisuals(
+                        message = event.message.asStringAsync(),
+                        kind = event.kind,
+                    ),
+                )
+            }
 
             // W5a-3 (WARN-2): surface retry-enqueue failures as an error snackbar.
+            // W5'  (AC-W5p-B-001): conflict-row taps surface the W5' modal dialog.
             ObserveAsEvents(viewModel.events) { event ->
                 when (event) {
                     is SyncEvent.ShowError -> {
@@ -837,6 +854,9 @@ fun NavGraphBuilder.homeNavGraph(navController: NavController) {
                             ),
                         )
                     }
+                    is SyncEvent.OpenConflictResolution -> {
+                        navController.navigate(ConflictResolutionRoute(fileId = event.fileId))
+                    }
                 }
             }
 
@@ -844,6 +864,40 @@ fun NavGraphBuilder.homeNavGraph(navController: NavController) {
                 state = state,
                 onAction = viewModel::onAction,
                 snackbarHostState = snackbarHostState,
+            )
+        }
+
+        // W5' conflict-resolution modal dialog. Modal route overlaid on top of
+        // the Sync tab — the dialog VM is scoped to this back-stack entry and
+        // re-created when a different fileId opens the dialog.
+        //
+        // Snackbar routing: the dialog has no SnackbarHost of its own. On a
+        // resolution outcome (success or error) the dialog host calls
+        // [com.plcoding.foldio.conflicts.presentation.ConflictResolutionEvent]
+        // callbacks; we re-route them through the global resolutionSnackbarRelay
+        // (a process-singleton Channel injected via Koin) which the SyncRoute
+        // collects into its existing snackbarHostState. Keeping the relay
+        // app-global avoids the back-stack-entry SavedStateHandle dance (and
+        // its UiText.Parcelable hurdle) and keeps the snackbar attached to the
+        // Sync tab where the user's attention is.
+        dialog<ConflictResolutionRoute>(
+            dialogProperties = DialogProperties(
+                dismissOnBackPress = true,
+                dismissOnClickOutside = true,
+                usePlatformDefaultWidth = false,
+            ),
+        ) { backStackEntry ->
+            val route = backStackEntry.toRoute<ConflictResolutionRoute>()
+            val vm = koinViewModel<com.plcoding.foldio.conflicts.presentation.ConflictResolutionViewModel>(
+                parameters = { parametersOf(route.fileId) },
+            )
+            val relay = koinInject<com.plcoding.foldio.conflicts.presentation.ConflictResolutionSnackbarRelay>()
+            com.plcoding.foldio.conflicts.presentation.ConflictResolutionScreen(
+                viewModel = vm,
+                onDismiss = { navController.popBackStack() },
+                onShowSnackbar = { message, kind ->
+                    relay.send(message, kind)
+                },
             )
         }
 
@@ -911,10 +965,11 @@ fun NavGraphBuilder.homeNavGraph(navController: NavController) {
 
         // Per-file Version History screen (AC-005). The route carries
         // (fileId, fileName); the VM receives them as primitives via
-        // `parametersOf(...)` per `feedback_presentation_patterns`. The
-        // preview-of-past-version surface (AC-005-010) is not yet a
-        // composable destination — the OpenPreview event is a no-op until
-        // the viewer feature lands; presentation contract is complete.
+        // `parametersOf(...)` per `feedback_presentation_patterns`.
+        //
+        // W5' preview pivot — past-version View + Download delegate to the
+        // platform handler via `ExternalEditor.view/download` inside the VM;
+        // no `onOpenPreview` callback is wired any more (closes #165, #172).
         composable<FileVersionsRoute> { backStackEntry ->
             val route = backStackEntry.toRoute<FileVersionsRoute>()
             val viewModel = koinViewModel<FileVersionsViewModel>(
@@ -923,13 +978,6 @@ fun NavGraphBuilder.homeNavGraph(navController: NavController) {
             FileVersionsScreenRoot(
                 viewModel = viewModel,
                 onNavigateBack = { navController.popBackStack() },
-                onOpenPreview = { _, _ ->
-                    // TODO(file-versioning-preview): wire the past-version
-                    //  preview destination (decrypt-on-access viewer, R5.4 /
-                    //  ADR-019) once the viewer composable lands. For now the
-                    //  dispatch is intentional + observable but the
-                    //  destination route doesn't exist.
-                },
             )
         }
     }

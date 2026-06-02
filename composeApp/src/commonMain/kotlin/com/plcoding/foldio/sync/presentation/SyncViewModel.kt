@@ -181,9 +181,13 @@ class SyncViewModel(
             SyncAction.OnClearAllFailed ->
                 clearFailed(_state.value.failed.map { it.uploadId })
             is SyncAction.OnConflictClick -> {
-                // W5a-4 STUB no-op: the row looks tappable because it is a future
-                // deep-link to the W5' conflict-resolution screen. No navigation
-                // event is emitted until that screen lands (AC-W5a-4-009 / OOS-006).
+                // W5' wire-up (AC-W5p-B-001) — replaces the W5a-4 no-op stub.
+                // Emits a one-shot event the SyncRoute translates into a modal
+                // dialog nav action. The row stays in the Sync feed until SSE
+                // clears it post-resolution (ADR-017 — feed is the SoT).
+                viewModelScope.launch {
+                    eventChannel.send(SyncEvent.OpenConflictResolution(action.fileId))
+                }
             }
             is SyncAction.OnCancelDownload -> cancelDownload(action.fileId)
             is SyncAction.OnRetryDownload ->

@@ -15,4 +15,13 @@ sealed interface SyncEvent {
      * (REL-W5a-3-004).
      */
     data class ShowError(val message: UiText) : SyncEvent
+
+    /**
+     * W5' (AC-W5p-B-001 / -002) — user tapped a conflict row in the Conflicts
+     * section, or the foreground conflict-detected snackbar's "Resolve" action.
+     * The host navigates to the [com.plcoding.foldio.conflicts.presentation.ConflictResolutionScreen]
+     * modal dialog route for [fileId]; the row stays in the Sync feed until
+     * SSE clears it post-resolution.
+     */
+    data class OpenConflictResolution(val fileId: String) : SyncEvent
 }

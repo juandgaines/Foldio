@@ -140,3 +140,19 @@ data class FileVersionsRoute(
     val fileId: String,
     val fileName: String,
 )
+
+/**
+ * W5' conflict-resolution modal dialog route (Figma `1475:8487`). Reached from
+ * the Sync screen's Conflicts section via [com.plcoding.foldio.sync.presentation.SyncEvent.OpenConflictResolution].
+ *
+ * Renders as a `dialog<...>` destination — overlaid on top of the active Sync
+ * tab so the user doesn't lose context. The screen's ViewModel is scoped to
+ * this route and re-created when a different `fileId` opens the dialog (the
+ * route's `fileId` is part of the back-stack key).
+ *
+ * Routes carry primitives only; the host extracts the typed route at the
+ * `dialog<ConflictResolutionRoute>` layer and forwards `fileId` to the VM via
+ * Koin `parametersOf(...)` (per [[feedback_presentation_patterns]]).
+ */
+@Serializable
+data class ConflictResolutionRoute(val fileId: String)
