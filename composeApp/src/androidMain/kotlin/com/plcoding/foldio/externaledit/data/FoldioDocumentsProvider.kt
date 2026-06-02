@@ -70,22 +70,44 @@ internal class FoldioDocumentsProvider : DocumentsProvider(), KoinComponent {
 
     override fun queryDocument(documentId: String, projection: Array<out String>?): Cursor {
         val cursor = MatrixCursor(projection ?: DEFAULT_DOCUMENT_PROJECTION)
-        val item = runBlocking { coordinator.cachedItem(documentId) }
+        // SAF docIds come in two shapes since the W5' preview pivot:
+        //  - legacy `fileId` (Edit's original form) → current-version semantics
+        //  - composite `"$fileId#$versionId"` → past-version view/download
+        // The Item lookup is file-scope either way (name, mime, parent id).
+        val (fileId, versionId) = ExternalEditCoordinator.parseDocId(documentId)
+        val item = runBlocking { coordinator.cachedItem(fileId) }
         if (item == null) {
             logger.warn(tag = TAG, message = "queryDocument: no cached item for $documentId")
             return cursor
         }
+        // Past-version requests override SIZE with the *version's* plaintext
+        // size — the parent Item's `sizeBytes` is the current version's
+        // encrypted envelope size, not the historical version's cleartext.
+        // Falls back to the Item size on a version cache miss (rare; the
+        // FileVersionsScreen hydrated the list before the user tapped).
+        val version = if (versionId != null) {
+            runBlocking { coordinator.cachedVersion(fileId, versionId) }
+        } else {
+            null
+        }
+        val sizeBytes = version?.plaintextSize ?: item.sizeBytes ?: 0L
+        // Past-version opens are read-only (no FLAG_SUPPORTS_WRITE) so the
+        // viewer can't be coaxed into a write+close that would otherwise
+        // trip the edit-capture branch in [openDocument]. The current-version
+        // Edit path retains FLAG_SUPPORTS_WRITE.
+        val flags = if (versionId != null) 0 else Document.FLAG_SUPPORTS_WRITE
         cursor.newRow()
-            .add(Document.COLUMN_DOCUMENT_ID, item.id)
+            // Echo the FULL docId the OS passed us — never the bare fileId
+            // — so downstream callbacks (openDocument, notifyChange) keep
+            // routing through the same shape.
+            .add(Document.COLUMN_DOCUMENT_ID, documentId)
             .add(Document.COLUMN_DISPLAY_NAME, item.name)
             // Resolve the MIME the same way AndroidExternalEditor does so the
             // chooser MIME and the opener's reported MIME agree — generic
             // `application/octet-stream` is too vague to match most editors.
             .add(Document.COLUMN_MIME_TYPE, resolveMime(item.mimeType, item.name))
-            .add(Document.COLUMN_SIZE, item.sizeBytes ?: 0L)
-            // FLAG_SUPPORTS_WRITE is what lets the editor open the document R/W
-            // and is the signal we capture the edit on CLOSE.
-            .add(Document.COLUMN_FLAGS, Document.FLAG_SUPPORTS_WRITE)
+            .add(Document.COLUMN_SIZE, sizeBytes)
+            .add(Document.COLUMN_FLAGS, flags)
             .add(Document.COLUMN_LAST_MODIFIED, item.updatedAt.toEpochMilliseconds())
         return cursor
     }
@@ -107,16 +129,31 @@ internal class FoldioDocumentsProvider : DocumentsProvider(), KoinComponent {
     ): ParcelFileDescriptor {
         val writable = mode.contains('w')
 
-        val temp = runBlocking { coordinator.decryptToTemp(documentId) }
-            ?: throw java.io.FileNotFoundException("cannot open $documentId for edit")
+        // Route past-version opens through the version-aware decrypt path
+        // (W5' preview pivot — #165 / #172). A docId without the version
+        // separator preserves Edit's original semantics (current version,
+        // OCC pinning, edit-capture on close).
+        val (fileId, versionId) = ExternalEditCoordinator.parseDocId(documentId)
+        val temp = runBlocking {
+            if (versionId != null) {
+                coordinator.decryptToTempForVersion(fileId, versionId)
+            } else {
+                coordinator.decryptToTemp(fileId)
+            }
+        } ?: throw java.io.FileNotFoundException("cannot open $documentId for edit")
 
         val pfdMode = ParcelFileDescriptor.parseMode(mode)
 
         return ParcelFileDescriptor.open(temp, pfdMode, callbackHandler) { error ->
-            // CLOSE listener. Read-only opens and close-with-error write NO
-            // version — just wipe the temp + drop the lock. A clean close in
-            // write mode mints the next version.
-            if (!writable || error != null) {
+            // CLOSE listener. Past-version opens NEVER mint a new version,
+            // even if the editor mode somehow contained 'w': the past
+            // version is immutable, so we always run the discard branch.
+            // Read-only opens and close-with-error writes on the
+            // current-version path likewise mint nothing — only a clean
+            // write-mode close on a current-version docId reaches
+            // captureNewVersion.
+            val isPastVersion = versionId != null
+            if (isPastVersion || !writable || error != null) {
                 if (error != null) {
                     logger.warn(tag = TAG, message = "openDocument close-with-error for $documentId — no version")
                 }
@@ -128,8 +165,10 @@ internal class FoldioDocumentsProvider : DocumentsProvider(), KoinComponent {
                 // duration. Cancellation is owned by the app scope — never the
                 // SAF callback. notifyChange runs after the launch returns
                 // (it just signals observers; the actual mint is in flight).
+                // Pass the bare fileId — captureNewVersion is current-version
+                // semantics only (no past-version branch ever reaches here).
                 applicationScope.launch(dispatchers.io) {
-                    coordinator.captureNewVersion(documentId)
+                    coordinator.captureNewVersion(fileId)
                 }
                 runCatching {
                     context?.contentResolver?.notifyChange(buildDocumentUri(documentId), null)

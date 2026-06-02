@@ -10,6 +10,7 @@ import com.plcoding.foldio.auth.di.ApplicationScopeQualifier
 import com.plcoding.foldio.auth.platform.BiometricActivityHolder
 import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
 import com.plcoding.foldio.core.logging.FoldioLogger
+import com.plcoding.foldio.externaledit.data.ExternalEditCoordinator
 import com.plcoding.foldio.externaledit.data.SafSaveAsBridge
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -103,7 +104,11 @@ internal class AndroidExternalEditor(
         mimeType: String,
         plaintextSize: Long,
     ): ViewLaunchResult {
-        val documentUri = buildDocumentUri(fileId)
+        // Versioned doc URI — encodes the explicit versionId so the SAF
+        // provider opens the requested historical version, not always the
+        // current one. The provider parses both shapes (composite + legacy
+        // fileId-only) so the Edit flow is unchanged.
+        val documentUri = buildDocumentUri(fileId, versionId)
         val effectiveMime = resolveMimeFor(mimeType, displayName)
 
         val intent = Intent(Intent.ACTION_VIEW).apply {
@@ -178,7 +183,9 @@ internal class AndroidExternalEditor(
         // on-the-fly so no plaintext lands in any shared location — only the
         // user-selected destination. IO runs off the main thread (Ktor/Room
         // would be main-safe but this is plain InputStream/OutputStream).
-        val source = buildDocumentUri(fileId)
+        // Versioned doc URI so the provider opens the requested historical
+        // version (cf. view() above).
+        val source = buildDocumentUri(fileId, versionId)
         return withContext(dispatchers.io) {
             try {
                 copyDecryptedTo(context.contentResolver, source, destination)
@@ -285,9 +292,33 @@ internal class AndroidExternalEditor(
             ?: WILDCARD_MIME
     }
 
+    /**
+     * Build the SAF document URI for the CURRENT version of [fileId]. Used by
+     * [edit] for back-compat with the original ADR-020 docId shape (a SAF
+     * docId of just the fileId tells the provider to open the current
+     * version + apply OCC pinning).
+     */
     private fun buildDocumentUri(fileId: String): Uri {
         val authority = "${context.packageName}.edithub"
         return DocumentsContract.buildDocumentUri(authority, fileId)
+    }
+
+    /**
+     * Build the SAF document URI for a SPECIFIC [versionId] of [fileId]. Used
+     * by [view] + [download] (W5' preview pivot — #165 / #172). The composite
+     * docId is parsed back into `(fileId, versionId)` by the provider; the
+     * coordinator's version-aware decrypt path handles the open.
+     *
+     * Uses [ExternalEditCoordinator.composeDocId] so the encode/parse pair
+     * stays in one canonical place — the provider's `parseDocId` is the
+     * inverse of this composer.
+     */
+    private fun buildDocumentUri(fileId: String, versionId: String): Uri {
+        val authority = "${context.packageName}.edithub"
+        return DocumentsContract.buildDocumentUri(
+            authority,
+            ExternalEditCoordinator.composeDocId(fileId, versionId),
+        )
     }
 
     /** Internal outcome shared by edit + view's shared launch helper. */

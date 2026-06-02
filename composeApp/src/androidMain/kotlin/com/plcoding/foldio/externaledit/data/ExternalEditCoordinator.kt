@@ -11,6 +11,8 @@ import com.plcoding.foldio.downloads.data.FileContentResolver
 import com.plcoding.foldio.filemanagement.domain.FileRepository
 import com.plcoding.foldio.filemanagement.domain.Item
 import com.plcoding.foldio.upload.domain.BackgroundUploadScheduler
+import com.plcoding.foldio.versioning.domain.Version
+import com.plcoding.foldio.versioning.domain.VersionRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -31,6 +33,7 @@ import java.util.concurrent.ConcurrentHashMap
  */
 internal class ExternalEditCoordinator(
     private val fileRepository: FileRepository,
+    private val versionRepository: VersionRepository,
     private val downloadCacheStore: DownloadCacheStore,
     private val downloadDao: com.plcoding.foldio.downloads.data.database.DownloadDao,
     private val fileDecryptor: FileDecryptor,
@@ -424,7 +427,121 @@ internal class ExternalEditCoordinator(
         editTempStore.wipe(editTempStore.tempFileFor(docId))
     }
 
-    private companion object {
-        const val TAG = "ExternalEdit"
+    /**
+     * Past-version metadata for [FoldioDocumentsProvider.queryDocument] when the
+     * SAF docId encodes an explicit `versionId` (W5' preview pivot — #165 /
+     * #172). Returns the version's plaintext size so the SAF cursor reports
+     * the cleartext byte count to the viewer, not the encrypted envelope
+     * size on the parent `Item`.
+     *
+     * Cache-first via `versionRepository.getCachedVersions(fileId)`: the
+     * `FileVersionsScreen` that surfaces the View/Download row already hydrated
+     * the version list before the user tapped, so the lookup is a Room read on
+     * the happy path. Returns `null` on a miss — provider falls back to the
+     * parent Item's size, which is acceptable since [openDocument] decrypts
+     * via [decryptToTempForVersion] regardless of the cursor size.
+     */
+    suspend fun cachedVersion(fileId: String, versionId: String): Version? =
+        versionRepository.getCachedVersions(fileId).firstOrNull { it.id == versionId }
+
+    /**
+     * Past-version decrypt entry point used by [FoldioDocumentsProvider.openDocument]
+     * when the SAF docId encodes an explicit `versionId` (W5' preview pivot —
+     * #165 / #172). Distinct from [decryptToTemp]:
+     *
+     *  - **No `freshItemForOpen` server-confirm.** Past versions are immutable
+     *    on the server (#178 restore-race doesn't apply); we trust the caller's
+     *    `versionId`.
+     *  - **No pinning into `pinnedVersionIds`.** View/Download is read-only —
+     *    there is no OCC `baseVersionId` for a future close, because no close
+     *    will mint a new version (provider's `MODE_READ_ONLY` open hits its
+     *    discard branch).
+     *  - **Per-version temp file.** Uses the `"$fileId#$versionId"` docId
+     *    (sanitised) so a concurrent View of v1 and Edit of the current
+     *    version don't collide on the same temp.
+     *
+     * Re-uses [resolvePlaintext], which already keys cache hits on
+     * `(fileId, versionId)` — past versions miss the cache (only the current
+     * download is cached) and fall through to the network leg via
+     * [FileContentResolver.loadPlaintext], which fetches the per-version
+     * download URL + per-version `wrappedDek` from the server (ADR-023).
+     */
+    suspend fun decryptToTempForVersion(fileId: String, versionId: String): File? {
+        // Item lookup is for the display-name log line + the cache key — not
+        // version-specific (Item is file-scope). If the row is missing we can
+        // still proceed: resolvePlaintext goes through the network leg which
+        // doesn't depend on a local Item row.
+        val item = fileRepository.getCachedItem(fileId)
+        logger.info(
+            tag = TAG,
+            message = "view open: fileId=$fileId versionId=$versionId " +
+                "name=${item?.name ?: "<unknown>"} mime=${item?.mimeType ?: "<unknown>"}",
+        )
+
+        val plaintext = resolvePlaintext(fileId, versionId) ?: return null
+        logger.info(
+            tag = TAG,
+            message = "view open: decrypted ${plaintext.size} bytes for $fileId@$versionId",
+        )
+
+        // Per-version temp file keyed on the composite docId so a concurrent
+        // Edit of the current version doesn't share a path with a View of a
+        // past version. Lock is per-docId for the same reason — different
+        // docIds get different locks.
+        val docId = composeDocId(fileId, versionId)
+        return lockFor(docId).withLock {
+            val temp = editTempStore.tempFileFor(docId)
+            try {
+                withContext(dispatchers.io) {
+                    temp.parentFile?.mkdirs()
+                    temp.outputStream().use { it.write(plaintext) }
+                }
+                temp
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                logger.warn(
+                    tag = TAG,
+                    message = "view open: writing view temp failed for $fileId@$versionId",
+                    throwable = e,
+                )
+                editTempStore.wipe(temp)
+                null
+            }
+        }
+    }
+
+    internal companion object {
+        private const val TAG = "ExternalEdit"
+
+        /**
+         * Composite SAF doc id separator for past-version opens. Round-trips
+         * safely through `DocumentsContract.buildDocumentUri` (path-segment
+         * URL encoding handles `#` as `%23`) and lands back at the provider
+         * as the same string. The legacy current-version docId form (no
+         * separator) remains valid; the provider parses both shapes.
+         *
+         * Exposed at companion scope so [FoldioDocumentsProvider] and
+         * [AndroidExternalEditor] share one canonical definition.
+         */
+        const val DOC_ID_VERSION_SEPARATOR = '#'
+
+        /** Build the composite docId. Inverse of [parseDocId]. */
+        fun composeDocId(fileId: String, versionId: String): String =
+            "$fileId$DOC_ID_VERSION_SEPARATOR$versionId"
+
+        /**
+         * Parse a SAF docId into `(fileId, versionId?)`. A docId with no
+         * separator is treated as a current-version request (legacy
+         * back-compat — the original Edit flow's docId shape).
+         */
+        fun parseDocId(rawDocId: String): Pair<String, String?> {
+            val sep = rawDocId.indexOf(DOC_ID_VERSION_SEPARATOR)
+            return if (sep < 0) {
+                rawDocId to null
+            } else {
+                rawDocId.substring(0, sep) to rawDocId.substring(sep + 1)
+            }
+        }
     }
 }

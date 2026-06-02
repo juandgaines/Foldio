@@ -175,6 +175,11 @@ actual val platformModule: Module = module {
     single {
         ExternalEditCoordinator(
             fileRepository = get(),
+            // VersionRepository drives the past-version View/Download path
+            // (W5' preview pivot — #165 / #172): docIds like
+            // "$fileId#$versionId" resolve plaintext for the requested
+            // historical version, not always currentVersionId.
+            versionRepository = get(),
             downloadCacheStore = get(),
             downloadDao = get(),
             fileDecryptor = get(),
