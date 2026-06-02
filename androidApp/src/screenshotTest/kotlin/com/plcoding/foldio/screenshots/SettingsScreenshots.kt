@@ -34,7 +34,6 @@ private fun loadedState() = SettingsState(
     accountEmail = "jane@example.com",
     isAccountLoading = false,
     syncWifiOnly = true,
-    backgroundSyncEnabled = true,
     usedBytes = 3L * GB + 200L * 1024L * 1024L,
     totalBytes = 15L * GB,
     cacheSizeBytes = 124L * 1024L * 1024L,

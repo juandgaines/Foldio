@@ -6,10 +6,10 @@ import androidx.compose.ui.tooling.preview.Preview
 import com.android.tools.screenshot.PreviewTest
 import com.plcoding.foldio.core.designsystem.theme.FoldioTheme
 import com.plcoding.foldio.core.presentation.util.UiText
+import com.plcoding.foldio.core.domain.storage.StorageUsage
 import com.plcoding.foldio.filemanagement.domain.FileKind
 import com.plcoding.foldio.filemanagement.domain.FileType
 import com.plcoding.foldio.filemanagement.domain.Item
-import com.plcoding.foldio.filemanagement.domain.StorageUsage
 import com.plcoding.foldio.home.presentation.HomeScreen
 import com.plcoding.foldio.home.presentation.HomeState
 import com.plcoding.foldio.sync.domain.SyncStatus
@@ -21,13 +21,13 @@ private fun sampleStorage(
     used: Long = 4_600_000_000L,
     total: Long = 10_000_000_000L,
     versionHistory: Long = 220_000_000L,
-    breakdown: Map<FileKind, Long> = mapOf(
-        FileKind.IMAGE to 1_800_000_000L,
-        FileKind.VIDEO to 1_400_000_000L,
-        FileKind.DOCUMENT to 900_000_000L,
-        FileKind.AUDIO to 300_000_000L,
-        FileKind.ARCHIVE to 150_000_000L,
-        FileKind.OTHER to 50_000_000L,
+    breakdown: Map<String, Long> = mapOf(
+        FileKind.IMAGE.name to 1_800_000_000L,
+        FileKind.VIDEO.name to 1_400_000_000L,
+        FileKind.DOCUMENT.name to 900_000_000L,
+        FileKind.AUDIO.name to 300_000_000L,
+        FileKind.ARCHIVE.name to 150_000_000L,
+        FileKind.OTHER.name to 50_000_000L,
     ),
 ): StorageUsage = StorageUsage(
     totalBytes = total,
