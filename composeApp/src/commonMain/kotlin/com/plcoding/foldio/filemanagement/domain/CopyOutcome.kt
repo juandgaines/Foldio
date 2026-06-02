@@ -44,8 +44,11 @@ sealed interface CopyOutcome {
  * batch-delete / batch-move status shape so the ViewModel can render a single
  * "operation progress" UI surface across all three async operation kinds.
  *
- * [newFolderId] is non-null once [status] is COMPLETED — the UI can navigate
- * the user to the new root.
+ * Pre-PR #195 audit (third DTO retest atop `bd83992`) this carried a
+ * `newFolderId: String?` field that didn't exist on the wire — see the
+ * `FolderCopyStatusDto` KDoc for the audit narrative. No UI consumer ever
+ * read it; the destination root is the caller-supplied `parentId`, which
+ * the VM already has from `state.currentFolder`.
  */
 data class FolderCopyStatus(
     val operationId: String,
@@ -53,7 +56,6 @@ data class FolderCopyStatus(
     val totalItems: Int,
     val processedItems: Int,
     val failedItemsCount: Int,
-    val newFolderId: String?,
     val failureKind: BatchFailureKind?,
     val errorCode: String?,
     val failedItems: List<BatchFailedItem>,
