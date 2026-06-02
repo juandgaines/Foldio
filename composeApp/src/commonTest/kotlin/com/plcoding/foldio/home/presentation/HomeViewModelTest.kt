@@ -1,13 +1,24 @@
 package com.plcoding.foldio.home.presentation
 
+import androidx.paging.PagingData
 import com.plcoding.foldio.auth.domain.AuthInfo
 import com.plcoding.foldio.auth.domain.SessionManager
 import com.plcoding.foldio.core.data.network.NetworkObserver
 import com.plcoding.foldio.core.domain.util.DataError
+import com.plcoding.foldio.core.domain.util.EmptyResult
 import com.plcoding.foldio.core.domain.util.Result
+import com.plcoding.foldio.downloads.domain.DownloadRepository
+import com.plcoding.foldio.filemanagement.domain.BatchOperationHandle
+import com.plcoding.foldio.filemanagement.domain.BatchOperationStatus
+import com.plcoding.foldio.filemanagement.domain.CopyOutcome
 import com.plcoding.foldio.filemanagement.domain.FileKind
+import com.plcoding.foldio.filemanagement.domain.FileRepository
 import com.plcoding.foldio.filemanagement.domain.FileType
+import com.plcoding.foldio.filemanagement.domain.FolderCopyStatus
 import com.plcoding.foldio.filemanagement.domain.Item
+import com.plcoding.foldio.filemanagement.domain.PaginatedItems
+import com.plcoding.foldio.filemanagement.domain.SortBy
+import com.plcoding.foldio.filemanagement.domain.SortOrder
 import com.plcoding.foldio.core.domain.storage.StorageUsage
 import com.plcoding.foldio.home.domain.HomeRepository
 import com.plcoding.foldio.sync.domain.SyncEvent
@@ -21,6 +32,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -67,7 +79,7 @@ class HomeViewModelTest {
     fun `subscribe transitions loading to loaded with storage + recents`() = runTest {
         val storage = sampleStorage()
         val recents = listOf(sampleItem())
-        val vm = HomeViewModel(
+        val vm = homeVm(
             homeRepository = FakeHomeRepository(
                 storageResult = Result.Success(storage),
                 recentsResult = Result.Success(recents),
@@ -92,7 +104,7 @@ class HomeViewModelTest {
 
     @Test
     fun `single load failure with the other succeeding populates inlineError + keeps body`() = runTest {
-        val vm = HomeViewModel(
+        val vm = homeVm(
             homeRepository = FakeHomeRepository(
                 storageResult = Result.Failure(DataError.Remote.SERVER_ERROR),
                 recentsResult = Result.Success(emptyList()),
@@ -114,7 +126,7 @@ class HomeViewModelTest {
 
     @Test
     fun `both loads failing with no cache flips to full-error state`() = runTest {
-        val vm = HomeViewModel(
+        val vm = homeVm(
             homeRepository = FakeHomeRepository(
                 storageResult = Result.Failure(DataError.Remote.SERVER_ERROR),
                 recentsResult = Result.Failure(DataError.Remote.NO_INTERNET),
@@ -138,7 +150,7 @@ class HomeViewModelTest {
     @Test
     fun `offline network state propagates to state isOffline`() = runTest {
         val networkObserver = FakeNetworkObserver(connected = false)
-        val vm = HomeViewModel(
+        val vm = homeVm(
             homeRepository = FakeHomeRepository(
                 storageResult = Result.Success(sampleStorage()),
                 recentsResult = Result.Success(emptyList()),
@@ -157,7 +169,7 @@ class HomeViewModelTest {
 
     @Test
     fun `OnSeeAllRecentsClick emits NavigateToRecents event`() = runTest {
-        val vm = HomeViewModel(
+        val vm = homeVm(
             homeRepository = FakeHomeRepository(
                 storageResult = Result.Success(sampleStorage()),
                 recentsResult = Result.Success(emptyList()),
@@ -179,7 +191,7 @@ class HomeViewModelTest {
 
     @Test
     fun `OnAccountClick emits NavigateToAccount event`() = runTest {
-        val vm = HomeViewModel(
+        val vm = homeVm(
             homeRepository = FakeHomeRepository(
                 storageResult = Result.Success(sampleStorage()),
                 recentsResult = Result.Success(emptyList()),
@@ -200,7 +212,7 @@ class HomeViewModelTest {
 
     @Test
     fun `isStorageCritical flips when used over 95 percent`() = runTest {
-        val vm = HomeViewModel(
+        val vm = homeVm(
             homeRepository = FakeHomeRepository(
                 storageResult = Result.Success(
                     StorageUsage(
@@ -231,7 +243,7 @@ class HomeViewModelTest {
             storageResult = Result.Success(sampleStorage()),
             recentsResult = Result.Success(listOf(sampleItem())),
         )
-        val vm = HomeViewModel(
+        val vm = homeVm(
             homeRepository = repo,
             networkObserver = FakeNetworkObserver(connected = true),
             syncRepository = FakeSyncRepository(SyncStatus.SYNCED),
@@ -281,7 +293,7 @@ class HomeViewModelTest {
             storageResult = Result.Success(sampleStorage()),
             recentsResult = Result.Success(listOf(sampleItem())),
         )
-        val vm = HomeViewModel(
+        val vm = homeVm(
             homeRepository = repo,
             networkObserver = FakeNetworkObserver(connected = true),
             syncRepository = FakeSyncRepository(SyncStatus.SYNCED),
@@ -317,7 +329,7 @@ class HomeViewModelTest {
 
     @Test
     fun `userInitial defaults to null when session has no email`() = runTest {
-        val vm = HomeViewModel(
+        val vm = homeVm(
             homeRepository = FakeHomeRepository(
                 storageResult = Result.Success(sampleStorage()),
                 recentsResult = Result.Success(emptyList()),
@@ -331,6 +343,271 @@ class HomeViewModelTest {
         advanceUntilIdle()
 
         assertNull(vm.state.value.userInitial)
+        job.cancel()
+    }
+
+    // --- Issue #182 — per-row action sheet wiring --------------------------
+    //
+    // Long-press / overflow set `selectedItemForActions`; Dismiss clears it;
+    // Copy / Delete / Download / ShowVersions fire the matching outcome
+    // event and clear the gate; Rename / Move / Edit emit the deferred
+    // OpenInFilesFor* event so the host nav graph routes to FileBrowser.
+
+    @Test
+    fun `OnItemLongPress populates selectedItemForActions`() = runTest {
+        val item = sampleItem()
+        val vm = homeVm(
+            homeRepository = FakeHomeRepository(
+                storageResult = Result.Success(sampleStorage()),
+                recentsResult = Result.Success(listOf(item)),
+            ),
+            networkObserver = FakeNetworkObserver(connected = true),
+            syncRepository = FakeSyncRepository(SyncStatus.SYNCED),
+            sessionManager = FakeSessionManager(email = "jane@example.com"),
+        )
+        val job = subscribe(vm, this)
+        advanceUntilIdle()
+
+        vm.onAction(HomeAction.OnItemLongPress(item))
+        advanceUntilIdle()
+
+        assertEquals(item, vm.state.value.selectedItemForActions)
+        job.cancel()
+    }
+
+    @Test
+    fun `DismissItemActionsSheet clears selectedItemForActions`() = runTest {
+        val item = sampleItem()
+        val vm = homeVm(
+            homeRepository = FakeHomeRepository(
+                storageResult = Result.Success(sampleStorage()),
+                recentsResult = Result.Success(listOf(item)),
+            ),
+            networkObserver = FakeNetworkObserver(connected = true),
+            syncRepository = FakeSyncRepository(SyncStatus.SYNCED),
+            sessionManager = FakeSessionManager(email = "jane@example.com"),
+        )
+        val job = subscribe(vm, this)
+        advanceUntilIdle()
+        vm.onAction(HomeAction.OnItemLongPress(item))
+        advanceUntilIdle()
+        assertNotNull(vm.state.value.selectedItemForActions)
+
+        vm.onAction(HomeAction.DismissItemActionsSheet)
+        advanceUntilIdle()
+        assertNull(vm.state.value.selectedItemForActions)
+        job.cancel()
+    }
+
+    @Test
+    fun `OnItemCopyClick on Success emits ShowCopySuccessSnackbar and clears sheet`() = runTest {
+        val item = sampleItem()
+        val fileRepo = FakeFileRepositoryForHome(
+            copyResult = Result.Success(
+                CopyOutcome.SyncFileCopy(item = item, newVersionId = "v-copy"),
+            ),
+        )
+        val vm = homeVm(
+            homeRepository = FakeHomeRepository(
+                storageResult = Result.Success(sampleStorage()),
+                recentsResult = Result.Success(listOf(item)),
+            ),
+            networkObserver = FakeNetworkObserver(connected = true),
+            syncRepository = FakeSyncRepository(SyncStatus.SYNCED),
+            sessionManager = FakeSessionManager(email = "jane@example.com"),
+            fileRepository = fileRepo,
+        )
+        val job = subscribe(vm, this)
+        advanceUntilIdle()
+
+        vm.onAction(HomeAction.OnItemCopyClick(item))
+        advanceUntilIdle()
+
+        assertEquals(1, fileRepo.copyCallCount, "FileRepository.copyFile must be called once")
+        assertEquals(item.id, fileRepo.lastCopySourceFileId)
+        assertNull(vm.state.value.selectedItemForActions, "sheet must dismiss on action")
+        assertEquals(HomeEvent.ShowCopySuccessSnackbar, vm.events.first())
+        job.cancel()
+    }
+
+    @Test
+    fun `OnItemCopyClick on Failure emits ShowError snackbar`() = runTest {
+        val item = sampleItem()
+        val fileRepo = FakeFileRepositoryForHome(
+            copyResult = Result.Failure(DataError.Remote.SERVER_ERROR),
+        )
+        val vm = homeVm(
+            homeRepository = FakeHomeRepository(
+                storageResult = Result.Success(sampleStorage()),
+                recentsResult = Result.Success(listOf(item)),
+            ),
+            networkObserver = FakeNetworkObserver(connected = true),
+            syncRepository = FakeSyncRepository(SyncStatus.SYNCED),
+            sessionManager = FakeSessionManager(email = "jane@example.com"),
+            fileRepository = fileRepo,
+        )
+        val job = subscribe(vm, this)
+        advanceUntilIdle()
+
+        vm.onAction(HomeAction.OnItemCopyClick(item))
+        advanceUntilIdle()
+
+        val event = vm.events.first()
+        assertTrue(event is HomeEvent.ShowError, "Failure must surface ShowError; got $event")
+        job.cancel()
+    }
+
+    @Test
+    fun `OnItemDeleteClick on Success emits ShowDeleteSuccessSnackbar`() = runTest {
+        val item = sampleItem()
+        val fileRepo = FakeFileRepositoryForHome(
+            deleteResult = Result.Success(Unit),
+        )
+        val vm = homeVm(
+            homeRepository = FakeHomeRepository(
+                storageResult = Result.Success(sampleStorage()),
+                recentsResult = Result.Success(listOf(item)),
+            ),
+            networkObserver = FakeNetworkObserver(connected = true),
+            syncRepository = FakeSyncRepository(SyncStatus.SYNCED),
+            sessionManager = FakeSessionManager(email = "jane@example.com"),
+            fileRepository = fileRepo,
+        )
+        val job = subscribe(vm, this)
+        advanceUntilIdle()
+
+        vm.onAction(HomeAction.OnItemDeleteClick(item))
+        advanceUntilIdle()
+
+        assertEquals(1, fileRepo.deleteCallCount)
+        assertEquals(item.id, fileRepo.lastDeleteId)
+        assertEquals(HomeEvent.ShowDeleteSuccessSnackbar, vm.events.first())
+        job.cancel()
+    }
+
+    @Test
+    fun `OnItemDeleteClick on NOT_FOUND is treated as success`() = runTest {
+        val item = sampleItem()
+        val fileRepo = FakeFileRepositoryForHome(
+            deleteResult = Result.Failure(DataError.Remote.NOT_FOUND),
+        )
+        val vm = homeVm(
+            homeRepository = FakeHomeRepository(
+                storageResult = Result.Success(sampleStorage()),
+                recentsResult = Result.Success(listOf(item)),
+            ),
+            networkObserver = FakeNetworkObserver(connected = true),
+            syncRepository = FakeSyncRepository(SyncStatus.SYNCED),
+            sessionManager = FakeSessionManager(email = "jane@example.com"),
+            fileRepository = fileRepo,
+        )
+        val job = subscribe(vm, this)
+        advanceUntilIdle()
+
+        vm.onAction(HomeAction.OnItemDeleteClick(item))
+        advanceUntilIdle()
+
+        assertEquals(HomeEvent.ShowDeleteSuccessSnackbar, vm.events.first())
+        job.cancel()
+    }
+
+    @Test
+    fun `OnItemDownloadClick queues download and emits ShowDownloadStartedSnackbar`() = runTest {
+        val item = sampleItem()  // currentVersionId = "v1"
+        val downloadRepo = FakeDownloadRepositoryForHome()
+        val vm = homeVm(
+            homeRepository = FakeHomeRepository(
+                storageResult = Result.Success(sampleStorage()),
+                recentsResult = Result.Success(listOf(item)),
+            ),
+            networkObserver = FakeNetworkObserver(connected = true),
+            syncRepository = FakeSyncRepository(SyncStatus.SYNCED),
+            sessionManager = FakeSessionManager(email = "jane@example.com"),
+            downloadRepository = downloadRepo,
+        )
+        val job = subscribe(vm, this)
+        advanceUntilIdle()
+
+        vm.onAction(HomeAction.OnItemDownloadClick(item))
+        advanceUntilIdle()
+
+        assertEquals(1, downloadRepo.queueCallCount)
+        assertEquals(item.id, downloadRepo.lastQueuedFileId)
+        val event = vm.events.first()
+        assertTrue(event is HomeEvent.ShowDownloadStartedSnackbar)
+        assertEquals(item.name, event.displayName)
+        job.cancel()
+    }
+
+    @Test
+    fun `OnItemShowVersionsClick on a file emits NavigateToVersions`() = runTest {
+        val item = sampleItem()
+        val vm = homeVm(
+            homeRepository = FakeHomeRepository(
+                storageResult = Result.Success(sampleStorage()),
+                recentsResult = Result.Success(listOf(item)),
+            ),
+            networkObserver = FakeNetworkObserver(connected = true),
+            syncRepository = FakeSyncRepository(SyncStatus.SYNCED),
+            sessionManager = FakeSessionManager(email = "jane@example.com"),
+        )
+        val job = subscribe(vm, this)
+        advanceUntilIdle()
+
+        vm.onAction(HomeAction.OnItemShowVersionsClick(item))
+        advanceUntilIdle()
+
+        val event = vm.events.first()
+        assertTrue(event is HomeEvent.NavigateToVersions)
+        assertEquals(item.id, event.itemId)
+        assertEquals(item.name, event.itemName)
+        job.cancel()
+    }
+
+    @Test
+    fun `OnItemRenameClick emits OpenInFilesForRename with parent`() = runTest {
+        val item = sampleItem()  // parentId = "p1"
+        val vm = homeVm(
+            homeRepository = FakeHomeRepository(
+                storageResult = Result.Success(sampleStorage()),
+                recentsResult = Result.Success(listOf(item)),
+            ),
+            networkObserver = FakeNetworkObserver(connected = true),
+            syncRepository = FakeSyncRepository(SyncStatus.SYNCED),
+            sessionManager = FakeSessionManager(email = "jane@example.com"),
+        )
+        val job = subscribe(vm, this)
+        advanceUntilIdle()
+
+        vm.onAction(HomeAction.OnItemRenameClick(item))
+        advanceUntilIdle()
+
+        val event = vm.events.first()
+        assertTrue(event is HomeEvent.OpenInFilesForRename)
+        assertEquals(item.id, event.itemId)
+        assertEquals(item.parentId, event.parentId)
+        job.cancel()
+    }
+
+    @Test
+    fun `OnItemShareClick emits ShowShareNotYetSnackbar`() = runTest {
+        val item = sampleItem()
+        val vm = homeVm(
+            homeRepository = FakeHomeRepository(
+                storageResult = Result.Success(sampleStorage()),
+                recentsResult = Result.Success(listOf(item)),
+            ),
+            networkObserver = FakeNetworkObserver(connected = true),
+            syncRepository = FakeSyncRepository(SyncStatus.SYNCED),
+            sessionManager = FakeSessionManager(email = "jane@example.com"),
+        )
+        val job = subscribe(vm, this)
+        advanceUntilIdle()
+
+        vm.onAction(HomeAction.OnItemShareClick(item))
+        advanceUntilIdle()
+
+        assertEquals(HomeEvent.ShowShareNotYetSnackbar, vm.events.first())
         job.cancel()
     }
 
@@ -351,7 +628,7 @@ class HomeViewModelTest {
             storageResult = Result.Success(sampleStorage()),
             recentsResult = Result.Success(listOf(sampleItem())),
         )
-        val vm = HomeViewModel(
+        val vm = homeVm(
             homeRepository = repo,
             networkObserver = FakeNetworkObserver(connected = true),
             syncRepository = FakeSyncRepository(SyncStatus.SYNCED),
@@ -481,3 +758,161 @@ private class FakeSessionManager(
     override suspend fun getUserId(): String? = null
     override suspend fun getEmail(): String? = email
 }
+
+// Issue #182 — FileRepository + DownloadRepository fakes for the new
+// per-row action handlers. Keep them minimal: only the methods Home calls
+// have a recorder; everything else returns benign placeholders. Mirrors
+// the `RecordingFileRepository` in RecentsViewModelTest.
+
+internal class FakeFileRepositoryForHome(
+    var copyResult: Result<CopyOutcome, DataError> =
+        Result.Success(CopyOutcome.SyncFileCopy(item = sampleItem(), newVersionId = "v-copy")),
+    var deleteResult: EmptyResult<DataError> = Result.Success(Unit),
+) : FileRepository {
+    var copyCallCount: Int = 0
+        private set
+    var deleteCallCount: Int = 0
+        private set
+    var lastDeleteId: String? = null
+        private set
+    var lastCopySourceFileId: String? = null
+        private set
+
+    override fun pagedItems(
+        parentId: String?,
+        sortBy: SortBy,
+        sortOrder: SortOrder,
+        kindFilter: FileKind?,
+        filesOnly: Boolean,
+    ) = flowOf(PagingData.empty<Item>())
+
+    override fun searchPaged(query: String, parentId: String?) =
+        flowOf(PagingData.empty<Item>())
+
+    override fun pagedRecents() = flowOf(PagingData.empty<Item>())
+
+    override fun observeFolderChildren(parentId: String?) = flowOf(emptyList<Item>())
+
+    override suspend fun getItems(
+        parentId: String?,
+        cursor: String?,
+        limit: Int,
+    ): Result<PaginatedItems, DataError> =
+        Result.Success(PaginatedItems(emptyList(), null, hasMore = false))
+
+    override suspend fun getItem(id: String): Result<Item, DataError> =
+        Result.Failure(DataError.Remote.NOT_FOUND)
+
+    override suspend fun getCachedItem(id: String): Item? = null
+
+    override suspend fun getRecents(limit: Int): Result<List<Item>, DataError> =
+        Result.Success(emptyList())
+
+    override suspend fun getStorageUsage(): Result<StorageUsage, DataError> =
+        Result.Success(StorageUsage(totalBytes = 0, usedBytes = 0, versionHistoryBytes = 0))
+
+    override suspend fun createFolder(name: String, parentId: String?): Result<Item, DataError> =
+        Result.Failure(DataError.Remote.UNKNOWN)
+
+    override suspend fun renameItem(
+        id: String,
+        name: String,
+        baseVersionId: String?,
+    ): Result<Item, DataError> = Result.Failure(DataError.Remote.UNKNOWN)
+
+    override suspend fun moveItem(
+        id: String,
+        targetParentId: String,
+        baseVersionId: String?,
+    ): Result<Item, DataError> = Result.Failure(DataError.Remote.UNKNOWN)
+
+    override suspend fun deleteItem(id: String): EmptyResult<DataError> {
+        deleteCallCount += 1
+        lastDeleteId = id
+        return deleteResult
+    }
+
+    override suspend fun batchDeleteAsync(itemIds: List<String>): Result<BatchOperationHandle, DataError> =
+        Result.Success(BatchOperationHandle("op", 0))
+
+    override suspend fun batchMoveAsync(
+        itemIds: List<String>,
+        targetParentId: String?,
+    ): Result<BatchOperationHandle, DataError> = Result.Success(BatchOperationHandle("op", 0))
+
+    override suspend fun pollBatchDeleteStatus(operationId: String): Result<BatchOperationStatus, DataError> =
+        Result.Failure(DataError.Remote.UNKNOWN)
+
+    override suspend fun pollBatchMoveStatus(operationId: String): Result<BatchOperationStatus, DataError> =
+        Result.Failure(DataError.Remote.UNKNOWN)
+
+    override suspend fun copyFile(
+        sourceFileId: String,
+        sourceVersionId: String?,
+        parentId: String?,
+        name: String?,
+    ): Result<CopyOutcome, DataError> {
+        copyCallCount += 1
+        lastCopySourceFileId = sourceFileId
+        return copyResult
+    }
+
+    override suspend fun pollCopyAsyncStatus(operationId: String): Result<FolderCopyStatus, DataError> =
+        Result.Failure(DataError.Remote.UNKNOWN)
+
+    override suspend fun countChildren(parentId: String): Int = 0
+    override suspend fun invalidateItem(itemId: String) = Unit
+    override suspend fun refreshItem(itemId: String): Result<Item, DataError> =
+        Result.Failure(DataError.Remote.NOT_FOUND)
+    override suspend fun invalidateAll() = Unit
+}
+
+internal class FakeDownloadRepositoryForHome(
+    var queueResult: Result<Unit, DataError> = Result.Success(Unit),
+) : DownloadRepository {
+    var queueCallCount: Int = 0
+        private set
+    var lastQueuedFileId: String? = null
+        private set
+
+    override suspend fun queueDownload(
+        fileId: String,
+        versionId: String,
+        displayName: String,
+    ): Result<Unit, DataError> {
+        queueCallCount += 1
+        lastQueuedFileId = fileId
+        return queueResult
+    }
+
+    override suspend fun pauseDownload(fileId: String): Result<Unit, DataError> =
+        Result.Success(Unit)
+
+    override suspend fun cancelDownload(fileId: String) = Unit
+
+    override suspend fun evictDownload(fileId: String) = Unit
+
+    override fun observeDownloads() = flowOf(emptyList<com.plcoding.foldio.downloads.domain.DownloadStatus>())
+}
+
+/**
+ * Factory wrapping [HomeViewModel] construction so test bodies don't need to
+ * spell out the new FileRepository / DownloadRepository params on every call.
+ * Existing tests get benign defaults (Success("uploaded") copy etc.) so they
+ * keep passing; new per-row tests pass custom fakes for the call-recorder.
+ */
+internal fun homeVm(
+    homeRepository: HomeRepository,
+    networkObserver: NetworkObserver,
+    syncRepository: SyncRepository,
+    sessionManager: SessionManager,
+    fileRepository: FileRepository = FakeFileRepositoryForHome(),
+    downloadRepository: DownloadRepository = FakeDownloadRepositoryForHome(),
+): HomeViewModel = HomeViewModel(
+    homeRepository = homeRepository,
+    networkObserver = networkObserver,
+    syncRepository = syncRepository,
+    sessionManager = sessionManager,
+    fileRepository = fileRepository,
+    downloadRepository = downloadRepository,
+)

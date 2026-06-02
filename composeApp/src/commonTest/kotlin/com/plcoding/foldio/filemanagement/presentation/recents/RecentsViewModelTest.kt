@@ -5,10 +5,14 @@ import com.plcoding.foldio.auth.test.FakeNetworkObserver
 import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.EmptyResult
 import com.plcoding.foldio.core.domain.util.Result
+import com.plcoding.foldio.downloads.domain.DownloadRepository
+import com.plcoding.foldio.downloads.domain.DownloadStatus
 import com.plcoding.foldio.filemanagement.domain.BatchOperationHandle
 import com.plcoding.foldio.filemanagement.domain.BatchOperationStatus
+import com.plcoding.foldio.filemanagement.domain.CopyOutcome
 import com.plcoding.foldio.filemanagement.domain.FileKind
 import com.plcoding.foldio.filemanagement.domain.FileRepository
+import com.plcoding.foldio.filemanagement.domain.FileType
 import com.plcoding.foldio.filemanagement.domain.Item
 import com.plcoding.foldio.filemanagement.domain.PaginatedItems
 import com.plcoding.foldio.filemanagement.domain.SortBy
@@ -64,17 +68,19 @@ class RecentsViewModelTest {
     private fun viewModel(
         repository: RecordingFileRepository = RecordingFileRepository(),
         networkObserver: FakeNetworkObserver = FakeNetworkObserver(initial = true),
-    ): Pair<RecentsViewModel, RecordingFileRepository> {
+        downloadRepository: FakeDownloadRepositoryForRecents = FakeDownloadRepositoryForRecents(),
+    ): Triple<RecentsViewModel, RecordingFileRepository, FakeDownloadRepositoryForRecents> {
         val vm = RecentsViewModel(
             fileRepository = repository,
             networkObserver = networkObserver,
+            downloadRepository = downloadRepository,
         )
-        return vm to repository
+        return Triple(vm, repository, downloadRepository)
     }
 
     @Test
     fun `onStart is idempotent across multiple calls`() {
-        val (vm, _) = viewModel()
+        val (vm, _, _) = viewModel()
         vm.onStart()
         vm.onStart()
         vm.onStart()
@@ -88,7 +94,7 @@ class RecentsViewModelTest {
 
     @Test
     fun `pagedItems delegates to the repository pagedRecents flow`() = runTest(dispatcher) {
-        val (vm, repo) = viewModel()
+        val (vm, repo, _) = viewModel()
         val pagingJob = launch { vm.pagedItems.toList(mutableListOf()) }
         dispatcher.scheduler.advanceUntilIdle()
         assertEquals(1, repo.pagedRecentsCallCount, "pagedItems must subscribe to pagedRecents once")
@@ -97,7 +103,7 @@ class RecentsViewModelTest {
 
     @Test
     fun `OnItemClick emits NavigateToItem with the item parent`() = runTest(dispatcher) {
-        val (vm, _) = viewModel()
+        val (vm, _, _) = viewModel()
         val item = sampleItem(id = "id-1", parentId = "folder-abc")
 
         val eventDeferred = launch {
@@ -114,7 +120,7 @@ class RecentsViewModelTest {
 
     @Test
     fun `OnItemClick on a root-level item emits NavigateToItem with null parentId`() = runTest(dispatcher) {
-        val (vm, _) = viewModel()
+        val (vm, _, _) = viewModel()
         val rootItem = sampleItem(id = "id-2", parentId = null)
 
         val eventDeferred = launch {
@@ -130,7 +136,7 @@ class RecentsViewModelTest {
 
     @Test
     fun `Refresh action emits on refreshSignal`() = runTest(dispatcher) {
-        val (vm, _) = viewModel()
+        val (vm, _, _) = viewModel()
         val signalDeferred = launch {
             val tick = vm.refreshSignal.first()
             assertEquals(Unit, tick)
@@ -140,10 +146,178 @@ class RecentsViewModelTest {
         signalDeferred.join()
     }
 
+    // --- Issue #182 — per-row action sheet wiring --------------------------
+
+    @Test
+    fun `OnItemLongPress populates selectedItemForActions`() = runTest(dispatcher) {
+        val (vm, _, _) = viewModel()
+        val item = sampleItem(id = "i1", parentId = "p1")
+
+        vm.onAction(RecentsAction.OnItemLongPress(item))
+        dispatcher.scheduler.advanceUntilIdle()
+
+        assertEquals(item, vm.state.value.selectedItemForActions)
+    }
+
+    @Test
+    fun `DismissItemActionsSheet clears selectedItemForActions`() = runTest(dispatcher) {
+        val (vm, _, _) = viewModel()
+        val item = sampleItem(id = "i1", parentId = "p1")
+        vm.onAction(RecentsAction.OnItemLongPress(item))
+        dispatcher.scheduler.advanceUntilIdle()
+        assertEquals(item, vm.state.value.selectedItemForActions)
+
+        vm.onAction(RecentsAction.DismissItemActionsSheet)
+        dispatcher.scheduler.advanceUntilIdle()
+        assertEquals(null, vm.state.value.selectedItemForActions)
+    }
+
+    @Test
+    fun `OnItemCopyClick on Success emits ShowCopySuccessSnackbar and clears sheet`() = runTest(dispatcher) {
+        val item = sampleItem(id = "i1", parentId = "p1")
+        val repo = RecordingFileRepository().apply {
+            copyResult = Result.Success(
+                CopyOutcome.SyncFileCopy(item = item, newVersionId = "v-copy"),
+            )
+        }
+        val (vm, _, _) = viewModel(repository = repo)
+
+        val eventDeferred = launch {
+            val event = vm.events.first()
+            assertEquals(RecentsEvent.ShowCopySuccessSnackbar, event)
+        }
+        vm.onAction(RecentsAction.OnItemCopyClick(item))
+        dispatcher.scheduler.advanceUntilIdle()
+        eventDeferred.join()
+
+        assertEquals(1, repo.copyCallCount)
+        assertEquals(item.id, repo.lastCopySourceFileId)
+        assertEquals(null, vm.state.value.selectedItemForActions)
+    }
+
+    @Test
+    fun `OnItemCopyClick on Failure emits ShowError`() = runTest(dispatcher) {
+        val item = sampleItem(id = "i1", parentId = "p1")
+        val repo = RecordingFileRepository().apply {
+            copyResult = Result.Failure(DataError.Remote.SERVER_ERROR)
+        }
+        val (vm, _, _) = viewModel(repository = repo)
+
+        val eventDeferred = launch {
+            val event = vm.events.first()
+            assertTrue(event is RecentsEvent.ShowError, "expected ShowError; got $event")
+        }
+        vm.onAction(RecentsAction.OnItemCopyClick(item))
+        dispatcher.scheduler.advanceUntilIdle()
+        eventDeferred.join()
+    }
+
+    @Test
+    fun `OnItemDeleteClick on Success emits ShowDeleteSuccessSnackbar`() = runTest(dispatcher) {
+        val item = sampleItem(id = "i1", parentId = "p1")
+        val repo = RecordingFileRepository().apply {
+            deleteResult = Result.Success(Unit)
+        }
+        val (vm, _, _) = viewModel(repository = repo)
+
+        val eventDeferred = launch {
+            val event = vm.events.first()
+            assertEquals(RecentsEvent.ShowDeleteSuccessSnackbar, event)
+        }
+        vm.onAction(RecentsAction.OnItemDeleteClick(item))
+        dispatcher.scheduler.advanceUntilIdle()
+        eventDeferred.join()
+
+        assertEquals(1, repo.deleteCallCount)
+        assertEquals(item.id, repo.lastDeleteId)
+    }
+
+    @Test
+    fun `OnItemDeleteClick on NOT_FOUND is treated as success`() = runTest(dispatcher) {
+        val item = sampleItem(id = "i1", parentId = "p1")
+        val repo = RecordingFileRepository().apply {
+            deleteResult = Result.Failure(DataError.Remote.NOT_FOUND)
+        }
+        val (vm, _, _) = viewModel(repository = repo)
+
+        val eventDeferred = launch {
+            val event = vm.events.first()
+            assertEquals(RecentsEvent.ShowDeleteSuccessSnackbar, event)
+        }
+        vm.onAction(RecentsAction.OnItemDeleteClick(item))
+        dispatcher.scheduler.advanceUntilIdle()
+        eventDeferred.join()
+    }
+
+    @Test
+    fun `OnItemDownloadClick queues download and emits ShowDownloadStartedSnackbar`() = runTest(dispatcher) {
+        val item = sampleItem(id = "i1", parentId = "p1")
+        val downloadRepo = FakeDownloadRepositoryForRecents()
+        val (vm, _, _) = viewModel(downloadRepository = downloadRepo)
+
+        val eventDeferred = launch {
+            val event = vm.events.first()
+            assertTrue(event is RecentsEvent.ShowDownloadStartedSnackbar)
+            assertEquals(item.name, event.displayName)
+        }
+        vm.onAction(RecentsAction.OnItemDownloadClick(item))
+        dispatcher.scheduler.advanceUntilIdle()
+        eventDeferred.join()
+
+        assertEquals(1, downloadRepo.queueCallCount)
+        assertEquals(item.id, downloadRepo.lastQueuedFileId)
+    }
+
+    @Test
+    fun `OnItemShowVersionsClick emits NavigateToVersions for a file`() = runTest(dispatcher) {
+        val item = sampleItem(id = "i1", parentId = "p1")
+        val (vm, _, _) = viewModel()
+
+        val eventDeferred = launch {
+            val event = vm.events.first()
+            assertTrue(event is RecentsEvent.NavigateToVersions)
+            assertEquals(item.id, event.itemId)
+            assertEquals(item.name, event.itemName)
+        }
+        vm.onAction(RecentsAction.OnItemShowVersionsClick(item))
+        dispatcher.scheduler.advanceUntilIdle()
+        eventDeferred.join()
+    }
+
+    @Test
+    fun `OnItemRenameClick emits OpenInFilesForRename with parent`() = runTest(dispatcher) {
+        val item = sampleItem(id = "i1", parentId = "p1")
+        val (vm, _, _) = viewModel()
+
+        val eventDeferred = launch {
+            val event = vm.events.first()
+            assertTrue(event is RecentsEvent.OpenInFilesForRename)
+            assertEquals(item.id, event.itemId)
+            assertEquals(item.parentId, event.parentId)
+        }
+        vm.onAction(RecentsAction.OnItemRenameClick(item))
+        dispatcher.scheduler.advanceUntilIdle()
+        eventDeferred.join()
+    }
+
+    @Test
+    fun `OnItemShareClick emits ShowShareNotYetSnackbar`() = runTest(dispatcher) {
+        val item = sampleItem(id = "i1", parentId = "p1")
+        val (vm, _, _) = viewModel()
+
+        val eventDeferred = launch {
+            val event = vm.events.first()
+            assertEquals(RecentsEvent.ShowShareNotYetSnackbar, event)
+        }
+        vm.onAction(RecentsAction.OnItemShareClick(item))
+        dispatcher.scheduler.advanceUntilIdle()
+        eventDeferred.join()
+    }
+
     @Test
     fun `isOffline mirrors network observer transitions`() = runTest(dispatcher) {
         val observer = FakeNetworkObserver(initial = true)
-        val (vm, _) = viewModel(networkObserver = observer)
+        val (vm, _, _) = viewModel(networkObserver = observer)
         dispatcher.scheduler.advanceUntilIdle()
         assertEquals(false, vm.state.value.isOffline)
 
@@ -176,6 +350,19 @@ private fun sampleItem(
 
 private class RecordingFileRepository : FileRepository {
     var pagedRecentsCallCount: Int = 0
+        private set
+
+    // Issue #182 — Copy + Delete are the per-row action handlers; expose
+    // mutable result vars + call recorders so tests can drive both branches.
+    var copyResult: Result<CopyOutcome, DataError> = Result.Failure(DataError.Remote.UNKNOWN)
+    var deleteResult: EmptyResult<DataError> = Result.Success(Unit)
+    var copyCallCount: Int = 0
+        private set
+    var deleteCallCount: Int = 0
+        private set
+    var lastCopySourceFileId: String? = null
+        private set
+    var lastDeleteId: String? = null
         private set
 
     override fun pagedItems(
@@ -229,7 +416,11 @@ private class RecordingFileRepository : FileRepository {
         baseVersionId: String?,
     ): Result<Item, DataError> = Result.Failure(DataError.Remote.UNKNOWN)
 
-    override suspend fun deleteItem(id: String): EmptyResult<DataError> = Result.Success(Unit)
+    override suspend fun deleteItem(id: String): EmptyResult<DataError> {
+        deleteCallCount += 1
+        lastDeleteId = id
+        return deleteResult
+    }
 
     override suspend fun batchDeleteAsync(itemIds: List<String>): Result<BatchOperationHandle, DataError> =
         Result.Success(BatchOperationHandle("op", 0))
@@ -250,8 +441,11 @@ private class RecordingFileRepository : FileRepository {
         sourceVersionId: String?,
         parentId: String?,
         name: String?,
-    ): Result<com.plcoding.foldio.filemanagement.domain.CopyOutcome, DataError> =
-        Result.Failure(DataError.Remote.UNKNOWN)
+    ): Result<com.plcoding.foldio.filemanagement.domain.CopyOutcome, DataError> {
+        copyCallCount += 1
+        lastCopySourceFileId = sourceFileId
+        return copyResult
+    }
 
     override suspend fun pollCopyAsyncStatus(
         operationId: String,
@@ -262,6 +456,30 @@ private class RecordingFileRepository : FileRepository {
     override suspend fun invalidateItem(itemId: String) = Unit
     override suspend fun refreshItem(itemId: String): com.plcoding.foldio.core.domain.util.Result<com.plcoding.foldio.filemanagement.domain.Item, com.plcoding.foldio.core.domain.util.DataError> = com.plcoding.foldio.core.domain.util.Result.Failure(com.plcoding.foldio.core.domain.util.DataError.Remote.NOT_FOUND)
     override suspend fun invalidateAll() = Unit
+}
+
+internal class FakeDownloadRepositoryForRecents(
+    var queueResult: Result<Unit, DataError> = Result.Success(Unit),
+) : DownloadRepository {
+    var queueCallCount: Int = 0
+        private set
+    var lastQueuedFileId: String? = null
+        private set
+
+    override suspend fun queueDownload(
+        fileId: String,
+        versionId: String,
+        displayName: String,
+    ): Result<Unit, DataError> {
+        queueCallCount += 1
+        lastQueuedFileId = fileId
+        return queueResult
+    }
+
+    override suspend fun pauseDownload(fileId: String): Result<Unit, DataError> = Result.Success(Unit)
+    override suspend fun cancelDownload(fileId: String) = Unit
+    override suspend fun evictDownload(fileId: String) = Unit
+    override fun observeDownloads(): Flow<List<DownloadStatus>> = flowOf(emptyList())
 }
 
 // endregion
