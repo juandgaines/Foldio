@@ -15,6 +15,7 @@ import com.plcoding.foldio.upload.domain.BackgroundUploadScheduler
 import com.plcoding.foldio.versioning.domain.Version
 import com.plcoding.foldio.versioning.domain.VersionRepository
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -511,6 +512,46 @@ internal class ExternalEditCoordinator(
             }
         }
     }
+
+    // region SAF binder-thread blocking entry points
+    //
+    // The `*Blocking` variants below exist exclusively for
+    // [FoldioDocumentsProvider], whose `query*` / `openDocument` callbacks are
+    // synchronous by Android SAF contract (the OS expects a `Cursor` /
+    // `ParcelFileDescriptor` returned from the same call frame — there is no
+    // suspend SAF surface). They run on a SAF binder thread, never the main
+    // thread, and concentrate the unavoidable `runBlocking` into ONE deliberate
+    // API surface so the provider itself stays `runBlocking`-free. See
+    // `docs/deviations/005-saf-binder-thread-blocking.md` for the architectural
+    // justification.
+    //
+    // Each variant dispatches its suspend body onto `dispatchers.io` so any
+    // I/O (Room reads, network calls inside `freshItemForOpen`, decrypt) does
+    // not pin the binder thread on a main-thread-equivalent dispatcher — the
+    // binder thread blocks on the join, but the actual work runs on IO.
+    // Timeouts inside the coordinator (HTTP RTT, Room reads) bound the wait;
+    // an unbounded I/O stall is the architectural risk this deviation accepts.
+
+    /** SAF binder-thread entry point for [cachedItem]. */
+    @Suppress("BlockingMethodInNonBlockingContext")
+    fun cachedItemBlocking(docId: String): Item? =
+        runBlocking(dispatchers.io) { cachedItem(docId) }
+
+    /** SAF binder-thread entry point for [cachedVersion]. */
+    @Suppress("BlockingMethodInNonBlockingContext")
+    fun cachedVersionBlocking(fileId: String, versionId: String): Version? =
+        runBlocking(dispatchers.io) { cachedVersion(fileId, versionId) }
+
+    /** SAF binder-thread entry point for [decryptToTemp]. */
+    @Suppress("BlockingMethodInNonBlockingContext")
+    fun decryptToTempBlocking(docId: String): File? =
+        runBlocking(dispatchers.io) { decryptToTemp(docId) }
+
+    /** SAF binder-thread entry point for [decryptToTempForVersion]. */
+    @Suppress("BlockingMethodInNonBlockingContext")
+    fun decryptToTempForVersionBlocking(fileId: String, versionId: String): File? =
+        runBlocking(dispatchers.io) { decryptToTempForVersion(fileId, versionId) }
+    // endregion
 
     private companion object {
         const val TAG = "ExternalEdit"
