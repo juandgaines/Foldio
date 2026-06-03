@@ -38,6 +38,19 @@ interface PendingUploadDao {
     suspend fun findAll(): List<PendingUploadEntity>
 
     /**
+     * W5' D2 Path III — list every pending upload that is an UPDATE
+     * (`baseVersionId != null`). Used by `SyncEventDispatcher.handleFullSync`
+     * on `FULL_SYNC_REQUIRED` to probe each fileId server-side and
+     * proactively synthesize a `DeletedElsewhere` conflict when the file is
+     * gone (the user was offline past the SSE replay window).
+     *
+     * Typical N is 0-3 rows; no ORDER BY because the fan-out in the
+     * reconcile pass is concurrent.
+     */
+    @Query("SELECT * FROM pending_uploads WHERE baseVersionId IS NOT NULL")
+    suspend fun findAllWithBaseVersionId(): List<PendingUploadEntity>
+
+    /**
      * W5a (ADR-017) — reactive view of the durable upload sessions, oldest
      * first. Backs the Sync activity feed: each row is a Queued / Uploading /
      * Failed upload that survives process death (success deletes the row, so

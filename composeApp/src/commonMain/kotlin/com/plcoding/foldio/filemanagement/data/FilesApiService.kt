@@ -40,7 +40,10 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.jsonPrimitive
 
-internal class FilesApiService(
+// `open` so commonTest can subclass with a recording fake (mirrors the
+// `UploadApiService` open-for-testing pattern). Concrete production methods
+// must individually carry `open` to be overridable.
+internal open class FilesApiService(
     private val httpClient: HttpClient,
 ) {
 
@@ -71,7 +74,7 @@ internal class FilesApiService(
             },
         )
 
-    suspend fun getItem(
+    open suspend fun getItem(
         id: String,
     ): Result<ContentItemDto, DataError.Remote> =
         httpClient.get<ContentItemDto>(route = "/files/$id")

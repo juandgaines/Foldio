@@ -23,13 +23,25 @@ interface PendingUploadQuery {
      * `null` when none is queued.
      *
      * Used by:
-     *  - `SyncEventDispatcher` to synthesize a `DeletedElsewhere` conflict on
-     *    `FILE_DELETED` SSE events when a local update-upload exists
-     *    (`baseVersionId != null`);
+     *  - `ConflictRepositoryImpl.synthesizeDeletedElsewhere` for D2 Paths X
+     *    (SSE `ITEM_DELETED`) and II (initiate 404) — looks up the pending
+     *    row to read `baseVersionId` + `plaintextSize` for the conflict row;
      *  - `ConflictRepositoryImpl.discardLocal` / `.saveAsNew` to recover the
      *    pending row's metadata before / after cancelling it;
      *  - `ConflictRepositoryImpl.keepBoth` to fall back to the pending row's
      *    metadata when the cached `Item` is missing fields.
      */
     suspend fun findByFileId(fileId: String): PendingUpload?
+
+    /**
+     * Returns every pending UPDATE upload (`baseVersionId != null`) currently
+     * in the queue. Used by `SyncEventDispatcher.handleFullSync` to drive
+     * the D2 Path III reconcile after `FULL_SYNC_REQUIRED` — each row's
+     * fileId is probed with `GET /files/{id}` and a 404 triggers a
+     * `DeletedElsewhere` synthesis.
+     *
+     * Typical N is 0-3 rows; ordering is unspecified because the reconcile
+     * fan-out is concurrent.
+     */
+    suspend fun findAllWithBaseVersionId(): List<PendingUpload>
 }

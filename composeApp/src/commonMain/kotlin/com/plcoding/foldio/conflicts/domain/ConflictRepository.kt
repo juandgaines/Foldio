@@ -90,4 +90,34 @@ interface ConflictRepository {
     suspend fun saveAsNew(
         fileId: String,
     ): Result<Unit, ConflictResolutionError>
+
+    /**
+     * D2 client-side synthesis. Cross-references `PendingUploadQuery` and, if
+     * a pending update-upload exists for [fileId] (`baseVersionId != null`),
+     * upserts a `ConflictRecord` with `Detection.DeletedElsewhere` so the
+     * user sees an actionable Discard / Save-as-new dialog.
+     *
+     * Single helper for all three D2 triggers:
+     *  - Path X — live SSE `ITEM_DELETED` (called from `SyncEventDispatcher`).
+     *  - Path II — `POST /uploads/initiate` returns 404 with
+     *    `baseVersionId != null && keepBothToken == null` (called from
+     *    `UploadRepositoryImpl` initiate / re-initiate sites).
+     *  - Path III — `FULL_SYNC_REQUIRED` catch-up reconcile: per pending
+     *    fileId, `GET /files/{id}` returns 404 (called from
+     *    `SyncEventDispatcher.handleFullSync`).
+     *
+     * Returns:
+     *  - `Result.Success(ConflictStatus.CONFLICT)` — a row was synthesized.
+     *  - `Result.Success(ConflictStatus.NO_CONFLICT)` — skipped (no pending
+     *    row, or the pending row's `baseVersionId` is null).
+     *  - `Result.Failure(...)` — only on a true error (e.g., DB throw —
+     *    extremely unlikely; mapped to [ConflictResolutionError.Unknown]).
+     *
+     * De-dup is implicit via the `conflicts` table PK on `fileId` + `@Upsert`
+     * — duplicate calls across the three trigger paths overwrite the same
+     * row with semantically identical data.
+     */
+    suspend fun synthesizeDeletedElsewhere(
+        fileId: String,
+    ): Result<ConflictStatus, ConflictResolutionError>
 }

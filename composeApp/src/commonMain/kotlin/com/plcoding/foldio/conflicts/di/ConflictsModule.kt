@@ -22,6 +22,9 @@ val conflictsModule = module {
             fileContentResolver = get(),
             downloadCacheStore = get(),
             fileRepository = get(),
+            // Sourced from `coreModule` — used to derive the "mine" device
+            // label inside synthesizeDeletedElsewhere (D2 Paths X / II / III).
+            deviceIdProvider = get(),
             logger = get(),
         )
     }

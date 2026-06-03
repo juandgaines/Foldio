@@ -68,6 +68,9 @@ val syncModule = module {
         SyncEventDispatcher(
             syncRepository = get(),
             syncApiService = get(),
+            // D2 Path III reconcile probes per pending fileId via
+            // GET /files/{id}; sourced from filemanagement DI.
+            filesApiService = get(),
             syncPreferences = get(),
             fileRepository = get(),
             sessionManager = get(),
@@ -75,7 +78,6 @@ val syncModule = module {
             downloadsAligner = get(),
             versionRepository = get(),
             pendingUploads = get(),
-            deviceIdProvider = get(),
             applicationScope = get(qualifier = ApplicationScopeQualifier),
             dispatchers = get(),
             logger = get(),

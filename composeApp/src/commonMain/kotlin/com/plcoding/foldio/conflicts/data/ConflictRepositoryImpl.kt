@@ -4,6 +4,8 @@ import com.plcoding.foldio.conflicts.data.database.ConflictDao
 import com.plcoding.foldio.conflicts.domain.ConflictRecord
 import com.plcoding.foldio.conflicts.domain.ConflictRepository
 import com.plcoding.foldio.conflicts.domain.ConflictResolutionError
+import com.plcoding.foldio.conflicts.domain.ConflictStatus
+import com.plcoding.foldio.core.data.network.DeviceIdProvider
 import com.plcoding.foldio.core.domain.util.Result
 import com.plcoding.foldio.core.logging.FoldioLogger
 import com.plcoding.foldio.downloads.domain.DownloadCacheStore
@@ -15,6 +17,7 @@ import com.plcoding.foldio.upload.domain.UploadRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlin.time.Clock
 
 /**
  * Production [ConflictRepository]. Three roles:
@@ -43,7 +46,9 @@ internal class ConflictRepositoryImpl(
     private val fileContentResolver: FileContentResolver,
     private val downloadCacheStore: DownloadCacheStore,
     private val fileRepository: FileRepository,
+    private val deviceIdProvider: DeviceIdProvider,
     private val logger: FoldioLogger,
+    private val clock: Clock = Clock.System,
 ) : ConflictRepository {
 
     override suspend fun upsertConflict(conflict: ConflictRecord) {
@@ -291,6 +296,56 @@ internal class ConflictRepositoryImpl(
             throw e
         } catch (e: Throwable) {
             logger.warn(TAG, "saveAsNew: enqueue threw", e)
+            Result.Failure(ConflictResolutionError.Unknown(e.message))
+        }
+    }
+
+    override suspend fun synthesizeDeletedElsewhere(
+        fileId: String,
+    ): Result<ConflictStatus, ConflictResolutionError> {
+        // Single helper for the three D2 triggers (Path X / II / III). Body
+        // lifted verbatim from the previous private
+        // SyncEventDispatcher.synthesizeDeletedElsewhereIfNeeded so all three
+        // callers go through one code path; de-dup is implicit via the
+        // `conflicts` table PK on `fileId` + `@Upsert`.
+        return try {
+            val pending = pendingUploads.findByFileId(fileId)
+                ?: return Result.Success(ConflictStatus.NO_CONFLICT)
+            val baseVersionId = pending.baseVersionId
+                ?: return Result.Success(ConflictStatus.NO_CONFLICT)
+
+            val deviceLabel = when (deviceIdProvider.platform.wireValue) {
+                "android" -> "This Android device"
+                "ios" -> "This iPhone"
+                else -> "This device"
+            }
+            dao.upsert(
+                ConflictRecord(
+                    fileId = fileId,
+                    mineVersionId = baseVersionId,
+                    detection = ConflictRecord.Detection.DeletedElsewhere,
+                    kind = null,
+                    status = ConflictRecord.STATUS_DETECTED,
+                    detectedAt = clock.now().toString(),
+                    mineDeviceName = deviceLabel,
+                    // No "theirs" in a DeletedElsewhere conflict — the
+                    // other side IS the deletion. The dialog renders only
+                    // the local cell.
+                    theirsDeviceName = null,
+                    mineSizeBytes = pending.plaintextSize,
+                    theirsSizeBytes = null,
+                ).toEntity(),
+            )
+            logger.info(
+                tag = TAG,
+                message = "Synthesized DeletedElsewhere conflict for fileId=$fileId " +
+                    "(pending uploadId=${pending.uploadId} baseVersionId=$baseVersionId)",
+            )
+            Result.Success(ConflictStatus.CONFLICT)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            logger.warn(TAG, "synthesizeDeletedElsewhere failed for $fileId", e)
             Result.Failure(ConflictResolutionError.Unknown(e.message))
         }
     }
