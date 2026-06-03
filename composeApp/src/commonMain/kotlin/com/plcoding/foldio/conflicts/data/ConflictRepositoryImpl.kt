@@ -195,15 +195,16 @@ internal class ConflictRepositoryImpl(
         fileId: String,
     ): Result<Unit, ConflictResolutionError> {
         return try {
+            // Capture baseVersionId BEFORE cancelling — cancelPendingUploadFor
+            // deletes the pending_uploads row, so a re-query afterwards returns
+            // null and the cache wipe below would become dead code (EXT-004).
+            // DownloadCacheStore is keyed on (fileId, versionId); we wipe the
+            // only versionId we know about (the pending upload's
+            // baseVersionId), which is the version the user's pending update
+            // was based on.
+            val baseVersionId = pendingUploadDao.findByFileId(fileId)?.baseVersionId
             cancelPendingUploadFor(fileId)
-            // Wipe cached plaintext for every cached version of this file —
-            // discardLocal means the user has accepted that this file is gone
-            // and doesn't want it taking up disk space. DownloadCacheStore is
-            // keyed on (fileId, versionId); we wipe the only versionId we
-            // know about (the pending upload's baseVersionId), which is the
-            // version the user's pending update was based on.
-            val pending = pendingUploadDao.findByFileId(fileId)
-            pending?.baseVersionId?.let { versionId ->
+            baseVersionId?.let { versionId ->
                 runCatching { downloadCacheStore.delete(fileId, versionId) }
                     .onFailure {
                         if (it is CancellationException) throw it
