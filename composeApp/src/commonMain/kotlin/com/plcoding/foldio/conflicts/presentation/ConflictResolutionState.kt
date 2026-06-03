@@ -56,6 +56,19 @@ data class ConflictResolutionState(
      * while offline).
      */
     val isOffline: Boolean = false,
+    /**
+     * `false` when the conflict has no real `mineVersionId` (initiate-stage 409 —
+     * the client hadn't minted a version yet, so the server-side payload's
+     * `mine.versionId` is null). Keep Mine and Keep Both both need this id to
+     * call their resolve endpoints; they're disabled on D1 dialogs when this is
+     * `false`. Use Server still works (only needs `theirsVersionId`).
+     *
+     * Defends the user against the literal string `"null"` that leaked into
+     * Room from pre-fix-1j rows (kotlinx-serialization JsonNull → "null"
+     * gotcha) — the VM treats `mineVersionId == "null"` the same as actually
+     * null.
+     */
+    val canResolveAsMine: Boolean = false,
 ) {
 
     /** Convenience for the dialog's `when` on which variant to render. */

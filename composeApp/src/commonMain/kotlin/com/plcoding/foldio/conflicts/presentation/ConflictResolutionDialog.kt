@@ -205,17 +205,20 @@ private fun EditEditBody(
             // EXT-001 — disable CTAs while offline so the user can't dispatch
             // a write that would 0-RTT fail. The VM rejects programmatic calls
             // via the same flag in launchResolution as defense-in-depth.
-            enabled = !state.isLoading && !state.isOffline,
+            // canResolveAsMine — disable when there's no real `mineVersionId`
+            // (initiate-stage 409: client hadn't minted a version yet, so the
+            // server-side endpoint has nothing to promote). Use Server still
+            // works in that case. Device-test 3.7.
+            enabled = !state.isLoading && !state.isOffline && state.canResolveAsMine,
             size = FoldioButtonSize.S,
             modifier = Modifier.weight(1f),
         )
         FoldioSecondaryButton(
             text = stringResource(Res.string.conflict_keep_both),
             onClick = { onAction(ConflictResolutionAction.OnKeepBoth) },
-            // EXT-001 — disable CTAs while offline so the user can't dispatch
-            // a write that would 0-RTT fail. The VM rejects programmatic calls
-            // via the same flag in launchResolution as defense-in-depth.
-            enabled = !state.isLoading && !state.isOffline,
+            // Same canResolveAsMine gate as Keep Mine — keep-both also needs
+            // a real `sourceVersionId` per the resolve-endpoints contract.
+            enabled = !state.isLoading && !state.isOffline && state.canResolveAsMine,
             size = FoldioButtonSize.S,
             modifier = Modifier.weight(1f),
         )

@@ -109,6 +109,13 @@ fun FoldioPrimaryButton(
                 maxLines = 1,
                 softWrap = false,
                 overflow = androidx.compose.ui.text.style.TextOverflow.Visible,
+                // Without textAlign Center, a softWrap=false + overflow=Visible
+                // Text renders from its TextAlign.Start (left edge) and any
+                // horizontal overflow extends to the right — the label looks
+                // off-center with extra padding on the left. Center keeps it
+                // visually balanced even when the natural width exceeds the
+                // weight(1f) slot.
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
             )
         }
     }
@@ -164,6 +171,13 @@ fun FoldioSecondaryButton(
                 maxLines = 1,
                 softWrap = false,
                 overflow = androidx.compose.ui.text.style.TextOverflow.Visible,
+                // Without textAlign Center, a softWrap=false + overflow=Visible
+                // Text renders from its TextAlign.Start (left edge) and any
+                // horizontal overflow extends to the right — the label looks
+                // off-center with extra padding on the left. Center keeps it
+                // visually balanced even when the natural width exceeds the
+                // weight(1f) slot.
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
             )
         }
     }
@@ -261,6 +275,13 @@ fun FoldioGhostButton(
                 maxLines = 1,
                 softWrap = false,
                 overflow = androidx.compose.ui.text.style.TextOverflow.Visible,
+                // Without textAlign Center, a softWrap=false + overflow=Visible
+                // Text renders from its TextAlign.Start (left edge) and any
+                // horizontal overflow extends to the right — the label looks
+                // off-center with extra padding on the left. Center keeps it
+                // visually balanced even when the natural width exceeds the
+                // weight(1f) slot.
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
             )
         }
     }

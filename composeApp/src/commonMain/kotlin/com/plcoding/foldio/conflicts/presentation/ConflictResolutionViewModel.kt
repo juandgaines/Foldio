@@ -150,6 +150,7 @@ internal class ConflictResolutionViewModel(
                     detection = record.detection,
                     mineCell = record.toMineCell(),
                     theirsCell = record.toTheirsCellOrNull(),
+                    canResolveAsMine = record.mineVersionId.cleanVersionId() != null,
                 )
             }
         }
@@ -182,7 +183,7 @@ internal class ConflictResolutionViewModel(
 
     private fun keepMine() {
         val record = currentRecordOrNull() ?: return
-        val mineVersionId = record.mineVersionId ?: return
+        val mineVersionId = record.mineVersionId.cleanVersionId() ?: return
         val detection = record.detection as? ConflictRecord.Detection.EditEdit ?: return
         // baseVersionId is the EditEdit theirs side per docs/backend-api/10-conflict-resolution.md
         // ("the version the user is competing against"). The repository implementation owns the
@@ -213,7 +214,7 @@ internal class ConflictResolutionViewModel(
 
     private fun keepBoth() {
         val record = currentRecordOrNull() ?: return
-        val mineVersionId = record.mineVersionId ?: return
+        val mineVersionId = record.mineVersionId.cleanVersionId() ?: return
         val detection = record.detection as? ConflictRecord.Detection.EditEdit ?: return
         launchResolution(
             successMessage = UiText.Resource(Res.string.conflict_resolved_keep_both_snackbar),
@@ -326,16 +327,22 @@ internal class ConflictResolutionViewModel(
         // [ConflictRecord.mineDeviceName] string stays the source of truth —
         // wrapped in [UiText.DynamicString] because the backend label is not a
         // resource id. See ADR / DM 2026-06-03 for the why.
-        val deviceName: UiText = if (minePlatform != null) {
-            UiText.Resource(
+        val safeMineDeviceName = mineDeviceName.cleanDeviceLabel()
+        val deviceName: UiText = when {
+            minePlatform != null -> UiText.Resource(
                 when (minePlatform) {
                     DevicePlatform.ANDROID -> Res.string.device_label_android
                     DevicePlatform.IOS -> Res.string.device_label_ios
                     DevicePlatform.UNKNOWN -> Res.string.device_label_unknown
                 },
             )
-        } else {
-            UiText.DynamicString(mineDeviceName.orEmpty())
+            // D1 path with a real backend-supplied label.
+            safeMineDeviceName != null -> UiText.DynamicString(safeMineDeviceName)
+            // D1 path with no backend label (initiate-stage 409 OR stale pre-fix-1j
+            // row that stored the string "null"). The cell would otherwise render
+            // empty — fall back to the localized "This device" resource since
+            // "mine" IS the user's local device by definition.
+            else -> UiText.Resource(Res.string.device_label_unknown)
         }
         return VersionCellData(
             deviceName = deviceName,
@@ -344,7 +351,7 @@ internal class ConflictResolutionViewModel(
             // already renders the YOURS_LOCAL cell with its own glyph treatment
             // (see ConflictResolutionDialog DeletedElsewhereBody), so the
             // [VersionDeviceKind] doesn't carry visual weight on that path.
-            deviceKind = deviceKindFor(mineDeviceName),
+            deviceKind = deviceKindFor(safeMineDeviceName),
             timestamp = UiText.DynamicString(detectedAt),
             sizeLabel = UiText.DynamicString(formatFileSize(mineSizeBytes ?: 0L)),
         )
@@ -352,12 +359,46 @@ internal class ConflictResolutionViewModel(
 
     private fun ConflictRecord.toTheirsCellOrNull(): VersionCellData? {
         if (detection !is ConflictRecord.Detection.EditEdit) return null
+        val safeTheirsDeviceName = theirsDeviceName.cleanDeviceLabel()
         return VersionCellData(
-            deviceName = UiText.DynamicString(theirsDeviceName.orEmpty()),
-            deviceKind = deviceKindFor(theirsDeviceName),
+            deviceName = UiText.DynamicString(safeTheirsDeviceName.orEmpty()),
+            deviceKind = deviceKindFor(safeTheirsDeviceName),
             timestamp = UiText.DynamicString(detectedAt),
             sizeLabel = UiText.DynamicString(formatFileSize(theirsSizeBytes ?: 0L)),
         )
+    }
+
+    /**
+     * Defensive renderer-side filter against the literal string `"null"`
+     * that can sneak into Room when a JSON null device-label was parsed via
+     * `JsonPrimitive.content` (the kotlinx-serialization gotcha — JsonNull.content
+     * returns the four-char string "null"). The data-layer parser was patched
+     * in fix loop 1j (UploadApiService.nonNullString), but any row written
+     * BEFORE that patch still has the bad string in Room. This filter is the
+     * belt-and-braces protection so a stale row renders as an empty label
+     * rather than literally "null".
+     */
+    private fun String?.cleanDeviceLabel(): String? = when {
+        this == null -> null
+        this.isBlank() -> null
+        this == "null" -> null
+        else -> this
+    }
+
+    /**
+     * Same defensive filter as [cleanDeviceLabel] but applied to opaque
+     * version-id strings before they're forwarded to the resolve endpoints.
+     * The kotlinx-serialization JsonNull → "null" gotcha could leak the
+     * four-char string into [ConflictRecord.mineVersionId] via the same
+     * code path; without this filter the keep-mine / keep-both request body
+     * carries `"mineVersionId":"null"` and the server returns
+     * 400 VALIDATION_ERROR (caught by device-test 3.7).
+     */
+    private fun String?.cleanVersionId(): String? = when {
+        this == null -> null
+        this.isBlank() -> null
+        this == "null" -> null
+        else -> this
     }
 
     /**
