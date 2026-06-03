@@ -6,8 +6,8 @@ import com.plcoding.foldio.core.domain.crypto.FileDecryptor
 import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.Result
 import com.plcoding.foldio.core.logging.FoldioLogger
-import com.plcoding.foldio.downloads.data.DownloadCacheStore
-import com.plcoding.foldio.downloads.data.FileContentResolver
+import com.plcoding.foldio.downloads.domain.DownloadCacheStore
+import com.plcoding.foldio.downloads.domain.FileContentResolver
 import com.plcoding.foldio.filemanagement.domain.FileRepository
 import com.plcoding.foldio.filemanagement.domain.Item
 import com.plcoding.foldio.upload.domain.BackgroundUploadScheduler
@@ -534,13 +534,24 @@ internal class ExternalEditCoordinator(
          * Parse a SAF docId into `(fileId, versionId?)`. A docId with no
          * separator is treated as a current-version request (legacy
          * back-compat — the original Edit flow's docId shape).
+         *
+         * **Empty-string normalisation (EXT-002).** A trailing separator with
+         * no version suffix (`"fileId#"`) is normalised to `versionId = null`
+         * rather than `versionId = ""`. The empty-string flavour used to leak
+         * through whenever a caller built the docId from a nullable
+         * `currentVersionId` via `?: ""` — downstream `versionId != null`
+         * branches then misrouted the open to the past-version path
+         * ([decryptToTempForVersion]) with an empty versionId, which can never
+         * cache-hit and 404s on the server. Normalising at the parser keeps
+         * the contract one-shaped — callers see a clean nullable, not "non-null
+         * but empty".
          */
         fun parseDocId(rawDocId: String): Pair<String, String?> {
             val sep = rawDocId.indexOf(DOC_ID_VERSION_SEPARATOR)
             return if (sep < 0) {
                 rawDocId to null
             } else {
-                rawDocId.substring(0, sep) to rawDocId.substring(sep + 1)
+                rawDocId.substring(0, sep) to rawDocId.substring(sep + 1).takeIf { it.isNotEmpty() }
             }
         }
     }

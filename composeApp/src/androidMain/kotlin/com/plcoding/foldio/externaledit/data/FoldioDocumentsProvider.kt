@@ -133,9 +133,16 @@ internal class FoldioDocumentsProvider : DocumentsProvider(), KoinComponent {
         // (W5' preview pivot — #165 / #172). A docId without the version
         // separator preserves Edit's original semantics (current version,
         // OCC pinning, edit-capture on close).
+        //
+        // EXT-002 defense-in-depth: `parseDocId` normalises an empty version
+        // suffix (`"fileId#"`) to `versionId = null`, but we also guard
+        // explicitly here with `isNullOrEmpty()` so a future parser regression
+        // or a hand-crafted docId can't slip an empty string into the
+        // past-version branch — that branch can never cache-hit on an empty
+        // versionId and would 404 on the server.
         val (fileId, versionId) = ExternalEditCoordinator.parseDocId(documentId)
         val temp = runBlocking {
-            if (versionId != null) {
+            if (!versionId.isNullOrEmpty()) {
                 coordinator.decryptToTempForVersion(fileId, versionId)
             } else {
                 coordinator.decryptToTemp(fileId)
