@@ -17,6 +17,15 @@ import androidx.room.PrimaryKey
  *    rows with the EDIT_EDIT default (R4 only modeled the D1 path).
  *  - [theirsVersionId] — now nullable; null for `DELETED_ELSEWHERE`, non-null
  *    for `EDIT_EDIT`. The mapper enforces this invariant at the domain boundary.
+ *
+ * ## EXT-014 schema (v10 → v11)
+ *
+ * Adds the [minePlatform] column — nullable `DevicePlatform.name`-encoded
+ * String. Populated only on the D2 synthesis path so the presentation layer
+ * can resolve a localized device label; null on the D1 path where the
+ * backend-supplied [mineDeviceName] is authoritative. `MIGRATION_10_11` is
+ * a pure `ALTER TABLE ... ADD COLUMN` — existing rows default to NULL
+ * (the D1 backend-string semantics).
  */
 @Entity(tableName = "conflicts")
 data class ConflictEntity(
@@ -31,4 +40,5 @@ data class ConflictEntity(
     val theirsDeviceName: String?,
     val mineSizeBytes: Long?,
     val theirsSizeBytes: Long?,
+    val minePlatform: String? = null,
 )

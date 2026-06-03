@@ -1,5 +1,7 @@
 package com.plcoding.foldio.conflicts.domain
 
+import com.plcoding.foldio.core.domain.DevicePlatform
+
 /**
  * Domain representation of a single open or in-flight file-version conflict.
  *
@@ -24,6 +26,27 @@ package com.plcoding.foldio.conflicts.domain
  * The wire-level `theirsVersionId` only exists for EditEdit conflicts — for
  * DeletedElsewhere there is no remote version to keep, so it's absent from the
  * sealed variant rather than nullable on the top-level record.
+ *
+ * ## Device label provenance (EXT-014)
+ *
+ * The "mine" side has two mutually-exclusive sources for its device label
+ * depending on the detection path:
+ *  - **D1 (EditEdit)** — the backend emits a free-form per-device label
+ *    (e.g. "iPhone 14 Pro", "Pixel 7") on the SSE wire. The data layer passes
+ *    it through verbatim in [mineDeviceName]; [minePlatform] is `null`.
+ *  - **D2 (DeletedElsewhere)** — the conflict is synthesized client-side and
+ *    the data layer must NOT generate user-visible English copy
+ *    (kmp-architecture data-layer constraint). [minePlatform] carries the
+ *    structured platform identifier; [mineDeviceName] is `null`. The
+ *    presentation layer resolves [minePlatform] to a localized
+ *    `Res.string.device_label_*` resource.
+ *
+ * The presentation layer dispatches on the nullability of [minePlatform]:
+ * non-null → resource string, null → `mineDeviceName.orEmpty()` dynamic
+ * string.
+ *
+ * "Theirs" only ever uses [theirsDeviceName] (D2 has no theirs side; D1
+ * always has a backend-supplied string).
  */
 data class ConflictRecord(
     val fileId: String,
@@ -36,6 +59,7 @@ data class ConflictRecord(
     val theirsDeviceName: String?,
     val mineSizeBytes: Long?,
     val theirsSizeBytes: Long?,
+    val minePlatform: DevicePlatform? = null,
 ) {
 
     /** Convenience: the EditEdit theirsVersionId, or `null` when [Detection.DeletedElsewhere]. */

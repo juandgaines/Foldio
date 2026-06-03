@@ -3,6 +3,7 @@ package com.plcoding.foldio.conflicts.data
 import com.plcoding.foldio.conflicts.data.database.ConflictEntity
 import com.plcoding.foldio.conflicts.domain.ConflictRecord
 import com.plcoding.foldio.conflicts.domain.ConflictRecord.Detection
+import com.plcoding.foldio.core.domain.DevicePlatform
 
 internal fun ConflictRecord.toEntity(): ConflictEntity {
     val detectionKind = when (detection) {
@@ -22,6 +23,9 @@ internal fun ConflictRecord.toEntity(): ConflictEntity {
         theirsDeviceName = theirsDeviceName,
         mineSizeBytes = mineSizeBytes,
         theirsSizeBytes = theirsSizeBytes,
+        // EXT-014 — encode the enum as its `name` so an unknown future value
+        // round-trips safely through valueOfOrUnknown() on the read side.
+        minePlatform = minePlatform?.name,
     )
 }
 
@@ -48,6 +52,14 @@ internal fun ConflictEntity.toDomain(): ConflictRecord {
             else Detection.DeletedElsewhere
         }
     }
+    // EXT-014 — a NULL column means "no structured platform" (D1 row): keep
+    // the domain field null so the VM falls through to the backend-supplied
+    // mineDeviceName string. A non-null column → parse via the lenient
+    // valueOfOrUnknown helper so an unrecognized future value resolves to
+    // UNKNOWN instead of throwing.
+    val platform: DevicePlatform? = minePlatform?.let {
+        DevicePlatform.valueOfOrUnknown(it)
+    }
     return ConflictRecord(
         fileId = fileId,
         mineVersionId = mineVersionId,
@@ -59,5 +71,6 @@ internal fun ConflictEntity.toDomain(): ConflictRecord {
         theirsDeviceName = theirsDeviceName,
         mineSizeBytes = mineSizeBytes,
         theirsSizeBytes = theirsSizeBytes,
+        minePlatform = platform,
     )
 }
