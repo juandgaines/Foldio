@@ -41,6 +41,80 @@ This is the actual handshake — how a foreign app receives, edits, and returns 
 - **Binary/image, network path** (`*.png`, view, 2026-05-27): cache MISS → `loadPlaintext` fetched a 115174-B envelope → decrypted 115146 B → opened `writable=false` (view-only) → no version. Confirms decrypt-on-access works for binary + the network leg ✅.
 - **Acode device re-verification** (`file.txt`, `com.foxdebug.acodefree`, 2026-05-28): `ACTION_EDIT` → `openDocument mode='r' writable=false` → decrypted 66 B → close with `writable=false`, no version. **Acode is read-only for ACTION_EDIT content URIs** — same behaviour as Markdown Editor. (The user re-verified with QuickEdit in the same session, which still opens `mode='rwt'` and rounds the edit through cleanly — `tempSizeOnClose=76`.)
 
+### `FoldioDocumentsProvider` — the OS-facing entry point
+
+`FoldioDocumentsProvider` (`externaledit/data/FoldioDocumentsProvider.kt`) is the Android-side surface — the one class the OS actually constructs and binds. Everything else in `externaledit/` is reached *through* this provider via the coordinator-as-delegate pattern below.
+
+**Bootstrap (why dependencies arrive via `KoinComponent`):**
+
+The OS instantiates `DocumentsProvider` subclasses itself via the manifest registration — there is no constructor we own, and Hilt/Koin cannot inject into an OS-instantiated class. The provider extends `KoinComponent` and resolves its deps from the global Koin context with `by inject()`:
+
+```kotlin
+internal class FoldioDocumentsProvider : DocumentsProvider(), KoinComponent {
+    private val coordinator: ExternalEditCoordinator by inject()
+    private val logger: FoldioLogger by inject()
+    private val dispatchers: DispatcherProvider by inject()
+    private val applicationScope: CoroutineScope by inject(qualifier = ApplicationScopeQualifier)
+    …
+}
+```
+
+Same precedent as `UploadWorker` (WorkManager also OS-instantiates). The `internal` visibility is deliberate — nothing in the app should reference the provider directly; the OS is the only intended caller via the manifest binding.
+
+**Why `applicationScope` and not a per-call scope:**
+
+The `ParcelFileDescriptor.OnCloseListener` mints a new version on close (step 5 of the mechanics). The mint kicks off the chunked-upload pipeline, which takes much longer than the SAF call frame the listener fires in. Tying it to a per-call scope would cancel the upload when the close callback returns; tying it to a binder-thread scope would block the next SAF call. The `applicationScope` (the same Koin single used by `AuthRepositoryImpl`, `SessionManagerImpl`, the sync dispatcher, `EditTempSweeper`) is the only correct lifetime — it survives the SAF call return and only dies on process death. Captured as a Phase 6c review finding on PR #127.
+
+**Threading model — three threads, each with one job:**
+
+| Thread | Used by | Why |
+|---|---|---|
+| Binder thread (OS-controlled) | `queryRoots`, `queryDocument`, `queryChildDocuments`, `openDocument` | SAF callbacks are synchronous — the OS expects a `Cursor` or `ParcelFileDescriptor` from the same call frame. The `coordinator.*Blocking()` entry points let the provider call into suspend code without violating that contract. |
+| `callbackThread: HandlerThread("foldio-edit-close")` | `ParcelFileDescriptor.open(temp, mode, callbackHandler) { onClose(...) }` | The close-listener must NOT run on the binder thread that's still holding the editor's fd (deadlock risk + binder-pool exhaustion under load). Dedicated thread is the documented Android pattern. |
+| `applicationScope` (Koin single) | `coordinator.captureNewVersion(...)` / `discard(...)` after close | Fire-and-forget. Survives the SAF call frame return. Cancelled only on process death. |
+
+**Contract split — metadata sync vs. open async:**
+
+- **`query*` callbacks** return metadata only. Sourced from the Room-backed cache via `coordinator.cachedItemBlocking(fileId)` + (for past-version requests) `coordinator.cachedVersionBlocking(fileId, versionId)`. **No decryption** here — `plaintextSize` is the item's stored size or the version's `plaintextSize`. A cursor miss returns an empty `MatrixCursor`, which SAF reports to the editor as "file not found" (the rename-race defence in `cachedItem` is what mostly prevents that misfire — see the coordinator's method table).
+- **`queryRoots`** returns an empty cursor deliberately. The provider is app-initiated only (`ACTION_EDIT` / `ACTION_VIEW` with a known doc id) — there is no browsable root, so a generic SAF picker shows nothing. That's the contract that justifies the `MANAGE_DOCUMENTS` system-only binding.
+- **`openDocument`** decrypts to an app-private no-backup temp via the coordinator and returns a `ParcelFileDescriptor` with a close-listener. The mode the editor requested (`"r"`, `"rw"`, `"rwt"`, …) drives the `writable` branch.
+
+**Document-id shape (W5' preview pivot — #165, #172):**
+
+Two shapes parsed by the same `parseDocId` (in `externaledit/domain/ExternalEditDocId.kt` after EXT-006):
+
+| Doc-id form | Semantics | Where it comes from |
+|---|---|---|
+| `"$fileId"` | Current-version Edit. Uses `decryptToTempBlocking(docId)` → opens the current `currentVersionId`. Sets `FLAG_SUPPORTS_WRITE` so editors can choose `"rw"`/`"rwt"`. | `AndroidExternalEditor.edit(fileId)` — the original Edit flow. |
+| `"$fileId#$versionId"` | Past-version View / Download. Uses `decryptToTempForVersionBlocking(fileId, versionId)`. **Does NOT set `FLAG_SUPPORTS_WRITE`** — viewers can't trigger the close-listener's write-capture branch. | `AndroidExternalEditor.view(fileId, versionId)` / `download(...)` — W5' surfaces. |
+
+`parseDocId` normalises `""` → `null` so a caller that passes an empty version string lands on the current-version path, not a 404 (EXT-002 defense — round-1 external review finding).
+
+**Why no `FLAG_SUPPORTS_WRITE` on past versions matters:**
+
+If a viewer received a past-version doc id with `SUPPORTS_WRITE`, it could open `"rw"`, mutate the temp, and the close-listener's `writable && error == null` branch would mint a NEW version of the file *based on the historical version's contents* — silently overwriting the current version with old bytes. Stripping the flag forces a `"r"` open; the close-listener's read-only branch wipes the temp and never enqueues an upload.
+
+**`*Blocking()` calls into the coordinator (the EXT-013 contract):**
+
+Every coordinator call site in the provider uses the non-suspend variant: `cachedItemBlocking`, `cachedVersionBlocking`, `decryptToTempBlocking`, `decryptToTempForVersionBlocking`. The provider itself contains zero `runBlocking { … }` calls. The unavoidable blocking is concentrated in the coordinator's API surface (one place, one lint suppression) per `docs/deviations/005-saf-binder-thread-blocking.md`. This was the round-5 external review's P0 finding — the original implementation had three `runBlocking` sites in the provider; they were lifted into the coordinator as a deliberate, observable API.
+
+**Manifest registration (the binding contract):**
+
+```xml
+<provider
+    android:name=".externaledit.data.FoldioDocumentsProvider"
+    android:authorities="${applicationId}.edithub"
+    android:permission="android.permission.MANAGE_DOCUMENTS"
+    android:exported="true"
+    android:grantUriPermissions="true">
+    <intent-filter>
+        <action android:name="android.content.action.DOCUMENTS_PROVIDER" />
+    </intent-filter>
+</provider>
+```
+
+The `MANAGE_DOCUMENTS` gate is what makes the provider system-only — arbitrary apps can NOT bind it; only the platform's DocumentsUI / SAF resolver can. The system then mediates scoped, temporary URI grants to the editor via the intent's `FLAG_GRANT_*` flags. The editor never reaches the provider directly — it always goes through `contentResolver.openFileDescriptor(uri, mode)`, which the OS routes back into our `openDocument(docId, mode, signal)`.
+
 ### `ExternalEditCoordinator` — the Koin-resolved orchestrator
 
 `ExternalEditCoordinator` (`externaledit/data/ExternalEditCoordinator.kt`) is the architectural heart of every Edit / View / Download flow. It exists because of one Android constraint: **`DocumentsProvider` is OS-instantiated** — Android constructs `FoldioDocumentsProvider` itself, so it cannot use Koin constructor injection. The coordinator is the indirection that lets the provider reach domain dependencies.
