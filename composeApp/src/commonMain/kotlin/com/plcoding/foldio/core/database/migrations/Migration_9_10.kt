@@ -1,4 +1,4 @@
-package com.plcoding.foldio.conflicts.data.database
+package com.plcoding.foldio.core.database.migrations
 
 import androidx.room.migration.Migration
 import androidx.sqlite.SQLiteConnection
@@ -22,6 +22,11 @@ import androidx.sqlite.execSQL
  * [[feedback_room_migration_collision]] this is the ONLY migration shipped at
  * v10; `pending_uploads.keepBothToken` was added by `Migration_3_4` and is
  * unrelated.
+ *
+ * **Source set:** `core/database/migrations/` (EXT-019). Migrations are
+ * referenced from `FoldioDatabase`/`CoreModule` — co-locating them with the
+ * `core/database/` package keeps `core` from reaching into a feature module
+ * for the migration list.
  */
 val MIGRATION_9_10: Migration = object : Migration(9, 10) {
     override fun migrate(connection: SQLiteConnection) {

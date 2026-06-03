@@ -5,9 +5,9 @@ import com.plcoding.foldio.auth.data.token.TokenRefresher
 import com.plcoding.foldio.auth.data.token.installTokenInterceptor
 import com.plcoding.foldio.auth.domain.SessionEventBus
 import com.plcoding.foldio.auth.domain.SessionManager
-import com.plcoding.foldio.conflicts.data.database.MIGRATION_10_11
 import com.plcoding.foldio.conflicts.data.database.MIGRATION_1_2
-import com.plcoding.foldio.conflicts.data.database.MIGRATION_9_10
+import com.plcoding.foldio.core.database.migrations.MIGRATION_10_11
+import com.plcoding.foldio.core.database.migrations.MIGRATION_9_10
 import com.plcoding.foldio.filemanagement.data.database.MIGRATION_2_3
 import com.plcoding.foldio.upload.data.database.MIGRATION_3_4
 import com.plcoding.foldio.upload.data.database.MIGRATION_4_5

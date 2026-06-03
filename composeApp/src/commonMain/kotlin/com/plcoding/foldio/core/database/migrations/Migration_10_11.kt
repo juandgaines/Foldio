@@ -1,4 +1,4 @@
-package com.plcoding.foldio.conflicts.data.database
+package com.plcoding.foldio.core.database.migrations
 
 import androidx.room.migration.Migration
 import androidx.sqlite.SQLiteConnection
@@ -20,6 +20,11 @@ import androidx.sqlite.execSQL
  * the rename + create + copy + drop dance used by `MIGRATION_9_10` (which
  * had to drop a NOT NULL constraint — a structural change SQLite
  * doesn't support in-place).
+ *
+ * **Source set:** `core/database/migrations/` (EXT-019). Migrations are
+ * referenced from `FoldioDatabase`/`CoreModule` — co-locating them with the
+ * `core/database/` package keeps `core` from reaching into a feature module
+ * for the migration list.
  */
 val MIGRATION_10_11: Migration = object : Migration(10, 11) {
     override fun migrate(connection: SQLiteConnection) {

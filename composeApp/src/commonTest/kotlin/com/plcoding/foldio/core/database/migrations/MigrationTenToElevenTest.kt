@@ -1,4 +1,4 @@
-package com.plcoding.foldio.conflicts.data.database
+package com.plcoding.foldio.core.database.migrations
 
 import androidx.sqlite.SQLiteConnection
 import androidx.sqlite.SQLiteStatement
