@@ -3,6 +3,7 @@ package com.plcoding.foldio.conflicts.presentation
 import com.plcoding.foldio.conflicts.domain.ConflictRecord
 import com.plcoding.foldio.conflicts.domain.ConflictRepository
 import com.plcoding.foldio.conflicts.domain.ConflictResolutionError
+import com.plcoding.foldio.core.data.network.NetworkObserver
 import com.plcoding.foldio.core.domain.storage.StorageUsage
 import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.EmptyResult
@@ -31,6 +32,7 @@ import foldio.composeapp.generated.resources.conflict_resolved_keep_both_snackba
 import foldio.composeapp.generated.resources.conflict_resolved_keep_mine_snackbar
 import foldio.composeapp.generated.resources.conflict_resolved_keep_theirs_snackbar
 import foldio.composeapp.generated.resources.conflict_stale_retry_snackbar
+import foldio.composeapp.generated.resources.error_no_internet
 import androidx.paging.PagingData
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -100,6 +102,7 @@ class ConflictResolutionViewModelTest {
             fileId = FILE_ID,
             conflictRepository = FakeConflictRepository(initial = listOf(editEditRecord(FILE_ID))),
             fileRepository = FakeFileRepo(),
+            networkObserver = FakeNetworkObserver(),
         )
 
         val state = vm.state.value
@@ -109,6 +112,7 @@ class ConflictResolutionViewModelTest {
         assertNull(state.mineCell)
         assertNull(state.theirsCell)
         assertFalse(state.isMissing)
+        assertFalse(state.isOffline, "isOffline only flips after the NetworkObserver collector starts")
     }
 
     @Test
@@ -124,6 +128,7 @@ class ConflictResolutionViewModelTest {
             fileId = FILE_ID,
             conflictRepository = FakeConflictRepository(initial = listOf(record)),
             fileRepository = FakeFileRepo(cachedItem = sampleItem(FILE_ID, name = "Report.pdf")),
+            networkObserver = FakeNetworkObserver(),
         )
 
         val job = subscribe(vm, this)
@@ -155,6 +160,7 @@ class ConflictResolutionViewModelTest {
             fileId = FILE_ID,
             conflictRepository = FakeConflictRepository(initial = listOf(record)),
             fileRepository = FakeFileRepo(cachedItem = sampleItem(FILE_ID, name = "notes.txt")),
+            networkObserver = FakeNetworkObserver(),
         )
 
         val job = subscribe(vm, this)
@@ -179,6 +185,7 @@ class ConflictResolutionViewModelTest {
             fileId = FILE_ID,
             conflictRepository = FakeConflictRepository(initial = emptyList()),
             fileRepository = FakeFileRepo(),
+            networkObserver = FakeNetworkObserver(),
         )
 
         val job = subscribe(vm, this)
@@ -421,6 +428,160 @@ class ConflictResolutionViewModelTest {
         events.job.cancel(); job.cancel()
     }
 
+    // ----- EXT-001 offline guard ---------------------------------------------
+
+    @Test
+    fun offlineStatePropagatesFromNetworkObserverToState() = runTest {
+        val net = FakeNetworkObserver(initiallyConnected = true)
+        val vm = newVm(FakeConflictRepository(initial = listOf(editEditRecord(FILE_ID))), networkObserver = net)
+
+        val job = subscribe(vm, this)
+        advanceUntilIdle()
+        assertFalse(vm.state.value.isOffline, "starts online")
+
+        net.setConnected(false)
+        advanceUntilIdle()
+        assertTrue(vm.state.value.isOffline, "isOffline mirrors NetworkObserver=false")
+
+        net.setConnected(true)
+        advanceUntilIdle()
+        assertFalse(vm.state.value.isOffline, "isOffline clears when NetworkObserver=true")
+
+        job.cancel()
+    }
+
+    @Test
+    fun whenOfflineKeepMineSkipsRepoAndEmitsNoInternetError() = runTest {
+        val record = editEditRecord(FILE_ID)
+        val repo = FakeConflictRepository(initial = listOf(record))
+        val net = FakeNetworkObserver(initiallyConnected = false)
+        val vm = newVm(repo, networkObserver = net)
+
+        val job = subscribe(vm, this)
+        advanceUntilIdle()
+        val events = collectEvents(vm)
+
+        vm.onAction(ConflictResolutionAction.OnKeepMine)
+        advanceUntilIdle()
+
+        assertTrue(repo.keepMineCalls.isEmpty(), "offline must short-circuit before reaching repo")
+        val showError = events.values.filterIsInstance<ConflictResolutionEvent.ShowError>().single()
+        assertEquals(Res.string.error_no_internet, showError.message.resourceId())
+        assertTrue(
+            events.values.none { it is ConflictResolutionEvent.DismissWithSuccess },
+            "offline guard must NOT emit DismissWithSuccess",
+        )
+        assertFalse(vm.state.value.isLoading, "offline guard returns before flipping isLoading=true")
+
+        events.job.cancel(); job.cancel()
+    }
+
+    @Test
+    fun whenOfflineKeepTheirsSkipsRepoAndEmitsNoInternetError() = runTest {
+        val record = editEditRecord(FILE_ID)
+        val repo = FakeConflictRepository(initial = listOf(record))
+        val vm = newVm(repo, networkObserver = FakeNetworkObserver(initiallyConnected = false))
+
+        val job = subscribe(vm, this)
+        advanceUntilIdle()
+        val events = collectEvents(vm)
+
+        vm.onAction(ConflictResolutionAction.OnKeepTheirs)
+        advanceUntilIdle()
+
+        assertTrue(repo.keepTheirsCalls.isEmpty())
+        val showError = events.values.filterIsInstance<ConflictResolutionEvent.ShowError>().single()
+        assertEquals(Res.string.error_no_internet, showError.message.resourceId())
+
+        events.job.cancel(); job.cancel()
+    }
+
+    @Test
+    fun whenOfflineKeepBothSkipsRepoAndEmitsNoInternetError() = runTest {
+        val record = editEditRecord(FILE_ID)
+        val repo = FakeConflictRepository(initial = listOf(record))
+        val vm = newVm(repo, networkObserver = FakeNetworkObserver(initiallyConnected = false))
+
+        val job = subscribe(vm, this)
+        advanceUntilIdle()
+        val events = collectEvents(vm)
+
+        vm.onAction(ConflictResolutionAction.OnKeepBoth)
+        advanceUntilIdle()
+
+        assertTrue(repo.keepBothCalls.isEmpty())
+        val showError = events.values.filterIsInstance<ConflictResolutionEvent.ShowError>().single()
+        assertEquals(Res.string.error_no_internet, showError.message.resourceId())
+
+        events.job.cancel(); job.cancel()
+    }
+
+    @Test
+    fun whenOfflineDiscardLocalSkipsRepoAndEmitsNoInternetError() = runTest {
+        // discardLocal is purely client-side but the guard is uniform — see
+        // ConflictResolutionState.isOffline KDoc + EXT-001 reviewer note.
+        val record = deletedElsewhereRecord(FILE_ID)
+        val repo = FakeConflictRepository(initial = listOf(record))
+        val vm = newVm(repo, networkObserver = FakeNetworkObserver(initiallyConnected = false))
+
+        val job = subscribe(vm, this)
+        advanceUntilIdle()
+        val events = collectEvents(vm)
+
+        vm.onAction(ConflictResolutionAction.OnDiscard)
+        advanceUntilIdle()
+
+        assertTrue(repo.discardCalls.isEmpty(), "uniform offline guard also blocks client-side discardLocal")
+        val showError = events.values.filterIsInstance<ConflictResolutionEvent.ShowError>().single()
+        assertEquals(Res.string.error_no_internet, showError.message.resourceId())
+
+        events.job.cancel(); job.cancel()
+    }
+
+    @Test
+    fun whenOfflineSaveAsNewSkipsRepoAndEmitsNoInternetError() = runTest {
+        val record = deletedElsewhereRecord(FILE_ID)
+        val repo = FakeConflictRepository(initial = listOf(record))
+        val vm = newVm(repo, networkObserver = FakeNetworkObserver(initiallyConnected = false))
+
+        val job = subscribe(vm, this)
+        advanceUntilIdle()
+        val events = collectEvents(vm)
+
+        vm.onAction(ConflictResolutionAction.OnSaveAsNew)
+        advanceUntilIdle()
+
+        assertTrue(repo.saveAsNewCalls.isEmpty())
+        val showError = events.values.filterIsInstance<ConflictResolutionEvent.ShowError>().single()
+        assertEquals(Res.string.error_no_internet, showError.message.resourceId())
+
+        events.job.cancel(); job.cancel()
+    }
+
+    @Test
+    fun whenOnlineKeepMineProceedsAsUsual() = runTest {
+        // Regression guard — explicit re-assert that the existing online happy
+        // path is unchanged once the guard is wired in.
+        val record = editEditRecord(FILE_ID)
+        val repo = FakeConflictRepository(initial = listOf(record))
+        val vm = newVm(repo, networkObserver = FakeNetworkObserver(initiallyConnected = true))
+
+        val job = subscribe(vm, this)
+        advanceUntilIdle()
+        val events = collectEvents(vm)
+
+        vm.onAction(ConflictResolutionAction.OnKeepMine)
+        advanceUntilIdle()
+
+        assertEquals(1, repo.keepMineCalls.size, "online path must reach repo")
+        assertTrue(
+            events.values.any { it is ConflictResolutionEvent.DismissWithSuccess },
+            "online success must emit DismissWithSuccess",
+        )
+
+        events.job.cancel(); job.cancel()
+    }
+
     // ----- dismiss -----------------------------------------------------------
 
     @Test
@@ -455,10 +616,12 @@ class ConflictResolutionViewModelTest {
     private fun newVm(
         repo: ConflictRepository,
         cachedItem: Item? = sampleItem(FILE_ID, name = "Report.pdf"),
+        networkObserver: NetworkObserver = FakeNetworkObserver(),
     ): ConflictResolutionViewModel = ConflictResolutionViewModel(
         fileId = FILE_ID,
         conflictRepository = repo,
         fileRepository = FakeFileRepo(cachedItem = cachedItem),
+        networkObserver = networkObserver,
     )
 
     private fun UiText.resourceId(): StringResource =
@@ -679,4 +842,19 @@ private class FakeFileRepo(
         Result.Failure(DataError.Remote.NOT_FOUND)
 
     override suspend fun invalidateAll() = Unit
+}
+
+/**
+ * Hand-rolled [NetworkObserver] fake (EXT-001) — exposes a mutable
+ * `isConnected` [StateFlow][kotlinx.coroutines.flow.StateFlow] so tests can
+ * flip the connectivity state mid-flow and assert the VM's [ConflictResolutionState.isOffline]
+ * mirror plus the launchResolution guard behaviour. Mirrors the shape of
+ * `FakeNetworkObserver` in `FileVersionsViewModelTest` / `FileBrowserViewModelTest`.
+ */
+private class FakeNetworkObserver(
+    initiallyConnected: Boolean = true,
+) : NetworkObserver {
+    private val _connected = MutableStateFlow(initiallyConnected)
+    override val isConnected = _connected
+    fun setConnected(value: Boolean) { _connected.value = value }
 }
