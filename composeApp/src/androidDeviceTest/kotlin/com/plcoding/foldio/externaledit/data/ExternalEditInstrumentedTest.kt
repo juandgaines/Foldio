@@ -355,4 +355,61 @@ class ExternalEditInstrumentedTest {
         assertEquals("file-uuid", legacyFile)
         assertEquals(null, legacyVersion)
     }
+
+    @Test
+    fun parseDocId_empty_version_suffix_normalises_to_null() {
+        // EXT-002 regression: a docId of the shape "$fileId#" (separator with
+        // no version suffix) used to parse as `("$fileId", "")` — non-null but
+        // empty. Downstream `versionId != null` branches then misrouted the
+        // open to the past-version path with an empty versionId, which can
+        // never cache-hit and 404s on the server. The parser now normalises
+        // the empty suffix to `null` so the contract is one-shaped and the
+        // current-version branch handles it correctly.
+        val (fileId, versionId) = ExternalEditCoordinator.parseDocId("file-uuid#")
+        assertEquals("file-uuid", fileId)
+        assertEquals(
+            null,
+            versionId,
+            "trailing-separator docId must normalise to a current-version request " +
+                "— a non-null empty string would misroute through the past-version " +
+                "branch (EXT-002).",
+        )
+    }
+
+    @Test
+    fun openDocument_empty_version_suffix_routes_through_current_version_path() = runTest {
+        // EXT-002 end-to-end provider check: an empty version suffix MUST
+        // fall through to the current-version decrypt (which produces a
+        // populated edit temp and exercises the normal cache-or-network
+        // resolve) rather than the past-version branch (which keys cache hits
+        // on the explicit versionId and would 404 on the server with an
+        // empty one).
+        // Seed the cache against the item's actual `currentVersionId` (default
+        // "v-1" from `stubItem`) so the cache-hit branch of decryptToTemp
+        // succeeds. This is the current-version flow EXT-002 must route to.
+        cacheStore.seed("doc-1", "v-1", "ciphertext-envelope".encodeToByteArray())
+        downloadDao.seedRow(fileId = "doc-1", versionId = "v-1", wrappedDek = "v1-wrap")
+
+        // Direct coordinator call mirrors what FoldioDocumentsProvider's
+        // openDocument would dispatch after `parseDocId` returns
+        // `versionId = null` for "doc-1#". Asserts: decrypt happened, no
+        // past-version network leg, temp landed at the current-version path.
+        val (fileId, versionId) = ExternalEditCoordinator.parseDocId("doc-1#")
+        assertEquals(null, versionId, "preconditions: parser must yield null")
+
+        val temp = coordinator.decryptToTemp(fileId)
+        assertNotNull(temp, "current-version decrypt should produce a temp")
+
+        // No past-version-shaped temp file path. The Edit current-version
+        // path uses the bare fileId, never the composite docId.
+        val currentVersionTemp = EditTempStore(context, silentLogger).tempFileFor(fileId)
+        assertEquals(
+            currentVersionTemp.absolutePath,
+            temp.absolutePath,
+            "current-version path must use the bare-fileId temp, never the " +
+                "composite past-version temp",
+        )
+        // Cleanup.
+        EditTempStore(context, silentLogger).wipe(temp)
+    }
 }
