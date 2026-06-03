@@ -49,6 +49,7 @@ import okio.Path.Companion.toPath
 import org.koin.android.ext.koin.androidContext
 import org.koin.core.module.Module
 import org.koin.dsl.bind
+import org.koin.dsl.binds
 import org.koin.dsl.module
 
 // Onboarding flag (Preferences-backed). Separate file from the session
@@ -195,14 +196,19 @@ actual val platformModule: Module = module {
     // to a short-lived Activity, but the editor is a `single` — same
     // indirection precedent as BiometricActivityHolder.
     //
-    // The concrete `SafSaveAsBridge` is also resolvable directly so
-    // MainActivity can call its Activity-binding plumbing
-    // (`bindLauncher` / `unbindLauncher` / `deliverResult`) — those are not on
-    // the domain `SaveAsPicker` interface because they are platform plumbing,
-    // not editor-facing concerns. AndroidExternalEditor only sees
-    // `SaveAsPicker` (EXT-005 — domain must not import from data/).
-    single { com.plcoding.foldio.externaledit.data.SafSaveAsBridge(get()) } bind
-        com.plcoding.foldio.externaledit.domain.SaveAsPicker::class
+    // Two domain contracts share the same concrete (Koin resolves to the same
+    // instance for both keys):
+    //  - `SaveAsPicker` (EXT-005) — the request surface AndroidExternalEditor
+    //    sees from `domain/`.
+    //  - `ActivitySaveAsBridge` (EXT-018) — the Activity-lifecycle surface
+    //    MainActivity binds onto. Split from `SaveAsPicker` by audience so
+    //    presentation depends on a domain contract, not the data-layer
+    //    concrete; the concrete itself is `internal` to data/.
+    single { com.plcoding.foldio.externaledit.data.SafSaveAsBridge(get()) } binds
+        arrayOf(
+            com.plcoding.foldio.externaledit.domain.SaveAsPicker::class,
+            com.plcoding.foldio.externaledit.domain.ActivitySaveAsBridge::class,
+        )
     single<ExternalEditor> {
         AndroidExternalEditor(
             context = androidContext(),

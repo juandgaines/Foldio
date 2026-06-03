@@ -2,6 +2,7 @@ package com.plcoding.foldio.externaledit.data
 
 import android.net.Uri
 import com.plcoding.foldio.core.logging.FoldioLogger
+import com.plcoding.foldio.externaledit.domain.ActivitySaveAsBridge
 import com.plcoding.foldio.externaledit.domain.SaveAsPicker
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -36,9 +37,9 @@ import kotlinx.coroutines.sync.withLock
  * a time), and serialising is cheaper than the cross-thread routing that
  * multi-request would need.
  */
-class SafSaveAsBridge(
+internal class SafSaveAsBridge(
     private val logger: FoldioLogger,
-) : SaveAsPicker {
+) : SaveAsPicker, ActivitySaveAsBridge {
 
     /**
      * Set by MainActivity to actually trigger the SAF picker. `null` when no
@@ -72,7 +73,7 @@ class SafSaveAsBridge(
      * `ActivityResultContract` cannot be set after registration so the
      * mimeType travels via the lambda capture each launch.
      */
-    fun bindLauncher(launch: (displayName: String, mimeType: String) -> Unit) {
+    override fun bindLauncher(launch: (displayName: String, mimeType: String) -> Unit) {
         launcher = launch
     }
 
@@ -81,7 +82,7 @@ class SafSaveAsBridge(
      * mid-save the new instance will re-register and `bindLauncher` overwrites
      * the stale reference — the unbind only fires for the final teardown.
      */
-    fun unbindLauncher(launch: (displayName: String, mimeType: String) -> Unit) {
+    override fun unbindLauncher(launch: (displayName: String, mimeType: String) -> Unit) {
         if (launcher === launch) {
             launcher = null
         }
@@ -123,7 +124,7 @@ class SafSaveAsBridge(
      * Tolerant of stray results (e.g. a result delivered after caller
      * cancellation) — the deferred completion is a no-op in that case.
      */
-    fun deliverResult(uri: Uri?) {
+    override fun deliverResult(uri: Uri?) {
         val d = pending
         if (d == null) {
             logger.info(

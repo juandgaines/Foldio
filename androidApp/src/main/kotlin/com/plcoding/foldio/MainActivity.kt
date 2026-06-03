@@ -13,14 +13,14 @@ import androidx.fragment.app.FragmentActivity
 import com.plcoding.foldio.auth.platform.AuthDeepLinkRouter
 import com.plcoding.foldio.auth.platform.BiometricActivityHolder
 import com.plcoding.foldio.auth.platform.DeepLinkHandler
-import com.plcoding.foldio.externaledit.data.SafSaveAsBridge
+import com.plcoding.foldio.externaledit.domain.ActivitySaveAsBridge
 import org.koin.android.ext.android.inject
 
 class MainActivity : FragmentActivity() {
 
     private val deepLinkRouter: AuthDeepLinkRouter by inject()
     private val biometricActivityHolder: BiometricActivityHolder by inject()
-    private val saveAsBridge: SafSaveAsBridge by inject()
+    private val saveAsBridge: ActivitySaveAsBridge by inject()
 
     // SAF `CreateDocument(mimeType)` contract is constructed at registration
     // time, but our save-as flow needs a per-call mime — keep a mutable field
@@ -45,7 +45,7 @@ class MainActivity : FragmentActivity() {
         // Registered BEFORE `setContent` so it lands during the Activity's
         // CREATED state (AndroidX requirement). The contract is fixed to
         // `*/*` because the per-file mime travels via the
-        // `SafSaveAsBridge.requestSave` lambda and the SAF picker derives the
+        // `SaveAsPicker.requestSave` lambda and the SAF picker derives the
         // suggested file type from the displayName extension regardless.
         saveAsLauncher = registerForActivityResult(
             ActivityResultContracts.CreateDocument("*/*"),
