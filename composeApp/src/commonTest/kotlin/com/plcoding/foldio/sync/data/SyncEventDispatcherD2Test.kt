@@ -24,8 +24,8 @@ import com.plcoding.foldio.sync.data.fakes.NoOpLogger
 import com.plcoding.foldio.sync.domain.SyncEvent
 import com.plcoding.foldio.sync.domain.SyncRepository
 import com.plcoding.foldio.sync.domain.SyncStatus
-import com.plcoding.foldio.upload.data.database.PendingUploadDao
-import com.plcoding.foldio.upload.data.database.PendingUploadEntity
+import com.plcoding.foldio.upload.domain.PendingUpload
+import com.plcoding.foldio.upload.domain.PendingUploadQuery
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
@@ -50,7 +50,7 @@ import kotlin.test.assertTrue
  * Pins the W5' D2 (DeletedElsewhere) client-side synthesis (Path X).
  *
  * On `FILE_DELETED` SSE events the dispatcher cross-references
- * [PendingUploadDao.findByFileId]:
+ * [PendingUploadQuery.findByFileId]:
  *  - If a pending row exists AND `baseVersionId != null` (a queued or failed
  *    UPDATE upload) → synthesize a `DeletedElsewhere` conflict.
  *  - If no row OR `baseVersionId == null` (brand-new file) → no synthesis;
@@ -72,7 +72,7 @@ class SyncEventDispatcherD2Test {
         buildDispatcher(
             events = events,
             conflictRepository = conflictRepo,
-            pendingUploadDao = StubPendingUploadDao(byFileId = mapOf("file-1" to pending)),
+            pendingUploads = StubPendingUploadQuery(byFileId = mapOf("file-1" to pending)),
             scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler)),
         )
 
@@ -100,7 +100,7 @@ class SyncEventDispatcherD2Test {
         buildDispatcher(
             events = events,
             conflictRepository = conflictRepo,
-            pendingUploadDao = StubPendingUploadDao(byFileId = emptyMap()),
+            pendingUploads = StubPendingUploadQuery(byFileId = emptyMap()),
             scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler)),
         )
 
@@ -124,7 +124,7 @@ class SyncEventDispatcherD2Test {
         buildDispatcher(
             events = events,
             conflictRepository = conflictRepo,
-            pendingUploadDao = StubPendingUploadDao(byFileId = mapOf("file-1" to pending)),
+            pendingUploads = StubPendingUploadQuery(byFileId = mapOf("file-1" to pending)),
             scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler)),
         )
 
@@ -141,7 +141,7 @@ class SyncEventDispatcherD2Test {
     private fun buildDispatcher(
         events: Flow<SyncEvent>,
         conflictRepository: ConflictRepository,
-        pendingUploadDao: PendingUploadDao,
+        pendingUploads: PendingUploadQuery,
         scope: CoroutineScope,
     ): SyncEventDispatcher = SyncEventDispatcher(
         syncRepository = D2FakeSyncRepository(events),
@@ -159,7 +159,7 @@ class SyncEventDispatcherD2Test {
             downloadRepository = NoOpDownloadRepository,
         ),
         versionRepository = NoOpVersionRepository,
-        pendingUploadDao = pendingUploadDao,
+        pendingUploads = pendingUploads,
         deviceIdProvider = FakeDeviceIdProvider,
         applicationScope = scope,
         dispatchers = TestDispatcherProvider(),
@@ -171,41 +171,24 @@ class SyncEventDispatcherD2Test {
         fileId: String,
         baseVersionId: String?,
         plaintextSize: Long,
-    ): PendingUploadEntity = PendingUploadEntity(
+    ): PendingUpload = PendingUpload(
         uploadId = uploadId,
         fileId = fileId,
-        versionId = "v-new",
-        plaintextSize = plaintextSize,
-        chunkSize = 1024,
-        chunkCount = 1,
-        lastSuccessfulChunk = -1,
-        temporaryCipherFilePath = "/tmp/x",
+        baseVersionId = baseVersionId,
+        parentId = null,
         displayName = "x.txt",
         mimeType = "text/plain",
-        parentId = null,
-        baseVersionId = baseVersionId,
-        keepBothToken = null,
-        expectedCiphertextSha256 = "sha",
-        expiresAt = "2099",
-        createdAt = 1L,
-        wrappedDek = "wrapped",
+        plaintextSize = plaintextSize,
     )
 
     // endregion
 }
 
-/** PendingUploadDao stub that returns rows from a precomputed map. */
-private class StubPendingUploadDao(
-    private val byFileId: Map<String, PendingUploadEntity>,
-) : PendingUploadDao {
-    override suspend fun upsert(entity: PendingUploadEntity) = Unit
-    override suspend fun findById(uploadId: String): PendingUploadEntity? = null
-    override suspend fun findByFileId(fileId: String): PendingUploadEntity? = byFileId[fileId]
-    override suspend fun findAll(): List<PendingUploadEntity> = byFileId.values.toList()
-    override fun observeAll(): Flow<List<PendingUploadEntity>> = flowOf(byFileId.values.toList())
-    override suspend fun setLastSuccessfulChunk(uploadId: String, index: Int) = Unit
-    override suspend fun setLastErrorCode(uploadId: String, code: String?) = Unit
-    override suspend fun delete(uploadId: String) = Unit
+/** PendingUploadQuery stub that returns rows from a precomputed map. */
+private class StubPendingUploadQuery(
+    private val byFileId: Map<String, PendingUpload>,
+) : PendingUploadQuery {
+    override suspend fun findByFileId(fileId: String): PendingUpload? = byFileId[fileId]
 }
 
 /** Records upsertConflict + deleteConflict calls in order. */

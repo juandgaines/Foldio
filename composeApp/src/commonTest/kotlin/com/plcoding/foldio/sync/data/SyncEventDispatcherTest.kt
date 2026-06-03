@@ -473,8 +473,8 @@ class SyncEventDispatcherTest {
             ),
         versionRepository: com.plcoding.foldio.versioning.domain.VersionRepository =
             NoOpVersionRepository,
-        pendingUploadDao: com.plcoding.foldio.upload.data.database.PendingUploadDao =
-            NoOpPendingUploadDao,
+        pendingUploads: com.plcoding.foldio.upload.domain.PendingUploadQuery =
+            NoOpPendingUploadQuery,
         deviceIdProvider: com.plcoding.foldio.core.data.network.DeviceIdProvider =
             FakeDeviceIdProvider,
         scope: CoroutineScope,
@@ -493,7 +493,7 @@ class SyncEventDispatcherTest {
         conflictRepository = conflictRepository,
         downloadsAligner = downloadsAligner,
         versionRepository = versionRepository,
-        pendingUploadDao = pendingUploadDao,
+        pendingUploads = pendingUploads,
         deviceIdProvider = deviceIdProvider,
         applicationScope = scope,
         dispatchers = TestDispatcherProvider(),
@@ -746,17 +746,10 @@ private class RecordingFileRepository : FileRepository {
     }
 }
 
-/** No-op [com.plcoding.foldio.upload.data.database.PendingUploadDao] for tests
+/** No-op [com.plcoding.foldio.upload.domain.PendingUploadQuery] for tests
  *  that don't care about the D2 synthesis path — every query returns null. */
-internal object NoOpPendingUploadDao : com.plcoding.foldio.upload.data.database.PendingUploadDao {
-    override suspend fun upsert(entity: com.plcoding.foldio.upload.data.database.PendingUploadEntity) = Unit
-    override suspend fun findById(uploadId: String) = null
-    override suspend fun findByFileId(fileId: String) = null
-    override suspend fun findAll(): List<com.plcoding.foldio.upload.data.database.PendingUploadEntity> = emptyList()
-    override fun observeAll(): Flow<List<com.plcoding.foldio.upload.data.database.PendingUploadEntity>> = flowOf(emptyList())
-    override suspend fun setLastSuccessfulChunk(uploadId: String, index: Int) = Unit
-    override suspend fun setLastErrorCode(uploadId: String, code: String?) = Unit
-    override suspend fun delete(uploadId: String) = Unit
+internal object NoOpPendingUploadQuery : com.plcoding.foldio.upload.domain.PendingUploadQuery {
+    override suspend fun findByFileId(fileId: String): com.plcoding.foldio.upload.domain.PendingUpload? = null
 }
 
 /** Default test [com.plcoding.foldio.core.data.network.DeviceIdProvider] for

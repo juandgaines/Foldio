@@ -21,10 +21,10 @@ import com.plcoding.foldio.filemanagement.domain.PaginatedItems
 import com.plcoding.foldio.filemanagement.domain.SortBy
 import com.plcoding.foldio.filemanagement.domain.SortOrder
 import com.plcoding.foldio.sync.data.fakes.NoOpLogger
-import com.plcoding.foldio.upload.data.database.PendingUploadDao
-import com.plcoding.foldio.upload.data.database.PendingUploadEntity
 import com.plcoding.foldio.upload.domain.BackgroundUploadScheduler
 import com.plcoding.foldio.upload.domain.BatchUploadEntry
+import com.plcoding.foldio.upload.domain.PendingUpload
+import com.plcoding.foldio.upload.domain.PendingUploadQuery
 import com.plcoding.foldio.upload.domain.SourceFile
 import com.plcoding.foldio.upload.domain.UploadError
 import com.plcoding.foldio.upload.domain.UploadProgress
@@ -57,7 +57,7 @@ class ConflictRepositoryImplTest {
         val fileId = "f1"
         val baseVersionId = "v1"
 
-        val pendingDao = RecordingPendingUploadDao().apply {
+        val pendingQuery = RecordingPendingUploadQuery().apply {
             rows[fileId] = pendingRow(uploadId = "u1", fileId = fileId, baseVersionId = baseVersionId)
         }
         val conflictDao = RecordingConflictDao().apply {
@@ -80,7 +80,7 @@ class ConflictRepositoryImplTest {
             store["$fileId|$baseVersionId"] = byteArrayOf(0x42)
         }
         val repo = newRepository(
-            pendingDao = pendingDao,
+            pendingQuery = pendingQuery,
             conflictDao = conflictDao,
             downloadCacheStore = cache,
         )
@@ -88,7 +88,7 @@ class ConflictRepositoryImplTest {
         val result = repo.discardLocal(fileId)
 
         assertIs<Result.Success<Unit>>(result)
-        assertNull(pendingDao.rows[fileId], "pending row must be deleted")
+        assertNull(pendingQuery.rows[fileId], "pending row must be deleted")
         assertNull(conflictDao.rows[fileId], "conflict row must be deleted")
         assertTrue(
             cache.deletedKeys.contains(fileId to baseVersionId),
@@ -105,13 +105,13 @@ class ConflictRepositoryImplTest {
         // A brand-new pending upload (no baseVersionId) has nothing to wipe —
         // make sure we don't fabricate a delete call.
         val fileId = "f2"
-        val pendingDao = RecordingPendingUploadDao().apply {
+        val pendingQuery = RecordingPendingUploadQuery().apply {
             rows[fileId] = pendingRow(uploadId = "u2", fileId = fileId, baseVersionId = null)
         }
         val conflictDao = RecordingConflictDao()
         val cache = RecordingDownloadCacheStore()
         val repo = newRepository(
-            pendingDao = pendingDao,
+            pendingQuery = pendingQuery,
             conflictDao = conflictDao,
             downloadCacheStore = cache,
         )
@@ -123,7 +123,7 @@ class ConflictRepositoryImplTest {
     }
 
     private fun newRepository(
-        pendingDao: PendingUploadDao,
+        pendingQuery: RecordingPendingUploadQuery,
         conflictDao: ConflictDao,
         downloadCacheStore: DownloadCacheStore,
     ): ConflictRepositoryImpl = ConflictRepositoryImpl(
@@ -134,8 +134,12 @@ class ConflictRepositoryImplTest {
             // discardLocal hit the wire.
             httpClient = HttpClient(MockEngine { respond("") }),
         ),
-        pendingUploadDao = pendingDao,
-        uploadRepository = NoOpUploadRepository,
+        pendingUploads = pendingQuery,
+        // After EXT-007 the belt-and-braces `pendingUploadDao.delete` in
+        // cancelPendingUploadFor is gone; row removal happens only via
+        // UploadRepository.cancel. The fake mirrors that contract so the
+        // assertion `pending row must be deleted` still passes.
+        uploadRepository = DeletingPendingNoOpUploadRepository(pendingQuery),
         scheduler = NoOpScheduler,
         fileContentResolver = NoOpFileContentResolver,
         downloadCacheStore = downloadCacheStore,
@@ -146,27 +150,18 @@ class ConflictRepositoryImplTest {
 
 // region Fakes — recording variants where the test asserts on call ordering / set
 
-/** PendingUploadDao backed by an in-memory map keyed by fileId. */
-private class RecordingPendingUploadDao : PendingUploadDao {
-    val rows: MutableMap<String, PendingUploadEntity> = mutableMapOf()
+/** PendingUploadQuery backed by an in-memory map keyed by fileId.
+ *  The fake also exposes `delete(uploadId)` so the test's
+ *  DeletingPendingNoOpUploadRepository can mirror real
+ *  UploadRepositoryImpl.cancel — which unconditionally clears the
+ *  pending_uploads row. The interface itself only exposes findByFileId. */
+private class RecordingPendingUploadQuery : PendingUploadQuery {
+    val rows: MutableMap<String, PendingUpload> = mutableMapOf()
 
-    override suspend fun upsert(entity: PendingUploadEntity) {
-        rows[entity.fileId] = entity
-    }
+    override suspend fun findByFileId(fileId: String): PendingUpload? = rows[fileId]
 
-    override suspend fun findById(uploadId: String): PendingUploadEntity? =
-        rows.values.firstOrNull { it.uploadId == uploadId }
-
-    override suspend fun findByFileId(fileId: String): PendingUploadEntity? = rows[fileId]
-
-    override suspend fun findAll(): List<PendingUploadEntity> = rows.values.toList()
-
-    override fun observeAll(): Flow<List<PendingUploadEntity>> = flowOf(rows.values.toList())
-
-    override suspend fun setLastSuccessfulChunk(uploadId: String, index: Int) = Unit
-    override suspend fun setLastErrorCode(uploadId: String, code: String?) = Unit
-
-    override suspend fun delete(uploadId: String) {
+    /** Simulates UploadRepository.cancel deleting the row by uploadId. */
+    fun deleteByUploadId(uploadId: String) {
         val target = rows.values.firstOrNull { it.uploadId == uploadId } ?: return
         rows.remove(target.fileId)
     }
@@ -215,31 +210,27 @@ private fun pendingRow(
     uploadId: String,
     fileId: String,
     baseVersionId: String?,
-): PendingUploadEntity = PendingUploadEntity(
+): PendingUpload = PendingUpload(
     uploadId = uploadId,
     fileId = fileId,
-    versionId = "v-new",
-    plaintextSize = 1L,
-    chunkSize = 1024,
-    chunkCount = 1,
-    lastSuccessfulChunk = -1,
-    temporaryCipherFilePath = "/tmp/$uploadId",
+    baseVersionId = baseVersionId,
+    parentId = null,
     displayName = "x.txt",
     mimeType = "text/plain",
-    parentId = null,
-    baseVersionId = baseVersionId,
-    keepBothToken = null,
-    expectedCiphertextSha256 = "sha",
-    expiresAt = "2099",
-    createdAt = 1L,
-    wrappedDek = "wrapped",
+    plaintextSize = 1L,
 )
 
 // endregion
 
 // region NoOp dependencies — discardLocal never touches these on the success path
 
-private object NoOpUploadRepository : UploadRepository {
+/** UploadRepository that mirrors the production `cancel` contract by removing
+ *  the row from the recording PendingUploadQuery on cancel(uploadId). All
+ *  other methods are no-ops/failures — discardLocal's success path never
+ *  exercises them. */
+private class DeletingPendingNoOpUploadRepository(
+    private val pendingQuery: RecordingPendingUploadQuery,
+) : UploadRepository {
     private val unknownNetwork = UploadError.Network(DataError.Remote.UNKNOWN)
 
     override suspend fun upload(
@@ -277,8 +268,14 @@ private object NoOpUploadRepository : UploadRepository {
 
     override suspend fun clearErrorCode(uploadId: String) = Unit
 
-    /** discardLocal -> cancelPendingUploadFor -> uploadRepository.cancel: must succeed. */
-    override suspend fun cancel(uploadId: String): Result<Unit, UploadError> = Result.Success(Unit)
+    /** discardLocal -> cancelPendingUploadFor -> uploadRepository.cancel: must succeed AND
+     *  must remove the pending row (mirroring production semantics — see
+     *  UploadRepositoryImpl.cancel where pendingUploadDao.delete is called
+     *  unconditionally inside the withContext block). */
+    override suspend fun cancel(uploadId: String): Result<Unit, UploadError> {
+        pendingQuery.deleteByUploadId(uploadId)
+        return Result.Success(Unit)
+    }
 
     override suspend fun cancelAllUploads() = Unit
 
