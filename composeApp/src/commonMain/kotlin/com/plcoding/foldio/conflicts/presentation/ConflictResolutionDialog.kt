@@ -41,6 +41,7 @@ import foldio.composeapp.generated.resources.conflict_dialog_d1_subtitle
 import foldio.composeapp.generated.resources.conflict_dialog_d1_title
 import foldio.composeapp.generated.resources.conflict_dialog_d2_subtitle
 import foldio.composeapp.generated.resources.conflict_dialog_d2_title
+import foldio.composeapp.generated.resources.conflict_dialog_filename_fallback
 import foldio.composeapp.generated.resources.conflict_discard
 import foldio.composeapp.generated.resources.conflict_keep_both
 import foldio.composeapp.generated.resources.conflict_keep_mine
@@ -146,11 +147,14 @@ private fun EditEditBody(
         onCloseClick = { onAction(ConflictResolutionAction.OnDismiss) },
         closeEnabled = !state.isLoading,
     )
+    // EXT-016 — empty fileName falls through to a localized resource rather
+    // than a hardcoded English literal. Both D1 / D2 subtitles place %1$s at
+    // sentence start, so the shared fallback is title-case ("This file").
+    val fileNameOrFallback = state.fileName.ifEmpty {
+        stringResource(Res.string.conflict_dialog_filename_fallback)
+    }
     Text(
-        text = stringResource(
-            Res.string.conflict_dialog_d1_subtitle,
-            state.fileName.ifEmpty { "this file" },
-        ),
+        text = stringResource(Res.string.conflict_dialog_d1_subtitle, fileNameOrFallback),
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
@@ -238,11 +242,12 @@ private fun DeletedElsewhereBody(
         onCloseClick = { onAction(ConflictResolutionAction.OnDismiss) },
         closeEnabled = !state.isLoading,
     )
+    // EXT-016 — same fallback contract as D1 (see EditEditBody comment).
+    val fileNameOrFallback = state.fileName.ifEmpty {
+        stringResource(Res.string.conflict_dialog_filename_fallback)
+    }
     Text(
-        text = stringResource(
-            Res.string.conflict_dialog_d2_subtitle,
-            state.fileName.ifEmpty { "This file" },
-        ),
+        text = stringResource(Res.string.conflict_dialog_d2_subtitle, fileNameOrFallback),
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )

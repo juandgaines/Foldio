@@ -788,6 +788,10 @@
     <string name="conflict_dialog_d1_subtitle">%1$s · Modified on 2 devices</string>
     <string name="conflict_dialog_d2_title">File deleted elsewhere</string>
     <string name="conflict_dialog_d2_subtitle">%1$s was deleted from another device. Your local edits aren't saved.</string>
+    <!-- EXT-016 — fallback inserted into conflict_dialog_d1_subtitle / _d2_subtitle when the conflict
+         record arrives without a filename. Both subtitles place the %1$s at sentence start, so the
+         fallback uses title-case so the rendered sentence reads correctly. -->
+    <string name="conflict_dialog_filename_fallback">This file</string>
     <string name="conflict_dialog_close_a11y">Close conflict resolution dialog</string>
     <string name="conflict_keep_mine">Keep Mine</string>
     <string name="conflict_keep_both">Keep Both</string>
