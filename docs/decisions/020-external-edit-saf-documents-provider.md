@@ -41,6 +41,39 @@ This is the actual handshake — how a foreign app receives, edits, and returns 
 - **Binary/image, network path** (`*.png`, view, 2026-05-27): cache MISS → `loadPlaintext` fetched a 115174-B envelope → decrypted 115146 B → opened `writable=false` (view-only) → no version. Confirms decrypt-on-access works for binary + the network leg ✅.
 - **Acode device re-verification** (`file.txt`, `com.foxdebug.acodefree`, 2026-05-28): `ACTION_EDIT` → `openDocument mode='r' writable=false` → decrypted 66 B → close with `writable=false`, no version. **Acode is read-only for ACTION_EDIT content URIs** — same behaviour as Markdown Editor. (The user re-verified with QuickEdit in the same session, which still opens `mode='rwt'` and rounds the edit through cleanly — `tempSizeOnClose=76`.)
 
+### `ExternalEditCoordinator` — the Koin-resolved orchestrator
+
+`ExternalEditCoordinator` (`externaledit/data/ExternalEditCoordinator.kt`) is the architectural heart of every Edit / View / Download flow. It exists because of one Android constraint: **`DocumentsProvider` is OS-instantiated** — Android constructs `FoldioDocumentsProvider` itself, so it cannot use Koin constructor injection. The coordinator is the indirection that lets the provider reach domain dependencies.
+
+**What it owns:**
+
+- **All domain deps the provider needs** — `FileRepository`, `VersionRepository`, `DownloadCacheStore`, `FileContentResolver`, `FileDecryptor`, `BackgroundUploadScheduler`, `EditTempStore`, `DispatcherProvider`, `FoldioLogger`. Bound as a Koin `single` in `PlatformModule.android.kt`; the OS-built provider resolves it via the global Koin context in its `onCreate`.
+- **Two process-scoped state maps**, both `ConcurrentHashMap<String, _>`, both intentionally never-cleared:
+  - `docLocks: Map<docId, Mutex>` — one mutex per edited document. Removing on completion would race a concurrent `lockFor(docId)` (race window between release and remove could mint a fresh `Mutex` while another flow still holds the old one). Footprint grows by one entry per distinct file ever edited in a process lifetime — negligible for an interactive action, and reset on process death. Correctness beats reclaiming a few `Mutex` objects.
+  - `pinnedVersionIds: Map<docId, versionId>` — captured at `decryptToTemp` (open time), read back at `captureNewVersion` (close time) as the **OCC `baseVersionId`**. Re-reading `currentVersionId` from the cache at close would silently mask a between-open-and-close conflict (e.g., another device's SSE-driven version mutation mid-edit) — the server's OCC check would pass on a stale base and overwrite the other device's version. See spec 007.
+
+**The public surface (and why each method is shaped the way it is):**
+
+| Method | Purpose | Why it's not the others |
+|---|---|---|
+| `cachedItem(docId)` | Metadata for SAF `queryDocument`. Cache-first; ONE network refetch on miss. | High-frequency path — trusts a cache hit. Refetches only when the row is absent (defends #14 rename → Edit "not found" race). |
+| `freshItemForOpen(docId)` | Open-time metadata for `decryptToTemp` ONLY. ALWAYS revalidates against the server before reading `currentVersionId`. | Refetch-on-hit defends a different race class: #178 restore → Edit. Restore mints a new `currentVersionId` while the row still exists locally, so a cache hit returns a stale current. This is the only call site that pays the round-trip; the rest of the app uses `cachedItem`. |
+| `decryptToTemp(docId)` | Edit open — decrypt current version to app-private no-backup temp. | Pins the open-time `versionId` for the OCC at close. Per-document lock wraps **only** the temp-file write + map mutation (the true critical section); the network refresh + plaintext resolution run **outside** the lock so a concurrent `captureNewVersion` for the same doc isn't blocked by the full server RTT. Precedent: `VersionRepositoryImpl:111-113`. |
+| `decryptToTempForVersion(fileId, versionId)` | View / Download open for past versions (W5' preview pivot — #165, #172). | Past versions are immutable — no `freshItemForOpen` revalidation needed, no `pinnedVersionIds` write (no close-side OCC), no lock contention with concurrent Edits (different key shape). Single explicit `versionId` argument; uses `versionRepository.getCachedVersions(fileId)` for plaintext-size lookup. |
+| `resolvePlaintext(docId, versionId)` | The cache-or-network plaintext routing helper. Cache-first via `DownloadCacheStore.read`; on miss, `FileContentResolver.loadPlaintext` (15-min presigned S3 fetch). | The single decrypt-on-access path — Edit, View, Download all funnel through here. Cache-first because Edit is download-gated upstream; View / Download skip the gate but still hit the cache on most opens (user already viewed the file). |
+| `captureNewVersion(docId)` | Edit close-listener happy path: read temp, hand to `BackgroundUploadScheduler.enqueueExternalEditUpload(existingFileId, tempFilePath, baseVersionId = pinned)`. | The pinned-base is the whole point — see `pinnedVersionIds` above. On scheduler failure or cancellation **before** the enqueue lands, the coordinator wipes the temp itself (no Worker will own the wipe); the Worker owns the wipe on the happy path. `CancellationException` is rethrown; other throws are logged + wiped. |
+| `discard(docId)` | Read-only / close-with-error: just wipe the temp. | No version. No upload. No log of plaintext. |
+| `cachedItemBlocking`, `cachedVersionBlocking`, `decryptToTempBlocking`, `decryptToTempForVersionBlocking` | Non-suspend variants. Each uses `runBlocking(dispatchers.io) { suspendCallSite() }`. | EXT-013 fix loop. SAF callbacks (`queryDocument`, `openDocument`) run on binder threads and need synchronous returns — Android's SAF API has no suspend variant. Concentrating the unavoidable `runBlocking` into ONE deliberate API surface (with the lint suppression) keeps the provider itself `runBlocking`-free and the suppression observable in code review. See `docs/deviations/005-saf-binder-thread-blocking.md`. |
+
+**Why the coordinator is `internal class`, not `class`:** the provider is the only intended caller in production code; tests and DI cross the boundary via Koin. Marking it `internal` keeps the surface area scoped to `externaledit/data/` and signals "do not consume from other features."
+
+**What the coordinator deliberately does NOT own:**
+- **The temp directory + wipe primitives** — those live in `EditTempStore` (a separate Koin single). Coordinator only calls `editTempStore.tempFileFor(docId)` and `editTempStore.wipe(...)`. Splitting concerns means the orphan-temp sweep on process start can run without touching the coordinator's state maps.
+- **The decrypt math** — `FileDecryptor` (ADR-019) owns the AES-GCM + per-chunk nonce derivation. Coordinator routes bytes; the cryptographic boundary is in core.
+- **Upload chunk pipeline** — `BackgroundUploadScheduler` + the Worker own encrypt + chunk + initiate. Coordinator passes the temp + `baseVersionId` and gets enqueue-and-return semantics.
+
+This shape — Koin single owning thin state + thin orchestration, with all heavy lifting delegated to existing core/domain — is what makes the OS-instantiated `DocumentsProvider` work without breaking Clean Architecture's "no DI in OS-managed code" reality.
+
 ### Download (save-as) — why `SafSaveAsBridge` exists (W5' preview pivot — #172)
 
 W5' added a second SAF surface to the same module: `ExternalEditor.download(...)` (`AndroidExternalEditor.kt`). The user picks a destination via the system's `ACTION_CREATE_DOCUMENT` save-as picker, and the file's decrypted plaintext is copied to that destination URI. Unlike Edit (which goes *out* through our `DocumentsProvider`), Download goes *in* through `ActivityResultContracts.CreateDocument` registered by the host Activity.
