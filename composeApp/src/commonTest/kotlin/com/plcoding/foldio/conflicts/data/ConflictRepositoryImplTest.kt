@@ -1,0 +1,373 @@
+package com.plcoding.foldio.conflicts.data
+
+import com.plcoding.foldio.conflicts.data.database.ConflictDao
+import com.plcoding.foldio.conflicts.data.database.ConflictEntity
+import com.plcoding.foldio.conflicts.domain.ConflictResolutionError
+import com.plcoding.foldio.core.domain.crypto.MasterKey
+import com.plcoding.foldio.core.domain.storage.StorageUsage
+import com.plcoding.foldio.core.domain.util.DataError
+import com.plcoding.foldio.core.domain.util.EmptyResult
+import com.plcoding.foldio.core.domain.util.Result
+import com.plcoding.foldio.downloads.domain.DownloadCacheStore
+import com.plcoding.foldio.downloads.domain.FileContentResolver
+import com.plcoding.foldio.filemanagement.domain.BatchOperationHandle
+import com.plcoding.foldio.filemanagement.domain.BatchOperationStatus
+import com.plcoding.foldio.filemanagement.domain.CopyOutcome
+import com.plcoding.foldio.filemanagement.domain.FileKind
+import com.plcoding.foldio.filemanagement.domain.FileRepository
+import com.plcoding.foldio.filemanagement.domain.FolderCopyStatus
+import com.plcoding.foldio.filemanagement.domain.Item
+import com.plcoding.foldio.filemanagement.domain.PaginatedItems
+import com.plcoding.foldio.filemanagement.domain.SortBy
+import com.plcoding.foldio.filemanagement.domain.SortOrder
+import com.plcoding.foldio.sync.data.fakes.NoOpLogger
+import com.plcoding.foldio.upload.data.database.PendingUploadDao
+import com.plcoding.foldio.upload.data.database.PendingUploadEntity
+import com.plcoding.foldio.upload.domain.BackgroundUploadScheduler
+import com.plcoding.foldio.upload.domain.BatchUploadEntry
+import com.plcoding.foldio.upload.domain.SourceFile
+import com.plcoding.foldio.upload.domain.UploadError
+import com.plcoding.foldio.upload.domain.UploadProgress
+import com.plcoding.foldio.upload.domain.UploadRepository
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.respond
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.test.runTest
+import androidx.paging.PagingData
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertIs
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/**
+ * Regression coverage for EXT-004 — `discardLocal` cache wipe was dead code in
+ * Round 1 because `baseVersionId` was re-queried AFTER `cancelPendingUploadFor`
+ * had already deleted the `pending_uploads` row. The fix captures
+ * `baseVersionId` BEFORE the cancel, mirroring the order `saveAsNew` already
+ * uses.
+ */
+class ConflictRepositoryImplTest {
+
+    @Test
+    fun `discardLocal wipes cached envelope for the pending upload's baseVersionId`() = runTest {
+        val fileId = "f1"
+        val baseVersionId = "v1"
+
+        val pendingDao = RecordingPendingUploadDao().apply {
+            rows[fileId] = pendingRow(uploadId = "u1", fileId = fileId, baseVersionId = baseVersionId)
+        }
+        val conflictDao = RecordingConflictDao().apply {
+            rows[fileId] = ConflictEntity(
+                fileId = fileId,
+                mineVersionId = null,
+                theirsVersionId = null,
+                detectionKind = "DELETED_ELSEWHERE",
+                kind = null,
+                status = "DETECTED",
+                detectedAt = "2026-06-02T00:00:00Z",
+                mineDeviceName = null,
+                theirsDeviceName = null,
+                mineSizeBytes = null,
+                theirsSizeBytes = null,
+            )
+        }
+        val cache = RecordingDownloadCacheStore().apply {
+            // Seed the envelope that discardLocal must remove.
+            store["$fileId|$baseVersionId"] = byteArrayOf(0x42)
+        }
+        val repo = newRepository(
+            pendingDao = pendingDao,
+            conflictDao = conflictDao,
+            downloadCacheStore = cache,
+        )
+
+        val result = repo.discardLocal(fileId)
+
+        assertIs<Result.Success<Unit>>(result)
+        assertNull(pendingDao.rows[fileId], "pending row must be deleted")
+        assertNull(conflictDao.rows[fileId], "conflict row must be deleted")
+        assertTrue(
+            cache.deletedKeys.contains(fileId to baseVersionId),
+            "cache delete must run with the captured baseVersionId; got=${cache.deletedKeys}",
+        )
+        assertNull(
+            cache.store["$fileId|$baseVersionId"],
+            "cached envelope must be gone after discardLocal",
+        )
+    }
+
+    @Test
+    fun `discardLocal is a no-op on cache when pending upload has no baseVersionId`() = runTest {
+        // A brand-new pending upload (no baseVersionId) has nothing to wipe —
+        // make sure we don't fabricate a delete call.
+        val fileId = "f2"
+        val pendingDao = RecordingPendingUploadDao().apply {
+            rows[fileId] = pendingRow(uploadId = "u2", fileId = fileId, baseVersionId = null)
+        }
+        val conflictDao = RecordingConflictDao()
+        val cache = RecordingDownloadCacheStore()
+        val repo = newRepository(
+            pendingDao = pendingDao,
+            conflictDao = conflictDao,
+            downloadCacheStore = cache,
+        )
+
+        val result = repo.discardLocal(fileId)
+
+        assertIs<Result.Success<Unit>>(result)
+        assertTrue(cache.deletedKeys.isEmpty(), "no cache delete should run when baseVersionId is null")
+    }
+
+    private fun newRepository(
+        pendingDao: PendingUploadDao,
+        conflictDao: ConflictDao,
+        downloadCacheStore: DownloadCacheStore,
+    ): ConflictRepositoryImpl = ConflictRepositoryImpl(
+        dao = conflictDao,
+        conflictApiService = ConflictApiService(
+            // discardLocal does NOT issue any network call — the engine is a
+            // safety net that fails loudly if a future regression ever made
+            // discardLocal hit the wire.
+            httpClient = HttpClient(MockEngine { respond("") }),
+        ),
+        pendingUploadDao = pendingDao,
+        uploadRepository = NoOpUploadRepository,
+        scheduler = NoOpScheduler,
+        fileContentResolver = NoOpFileContentResolver,
+        downloadCacheStore = downloadCacheStore,
+        fileRepository = NoOpFileRepository,
+        logger = NoOpLogger,
+    )
+}
+
+// region Fakes — recording variants where the test asserts on call ordering / set
+
+/** PendingUploadDao backed by an in-memory map keyed by fileId. */
+private class RecordingPendingUploadDao : PendingUploadDao {
+    val rows: MutableMap<String, PendingUploadEntity> = mutableMapOf()
+
+    override suspend fun upsert(entity: PendingUploadEntity) {
+        rows[entity.fileId] = entity
+    }
+
+    override suspend fun findById(uploadId: String): PendingUploadEntity? =
+        rows.values.firstOrNull { it.uploadId == uploadId }
+
+    override suspend fun findByFileId(fileId: String): PendingUploadEntity? = rows[fileId]
+
+    override suspend fun findAll(): List<PendingUploadEntity> = rows.values.toList()
+
+    override fun observeAll(): Flow<List<PendingUploadEntity>> = flowOf(rows.values.toList())
+
+    override suspend fun setLastSuccessfulChunk(uploadId: String, index: Int) = Unit
+    override suspend fun setLastErrorCode(uploadId: String, code: String?) = Unit
+
+    override suspend fun delete(uploadId: String) {
+        val target = rows.values.firstOrNull { it.uploadId == uploadId } ?: return
+        rows.remove(target.fileId)
+    }
+}
+
+/** ConflictDao that records upserts and deletes for assertion. */
+private class RecordingConflictDao : ConflictDao {
+    val rows: MutableMap<String, ConflictEntity> = mutableMapOf()
+
+    override suspend fun upsert(entity: ConflictEntity) {
+        rows[entity.fileId] = entity
+    }
+
+    override suspend fun delete(fileId: String) {
+        rows.remove(fileId)
+    }
+
+    override fun observeAll(): Flow<List<ConflictEntity>> = flowOf(rows.values.toList())
+}
+
+/** DownloadCacheStore fake that records every (fileId, versionId) passed to [delete]. */
+private class RecordingDownloadCacheStore : DownloadCacheStore {
+    val store: MutableMap<String, ByteArray> = mutableMapOf()
+    val deletedKeys: MutableList<Pair<String, String>> = mutableListOf()
+
+    override suspend fun write(fileId: String, versionId: String, envelope: ByteArray): String {
+        store[key(fileId, versionId)] = envelope
+        return "file://test/$fileId-$versionId"
+    }
+
+    override suspend fun read(fileId: String, versionId: String): ByteArray? =
+        store[key(fileId, versionId)]
+
+    override suspend fun size(fileId: String, versionId: String): Long? =
+        store[key(fileId, versionId)]?.size?.toLong()
+
+    override suspend fun delete(fileId: String, versionId: String) {
+        deletedKeys += fileId to versionId
+        store.remove(key(fileId, versionId))
+    }
+
+    private fun key(fileId: String, versionId: String) = "$fileId|$versionId"
+}
+
+private fun pendingRow(
+    uploadId: String,
+    fileId: String,
+    baseVersionId: String?,
+): PendingUploadEntity = PendingUploadEntity(
+    uploadId = uploadId,
+    fileId = fileId,
+    versionId = "v-new",
+    plaintextSize = 1L,
+    chunkSize = 1024,
+    chunkCount = 1,
+    lastSuccessfulChunk = -1,
+    temporaryCipherFilePath = "/tmp/$uploadId",
+    displayName = "x.txt",
+    mimeType = "text/plain",
+    parentId = null,
+    baseVersionId = baseVersionId,
+    keepBothToken = null,
+    expectedCiphertextSha256 = "sha",
+    expiresAt = "2099",
+    createdAt = 1L,
+    wrappedDek = "wrapped",
+)
+
+// endregion
+
+// region NoOp dependencies — discardLocal never touches these on the success path
+
+private object NoOpUploadRepository : UploadRepository {
+    private val unknownNetwork = UploadError.Network(DataError.Remote.UNKNOWN)
+
+    override suspend fun upload(
+        source: SourceFile,
+        parentId: String?,
+        baseVersionId: String?,
+        keepBothToken: String?,
+        existingFileId: String?,
+    ): Result<String, UploadError> = Result.Failure(unknownNetwork)
+
+    override suspend fun uploadBatch(
+        sources: List<SourceFile>,
+        parentId: String?,
+        onEachEnqueued: suspend (BatchUploadEntry) -> Unit,
+    ): Result<List<BatchUploadEntry>, UploadError> = Result.Failure(unknownNetwork)
+
+    override suspend fun resume(uploadId: String): Result<Item, UploadError> =
+        Result.Failure(unknownNetwork)
+
+    override suspend fun resumeUpload(
+        uploadId: String,
+        masterKey: MasterKey,
+    ): Result<Item, UploadError> = Result.Failure(unknownNetwork)
+
+    override suspend fun uploadExternalEdit(
+        source: SourceFile,
+        parentId: String?,
+        baseVersionId: String,
+        existingFileId: String,
+        masterKey: MasterKey,
+    ): Result<String, UploadError> = Result.Failure(unknownNetwork)
+
+    override suspend fun reinitiate(uploadId: String): Result<String, UploadError> =
+        Result.Failure(unknownNetwork)
+
+    override suspend fun clearErrorCode(uploadId: String) = Unit
+
+    /** discardLocal -> cancelPendingUploadFor -> uploadRepository.cancel: must succeed. */
+    override suspend fun cancel(uploadId: String): Result<Unit, UploadError> = Result.Success(Unit)
+
+    override suspend fun cancelAllUploads() = Unit
+
+    override fun observeProgress(correlationId: String): Flow<UploadProgress> = emptyFlow()
+}
+
+private object NoOpScheduler : BackgroundUploadScheduler {
+    override suspend fun enqueueUpload(uploadId: String) = Unit
+    override suspend fun cancelUpload(uploadId: String) = Unit
+    override suspend fun cancelAllUploads() = Unit
+    override suspend fun enqueueExternalEditUpload(
+        existingFileId: String,
+        tempFilePath: String,
+        baseVersionId: String,
+    ) = Unit
+}
+
+private object NoOpFileContentResolver : FileContentResolver {
+    override suspend fun loadPlaintext(
+        fileId: String,
+        versionId: String,
+    ): Result<ByteArray, DataError> = Result.Failure(DataError.Remote.UNKNOWN)
+}
+
+private object NoOpFileRepository : FileRepository {
+    override fun pagedItems(
+        parentId: String?,
+        sortBy: SortBy,
+        sortOrder: SortOrder,
+        kindFilter: FileKind?,
+        filesOnly: Boolean,
+    ): Flow<PagingData<Item>> = flowOf(PagingData.empty())
+
+    override fun searchPaged(query: String, parentId: String?) = flowOf(PagingData.empty<Item>())
+    override fun pagedRecents() = flowOf(PagingData.empty<Item>())
+
+    override suspend fun getItems(parentId: String?, cursor: String?, limit: Int) =
+        Result.Failure(DataError.Remote.UNKNOWN)
+
+    override fun observeFolderChildren(parentId: String?) = flowOf(emptyList<Item>())
+
+    override suspend fun getItem(id: String) = Result.Failure(DataError.Remote.UNKNOWN)
+    override suspend fun getCachedItem(id: String): Item? = null
+    override suspend fun getRecents(limit: Int) = Result.Failure(DataError.Remote.UNKNOWN)
+    override suspend fun getStorageUsage(): Result<StorageUsage, DataError> =
+        Result.Failure(DataError.Remote.UNKNOWN)
+
+    override suspend fun createFolder(name: String, parentId: String?) =
+        Result.Failure(DataError.Remote.UNKNOWN)
+
+    override suspend fun renameItem(id: String, name: String, baseVersionId: String?) =
+        Result.Failure(DataError.Remote.UNKNOWN)
+
+    override suspend fun moveItem(id: String, targetParentId: String, baseVersionId: String?) =
+        Result.Failure(DataError.Remote.UNKNOWN)
+
+    override suspend fun deleteItem(id: String): EmptyResult<DataError> =
+        Result.Failure(DataError.Remote.UNKNOWN)
+
+    override suspend fun batchDeleteAsync(itemIds: List<String>): Result<BatchOperationHandle, DataError> =
+        Result.Failure(DataError.Remote.UNKNOWN)
+
+    override suspend fun batchMoveAsync(
+        itemIds: List<String>,
+        targetParentId: String?,
+    ): Result<BatchOperationHandle, DataError> = Result.Failure(DataError.Remote.UNKNOWN)
+
+    override suspend fun pollBatchDeleteStatus(operationId: String): Result<BatchOperationStatus, DataError> =
+        Result.Failure(DataError.Remote.UNKNOWN)
+
+    override suspend fun pollBatchMoveStatus(operationId: String): Result<BatchOperationStatus, DataError> =
+        Result.Failure(DataError.Remote.UNKNOWN)
+
+    override suspend fun copyFile(
+        sourceFileId: String,
+        sourceVersionId: String?,
+        parentId: String?,
+        name: String?,
+    ): Result<CopyOutcome, DataError> = Result.Failure(DataError.Remote.UNKNOWN)
+
+    override suspend fun pollCopyAsyncStatus(operationId: String): Result<FolderCopyStatus, DataError> =
+        Result.Failure(DataError.Remote.UNKNOWN)
+
+    override suspend fun countChildren(parentId: String): Int = 0
+    override suspend fun invalidateItem(itemId: String) = Unit
+    override suspend fun refreshItem(itemId: String): Result<Item, DataError> =
+        Result.Failure(DataError.Remote.UNKNOWN)
+
+    override suspend fun invalidateAll() = Unit
+}
+
+// endregion
