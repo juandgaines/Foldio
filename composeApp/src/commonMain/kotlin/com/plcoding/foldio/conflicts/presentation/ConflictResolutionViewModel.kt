@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.plcoding.foldio.conflicts.domain.ConflictRecord
 import com.plcoding.foldio.conflicts.domain.ConflictRepository
 import com.plcoding.foldio.conflicts.domain.ConflictResolutionError
+import com.plcoding.foldio.core.data.network.NetworkObserver
 import com.plcoding.foldio.core.designsystem.components.VersionDeviceKind
 import com.plcoding.foldio.core.domain.util.Result
 import com.plcoding.foldio.core.presentation.util.UiText
@@ -16,12 +17,15 @@ import foldio.composeapp.generated.resources.conflict_d2_save_as_new_snackbar
 import foldio.composeapp.generated.resources.conflict_resolved_keep_both_snackbar
 import foldio.composeapp.generated.resources.conflict_resolved_keep_mine_snackbar
 import foldio.composeapp.generated.resources.conflict_resolved_keep_theirs_snackbar
+import foldio.composeapp.generated.resources.error_no_internet
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
@@ -64,6 +68,7 @@ internal class ConflictResolutionViewModel(
     private val fileId: String,
     private val conflictRepository: ConflictRepository,
     private val fileRepository: FileRepository,
+    private val networkObserver: NetworkObserver,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(ConflictResolutionState(fileId = fileId))
@@ -84,6 +89,7 @@ internal class ConflictResolutionViewModel(
             if (observersStarted) return@onStart
             observersStarted = true
             loadConflict()
+            observeNetwork()
         }
         .stateIn(
             scope = viewModelScope,
@@ -143,6 +149,27 @@ internal class ConflictResolutionViewModel(
                 )
             }
         }
+    }
+
+    /**
+     * EXT-001 — bind [NetworkObserver.isConnected] into [ConflictResolutionState.isOffline]
+     * so the dialog can disable its CTAs while offline and the VM can reject
+     * resolution actions that would reach the network. Wired inside the
+     * `_state.onStart {}` block (alongside [loadConflict]) per the corrected
+     * [[feedback_vm_onstart_pattern]] — collected via `launchIn(viewModelScope)`
+     * so the subscription lives for the VM's full lifetime (the
+     * `WhileSubscribed` grace window means a brief detach/reattach cycle won't
+     * re-fire this branch thanks to the [observersStarted] guard).
+     *
+     * Mirrors [com.plcoding.foldio.versioning.presentation.FileVersionsViewModel.observeNetwork]
+     * + [com.plcoding.foldio.filemanagement.presentation.browser.FileBrowserViewModel.observeNetworkStatus].
+     */
+    private fun observeNetwork() {
+        networkObserver.isConnected
+            .onEach { connected ->
+                _state.update { it.copy(isOffline = !connected) }
+            }
+            .launchIn(viewModelScope)
     }
 
     // ------------------------------------------------------------------------
@@ -226,6 +253,22 @@ internal class ConflictResolutionViewModel(
         operation: suspend () -> Result<Unit, ConflictResolutionError>,
     ) {
         if (_state.value.isLoading) return
+        // EXT-001 — CLAUDE.md cross-cutting "All writes blocked when offline (no
+        // offline write queue in v1)". The CTAs are also disabled in the dialog
+        // via `enabled = !state.isOffline && !state.isLoading`, but we keep the
+        // VM-side guard as a defense-in-depth check in case a future caller
+        // dispatches the action programmatically. Guard is uniform across all
+        // five paths (including the client-side `discardLocal` /
+        // `saveAsNew`) — see [ConflictResolutionState.isOffline] KDoc for the
+        // race-rationale.
+        if (_state.value.isOffline) {
+            dispatch(
+                ConflictResolutionEvent.ShowError(
+                    message = UiText.Resource(Res.string.error_no_internet),
+                ),
+            )
+            return
+        }
         _state.update { it.copy(isLoading = true) }
         viewModelScope.launch {
             try {

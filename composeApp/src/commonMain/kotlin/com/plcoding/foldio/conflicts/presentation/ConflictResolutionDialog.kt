@@ -184,21 +184,30 @@ private fun EditEditBody(
         FoldioSecondaryButton(
             text = stringResource(Res.string.conflict_keep_mine),
             onClick = { onAction(ConflictResolutionAction.OnKeepMine) },
-            enabled = !state.isLoading,
+            // EXT-001 — disable CTAs while offline so the user can't dispatch
+            // a write that would 0-RTT fail. The VM rejects programmatic calls
+            // via the same flag in launchResolution as defense-in-depth.
+            enabled = !state.isLoading && !state.isOffline,
             size = FoldioButtonSize.S,
             modifier = Modifier.weight(1f),
         )
         FoldioSecondaryButton(
             text = stringResource(Res.string.conflict_keep_both),
             onClick = { onAction(ConflictResolutionAction.OnKeepBoth) },
-            enabled = !state.isLoading,
+            // EXT-001 — disable CTAs while offline so the user can't dispatch
+            // a write that would 0-RTT fail. The VM rejects programmatic calls
+            // via the same flag in launchResolution as defense-in-depth.
+            enabled = !state.isLoading && !state.isOffline,
             size = FoldioButtonSize.S,
             modifier = Modifier.weight(1f),
         )
         FoldioPrimaryButton(
             text = stringResource(Res.string.conflict_use_server),
             onClick = { onAction(ConflictResolutionAction.OnKeepTheirs) },
-            enabled = !state.isLoading,
+            // EXT-001 — disable CTAs while offline so the user can't dispatch
+            // a write that would 0-RTT fail. The VM rejects programmatic calls
+            // via the same flag in launchResolution as defense-in-depth.
+            enabled = !state.isLoading && !state.isOffline,
             size = FoldioButtonSize.S,
             modifier = Modifier.weight(1f),
         )
@@ -243,14 +252,20 @@ private fun DeletedElsewhereBody(
         FoldioSecondaryButton(
             text = stringResource(Res.string.conflict_discard),
             onClick = { onAction(ConflictResolutionAction.OnDiscard) },
-            enabled = !state.isLoading,
+            // EXT-001 — disable CTAs while offline so the user can't dispatch
+            // a write that would 0-RTT fail. The VM rejects programmatic calls
+            // via the same flag in launchResolution as defense-in-depth.
+            enabled = !state.isLoading && !state.isOffline,
             size = FoldioButtonSize.S,
             modifier = Modifier.weight(1f),
         )
         FoldioPrimaryButton(
             text = stringResource(Res.string.conflict_save_as_new),
             onClick = { onAction(ConflictResolutionAction.OnSaveAsNew) },
-            enabled = !state.isLoading,
+            // EXT-001 — disable CTAs while offline so the user can't dispatch
+            // a write that would 0-RTT fail. The VM rejects programmatic calls
+            // via the same flag in launchResolution as defense-in-depth.
+            enabled = !state.isLoading && !state.isOffline,
             size = FoldioButtonSize.S,
             modifier = Modifier.weight(1f),
         )

@@ -38,6 +38,24 @@ data class ConflictResolutionState(
      * resolved it elsewhere.)
      */
     val isMissing: Boolean = false,
+    /**
+     * True when [com.plcoding.foldio.core.data.network.NetworkObserver] last
+     * reported `isConnected = false`. Resolution actions short-circuit while
+     * offline (CLAUDE.md cross-cutting "All writes blocked when offline — no
+     * offline write queue in v1"; reviewed via EXT-001). Mirrors the pattern
+     * in [com.plcoding.foldio.versioning.presentation.FileVersionsState] and
+     * [com.plcoding.foldio.filemanagement.presentation.browser.FileBrowserState].
+     *
+     * The UI disables every CTA when this is `true`; the VM also rejects the
+     * action with an [ConflictResolutionEvent.ShowError] using the canonical
+     * `error_no_internet` string. The guard is uniform across keepMine /
+     * keepTheirs / keepBoth / discardLocal / saveAsNew — even though
+     * `discardLocal` is purely client-side, keeping the guard uniform avoids
+     * the offline-then-discard race noted by the reviewer (a partially
+     * completed re-upload could leave inconsistent state if discard fires
+     * while offline).
+     */
+    val isOffline: Boolean = false,
 ) {
 
     /** Convenience for the dialog's `when` on which variant to render. */

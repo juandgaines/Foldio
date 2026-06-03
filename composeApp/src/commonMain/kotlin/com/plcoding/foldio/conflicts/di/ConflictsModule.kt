@@ -35,6 +35,7 @@ val conflictsModule = module {
             fileId = fileId,
             conflictRepository = get(),
             fileRepository = get(),
+            networkObserver = get(),
         )
     }
 
