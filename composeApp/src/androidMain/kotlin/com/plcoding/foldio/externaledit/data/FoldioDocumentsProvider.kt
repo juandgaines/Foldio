@@ -16,7 +16,6 @@ import com.plcoding.foldio.core.logging.FoldioLogger
 import com.plcoding.foldio.externaledit.domain.parseDocId
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
 
@@ -38,9 +37,13 @@ import org.koin.core.component.inject
  *    returns a [ParcelFileDescriptor] with a close-listener that mints a new
  *    version on CLOSE (write mode, no error) — see [ExternalEditCoordinator].
  *
- * The SAF callbacks are synchronous; the suspend coordinator work is bridged
- * with `runBlocking` (Storage Access Framework calls the provider on a binder
- * thread, never the main thread).
+ * The SAF callbacks are synchronous (the OS expects a [Cursor] /
+ * [ParcelFileDescriptor] returned from the same call frame); the suspend
+ * coordinator work is bridged through the coordinator's `*Blocking()` entry
+ * points so this provider itself stays `runBlocking`-free. See
+ * `docs/deviations/005-saf-binder-thread-blocking.md` for the architectural
+ * justification — SAF calls the provider on a binder thread, never the main
+ * thread, and the OS provides no suspend SAF surface to migrate to.
  */
 internal class FoldioDocumentsProvider : DocumentsProvider(), KoinComponent {
 
@@ -76,7 +79,7 @@ internal class FoldioDocumentsProvider : DocumentsProvider(), KoinComponent {
         //  - composite `"$fileId#$versionId"` → past-version view/download
         // The Item lookup is file-scope either way (name, mime, parent id).
         val (fileId, versionId) = parseDocId(documentId)
-        val item = runBlocking { coordinator.cachedItem(fileId) }
+        val item = coordinator.cachedItemBlocking(fileId)
         if (item == null) {
             logger.warn(tag = TAG, message = "queryDocument: no cached item for $documentId")
             return cursor
@@ -87,7 +90,7 @@ internal class FoldioDocumentsProvider : DocumentsProvider(), KoinComponent {
         // Falls back to the Item size on a version cache miss (rare; the
         // FileVersionsScreen hydrated the list before the user tapped).
         val version = if (versionId != null) {
-            runBlocking { coordinator.cachedVersion(fileId, versionId) }
+            coordinator.cachedVersionBlocking(fileId, versionId)
         } else {
             null
         }
@@ -142,12 +145,10 @@ internal class FoldioDocumentsProvider : DocumentsProvider(), KoinComponent {
         // past-version branch — that branch can never cache-hit on an empty
         // versionId and would 404 on the server.
         val (fileId, versionId) = parseDocId(documentId)
-        val temp = runBlocking {
-            if (!versionId.isNullOrEmpty()) {
-                coordinator.decryptToTempForVersion(fileId, versionId)
-            } else {
-                coordinator.decryptToTemp(fileId)
-            }
+        val temp = if (!versionId.isNullOrEmpty()) {
+            coordinator.decryptToTempForVersionBlocking(fileId, versionId)
+        } else {
+            coordinator.decryptToTempBlocking(fileId)
         } ?: throw java.io.FileNotFoundException("cannot open $documentId for edit")
 
         val pfdMode = ParcelFileDescriptor.parseMode(mode)
