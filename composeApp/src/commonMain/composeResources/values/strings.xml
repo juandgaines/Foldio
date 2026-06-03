@@ -792,6 +792,12 @@
          record arrives without a filename. Both subtitles place the %1$s at sentence start, so the
          fallback uses title-case so the rendered sentence reads correctly. -->
     <string name="conflict_dialog_filename_fallback">This file</string>
+    <!-- EXT-014 — D2 "mine" device labels resolved from ConflictRecord.minePlatform. The repository
+         records the synthesising platform via the typed DevicePlatform enum rather than a hardcoded
+         English literal so the VM can route through stringResource() and the strings localise. -->
+    <string name="device_label_android">This Android device</string>
+    <string name="device_label_ios">This iPhone</string>
+    <string name="device_label_unknown">This device</string>
     <string name="conflict_dialog_close_a11y">Close conflict resolution dialog</string>
     <string name="conflict_keep_mine">Keep Mine</string>
     <string name="conflict_keep_both">Keep Both</string>

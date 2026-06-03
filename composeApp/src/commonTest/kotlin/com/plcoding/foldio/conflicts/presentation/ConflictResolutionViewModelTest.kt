@@ -4,6 +4,7 @@ import com.plcoding.foldio.conflicts.domain.ConflictRecord
 import com.plcoding.foldio.conflicts.domain.ConflictRepository
 import com.plcoding.foldio.conflicts.domain.ConflictResolutionError
 import com.plcoding.foldio.core.data.network.NetworkObserver
+import com.plcoding.foldio.core.domain.DevicePlatform
 import com.plcoding.foldio.core.domain.storage.StorageUsage
 import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.EmptyResult
@@ -32,6 +33,9 @@ import foldio.composeapp.generated.resources.conflict_resolved_keep_both_snackba
 import foldio.composeapp.generated.resources.conflict_resolved_keep_mine_snackbar
 import foldio.composeapp.generated.resources.conflict_resolved_keep_theirs_snackbar
 import foldio.composeapp.generated.resources.conflict_stale_retry_snackbar
+import foldio.composeapp.generated.resources.device_label_android
+import foldio.composeapp.generated.resources.device_label_ios
+import foldio.composeapp.generated.resources.device_label_unknown
 import foldio.composeapp.generated.resources.error_no_internet
 import androidx.paging.PagingData
 import kotlinx.coroutines.CoroutineScope
@@ -175,6 +179,156 @@ class ConflictResolutionViewModelTest {
         assertFalse(state.isEditEdit)
         assertNotNull(state.mineCell, "D2 must still populate mineCell")
         assertNull(state.theirsCell, "D2 has no remote version — theirsCell must be null")
+
+        job.cancel()
+    }
+
+    // ----- EXT-014 DevicePlatform → UiText.Resource mapping ------------------
+
+    @Test
+    fun deletedElsewhereWithAndroidPlatformResolvesMineDeviceNameToAndroidResource() = runTest {
+        // D2 path: minePlatform non-null + mineDeviceName=null per the
+        // synthesizeDeletedElsewhere contract — the VM routes the device label
+        // through stringResource() so it localises.
+        val record = deletedElsewhereRecord(
+            fileId = FILE_ID,
+            mineDeviceName = null,
+            minePlatform = DevicePlatform.ANDROID,
+        )
+        val vm = ConflictResolutionViewModel(
+            fileId = FILE_ID,
+            conflictRepository = FakeConflictRepository(initial = listOf(record)),
+            fileRepository = FakeFileRepo(cachedItem = sampleItem(FILE_ID, name = "x.txt")),
+            networkObserver = FakeNetworkObserver(),
+        )
+
+        val job = subscribe(vm, this)
+        advanceUntilIdle()
+
+        val mineCell = vm.state.value.mineCell
+        assertNotNull(mineCell)
+        assertEquals(
+            Res.string.device_label_android,
+            mineCell.deviceName.resourceId(),
+            "ANDROID minePlatform → device_label_android resource",
+        )
+
+        job.cancel()
+    }
+
+    @Test
+    fun deletedElsewhereWithIosPlatformResolvesMineDeviceNameToIosResource() = runTest {
+        val record = deletedElsewhereRecord(
+            fileId = FILE_ID,
+            mineDeviceName = null,
+            minePlatform = DevicePlatform.IOS,
+        )
+        val vm = ConflictResolutionViewModel(
+            fileId = FILE_ID,
+            conflictRepository = FakeConflictRepository(initial = listOf(record)),
+            fileRepository = FakeFileRepo(cachedItem = sampleItem(FILE_ID, name = "x.txt")),
+            networkObserver = FakeNetworkObserver(),
+        )
+
+        val job = subscribe(vm, this)
+        advanceUntilIdle()
+
+        val mineCell = vm.state.value.mineCell
+        assertNotNull(mineCell)
+        assertEquals(
+            Res.string.device_label_ios,
+            mineCell.deviceName.resourceId(),
+            "IOS minePlatform → device_label_ios resource",
+        )
+
+        job.cancel()
+    }
+
+    @Test
+    fun deletedElsewhereWithUnknownPlatformResolvesMineDeviceNameToUnknownResource() = runTest {
+        // Forward-compat path — the mapper's valueOfOrUnknown helper maps any
+        // unknown server-side enum value to UNKNOWN, which must still render a
+        // sensible device label.
+        val record = deletedElsewhereRecord(
+            fileId = FILE_ID,
+            mineDeviceName = null,
+            minePlatform = DevicePlatform.UNKNOWN,
+        )
+        val vm = ConflictResolutionViewModel(
+            fileId = FILE_ID,
+            conflictRepository = FakeConflictRepository(initial = listOf(record)),
+            fileRepository = FakeFileRepo(cachedItem = sampleItem(FILE_ID, name = "x.txt")),
+            networkObserver = FakeNetworkObserver(),
+        )
+
+        val job = subscribe(vm, this)
+        advanceUntilIdle()
+
+        val mineCell = vm.state.value.mineCell
+        assertNotNull(mineCell)
+        assertEquals(
+            Res.string.device_label_unknown,
+            mineCell.deviceName.resourceId(),
+            "UNKNOWN minePlatform → device_label_unknown resource",
+        )
+
+        job.cancel()
+    }
+
+    @Test
+    fun editEditWithNullPlatformFallsBackToBackendMineDeviceNameDynamicString() = runTest {
+        // D1 path — backend label is the source of truth; minePlatform stays
+        // null (only D2 synthesis stamps it). UiText.DynamicString keeps the
+        // backend string verbatim (no localization concern; the backend chose
+        // the per-device label).
+        val record = editEditRecord(
+            fileId = FILE_ID,
+            mineDeviceName = "Alice's MacBook",
+        )
+        val vm = ConflictResolutionViewModel(
+            fileId = FILE_ID,
+            conflictRepository = FakeConflictRepository(initial = listOf(record)),
+            fileRepository = FakeFileRepo(cachedItem = sampleItem(FILE_ID, name = "x.txt")),
+            networkObserver = FakeNetworkObserver(),
+        )
+
+        val job = subscribe(vm, this)
+        advanceUntilIdle()
+
+        val mineCell = vm.state.value.mineCell
+        assertNotNull(mineCell)
+        assertEquals(
+            "Alice's MacBook",
+            mineCell.deviceName.dynamicValue(),
+            "null minePlatform → mineDeviceName routed through UiText.DynamicString",
+        )
+
+        job.cancel()
+    }
+
+    @Test
+    fun editEditWithNullPlatformAndNullDeviceNameFallsBackToEmptyDynamicString() = runTest {
+        // Degenerate path — backend omitted the device name AND no platform was
+        // synthesised. The VM must not crash; mineDeviceName.orEmpty() yields
+        // an empty DynamicString so the cell still renders with a blank label
+        // (the version cell still shows timestamp + size).
+        val record = editEditRecord(
+            fileId = FILE_ID,
+            mineDeviceName = null,
+        )
+        val vm = ConflictResolutionViewModel(
+            fileId = FILE_ID,
+            conflictRepository = FakeConflictRepository(initial = listOf(record)),
+            fileRepository = FakeFileRepo(cachedItem = sampleItem(FILE_ID, name = "x.txt")),
+            networkObserver = FakeNetworkObserver(),
+        )
+
+        val job = subscribe(vm, this)
+        advanceUntilIdle()
+
+        val mineCell = vm.state.value.mineCell
+        assertNotNull(mineCell)
+        assertEquals("", mineCell.deviceName.dynamicValue())
 
         job.cancel()
     }
@@ -627,6 +781,9 @@ class ConflictResolutionViewModelTest {
     private fun UiText.resourceId(): StringResource =
         (this as UiText.Resource).id
 
+    private fun UiText.dynamicValue(): String =
+        (this as UiText.DynamicString).value
+
     private companion object {
         const val FILE_ID = "file-1"
     }
@@ -662,6 +819,7 @@ private fun deletedElsewhereRecord(
     mineVersionId: String = "mine-$fileId",
     mineDeviceName: String? = "Pixel 8",
     mineSizeBytes: Long? = 4_096L,
+    minePlatform: DevicePlatform? = null,
 ): ConflictRecord = ConflictRecord(
     fileId = fileId,
     mineVersionId = mineVersionId,
@@ -673,6 +831,7 @@ private fun deletedElsewhereRecord(
     theirsDeviceName = null,
     mineSizeBytes = mineSizeBytes,
     theirsSizeBytes = null,
+    minePlatform = minePlatform,
 )
 
 private fun sampleItem(id: String, name: String): Item = Item(

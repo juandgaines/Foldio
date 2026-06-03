@@ -7,6 +7,7 @@ import com.plcoding.foldio.conflicts.domain.ConflictRepository
 import com.plcoding.foldio.conflicts.domain.ConflictResolutionError
 import com.plcoding.foldio.core.data.network.NetworkObserver
 import com.plcoding.foldio.core.designsystem.components.VersionDeviceKind
+import com.plcoding.foldio.core.domain.DevicePlatform
 import com.plcoding.foldio.core.domain.util.Result
 import com.plcoding.foldio.core.presentation.util.UiText
 import com.plcoding.foldio.core.presentation.util.formatFileSize
@@ -17,6 +18,9 @@ import foldio.composeapp.generated.resources.conflict_d2_save_as_new_snackbar
 import foldio.composeapp.generated.resources.conflict_resolved_keep_both_snackbar
 import foldio.composeapp.generated.resources.conflict_resolved_keep_mine_snackbar
 import foldio.composeapp.generated.resources.conflict_resolved_keep_theirs_snackbar
+import foldio.composeapp.generated.resources.device_label_android
+import foldio.composeapp.generated.resources.device_label_ios
+import foldio.composeapp.generated.resources.device_label_unknown
 import foldio.composeapp.generated.resources.error_no_internet
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.Channel
@@ -314,8 +318,32 @@ internal class ConflictResolutionViewModel(
     // ------------------------------------------------------------------------
 
     private fun ConflictRecord.toMineCell(): VersionCellData {
+        // EXT-014 — D2 (DeletedElsewhere) records carry a structured
+        // [DevicePlatform] in [ConflictRecord.minePlatform] (synthesised at the
+        // repository) so the VM routes the device label through
+        // [UiText.Resource] for proper localization. D1 (EditEdit) records keep
+        // [minePlatform] = null and the backend-supplied
+        // [ConflictRecord.mineDeviceName] string stays the source of truth —
+        // wrapped in [UiText.DynamicString] because the backend label is not a
+        // resource id. See ADR / DM 2026-06-03 for the why.
+        val deviceName: UiText = if (minePlatform != null) {
+            UiText.Resource(
+                when (minePlatform) {
+                    DevicePlatform.ANDROID -> Res.string.device_label_android
+                    DevicePlatform.IOS -> Res.string.device_label_ios
+                    DevicePlatform.UNKNOWN -> Res.string.device_label_unknown
+                },
+            )
+        } else {
+            UiText.DynamicString(mineDeviceName.orEmpty())
+        }
         return VersionCellData(
-            deviceName = UiText.DynamicString(mineDeviceName.orEmpty()),
+            deviceName = deviceName,
+            // [deviceKindFor] inspects the name string. On the D2 platform path
+            // [mineDeviceName] is null → returns OTHER. That's deliberate: D2
+            // already renders the YOURS_LOCAL cell with its own glyph treatment
+            // (see ConflictResolutionDialog DeletedElsewhereBody), so the
+            // [VersionDeviceKind] doesn't carry visual weight on that path.
             deviceKind = deviceKindFor(mineDeviceName),
             timestamp = UiText.DynamicString(detectedAt),
             sizeLabel = UiText.DynamicString(formatFileSize(mineSizeBytes ?: 0L)),
