@@ -199,12 +199,32 @@ class RecentsViewModel(
             }
             return
         }
+        // EXT-002: a file with no `currentVersionId` has nothing viewable —
+        // there is no version on disk OR on the server to open. Previously the
+        // call site coerced this to `""` and dispatched anyway; the SAF docId
+        // then carried an empty version suffix that misrouted as a past-version
+        // open and 404'd silently. Surface the same FAILED snackbar the editor
+        // would have raised, without ever entering the launch path.
+        val currentVersionId = item.currentVersionId
+        if (currentVersionId == null) {
+            viewModelScope.launch {
+                eventChannel.send(
+                    RecentsEvent.ShowError(
+                        com.plcoding.foldio.core.presentation.util.UiText.Resource(
+                            Res.string.external_view_failed,
+                            arrayOf(item.name),
+                        ),
+                    ),
+                )
+            }
+            return
+        }
         viewModelScope.launch {
             try {
                 when (
                     externalEditor.view(
                         fileId = item.id,
-                        versionId = item.currentVersionId ?: "",
+                        versionId = currentVersionId,
                         displayName = item.name,
                         mimeType = item.mimeType ?: RECENTS_DEFAULT_VIEW_MIME_TYPE,
                         plaintextSize = item.sizeBytes ?: 0L,
