@@ -1,6 +1,7 @@
 package com.plcoding.foldio.downloads.data
 
 import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
+import com.plcoding.foldio.downloads.domain.DownloadCacheStore
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.convert

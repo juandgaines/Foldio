@@ -6,6 +6,7 @@ import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.Result
 import com.plcoding.foldio.downloads.data.database.DownloadDao
 import com.plcoding.foldio.downloads.data.database.DownloadEntity
+import com.plcoding.foldio.downloads.domain.DownloadCacheStore
 import com.plcoding.foldio.downloads.domain.DownloadRepository
 import com.plcoding.foldio.downloads.domain.DownloadState
 import com.plcoding.foldio.downloads.domain.DownloadStatus

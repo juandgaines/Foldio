@@ -6,9 +6,9 @@ import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.EmptyResult
 import com.plcoding.foldio.core.domain.crypto.FileDecryptor
 import com.plcoding.foldio.core.domain.util.Result
-import com.plcoding.foldio.downloads.data.DownloadCacheStore
-import com.plcoding.foldio.downloads.data.FileContentResolver
 import com.plcoding.foldio.downloads.data.database.DownloadDao
+import com.plcoding.foldio.downloads.domain.DownloadCacheStore
+import com.plcoding.foldio.downloads.domain.FileContentResolver
 import com.plcoding.foldio.downloads.data.database.DownloadEntity
 import kotlinx.coroutines.flow.MutableStateFlow
 import com.plcoding.foldio.filemanagement.domain.BatchOperationHandle

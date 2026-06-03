@@ -6,8 +6,8 @@ import com.plcoding.foldio.conflicts.domain.ConflictRepository
 import com.plcoding.foldio.conflicts.domain.ConflictResolutionError
 import com.plcoding.foldio.core.domain.util.Result
 import com.plcoding.foldio.core.logging.FoldioLogger
-import com.plcoding.foldio.downloads.data.DownloadCacheStore
-import com.plcoding.foldio.downloads.data.FileContentResolver
+import com.plcoding.foldio.downloads.domain.DownloadCacheStore
+import com.plcoding.foldio.downloads.domain.FileContentResolver
 import com.plcoding.foldio.filemanagement.domain.FileRepository
 import com.plcoding.foldio.upload.data.database.PendingUploadDao
 import com.plcoding.foldio.upload.domain.BackgroundUploadScheduler

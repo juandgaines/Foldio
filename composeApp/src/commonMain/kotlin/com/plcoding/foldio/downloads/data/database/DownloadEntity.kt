@@ -32,7 +32,7 @@ import androidx.room.PrimaryKey
  *    jumps 0 → `totalBytes` on completion. Kept as columns now so a future
  *    streaming/background downloader (out of scope for v1) can update progress
  *    without a migration.
- *  - `localCiphertextPath` — opaque [com.plcoding.foldio.downloads.data.DownloadCacheStore]
+ *  - `localCiphertextPath` — opaque [com.plcoding.foldio.downloads.domain.DownloadCacheStore]
  *    handle (`file://…`) to the cached encrypted envelope. Null until `COMPLETED`.
  *    The plaintext is NEVER stored — it is produced on access via
  *    `FileContentResolver` / `FileDecryptor`.

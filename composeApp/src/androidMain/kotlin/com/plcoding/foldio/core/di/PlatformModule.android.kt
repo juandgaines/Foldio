@@ -30,7 +30,7 @@ import com.plcoding.foldio.core.preferences.OnboardingPreferencesImpl
 import com.plcoding.foldio.settings.data.AndroidCacheManager
 import com.plcoding.foldio.settings.domain.CacheManager
 import com.plcoding.foldio.downloads.data.AndroidFileDownloadCacheStore
-import com.plcoding.foldio.downloads.data.DownloadCacheStore
+import com.plcoding.foldio.downloads.domain.DownloadCacheStore
 import com.plcoding.foldio.externaledit.data.EditTempStore
 import com.plcoding.foldio.externaledit.data.EditTempSweeper
 import com.plcoding.foldio.externaledit.data.ExternalEditCoordinator

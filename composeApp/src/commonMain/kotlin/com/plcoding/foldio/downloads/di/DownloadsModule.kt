@@ -6,8 +6,8 @@ import com.plcoding.foldio.core.domain.crypto.FileDecryptor
 import com.plcoding.foldio.downloads.data.DefaultFileContentResolver
 import com.plcoding.foldio.downloads.data.DownloadApiService
 import com.plcoding.foldio.downloads.data.DownloadRepositoryImpl
-import com.plcoding.foldio.downloads.data.FileContentResolver
 import com.plcoding.foldio.downloads.domain.DownloadRepository
+import com.plcoding.foldio.downloads.domain.FileContentResolver
 import com.plcoding.foldio.downloads.presentation.offline.OfflineFilesViewModel
 import org.koin.core.module.Module
 import org.koin.core.module.dsl.viewModelOf
