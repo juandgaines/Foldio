@@ -6,7 +6,7 @@ import com.plcoding.foldio.conflicts.domain.ConflictResolutionError
 import com.plcoding.foldio.conflicts.domain.ConflictStatus
 import com.plcoding.foldio.core.domain.util.Result
 import com.plcoding.foldio.core.test.TestDispatcherProvider
-import com.plcoding.foldio.filemanagement.data.FilesApiService
+import com.plcoding.foldio.filemanagement.domain.FileItemChecker
 import com.plcoding.foldio.sync.data.fakes.FakeSessionManager
 import com.plcoding.foldio.sync.data.fakes.FakeSyncPreferences
 import com.plcoding.foldio.sync.data.fakes.NoOpLogger
@@ -47,13 +47,13 @@ import kotlin.test.assertTrue
 class SyncEventDispatcherFullSyncReconcileTest {
 
     @Test
-    fun `FULL_SYNC_REQUIRED with empty pending list does NOT call FilesApiService`() = runTest {
-        val files = RecordingFilesApiService(default404 = false)
+    fun `FULL_SYNC_REQUIRED with empty pending list does NOT probe FileItemChecker`() = runTest {
+        val checker = RecordingFileItemChecker(defaultGone = false)
         val conflictRepo = ReconcileRecordingConflictRepository()
         val events = MutableSharedFlow<SyncEvent>(extraBufferCapacity = 4)
         buildDispatcher(
             events = events,
-            filesApiService = files,
+            fileItemChecker = checker,
             conflictRepository = conflictRepo,
             pendingUploads = StubReconcilePendingUploadQuery(emptyList()),
             scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler)),
@@ -61,18 +61,18 @@ class SyncEventDispatcherFullSyncReconcileTest {
 
         events.emit(SyncEvent.FullSyncRequired(eventId = "1"))
 
-        assertEquals(0, files.getItemCalls.size, "no pending updates → no HTTP probes")
+        assertEquals(0, checker.existsCalls.size, "no pending updates → no probes")
         assertEquals(0, conflictRepo.synthesizeCalls.size)
     }
 
     @Test
     fun `FULL_SYNC_REQUIRED probes each pending update fileId once`() = runTest {
-        val files = RecordingFilesApiService(default404 = true)
+        val checker = RecordingFileItemChecker(defaultGone = true)
         val conflictRepo = ReconcileRecordingConflictRepository()
         val events = MutableSharedFlow<SyncEvent>(extraBufferCapacity = 4)
         buildDispatcher(
             events = events,
-            filesApiService = files,
+            fileItemChecker = checker,
             conflictRepository = conflictRepo,
             pendingUploads = StubReconcilePendingUploadQuery(
                 listOf(
@@ -88,25 +88,25 @@ class SyncEventDispatcherFullSyncReconcileTest {
 
         assertEquals(
             setOf("file-1", "file-2", "file-3"),
-            files.getItemCalls.toSet(),
+            checker.existsCalls.toSet(),
             "every pending update fileId must be probed",
         )
         assertEquals(
             setOf("file-1", "file-2", "file-3"),
             conflictRepo.synthesizeCalls.toSet(),
-            "every 404 must funnel into synthesizeDeletedElsewhere",
+            "every gone-probe must funnel into synthesizeDeletedElsewhere",
         )
     }
 
     @Test
-    fun `FULL_SYNC_REQUIRED 200 GET does NOT synthesize`() = runTest {
+    fun `FULL_SYNC_REQUIRED still-present probe does NOT synthesize`() = runTest {
         // Server says the file still exists — D2 condition is absent, skip.
-        val files = RecordingFilesApiService(default404 = false)
+        val checker = RecordingFileItemChecker(defaultGone = false)
         val conflictRepo = ReconcileRecordingConflictRepository()
         val events = MutableSharedFlow<SyncEvent>(extraBufferCapacity = 4)
         buildDispatcher(
             events = events,
-            filesApiService = files,
+            fileItemChecker = checker,
             conflictRepository = conflictRepo,
             pendingUploads = StubReconcilePendingUploadQuery(listOf(pendingUpdate("file-1"))),
             scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler)),
@@ -114,23 +114,26 @@ class SyncEventDispatcherFullSyncReconcileTest {
 
         events.emit(SyncEvent.FullSyncRequired(eventId = "1"))
 
-        assertEquals(listOf("file-1"), files.getItemCalls)
-        assertEquals(0, conflictRepo.synthesizeCalls.size, "200 → no synthesis")
+        assertEquals(listOf("file-1"), checker.existsCalls)
+        assertEquals(0, conflictRepo.synthesizeCalls.size, "still-present → no synthesis")
     }
 
     @Test
-    fun `FULL_SYNC_REQUIRED skips per-fileId 500 without crashing siblings`() = runTest {
-        // file-A returns 500 (transient), file-B returns 404. The 500 must be
-        // logged + skipped; the 404 sibling must still trigger synthesis.
-        val files = RecordingFilesApiService(default404 = false).apply {
-            statusByFileId["file-A"] = HttpStatusCode.InternalServerError
-            statusByFileId["file-B"] = HttpStatusCode.NotFound
+    fun `FULL_SYNC_REQUIRED skips per-fileId transient failure without crashing siblings`() = runTest {
+        // file-A returns a transient SERVER_ERROR, file-B is gone. The
+        // transient failure must be logged + skipped; the gone sibling must
+        // still trigger synthesis.
+        val checker = RecordingFileItemChecker(defaultGone = false).apply {
+            resultByFileId["file-A"] = Result.Failure(
+                com.plcoding.foldio.core.domain.util.DataError.Remote.SERVER_ERROR,
+            )
+            resultByFileId["file-B"] = Result.Success(false)
         }
         val conflictRepo = ReconcileRecordingConflictRepository()
         val events = MutableSharedFlow<SyncEvent>(extraBufferCapacity = 4)
         buildDispatcher(
             events = events,
-            filesApiService = files,
+            fileItemChecker = checker,
             conflictRepository = conflictRepo,
             pendingUploads = StubReconcilePendingUploadQuery(
                 listOf(pendingUpdate("file-A"), pendingUpdate("file-B")),
@@ -141,13 +144,13 @@ class SyncEventDispatcherFullSyncReconcileTest {
         events.emit(SyncEvent.FullSyncRequired(eventId = "1"))
 
         assertTrue(
-            files.getItemCalls.toSet() == setOf("file-A", "file-B"),
-            "both fileIds must be probed regardless of one returning 5xx",
+            checker.existsCalls.toSet() == setOf("file-A", "file-B"),
+            "both fileIds must be probed regardless of one returning a transient error",
         )
         assertEquals(
             listOf("file-B"),
             conflictRepo.synthesizeCalls,
-            "only the 404 sibling triggers synthesis",
+            "only the gone sibling triggers synthesis",
         )
     }
 
@@ -165,7 +168,7 @@ class SyncEventDispatcherFullSyncReconcileTest {
 
     private fun buildDispatcher(
         events: Flow<SyncEvent>,
-        filesApiService: FilesApiService,
+        fileItemChecker: FileItemChecker,
         conflictRepository: ConflictRepository,
         pendingUploads: PendingUploadQuery,
         scope: CoroutineScope,
@@ -182,7 +185,7 @@ class SyncEventDispatcherFullSyncReconcileTest {
                 },
             ),
         ),
-        filesApiService = filesApiService,
+        fileItemChecker = fileItemChecker,
         syncPreferences = FakeSyncPreferences(),
         fileRepository = D2NoOpFileRepository,
         sessionManager = FakeSessionManager(loggedIn = true),
@@ -233,44 +236,27 @@ private class ReconcileRecordingConflictRepository : ConflictRepository {
 }
 
 /**
- * FilesApiService backed by a MockEngine that returns 404 or 200 per fileId
- * (override via [statusByFileId]). Records every `/files/{id}` GET it sees.
+ * [FileItemChecker] that records every `exists` probe and answers from a
+ * per-fileId override map ([resultByFileId]) or a default. `defaultGone =
+ * true` means every fileId without an explicit override returns
+ * `Success(false)` — exercising the proactive D2 path on a fresh suite.
  *
- * `default404 = true` means every fileId without an explicit override
- * returns NOT_FOUND — exercising the proactive D2 path on a fresh suite.
+ * Mirrors the recording-fake shape used elsewhere (e.g. `RecordingPendingUploadQuery`)
+ * after the EXT-012 narrowing dropped the MockEngine-backed FilesApiService stub.
  */
-private class RecordingFilesApiService(
-    val default404: Boolean,
-) : FilesApiService(
-    httpClient = HttpClient(MockEngine { _ -> respond("", HttpStatusCode.OK, headersOf()) }),
-) {
-    val getItemCalls = mutableListOf<String>()
-    val statusByFileId: MutableMap<String, HttpStatusCode> = mutableMapOf()
+private class RecordingFileItemChecker(
+    val defaultGone: Boolean,
+) : FileItemChecker {
+    val existsCalls = mutableListOf<String>()
+    val resultByFileId: MutableMap<String, Result<Boolean, com.plcoding.foldio.core.domain.util.DataError.Remote>> =
+        mutableMapOf()
 
-    override suspend fun getItem(id: String): Result<com.plcoding.foldio.filemanagement.data.dto.ContentItemDto, com.plcoding.foldio.core.domain.util.DataError.Remote> = run {
-        getItemCalls += id
-        val status = statusByFileId[id]
-            ?: if (default404) HttpStatusCode.NotFound else HttpStatusCode.OK
-        when (status) {
-            HttpStatusCode.NotFound -> Result.Failure(com.plcoding.foldio.core.domain.util.DataError.Remote.NOT_FOUND)
-            HttpStatusCode.InternalServerError -> Result.Failure(com.plcoding.foldio.core.domain.util.DataError.Remote.SERVER_ERROR)
-            HttpStatusCode.OK -> Result.Success(stubContentItemDto(id))
-            else -> Result.Failure(com.plcoding.foldio.core.domain.util.DataError.Remote.UNKNOWN)
-        }
+    override suspend fun exists(fileId: String):
+        Result<Boolean, com.plcoding.foldio.core.domain.util.DataError.Remote> {
+        existsCalls += fileId
+        // `defaultGone = true` ⇒ `Success(false)` (item gone), else `Success(true)`.
+        return resultByFileId[fileId] ?: Result.Success(!defaultGone)
     }
-
-    private fun stubContentItemDto(id: String): com.plcoding.foldio.filemanagement.data.dto.ContentItemDto =
-        com.plcoding.foldio.filemanagement.data.dto.ContentItemDto(
-            id = id,
-            name = "$id.txt",
-            type = "FILE",
-            parentId = null,
-            mimeType = "text/plain",
-            sizeBytes = 1L,
-            currentVersionId = "v-$id",
-            createdAt = "2026-01-01T00:00:00Z",
-            updatedAt = "2026-01-01T00:00:00Z",
-        )
 }
 
 private class ReconcileFakeSyncRepository(

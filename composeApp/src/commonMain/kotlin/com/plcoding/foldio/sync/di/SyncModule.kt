@@ -68,9 +68,11 @@ val syncModule = module {
         SyncEventDispatcher(
             syncRepository = get(),
             syncApiService = get(),
-            // D2 Path III reconcile probes per pending fileId via
-            // GET /files/{id}; sourced from filemanagement DI.
-            filesApiService = get(),
+            // D2 Path III reconcile probes per pending fileId via the narrow
+            // FileItemChecker domain contract (EXT-012). Bound in
+            // FileManagementModule; concrete `FilesApiService` is no longer
+            // crossed cross-feature from sync.data.
+            fileItemChecker = get(),
             syncPreferences = get(),
             fileRepository = get(),
             sessionManager = get(),

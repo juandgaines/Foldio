@@ -154,9 +154,10 @@ class SyncEventDispatcherD2Test {
             ),
         ),
         // Path X tests don't drive FULL_SYNC_REQUIRED reconcile — the
-        // always-404 engine is a safety net (and the empty pending query
-        // short-circuits before any HTTP call anyway).
-        filesApiService = newAlwaysNotFoundFilesApiService(),
+        // always-gone stub is a safety net (and the empty pending query
+        // short-circuits before any probe runs anyway). Post-EXT-012 the
+        // dispatcher consumes the narrow `FileItemChecker` domain interface.
+        fileItemChecker = newAlwaysGoneFileItemChecker(),
         syncPreferences = FakeSyncPreferences(),
         fileRepository = D2NoOpFileRepository,
         sessionManager = FakeSessionManager(loggedIn = true),

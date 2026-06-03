@@ -5,12 +5,11 @@ import com.plcoding.foldio.conflicts.domain.ConflictKind
 import com.plcoding.foldio.conflicts.domain.ConflictRecord
 import com.plcoding.foldio.conflicts.domain.ConflictRepository
 import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
-import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.Result
 import com.plcoding.foldio.core.domain.util.onFailure
 import com.plcoding.foldio.core.domain.util.onSuccess
 import com.plcoding.foldio.core.logging.FoldioLogger
-import com.plcoding.foldio.filemanagement.data.FilesApiService
+import com.plcoding.foldio.filemanagement.domain.FileItemChecker
 import com.plcoding.foldio.filemanagement.domain.FileRepository
 import com.plcoding.foldio.upload.domain.PendingUploadQuery
 import com.plcoding.foldio.sync.domain.SyncDispatcher
@@ -65,7 +64,7 @@ import kotlinx.coroutines.withContext
 internal class SyncEventDispatcher(
     private val syncRepository: SyncRepository,
     private val syncApiService: SyncApiService,
-    private val filesApiService: FilesApiService,
+    private val fileItemChecker: FileItemChecker,
     private val syncPreferences: SyncPreferences,
     private val fileRepository: FileRepository,
     private val sessionManager: SessionManager,
@@ -370,27 +369,28 @@ internal class SyncEventDispatcher(
      */
     private suspend fun checkAndSynthesizeIfDeleted(fileId: String) {
         try {
-            when (val r = filesApiService.getItem(fileId)) {
-                is Result.Success -> Unit // still there — no D2 condition
-                is Result.Failure -> {
-                    if (r.error == DataError.Remote.NOT_FOUND) {
-                        when (val s = conflictRepository.synthesizeDeletedElsewhere(fileId)) {
-                            is Result.Success -> logger.info(
-                                TAG,
-                                "D2 Path III synthesis for fileId=$fileId -> ${s.data}",
-                            )
-                            is Result.Failure -> logger.warn(
-                                TAG,
-                                "D2 Path III synthesis returned Failure for $fileId: ${s.error}",
-                            )
-                        }
-                    } else {
-                        // Transient error — log + skip so siblings still run.
-                        logger.debug(
+            when (val r = fileItemChecker.exists(fileId)) {
+                is Result.Success -> if (!r.data) {
+                    // server says it's gone — the D2 condition.
+                    when (val s = conflictRepository.synthesizeDeletedElsewhere(fileId)) {
+                        is Result.Success -> logger.info(
                             TAG,
-                            "Path III: getItem($fileId) failed (non-404), skipping: ${r.error}",
+                            "D2 Path III synthesis for fileId=$fileId -> ${s.data}",
+                        )
+                        is Result.Failure -> logger.warn(
+                            TAG,
+                            "D2 Path III synthesis returned Failure for $fileId: ${s.error}",
                         )
                     }
+                } // else: still there — no D2 condition
+                is Result.Failure -> {
+                    // Transient error — log + skip so siblings still run.
+                    // NOT_FOUND is folded into `Success(false)` upstream, so any
+                    // Failure here is genuinely non-404.
+                    logger.debug(
+                        TAG,
+                        "Path III: exists($fileId) failed, skipping: ${r.error}",
+                    )
                 }
             }
         } catch (e: CancellationException) {

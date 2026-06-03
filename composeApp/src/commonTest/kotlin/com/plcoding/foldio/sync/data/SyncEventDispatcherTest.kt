@@ -485,12 +485,13 @@ class SyncEventDispatcherTest {
                 },
             ),
         ),
-        // D2 Path III reconcile probes `GET /files/{id}` per pending upload.
-        // The existing test scenarios don't exercise FULL_SYNC_REQUIRED, so
-        // we hand in an engine that always 404s — even if a reconcile
+        // D2 Path III reconcile probes per pending upload via the narrow
+        // FileItemChecker domain contract (EXT-012). The existing test
+        // scenarios don't exercise FULL_SYNC_REQUIRED, so we hand in a stub
+        // that always reports the item is gone — even if a reconcile
         // accidentally fired, the empty NoOpPendingUploadQuery short-circuits
-        // before any HTTP call.
-        filesApiService = newAlwaysNotFoundFilesApiService(),
+        // before any probe runs.
+        fileItemChecker = newAlwaysGoneFileItemChecker(),
         syncPreferences = FakeSyncPreferences(),
         fileRepository = fileRepository,
         sessionManager = FakeSessionManager(loggedIn = true),
@@ -768,19 +769,22 @@ internal object FakeDeviceIdProvider : com.plcoding.foldio.core.data.network.Dev
 }
 
 /**
- * Builds a [com.plcoding.foldio.filemanagement.data.FilesApiService] whose
- * MockEngine always returns 404 — used by dispatcher tests that don't drive
- * the D2 Path III reconcile path. Even if a reconcile fired accidentally,
- * the empty [NoOpPendingUploadQuery] short-circuits before this engine is
- * touched.
+ * Builds a [com.plcoding.foldio.filemanagement.domain.FileItemChecker] that
+ * always reports the item is gone (`Success(false)`) — used by dispatcher
+ * tests that don't drive the D2 Path III reconcile path. Even if a reconcile
+ * fired accidentally, the empty [NoOpPendingUploadQuery] short-circuits
+ * before this checker is touched.
+ *
+ * Post-EXT-012: the dispatcher consumes the narrow `FileItemChecker` domain
+ * interface, not the concrete `FilesApiService`. The earlier MockEngine-based
+ * helper is no longer needed because the checker is the only surface area
+ * the dispatcher actually calls.
  */
-internal fun newAlwaysNotFoundFilesApiService(): com.plcoding.foldio.filemanagement.data.FilesApiService =
-    com.plcoding.foldio.filemanagement.data.FilesApiService(
-        httpClient = HttpClient(
-            MockEngine { _ ->
-                respond("", HttpStatusCode.NotFound, headersOf())
-            },
-        ),
-    )
+internal fun newAlwaysGoneFileItemChecker(): com.plcoding.foldio.filemanagement.domain.FileItemChecker =
+    object : com.plcoding.foldio.filemanagement.domain.FileItemChecker {
+        override suspend fun exists(fileId: String):
+            com.plcoding.foldio.core.domain.util.Result<Boolean, com.plcoding.foldio.core.domain.util.DataError.Remote> =
+            com.plcoding.foldio.core.domain.util.Result.Success(false)
+    }
 
 // endregion
