@@ -5,11 +5,14 @@ import com.plcoding.foldio.upload.domain.BackgroundUploadScheduler
 import com.plcoding.foldio.core.database.FoldioDatabase
 import com.plcoding.foldio.core.domain.crypto.ChunkCipher
 import com.plcoding.foldio.core.domain.crypto.defaultChunkCipher
+import com.plcoding.foldio.upload.data.PendingUploadQueryImpl
 import com.plcoding.foldio.upload.data.UploadApiService
 import com.plcoding.foldio.upload.data.UploadRepositoryImpl
 import com.plcoding.foldio.upload.data.WorkerMasterKeyProvider
+import com.plcoding.foldio.upload.domain.PendingUploadQuery
 import com.plcoding.foldio.upload.domain.UploadRepository
 import org.koin.core.module.dsl.singleOf
+import org.koin.dsl.bind
 import org.koin.dsl.module
 
 /**
@@ -57,5 +60,9 @@ val uploadModule = module {
         )
     }
     single { get<FoldioDatabase>().pendingUploadDao() }
+    // EXT-007 / EXT-008 — published cross-feature contract for the
+    // pending-upload lookup. Conflicts + Sync depend on the domain interface;
+    // the DAO stays internal to the upload data layer.
+    singleOf(::PendingUploadQueryImpl) bind PendingUploadQuery::class
     singleOf(::WorkerMasterKeyProvider)
 }
