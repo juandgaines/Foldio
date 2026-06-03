@@ -16,7 +16,7 @@ val conflictsModule = module {
         ConflictRepositoryImpl(
             dao = get(),
             conflictApiService = get(),
-            pendingUploadDao = get(),
+            pendingUploads = get(),
             uploadRepository = get(),
             scheduler = get(),
             fileContentResolver = get(),

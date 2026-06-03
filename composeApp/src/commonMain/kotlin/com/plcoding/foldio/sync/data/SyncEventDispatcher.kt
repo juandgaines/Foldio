@@ -10,7 +10,7 @@ import com.plcoding.foldio.core.domain.util.onFailure
 import com.plcoding.foldio.core.domain.util.onSuccess
 import com.plcoding.foldio.core.logging.FoldioLogger
 import com.plcoding.foldio.filemanagement.domain.FileRepository
-import com.plcoding.foldio.upload.data.database.PendingUploadDao
+import com.plcoding.foldio.upload.domain.PendingUploadQuery
 import com.plcoding.foldio.sync.domain.SyncDispatcher
 import com.plcoding.foldio.sync.domain.SyncDispatcherEvent
 import com.plcoding.foldio.sync.domain.SyncEvent
@@ -67,7 +67,7 @@ internal class SyncEventDispatcher(
     private val conflictRepository: ConflictRepository,
     private val downloadsAligner: com.plcoding.foldio.downloads.data.DownloadsAligner,
     private val versionRepository: VersionRepository,
-    private val pendingUploadDao: PendingUploadDao,
+    private val pendingUploads: PendingUploadQuery,
     private val deviceIdProvider: DeviceIdProvider,
     private val applicationScope: CoroutineScope,
     private val dispatchers: DispatcherProvider,
@@ -297,7 +297,7 @@ internal class SyncEventDispatcher(
 
     /**
      * W5' D2 client-side synthesis (Path X). On every FILE_DELETED SSE event,
-     * cross-reference [pendingUploadDao]: if this client has a queued or
+     * cross-reference [pendingUploads]: if this client has a queued or
      * failed UPDATE upload for that fileId (i.e. `baseVersionId != null`),
      * mint a `DeletedElsewhere` [ConflictRecord] so the user sees the
      * conflict surface and can choose Discard / Save as new.
@@ -315,7 +315,7 @@ internal class SyncEventDispatcher(
     private suspend fun synthesizeDeletedElsewhereIfNeeded(fileId: String) {
         try {
             val pending = withContext(dispatchers.io) {
-                pendingUploadDao.findByFileId(fileId)
+                pendingUploads.findByFileId(fileId)
             } ?: return
             val baseVersionId = pending.baseVersionId ?: return
 

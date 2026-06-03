@@ -9,8 +9,8 @@ import com.plcoding.foldio.core.logging.FoldioLogger
 import com.plcoding.foldio.downloads.domain.DownloadCacheStore
 import com.plcoding.foldio.downloads.domain.FileContentResolver
 import com.plcoding.foldio.filemanagement.domain.FileRepository
-import com.plcoding.foldio.upload.data.database.PendingUploadDao
 import com.plcoding.foldio.upload.domain.BackgroundUploadScheduler
+import com.plcoding.foldio.upload.domain.PendingUploadQuery
 import com.plcoding.foldio.upload.domain.UploadRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
@@ -37,7 +37,7 @@ import kotlinx.coroutines.flow.map
 internal class ConflictRepositoryImpl(
     private val dao: ConflictDao,
     private val conflictApiService: ConflictApiService,
-    private val pendingUploadDao: PendingUploadDao,
+    private val pendingUploads: PendingUploadQuery,
     private val uploadRepository: UploadRepository,
     private val scheduler: BackgroundUploadScheduler,
     private val fileContentResolver: FileContentResolver,
@@ -140,7 +140,7 @@ internal class ConflictRepositoryImpl(
         // (c) Recover the original metadata (parent folder, MIME) — try the
         //     pending upload row first (still has the user's intended values),
         //     fall back to the cached Item, then to safe defaults.
-        val pending = pendingUploadDao.findByFileId(fileId)
+        val pending = pendingUploads.findByFileId(fileId)
         val cachedItem = fileRepository.getCachedItem(fileId)
         val parentId: String? = pending?.parentId ?: cachedItem?.parentId
         val mimeType: String = pending?.mimeType
@@ -202,7 +202,7 @@ internal class ConflictRepositoryImpl(
             // only versionId we know about (the pending upload's
             // baseVersionId), which is the version the user's pending update
             // was based on.
-            val baseVersionId = pendingUploadDao.findByFileId(fileId)?.baseVersionId
+            val baseVersionId = pendingUploads.findByFileId(fileId)?.baseVersionId
             cancelPendingUploadFor(fileId)
             baseVersionId?.let { versionId ->
                 runCatching { downloadCacheStore.delete(fileId, versionId) }
@@ -227,7 +227,7 @@ internal class ConflictRepositoryImpl(
         // D2 save-as-new: enqueue a brand-new upload (no baseVersionId, no
         // keepBothToken) using the local plaintext from the pending upload's
         // baseVersion. Recover everything from the pending row + cache.
-        val pending = pendingUploadDao.findByFileId(fileId)
+        val pending = pendingUploads.findByFileId(fileId)
             ?: return Result.Failure(ConflictResolutionError.LocalSourceMissing)
         val baseVersionId = pending.baseVersionId
             ?: return Result.Failure(ConflictResolutionError.LocalSourceMissing)
@@ -301,7 +301,7 @@ internal class ConflictRepositoryImpl(
      * exists. Used by both keepTheirs and the D2 discard / save-as-new paths.
      */
     private suspend fun cancelPendingUploadFor(fileId: String) {
-        val pending = pendingUploadDao.findByFileId(fileId) ?: return
+        val pending = pendingUploads.findByFileId(fileId) ?: return
         // Best-effort Worker cancel — if the Worker is mid-chunk it will tear
         // down cooperatively; if it's already finished we're a no-op.
         runCatching { scheduler.cancelUpload(pending.uploadId) }
@@ -309,17 +309,17 @@ internal class ConflictRepositoryImpl(
                 if (it is CancellationException) throw it
                 logger.warn(TAG, "cancelPending: scheduler.cancelUpload threw for ${pending.uploadId}", it)
             }
+        // uploadRepository.cancel unconditionally deletes the row inside its
+        // withContext block (see UploadRepositoryImpl.cancel) — the API call
+        // failure is absorbed there, so a successful return implies the row is
+        // gone. The previous belt-and-braces `pendingUploadDao.delete` was
+        // dropped together with the cross-feature DAO dependency (EXT-007);
+        // the only way the row survives is if cancel() throws, in which case
+        // we log and continue per existing best-effort semantics.
         runCatching { uploadRepository.cancel(pending.uploadId) }
             .onFailure {
                 if (it is CancellationException) throw it
                 logger.warn(TAG, "cancelPending: uploadRepository.cancel threw for ${pending.uploadId}", it)
-            }
-        // uploadRepository.cancel deletes the row already in the happy path;
-        // belt-and-braces in case the server call failed and left it stranded.
-        runCatching { pendingUploadDao.delete(pending.uploadId) }
-            .onFailure {
-                if (it is CancellationException) throw it
-                logger.warn(TAG, "cancelPending: pendingUploadDao.delete threw for ${pending.uploadId}", it)
             }
     }
 
