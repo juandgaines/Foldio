@@ -811,6 +811,12 @@
     <string name="conflict_detected_foreground_snackbar">Conflict detected on %1$s</string>
     <string name="conflict_resolve_action">Resolve</string>
 
+    <!-- W5' inline-card warning banner on the Sync screen when there is at least
+         one open conflict (AC-W5p-B-047 / design cache §5). Uses %1$d so the count
+         can be zero-padded if the count ever fans out beyond simple cardinals. -->
+    <string name="sync_conflicts_banner_singular">1 conflict needs your attention</string>
+    <string name="sync_conflicts_banner_plural">%1$d conflicts need your attention</string>
+
     <!-- W5' preview pivot — single-tap file → external viewer. -->
     <string name="external_view_no_app">No app available to open this file.</string>
     <string name="external_view_failed">Couldn't open %1$s.</string>

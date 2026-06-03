@@ -82,6 +82,8 @@ import foldio.composeapp.generated.resources.sync_chip_all
 import foldio.composeapp.generated.resources.sync_conflict_row_a11y
 import foldio.composeapp.generated.resources.sync_conflict_supporting
 import foldio.composeapp.generated.resources.sync_conflict_unknown_file
+import foldio.composeapp.generated.resources.sync_conflicts_banner_plural
+import foldio.composeapp.generated.resources.sync_conflicts_banner_singular
 import foldio.composeapp.generated.resources.sync_conflicts_section
 import foldio.composeapp.generated.resources.sync_conflicts_section_count
 import foldio.composeapp.generated.resources.sync_status_conflict
@@ -630,6 +632,26 @@ private fun LazyListScope.conflictsSection(
     onAction: (SyncAction) -> Unit,
 ) {
     if (conflicts.isEmpty()) return
+    // AC-W5p-B-047 / design cache §5: a Warning inline-card sits above the
+    // section header whenever at least one conflict is open. Same DS atom the
+    // PAUSED / OFFLINE connectivity banners use — kind=WARNING (amber), not
+    // ERROR (red), per the conflict-vs-failed colour contract documented in
+    // SyncConflictItem.
+    item(key = "conflicts-banner") {
+        val bannerText = if (conflicts.size == 1) {
+            stringResource(Res.string.sync_conflicts_banner_singular)
+        } else {
+            stringResource(Res.string.sync_conflicts_banner_plural, conflicts.size)
+        }
+        FoldioInlineCard(
+            text = bannerText,
+            kind = InlineCardKind.WARNING,
+            modifier = Modifier
+                .padding(horizontal = 16.dp)
+                .testTag("sync-conflicts-banner")
+                .semantics { contentDescription = bannerText },
+        )
+    }
     item(key = "conflicts-header") {
         SyncSectionHeader(
             label = stringResource(Res.string.sync_conflicts_section),
