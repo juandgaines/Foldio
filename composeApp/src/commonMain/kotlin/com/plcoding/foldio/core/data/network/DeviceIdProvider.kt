@@ -1,5 +1,7 @@
 package com.plcoding.foldio.core.data.network
 
+import com.plcoding.foldio.core.domain.DevicePlatform
+
 /**
  * Stable per-install device identifier + platform label for backend log
  * correlation during multi-device testing.
@@ -25,20 +27,14 @@ package com.plcoding.foldio.core.data.network
  * pre-warming. Platform actuals back the value with the OS's
  * synchronous KV stores; first-call generation + persistence completes
  * in microseconds.
+ *
+ * [DevicePlatform] was promoted to `core/domain` in EXT-014 so the
+ * conflicts/domain layer can reference it without a soft data-layer
+ * dependency — see [com.plcoding.foldio.core.domain.DevicePlatform].
  */
 interface DeviceIdProvider {
 
     val platform: DevicePlatform
 
     fun deviceId(): String
-}
-
-/**
- * Build-target platform label sent to the backend in the `X-App-Platform`
- * header. An enum (rather than a raw string) keeps the set of valid values
- * closed and the wire encoding in one place — see [wireValue].
- */
-enum class DevicePlatform(val wireValue: String) {
-    ANDROID("android"),
-    IOS("ios"),
 }

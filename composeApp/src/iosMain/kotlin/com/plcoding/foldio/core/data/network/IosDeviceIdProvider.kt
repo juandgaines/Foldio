@@ -1,5 +1,6 @@
 package com.plcoding.foldio.core.data.network
 
+import com.plcoding.foldio.core.domain.DevicePlatform
 import platform.Foundation.NSUUID
 import platform.Foundation.NSUserDefaults
 
