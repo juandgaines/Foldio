@@ -124,3 +124,97 @@ After the fix loop, re-run the 3-gate verify (`:androidApp:assembleDebug` + `:co
 ## Filter notes
 
 No findings dropped. No human-tag override needed. No prompt-injection markers. No security-sensitive file modifications. No `.github/` / `CLAUDE.md` / `docs/decisions/` edits — all targets are production code in the canonical scope.
+
+---
+
+## Round 2 — re-trigger after fix-loop 1b push (HEAD `2dad727`)
+
+The claude-review CI re-ran on the post-fix-loop-1b commits and flagged two NEW findings (the original 3 are confirmed fixed and not re-flagged on the new SHA).
+
+| ID | Bucket | Severity | File:Line | Title |
+|---|---|---|---|---|
+| EXT-004 | bug / correctness | **P0** | `composeApp/src/commonMain/.../conflicts/data/ConflictRepositoryImpl.kt:211` | `discardLocal` cache wipe is dead code — `baseVersionId` re-queried AFTER its row was deleted |
+| EXT-005 | architecture | **P1** | `composeApp/src/androidMain/.../externaledit/domain/AndroidExternalEditor.kt:14,43` | Domain class injects concrete `SafSaveAsBridge` from data — clean-arch boundary crossed |
+
+### EXT-004 — `discardLocal` cache wipe is dead code
+
+**Severity:** P0 — silently breaks the contract documented in the KDoc ("discardLocal means the user has accepted that this file is gone and doesn't want it taking up disk space").
+
+In `ConflictRepositoryImpl.discardLocal(fileId)`:
+1. Line 198: `cancelPendingUploadFor(fileId)` — internally calls `uploadRepository.cancel(uploadId)` which deletes the `pending_uploads` row, then `pendingUploadDao.delete(pending.uploadId)` as belt-and-braces.
+2. Line 205: re-queries `pendingUploadDao.findByFileId(fileId)` → returns `null` (the row is gone).
+3. Line 207: `pending?.baseVersionId` short-circuits to null.
+4. `downloadCacheStore.delete(fileId, versionId)` never runs. Cache leaks.
+
+`saveAsNew()` correctly avoids this trap by reading the pending row BEFORE cancelling. `discardLocal` must do the same.
+
+**Fix scope (shared-dev):** capture `baseVersionId` BEFORE `cancelPendingUploadFor`:
+```kotlin
+val baseVersionId = pendingUploadDao.findByFileId(fileId)?.baseVersionId
+cancelPendingUploadFor(fileId)
+baseVersionId?.let { versionId ->
+    runCatching { downloadCacheStore.delete(fileId, versionId) }
+        .onFailure {
+            if (it is CancellationException) throw it
+            logger.warn(TAG, "discardLocal: cache delete failed for $fileId/$versionId", it)
+        }
+}
+```
+
+### EXT-005 — Domain class imports data-layer type
+
+**Severity:** P1 — architectural; build is green, but it's the same class of violation EXT-003 flagged.
+
+`AndroidExternalEditor` is in `externaledit/domain/` package but its constructor takes `SafSaveAsBridge` (a class in `externaledit/data/`). Same clean-arch principle as EXT-003: domain→data is one-way.
+
+**Fix scope (android-dev):**
+1. Introduce a domain interface `SaveAsPicker` in `composeApp/src/androidMain/kotlin/com/plcoding/foldio/externaledit/domain/SaveAsPicker.kt`:
+   ```kotlin
+   interface SaveAsPicker {
+       suspend fun requestSave(fileName: String, mimeType: String): Uri?
+   }
+   ```
+2. `SafSaveAsBridge` (in data) implements `SaveAsPicker`.
+3. `AndroidExternalEditor` constructor takes `SaveAsPicker` instead of `SafSaveAsBridge` — drop the data-layer import.
+4. Update DI binding so `SaveAsPicker` resolves to `SafSaveAsBridge` (Koin `singleOf(::SafSaveAsBridge) bind SaveAsPicker::class` pattern).
+
+The secondary import (`ExternalEditCoordinator.composeDocId`) is acceptable — it's a static utility, not an instance dependency. Don't touch it unless android-dev wants to relocate the helper to the domain package or a shared utility (judgment call; either is acceptable).
+
+---
+
+## Round 3 — re-trigger after fix-loop 1c push (HEAD `01b2d0c`)
+
+3 NEW findings, all architecture-bucket. The reviewer is iteratively catching layer violations the prior rounds didn't.
+
+| ID | Bucket | Severity | File:Line | Title |
+|---|---|---|---|---|
+| EXT-006 | architecture | **P1** | `composeApp/src/androidMain/.../externaledit/domain/AndroidExternalEditor.kt:13` | Domain class imports static helper from data — `ExternalEditCoordinator.composeDocId` |
+| EXT-007 | architecture | **P1** | `composeApp/src/commonMain/.../conflicts/data/ConflictRepositoryImpl.kt:12` | `conflicts/data` imports `PendingUploadDao` from `upload/data/database` |
+| EXT-008 | architecture | **P1** | `composeApp/src/commonMain/.../sync/data/SyncEventDispatcher.kt:14` | `sync/data` imports `PendingUploadDao` from `upload/data/database` |
+
+### EXT-006 — Static helper in data, called from domain
+
+The round-1 EXT-005 fix decoupled the `SafSaveAsBridge` constructor injection but explicitly left `ExternalEditCoordinator.composeDocId(...)` as a "weaker coupling — judgment-call carveout." The reviewer disagrees: it's still a domain class importing from data, even if it's a static call.
+
+**Fix scope (android-dev):** Relocate `composeDocId` (and its inverse `parseDocId`) out of `ExternalEditCoordinator`. Options:
+- (a) Top-level utility functions in `externaledit/domain/ExternalEditDocId.kt` — simplest, smallest diff.
+- (b) A small `ExternalEditDocId` value class / data class in domain with `compose()` + parser companion — strongest typing, more LOC.
+
+Default to (a). All three call sites (`AndroidExternalEditor`, `FoldioDocumentsProvider`, `ExternalEditCoordinator`) import from the new domain location.
+
+### EXT-007 + EXT-008 — Cross-feature data → data
+
+Both `ConflictRepositoryImpl` and `SyncEventDispatcher` reach into `upload/data/database/PendingUploadDao` for the same query (`findByFileId(fileId: String): PendingUploadEntity?`). This is the same class of violation as EXT-003 — cross-feature dep that crosses the data-layer boundary.
+
+**Fix scope (shared-dev):** Introduce a domain contract.
+1. New interface at `composeApp/src/commonMain/.../upload/domain/PendingUploadQuery.kt`:
+   ```kotlin
+   interface PendingUploadQuery {
+       suspend fun findByFileId(fileId: String): PendingUpload?
+   }
+   ```
+   (If `PendingUpload` is currently the entity, you'll either need to expose a domain model or — if entities ARE domain models in this codebase — return the existing type. Verify the existing pattern in `upload/domain/`.)
+2. Impl in `upload/data/`: a thin adapter that holds `PendingUploadDao` and delegates. Bind in `UploadModule`.
+3. `ConflictRepositoryImpl` and `SyncEventDispatcher` swap their constructor types from `PendingUploadDao` → `PendingUploadQuery`. Drop the cross-feature data import.
+
+Both call sites use only `findByFileId` (verified by the reviewer); no other methods need exposing today.

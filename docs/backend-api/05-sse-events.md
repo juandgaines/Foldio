@@ -126,13 +126,16 @@ A file or folder was renamed, moved, or got a new current version.
 
 A file or folder was deleted.
 
-- `itemId` — the deleted item.
-- `payload` — `null`.
+- `itemId` — the deleted item (the `fileId`).
+- `timestamp` — the deletion time (deletedAt).
+- `payload` — `null`. There is no `deletedByDeviceId`; the originating device id is never put on the wire (it stays in server logs). Fanned out to **all** of the user's sessions, including the device that issued the delete.
 
 **Triggered by:**
 
 - `DELETE /files/{id}`.
 - `POST /files/batch-delete`, `POST /files/batch-delete-async` (one per success).
+
+> **"Deleted Elsewhere" (D2):** join `ITEM_DELETED` for a `fileId` with a local pending upload for that same `fileId` to surface the delete-vs-pending-upload race. If the event was missed (offline past the replay window), the queued upload's `/uploads/initiate` returns `404 FILE_NOT_FOUND` as a secondary trigger. See [Conflict Resolution → Deleted Elsewhere](10-conflict-resolution.md#deleted-elsewhere-d2).
 
 ### ITEM_OPERATION_FAILED *(spec 010)*
 

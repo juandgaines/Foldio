@@ -127,6 +127,7 @@ Server persists `wrappedDek` on the eventual `file_versions` row at `/complete`.
 - `400 FILE_TOO_LARGE` — `fileSize > 1 GB`. `details: { "maxBytes": 1073741824 }`.
 - `400 KEEP_BOTH_TOKEN_INVALID` — `keepBothToken` missing from `keep_both_tokens` or expired.
 - `409 FILE_VERSION_CONFLICT` — initiate-time OCC failed. `details: { "currentVersionId", "conflictDetected": ConflictDetectedPayload }`. See [Conflict Resolution](10-conflict-resolution.md#conflict-payload).
+- `404 FILE_NOT_FOUND` — `baseVersionId` was supplied (update intent) **and** no file with this `owner + parentId + fileName` exists anymore — i.e. it was **deleted on another device** while this upload was queued. Surfaces the "Deleted Elsewhere" race; the client uses it as a secondary trigger for that conflict. A plain initiate **without** `baseVersionId` (and without `keepBothToken`) is treated as a brand-new file and succeeds (200) instead. See [Conflict Resolution → Deleted Elsewhere](10-conflict-resolution.md#deleted-elsewhere-d2).
 - `409 STORAGE_QUOTA_EXCEEDED`.
 
 ---
