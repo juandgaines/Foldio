@@ -153,7 +153,7 @@ class AndroidExternalEditorInstrumentedTest {
     ): AndroidExternalEditor = AndroidExternalEditor(
         context = context,
         activityHolder = biometricHolder, // no Activity bound → app-context fallback
-        saveAsBridge = bridge,
+        saveAsPicker = bridge,
         applicationScope = applicationScope,
         dispatchers = TestDispatchers(),
         logger = silentLogger,

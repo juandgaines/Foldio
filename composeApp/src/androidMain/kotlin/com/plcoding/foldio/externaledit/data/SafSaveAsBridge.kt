@@ -2,6 +2,7 @@ package com.plcoding.foldio.externaledit.data
 
 import android.net.Uri
 import com.plcoding.foldio.core.logging.FoldioLogger
+import com.plcoding.foldio.externaledit.domain.SaveAsPicker
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.sync.Mutex
@@ -37,7 +38,7 @@ import kotlinx.coroutines.sync.withLock
  */
 class SafSaveAsBridge(
     private val logger: FoldioLogger,
-) {
+) : SaveAsPicker {
 
     /**
      * Set by MainActivity to actually trigger the SAF picker. `null` when no
@@ -91,7 +92,7 @@ class SafSaveAsBridge(
      * Returns `null` when no Activity is bound (no foreground host) or the user
      * cancelled. Mutex-serialised so concurrent calls queue rather than collide.
      */
-    suspend fun requestSave(displayName: String, mimeType: String): Uri? =
+    override suspend fun requestSave(displayName: String, mimeType: String): Uri? =
         mutex.withLock {
             val l = launcher
             if (l == null) {

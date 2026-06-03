@@ -194,12 +194,20 @@ actual val platformModule: Module = module {
     // pivot, closes #172). Process-scoped because the picker launch is bound
     // to a short-lived Activity, but the editor is a `single` — same
     // indirection precedent as BiometricActivityHolder.
-    single { com.plcoding.foldio.externaledit.data.SafSaveAsBridge(get()) }
+    //
+    // The concrete `SafSaveAsBridge` is also resolvable directly so
+    // MainActivity can call its Activity-binding plumbing
+    // (`bindLauncher` / `unbindLauncher` / `deliverResult`) — those are not on
+    // the domain `SaveAsPicker` interface because they are platform plumbing,
+    // not editor-facing concerns. AndroidExternalEditor only sees
+    // `SaveAsPicker` (EXT-005 — domain must not import from data/).
+    single { com.plcoding.foldio.externaledit.data.SafSaveAsBridge(get()) } bind
+        com.plcoding.foldio.externaledit.domain.SaveAsPicker::class
     single<ExternalEditor> {
         AndroidExternalEditor(
             context = androidContext(),
             activityHolder = get<BiometricActivityHolder>(),
-            saveAsBridge = get(),
+            saveAsPicker = get<com.plcoding.foldio.externaledit.domain.SaveAsPicker>(),
             applicationScope = get(qualifier = ApplicationScopeQualifier),
             dispatchers = get<DispatcherProvider>(),
             logger = get(),

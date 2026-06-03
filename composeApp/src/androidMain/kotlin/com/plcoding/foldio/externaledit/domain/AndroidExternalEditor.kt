@@ -11,7 +11,6 @@ import com.plcoding.foldio.auth.platform.BiometricActivityHolder
 import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
 import com.plcoding.foldio.core.logging.FoldioLogger
 import com.plcoding.foldio.externaledit.data.ExternalEditCoordinator
-import com.plcoding.foldio.externaledit.data.SafSaveAsBridge
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.withContext
@@ -26,10 +25,11 @@ import kotlinx.coroutines.withContext
  *  - [view] fires `ACTION_VIEW` with a read-only grant. Closing the viewer
  *    NEVER mints a version (the provider's `openDocument(MODE_READ_ONLY)`
  *    path runs the discard branch).
- *  - [download] launches `ACTION_CREATE_DOCUMENT` through
- *    [SafSaveAsBridge] (since this class is process-scoped and the SAF picker
- *    needs an Activity-registered launcher), copies the decrypted plaintext
- *    via the same provider into the user-picked destination, and returns.
+ *  - [download] launches `ACTION_CREATE_DOCUMENT` through a [SaveAsPicker]
+ *    (since this class is process-scoped and the SAF picker needs an
+ *    Activity-registered launcher; the data-layer `SafSaveAsBridge` impl
+ *    owns that Activity plumbing), copies the decrypted plaintext via the
+ *    same provider into the user-picked destination, and returns.
  *
  * All three reuse the [resolveMimeFor]/`buildDocumentUri` helpers so the
  * chooser MIME, the provider's reported MIME, and the grant flags agree. The
@@ -40,7 +40,7 @@ import kotlinx.coroutines.withContext
 internal class AndroidExternalEditor(
     private val context: Context,
     private val activityHolder: BiometricActivityHolder,
-    private val saveAsBridge: SafSaveAsBridge,
+    private val saveAsPicker: SaveAsPicker,
     private val applicationScope: CoroutineScope,
     private val dispatchers: DispatcherProvider,
     private val logger: FoldioLogger,
@@ -158,9 +158,9 @@ internal class AndroidExternalEditor(
         val effectiveMime = resolveMimeFor(mimeType, displayName)
         // Ask the user for a destination via SAF. Suspends until the picker
         // resolves; returns null on cancel or when no Activity is bound (see
-        // SafSaveAsBridge for the bound-launcher contract).
+        // the SafSaveAsBridge impl for the bound-launcher contract).
         val destination: Uri = try {
-            saveAsBridge.requestSave(displayName, effectiveMime)
+            saveAsPicker.requestSave(displayName, effectiveMime)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -238,7 +238,7 @@ internal class AndroidExternalEditor(
      *
      * Centralised here so all three launches (edit / view / download-picker)
      * agree on the exception → outcome mapping. The download flow does NOT
-     * use this helper — it goes through [SafSaveAsBridge] instead because
+     * use this helper — it goes through [SaveAsPicker] instead because
      * `ACTION_CREATE_DOCUMENT` needs an `ActivityResultLauncher`, not a raw
      * `startActivity`.
      */
