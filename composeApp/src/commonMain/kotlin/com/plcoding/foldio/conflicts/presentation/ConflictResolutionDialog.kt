@@ -27,9 +27,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import com.plcoding.foldio.conflicts.domain.ConflictRecord
 import com.plcoding.foldio.core.designsystem.components.FoldioButtonSize
+import com.plcoding.foldio.core.designsystem.components.FoldioInlineCard
 import com.plcoding.foldio.core.designsystem.components.FoldioPrimaryButton
 import com.plcoding.foldio.core.designsystem.components.FoldioSecondaryButton
 import com.plcoding.foldio.core.designsystem.components.FoldioVersionCell
+import com.plcoding.foldio.core.designsystem.components.InlineCardKind
 import com.plcoding.foldio.core.designsystem.components.VersionCellKind
 import com.plcoding.foldio.core.designsystem.components.VersionDeviceKind
 import com.plcoding.foldio.core.designsystem.theme.FoldioTheme
@@ -42,6 +44,7 @@ import foldio.composeapp.generated.resources.conflict_dialog_d2_title
 import foldio.composeapp.generated.resources.conflict_discard
 import foldio.composeapp.generated.resources.conflict_keep_both
 import foldio.composeapp.generated.resources.conflict_keep_mine
+import foldio.composeapp.generated.resources.conflict_resolution_offline
 import foldio.composeapp.generated.resources.conflict_save_as_new
 import foldio.composeapp.generated.resources.conflict_use_server
 import org.jetbrains.compose.resources.stringResource
@@ -152,6 +155,17 @@ private fun EditEditBody(
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
 
+    // OFF-001: while offline render an explanatory Warning inline-card ABOVE
+    // the version cells. CTAs are already disabled (EXT-001) — this banner
+    // tells the user WHY. Same DS atom the Sync screen uses (kind=WARNING).
+    if (state.isOffline) {
+        FoldioInlineCard(
+            text = stringResource(Res.string.conflict_resolution_offline),
+            kind = InlineCardKind.WARNING,
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
+
     val mine = state.mineCell
     val theirs = state.theirsCell
     if (mine != null && theirs != null) {
@@ -232,6 +246,16 @@ private fun DeletedElsewhereBody(
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
+
+    // OFF-001: see D1 — same offline banner so D2 (Discard / Save-as-new) is
+    // explained when both CTAs are disabled by [state.isOffline].
+    if (state.isOffline) {
+        FoldioInlineCard(
+            text = stringResource(Res.string.conflict_resolution_offline),
+            kind = InlineCardKind.WARNING,
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
 
     state.mineCell?.let { mine ->
         FoldioVersionCell(
@@ -345,6 +369,17 @@ val previewStateDeletedElsewhere = ConflictResolutionState(
 )
 
 val previewStateLoadingD1 = previewStateEditEdit.copy(isLoading = true)
+
+/**
+ * OFF-001 / fix-loop-2 — D1 + offline inline-card golden state. Same content as
+ * [previewStateEditEdit], with [ConflictResolutionState.isOffline] true so the
+ * Warning explainer renders between the subtitle and the version-cell row.
+ * CTAs are disabled at this isLoading=false / isOffline=true cross.
+ */
+val previewStateEditEditOffline = previewStateEditEdit.copy(isOffline = true)
+
+/** D2 offline variant — twin of [previewStateEditEditOffline] for D2. */
+val previewStateDeletedElsewhereOffline = previewStateDeletedElsewhere.copy(isOffline = true)
 
 /**
  * Preview-only render of the dialog's INNER content (Surface + Column body),
