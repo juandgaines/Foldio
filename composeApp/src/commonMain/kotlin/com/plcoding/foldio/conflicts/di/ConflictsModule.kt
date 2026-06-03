@@ -9,7 +9,6 @@ import com.plcoding.foldio.conflicts.presentation.ConflictSnackbarRelay
 import com.plcoding.foldio.core.database.FoldioDatabase
 import org.koin.core.module.dsl.singleOf
 import org.koin.core.module.dsl.viewModel
-import org.koin.dsl.bind
 import org.koin.dsl.module
 
 val conflictsModule = module {
@@ -50,5 +49,16 @@ val conflictsModule = module {
     // interface so cross-feature consumers (HomeNavGraph) inject the
     // contract, not the concrete `internal` impl. See EXT-010 in
     // docs/reviews/w5-prime-conflicts-external-review.md.
-    singleOf(::ConflictResolutionSnackbarRelay) bind ConflictSnackbarRelay::class
+    //
+    // Explicit `single<T> { … }` form (not `singleOf(::Impl)`) — the concrete
+    // class has a defaulted constructor parameter (`channel: Channel<Event> =
+    // Channel(BUFFERED)`, EXT-020 test seam). Koin's `singleOf` reflectively
+    // resolves EVERY constructor parameter from the graph and does NOT respect
+    // Kotlin default values: a `Channel<Event>` lookup with no binding throws
+    // `InstanceCreationException` at first `koinInject<ConflictSnackbarRelay>()`
+    // (Sync screen tap). The explicit lambda only resolves what we list, so the
+    // defaulted argument applies normally. See [[feedback_koin_singleof_default_params_trap]].
+    single<ConflictSnackbarRelay> {
+        ConflictResolutionSnackbarRelay(logger = get())
+    }
 }

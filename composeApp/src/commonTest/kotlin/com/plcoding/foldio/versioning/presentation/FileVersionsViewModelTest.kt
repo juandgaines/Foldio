@@ -760,8 +760,36 @@ class FileVersionsViewModelTest {
         val call = fakeEditor.downloaded.first()
         assertEquals(FILE_ID, call.fileId)
         assertEquals(past.id, call.versionId)
+        // Device-test 2.4 — SAF pre-fill is the original filename suffixed with
+        // `-v<N>` so multiple historical versions don't clobber each other in
+        // the user's Downloads folder. FILE_NAME = "Report.pdf"; past = v2.
+        assertEquals("Report-v2.pdf", call.displayName)
 
         job.cancel()
+    }
+
+    @Test
+    fun versionedDisplayNameAppliesSuffixBeforeExtension() {
+        // Pure unit test of the file-level `versionedDisplayName` helper backing
+        // device-test 2.4. Independent of the VM lifecycle — covers the
+        // filename-shape edge cases the helper's KDoc enumerates.
+        assertEquals("Markdown-v1.md", versionedDisplayName("Markdown.md", 1))
+        assertEquals("Markdown-v3.md", versionedDisplayName("Markdown.md", 3))
+        assertEquals(
+            "Makefile-v1",
+            versionedDisplayName("Makefile", 1),
+            "no extension → suffix at end",
+        )
+        assertEquals(
+            "archive.tar-v1.gz",
+            versionedDisplayName("archive.tar.gz", 1),
+            "multi-dot → last dot wins (Unix convention)",
+        )
+        assertEquals(
+            ".bashrc-v1",
+            versionedDisplayName(".bashrc", 1),
+            "leading-dot dotfile → treated as no-extension (preserves dot)",
+        )
     }
 
     @Test

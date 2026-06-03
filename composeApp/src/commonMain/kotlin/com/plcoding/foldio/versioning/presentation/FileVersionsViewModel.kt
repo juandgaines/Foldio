@@ -359,7 +359,14 @@ internal class FileVersionsViewModel(
     private suspend fun launchExternalDownload(version: Version) {
         val item = fileRepository.getCachedItem(fileId)
         val mimeType = item?.mimeType ?: DEFAULT_VIEW_MIME_TYPE
-        val displayName = item?.name ?: fileName
+        val originalName = item?.name ?: fileName
+        // Device-test 2.4: SAF save-as pre-fills the picker with this string.
+        // Suffix with the version number ("v1 = oldest, vN = current" per
+        // Version.versionNumber, monotonic per the spec) so users can keep
+        // multiple historical versions distinct in their Downloads folder.
+        // Applies to every download from the file-versions screen, including
+        // the current version, for naming consistency across the list.
+        val displayName = versionedDisplayName(originalName, version.versionNumber)
         try {
             when (
                 externalEditor.download(
@@ -603,6 +610,36 @@ internal class FileVersionsViewModel(
 
     private fun dispatch(event: FileVersionsEvent) {
         viewModelScope.launch { eventChannel.send(event) }
+    }
+}
+
+/**
+ * Append `-v<N>` before the last `.` (or to the end when there's no extension)
+ * so SAF save-as pre-fills with a version-tagged filename.
+ *
+ * Device-test 2.4 — without this suffix, every past-version Download pre-filled
+ * the original `Markdown.md`, forcing users to rename in the picker to avoid
+ * clobbering each other in the Downloads folder. Applies to current and past
+ * versions alike for naming consistency across the file-versions screen (the
+ * user explicitly chose "always suffix").
+ *
+ * Conventions:
+ *  - `Markdown.md`     v1 → `Markdown-v1.md`
+ *  - `Makefile`        v1 → `Makefile-v1`           (no extension)
+ *  - `archive.tar.gz`  v1 → `archive.tar-v1.gz`     (last dot wins — Unix)
+ *  - `.bashrc`         v1 → `.bashrc-v1`            (leading-dot dotfile; the
+ *    `dot >= 1` guard treats it as a no-extension name, preserving the dot.)
+ *
+ * File-level `internal` so unit tests can target the pure function directly
+ * without standing up the whole VM.
+ */
+internal fun versionedDisplayName(originalName: String, versionNumber: Int): String {
+    val dot = originalName.lastIndexOf('.')
+    val suffix = "-v$versionNumber"
+    return if (dot in 1 until originalName.length - 1) {
+        originalName.substring(0, dot) + suffix + originalName.substring(dot)
+    } else {
+        originalName + suffix
     }
 }
 
