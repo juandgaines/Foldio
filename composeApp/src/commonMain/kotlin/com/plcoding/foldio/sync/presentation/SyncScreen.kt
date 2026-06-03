@@ -270,11 +270,23 @@ fun SyncScreenContent(
         // WARN-2: retry-enqueue failures surface via SyncEvent.ShowError →
         // showSnackbar(FoldioSnackbarVisuals(kind = ERROR)). Route through the DS
         // FoldioSnackbar so the error chrome matches the rest of the app.
+        // AC-W5p-B-048: foreground conflict-detected snackbar carries an
+        // actionLabel ("Resolve"); wire it into the DS atom's SnackbarAction
+        // slot so the button renders. `performAction()` resumes the
+        // showSnackbar() call with SnackbarResult.ActionPerformed which the
+        // host (HomeNavGraph) translates into navigation.
         snackbarContent = { data ->
             val kind = (data.visuals as? FoldioSnackbarVisuals)?.kind ?: FoldioSnackbarKind.INFO
+            val actionLabel = data.visuals.actionLabel
             FoldioSnackbar(
                 message = data.visuals.message,
                 kind = kind,
+                action = actionLabel?.let { label ->
+                    com.plcoding.foldio.core.designsystem.components.SnackbarAction(
+                        label = label,
+                        onClick = { data.performAction() },
+                    )
+                },
             )
         },
         topBar = {

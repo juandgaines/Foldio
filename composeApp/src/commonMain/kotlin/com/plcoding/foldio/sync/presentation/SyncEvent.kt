@@ -24,4 +24,22 @@ sealed interface SyncEvent {
      * SSE clears it post-resolution.
      */
     data class OpenConflictResolution(val fileId: String) : SyncEvent
+
+    /**
+     * W5' (AC-W5p-B-048) — a brand-new conflict landed via SSE (or an
+     * existing conflict observation re-emitted with a previously-unseen fileId)
+     * while the Sync tab is foregrounded. The host renders a WARNING-kind
+     * snackbar with a "Resolve" action button; tapping the action opens the
+     * modal dialog for [fileId] (same path as [OpenConflictResolution]).
+     *
+     * Backlog discipline: the first observation snapshot at cold start is
+     * SEEDED into the dedup set without firing — only conflicts that arrive
+     * AFTER first observation trigger the snackbar (matches the
+     * first-emission flush pattern used for upload terminals,
+     * [[feedback_first_emission_flush_workinfos_flow]]).
+     */
+    data class ShowConflictDetectedSnackbar(
+        val fileId: String,
+        val displayName: String,
+    ) : SyncEvent
 }

@@ -809,6 +809,9 @@
 
     <!-- W5' foreground conflict-detected snackbar (Kind=WARNING + Resolve action). -->
     <string name="conflict_detected_foreground_snackbar">Conflict detected on %1$s</string>
+    <!-- Fallback when the conflicting file is not yet in the local cache so we
+         have no display name to substitute into the parameterised copy. -->
+    <string name="conflict_detected_foreground_snackbar_generic">Conflict detected on a file</string>
     <string name="conflict_resolve_action">Resolve</string>
 
     <!-- W5' inline-card warning banner on the Sync screen when there is at least

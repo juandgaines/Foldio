@@ -22,6 +22,9 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.compose.material3.SnackbarResult
 import com.plcoding.foldio.core.presentation.util.ObserveAsEvents
 import foldio.composeapp.generated.resources.Res
+import foldio.composeapp.generated.resources.conflict_detected_foreground_snackbar
+import foldio.composeapp.generated.resources.conflict_detected_foreground_snackbar_generic
+import foldio.composeapp.generated.resources.conflict_resolve_action
 import foldio.composeapp.generated.resources.files_batch_delete_error_plural
 import foldio.composeapp.generated.resources.files_batch_delete_error_singular
 import foldio.composeapp.generated.resources.files_batch_delete_inflight_plural
@@ -843,6 +846,8 @@ fun NavGraphBuilder.homeNavGraph(navController: NavController) {
 
             // W5a-3 (WARN-2): surface retry-enqueue failures as an error snackbar.
             // W5'  (AC-W5p-B-001): conflict-row taps surface the W5' modal dialog.
+            // W5'  (AC-W5p-B-048): foreground SSE conflict-detected → WARNING
+            // snackbar with a "Resolve" action that opens the same modal dialog.
             ObserveAsEvents(viewModel.events) { event ->
                 when (event) {
                     is SyncEvent.ShowError -> {
@@ -856,6 +861,34 @@ fun NavGraphBuilder.homeNavGraph(navController: NavController) {
                     }
                     is SyncEvent.OpenConflictResolution -> {
                         navController.navigate(ConflictResolutionRoute(fileId = event.fileId))
+                    }
+                    is SyncEvent.ShowConflictDetectedSnackbar -> {
+                        // Choose parameterised or generic copy depending on whether
+                        // the file name resolved by emit time (file_name_cache hit).
+                        val message = if (event.displayName.isNotBlank()) {
+                            getString(
+                                Res.string.conflict_detected_foreground_snackbar,
+                                event.displayName,
+                            )
+                        } else {
+                            getString(
+                                Res.string.conflict_detected_foreground_snackbar_generic,
+                            )
+                        }
+                        val resolveLabel = getString(Res.string.conflict_resolve_action)
+                        snackbarHostState.currentSnackbarData?.dismiss()
+                        val result = snackbarHostState.showSnackbar(
+                            FoldioSnackbarVisuals(
+                                message = message,
+                                kind = FoldioSnackbarKind.WARNING,
+                                actionLabel = resolveLabel,
+                            ),
+                        )
+                        if (result == SnackbarResult.ActionPerformed) {
+                            navController.navigate(
+                                ConflictResolutionRoute(fileId = event.fileId),
+                            )
+                        }
                     }
                 }
             }
