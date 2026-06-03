@@ -29,6 +29,8 @@ import io.ktor.http.ContentType
 import io.ktor.http.contentType
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.SerializationException
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
@@ -396,21 +398,32 @@ internal sealed interface UploadErrorCode : com.plcoding.foldio.core.domain.util
  * the ConflictRecord's EditEdit discriminator hangs on.
  */
 private fun parseVersionConflictDetected(payload: JsonObject): VersionConflictDetected? {
-    val fileId = payload["fileId"]?.jsonPrimitive?.content?.takeIf { it.isNotBlank() }
-        ?: return null
+    val fileId = payload.nonNullString("fileId") ?: return null
     val theirs = payload["theirs"] as? JsonObject ?: return null
-    val theirsVersionId = theirs["versionId"]?.jsonPrimitive?.content?.takeIf { it.isNotBlank() }
-        ?: return null
+    val theirsVersionId = theirs.nonNullString("versionId") ?: return null
     val mine = payload["mine"] as? JsonObject
     return VersionConflictDetected(
         fileId = fileId,
-        mineVersionId = mine?.get("versionId")?.jsonPrimitive?.content?.takeIf { it.isNotBlank() },
-        mineDeviceName = mine?.get("deviceName")?.jsonPrimitive?.content?.takeIf { it.isNotBlank() },
+        mineVersionId = mine?.nonNullString("versionId"),
+        mineDeviceName = mine?.nonNullString("deviceName"),
         mineSizeBytes = mine?.get("sizeBytes")?.jsonPrimitive?.longOrNull,
         theirsVersionId = theirsVersionId,
-        theirsDeviceName = theirs["deviceName"]?.jsonPrimitive?.content?.takeIf { it.isNotBlank() },
+        theirsDeviceName = theirs.nonNullString("deviceName"),
         theirsSizeBytes = theirs["sizeBytes"]?.jsonPrimitive?.longOrNull,
     )
+}
+
+/**
+ * Extract a non-null, non-blank string from a JSON object field. Filters out
+ * JSON null primitives — without the `JsonNull` check, `JsonPrimitive.content`
+ * on a JSON `null` value returns the LITERAL string "null", which then leaks
+ * into the UI as a literal "null" device name (caught by device-test 3.5
+ * screenshot regression).
+ */
+private fun JsonObject.nonNullString(key: String): String? {
+    val element: JsonElement = this[key] ?: return null
+    if (element is JsonNull) return null
+    return element.jsonPrimitive.content.takeIf { it.isNotBlank() }
 }
 
 /**

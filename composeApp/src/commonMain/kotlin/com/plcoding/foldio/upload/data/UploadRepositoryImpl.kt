@@ -951,6 +951,15 @@ internal class UploadRepositoryImpl(
     private suspend fun maybeRecordEditEditConflict(error: DataError) {
         val versionConflict = error as? UploadErrorCode.VersionConflict ?: return
         val details = versionConflict.conflictDetected ?: return
+        // Device-test 3.5 follow-up: the server's `mine.deviceName` is null at
+        // initiate-stage 409 (the client hadn't minted a version yet, so the
+        // server has no device label to echo back). But "mine" IS the current
+        // device — we have authoritative info via `deviceInfoProvider`. Fall
+        // back to that so the dialog shows the user's real device name
+        // instead of a blank cell. Server-provided value wins when it exists
+        // (e.g., 409 on /complete, where the server already wrote the row).
+        val mineDeviceName: String? = details.mineDeviceName
+            ?: deviceInfoProvider.getDeviceInfo().deviceName.takeIf { it.isNotBlank() }
         // CancellationException FIRST — see maybeSynthesizeDeletedElsewhere
         // above for the policy. CE extends Exception, so any other catch arm
         // would silently absorb it and break structured concurrency.
@@ -965,7 +974,7 @@ internal class UploadRepositoryImpl(
                 fileId = details.fileId,
                 theirsVersionId = details.theirsVersionId,
                 mineVersionId = details.mineVersionId,
-                mineDeviceName = details.mineDeviceName,
+                mineDeviceName = mineDeviceName,
                 theirsDeviceName = details.theirsDeviceName,
                 mineSizeBytes = details.mineSizeBytes,
                 theirsSizeBytes = details.theirsSizeBytes,

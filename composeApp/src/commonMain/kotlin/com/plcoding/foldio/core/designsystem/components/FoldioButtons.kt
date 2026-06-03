@@ -97,7 +97,19 @@ fun FoldioPrimaryButton(
                 strokeWidth = 2.dp
             )
         } else {
-            Text(text, style = size.labelStyle, maxLines = 1)
+            // softWrap = false: without it Compose word-wraps "Keep Mine" to a
+            // second line and then maxLines=1 clips "Mine" off, leaving just
+            // "Keep" visible. softWrap = false renders the whole label on one
+            // line; overflow Visible accepts a few px of horizontal overflow
+            // rather than clipping. Device-test screenshot regression on the
+            // W5' conflict dialog (3-button row in a 340dp dialog).
+            Text(
+                text = text,
+                style = size.labelStyle,
+                maxLines = 1,
+                softWrap = false,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Visible,
+            )
         }
     }
 }
@@ -140,7 +152,19 @@ fun FoldioSecondaryButton(
                 strokeWidth = 2.dp
             )
         } else {
-            Text(text, style = size.labelStyle, maxLines = 1)
+            // softWrap = false: without it Compose word-wraps "Keep Mine" to a
+            // second line and then maxLines=1 clips "Mine" off, leaving just
+            // "Keep" visible. softWrap = false renders the whole label on one
+            // line; overflow Visible accepts a few px of horizontal overflow
+            // rather than clipping. Device-test screenshot regression on the
+            // W5' conflict dialog (3-button row in a 340dp dialog).
+            Text(
+                text = text,
+                style = size.labelStyle,
+                maxLines = 1,
+                softWrap = false,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Visible,
+            )
         }
     }
 }
@@ -225,7 +249,19 @@ fun FoldioGhostButton(
                 strokeWidth = 2.dp
             )
         } else {
-            Text(text, style = size.labelStyle, maxLines = 1)
+            // softWrap = false: without it Compose word-wraps "Keep Mine" to a
+            // second line and then maxLines=1 clips "Mine" off, leaving just
+            // "Keep" visible. softWrap = false renders the whole label on one
+            // line; overflow Visible accepts a few px of horizontal overflow
+            // rather than clipping. Device-test screenshot regression on the
+            // W5' conflict dialog (3-button row in a 340dp dialog).
+            Text(
+                text = text,
+                style = size.labelStyle,
+                maxLines = 1,
+                softWrap = false,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Visible,
+            )
         }
     }
 }
