@@ -11,6 +11,10 @@ package com.plcoding.foldio.externaledit.domain
  *  - legacy `fileId` (Edit's original ADR-020 form) → current-version semantics
  *  - composite `"$fileId#$versionId"` (W5' preview pivot — #165 / #172) →
  *    past-version view / download
+ *
+ * **Source set:** `commonMain`. The grammar is pure Kotlin (`String`/`Char`
+ * ops only); placing it in `commonMain` keeps the doc-id contract reachable
+ * from any future iOS analog of the External-Edit pipeline (EXT-017).
  */
 
 /**
