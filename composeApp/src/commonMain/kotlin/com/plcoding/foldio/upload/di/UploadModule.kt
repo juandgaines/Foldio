@@ -57,6 +57,13 @@ val uploadModule = module {
             // version row renders the originating device under each
             // version.
             deviceInfoProvider = get(),
+            // D2 Path II provider — lambda indirection avoids a direct
+            // constructor cycle with `conflictsModule`
+            // (ConflictRepository → UploadRepository → ConflictRepository).
+            // Resolved at 404 time inside maybeSynthesizeDeletedElsewhere,
+            // well after module-load.
+            conflictRepositoryProvider = { get() },
+            logger = get(),
         )
     }
     single { get<FoldioDatabase>().pendingUploadDao() }

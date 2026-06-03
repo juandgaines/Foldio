@@ -2,6 +2,7 @@ package com.plcoding.foldio.upload.data
 
 import com.plcoding.foldio.upload.domain.BackgroundUploadScheduler
 
+import com.plcoding.foldio.conflicts.domain.ConflictRepository
 import com.plcoding.foldio.core.data.network.NetworkObserver
 import com.plcoding.foldio.deviceinfo.domain.DeviceInfoProvider
 import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
@@ -16,6 +17,7 @@ import com.plcoding.foldio.core.domain.crypto.sha256Hex
 import com.plcoding.foldio.core.domain.crypto.wrapDek
 import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.Result
+import com.plcoding.foldio.core.logging.FoldioLogger
 import com.plcoding.foldio.filemanagement.domain.Item
 import com.plcoding.foldio.upload.data.database.PendingUploadDao
 import com.plcoding.foldio.upload.data.database.PendingUploadEntity
@@ -109,6 +111,14 @@ internal class UploadRepositoryImpl(
     private val networkObserver: NetworkObserver,
     private val backgroundUploadScheduler: BackgroundUploadScheduler,
     private val deviceInfoProvider: DeviceInfoProvider,
+    /**
+     * Provider-style indirection so Koin's constructor graph doesn't see a
+     * direct cycle (`ConflictRepository -> UploadRepository -> ConflictRepository`).
+     * Path II is the only call site; it resolves the repo at 404 time, well
+     * after module load. See [maybeSynthesizeDeletedElsewhere].
+     */
+    private val conflictRepositoryProvider: () -> ConflictRepository,
+    private val logger: FoldioLogger,
     private val ciphertextDigestFactory: () -> CiphertextDigest = ::CiphertextDigest,
     private val uuidFactory: () -> String = { Uuid.random().toString() },
 ) : UploadRepository {
@@ -289,6 +299,13 @@ internal class UploadRepositoryImpl(
         val initiateResponse = when (val r = apiService.initiate(initiateRequest)) {
             is Result.Success -> r.data
             is Result.Failure -> {
+                // D2 Path II: 404 on initiate with an UPDATE upload
+                // (baseVersionId != null) and NO keepBothToken means the file
+                // was deleted server-side while our upload was queued.
+                // Synthesize the conflict BEFORE propagating the upload error
+                // so the user sees an actionable Discard / Save-as-new dialog
+                // alongside the failed pending row.
+                maybeSynthesizeDeletedElsewhere(initiateRequest, r.error)
                 withContext(NonCancellable) { tempCipherStore.delete(tempHandle) }
                 return Result.Failure(r.error.toUploadError())
             }
@@ -436,7 +453,13 @@ internal class UploadRepositoryImpl(
             val response = when (val r = apiService.initiate(request)) {
                 is Result.Success -> r.data
                 // Old row untouched on failure so the user can retry again.
-                is Result.Failure -> return@withContext Result.Failure(r.error.toUploadError())
+                is Result.Failure -> {
+                    // D2 Path II also fires on the re-initiate path: a Worker
+                    // re-opening a session after expiry can hit the same 404
+                    // race against a remote delete. Same precondition filter.
+                    maybeSynthesizeDeletedElsewhere(request, r.error)
+                    return@withContext Result.Failure(r.error.toUploadError())
+                }
             }
 
             val newId = response.uploadId
@@ -842,7 +865,49 @@ internal class UploadRepositoryImpl(
         progressEvents.tryEmit(progress)
     }
 
+    /**
+     * D2 Path II: synthesize a `DeletedElsewhere` conflict when
+     * `POST /uploads/initiate` returns 404 against an UPDATE upload and
+     * there's no keep-both token in flight.
+     *
+     * Preconditions (all must hold to fire the synthesis):
+     *  - `error == DataError.Remote.NOT_FOUND`,
+     *  - `request.baseVersionId != null` — a new-file upload (no base) can't
+     *    be a D2 race; the error is some other "no parent" / "vanished"
+     *    case the user surfaces differently,
+     *  - `request.keepBothToken == null` — the keep-both re-upload uses a
+     *    server-minted token; a 404 there is "token invalid", not a D2.
+     *
+     * Fire-and-forget: synthesis MUST NOT mask the upload error. The pending
+     * row stays + the upload error propagates to the Worker (terminal) as
+     * before; the conflict row appears alongside it.
+     */
+    private suspend fun maybeSynthesizeDeletedElsewhere(
+        request: InitiateUploadRequest,
+        error: DataError,
+    ) {
+        if (error != DataError.Remote.NOT_FOUND) return
+        if (request.baseVersionId == null) return
+        if (request.keepBothToken != null) return
+        runCatching {
+            conflictRepositoryProvider().synthesizeDeletedElsewhere(request.fileId)
+        }.onSuccess { r ->
+            if (r is Result.Failure) {
+                logger.warn(
+                    TAG,
+                    "D2 Path II synthesis returned Failure for ${request.fileId}: ${r.error}",
+                )
+            }
+        }.onFailure {
+            if (it is CancellationException) throw it
+            logger.warn(TAG, "D2 Path II synthesis threw for ${request.fileId}", it)
+        }
+    }
+
     private companion object {
+
+        const val TAG = "UploadRepository"
+
         /**
          * 1 GB — matches `foldio.upload.max-file-size-bytes` per
          * `docs/backend-api/04-upload-flow.md`. Pre-flight check only;
