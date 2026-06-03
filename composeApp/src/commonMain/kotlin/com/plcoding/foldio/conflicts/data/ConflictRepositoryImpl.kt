@@ -314,11 +314,13 @@ internal class ConflictRepositoryImpl(
             val baseVersionId = pending.baseVersionId
                 ?: return Result.Success(ConflictStatus.NO_CONFLICT)
 
-            val deviceLabel = when (deviceIdProvider.platform.wireValue) {
-                "android" -> "This Android device"
-                "ios" -> "This iPhone"
-                else -> "This device"
-            }
+            // EXT-014 — D2 synthesis must NOT generate user-visible English
+            // copy in the data layer (kmp-architecture rule). Persist the
+            // structured platform identifier instead; the VM resolves it to
+            // a localized `Res.string.device_label_*` resource at render
+            // time. `mineDeviceName` stays null on the D2 path — its
+            // non-null shape is reserved for the D1 wire-string flow where
+            // the backend supplies a per-model label.
             dao.upsert(
                 ConflictRecord(
                     fileId = fileId,
@@ -327,13 +329,14 @@ internal class ConflictRepositoryImpl(
                     kind = null,
                     status = ConflictRecord.STATUS_DETECTED,
                     detectedAt = clock.now().toString(),
-                    mineDeviceName = deviceLabel,
+                    mineDeviceName = null,
                     // No "theirs" in a DeletedElsewhere conflict — the
                     // other side IS the deletion. The dialog renders only
                     // the local cell.
                     theirsDeviceName = null,
                     mineSizeBytes = pending.plaintextSize,
                     theirsSizeBytes = null,
+                    minePlatform = deviceIdProvider.platform,
                 ).toEntity(),
             )
             logger.info(

@@ -763,8 +763,8 @@ internal object NoOpPendingUploadQuery : com.plcoding.foldio.upload.domain.Pendi
 /** Default test [com.plcoding.foldio.core.data.network.DeviceIdProvider] for
  *  the dispatcher tests that don't care about platform-specific labels. */
 internal object FakeDeviceIdProvider : com.plcoding.foldio.core.data.network.DeviceIdProvider {
-    override val platform: com.plcoding.foldio.core.data.network.DevicePlatform =
-        com.plcoding.foldio.core.data.network.DevicePlatform.ANDROID
+    override val platform: com.plcoding.foldio.core.domain.DevicePlatform =
+        com.plcoding.foldio.core.domain.DevicePlatform.ANDROID
     override fun deviceId(): String = "test-device-id"
 }
 

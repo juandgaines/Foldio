@@ -183,9 +183,17 @@ class ConflictRepositoryImplTest {
         assertEquals(999L, row.mineSizeBytes)
         assertNull(row.theirsSizeBytes, "no `theirs` side in a DeletedElsewhere conflict")
         assertNull(row.theirsVersionId)
-        assertTrue(
-            row.mineDeviceName?.contains("device", ignoreCase = true) == true,
-            "device label should be set, got: ${row.mineDeviceName}",
+        // EXT-014 — the D2 synthesis path persists the structured platform
+        // identifier on `minePlatform` rather than generating a hardcoded
+        // English `mineDeviceName` string. `FakeDeviceIdProvider` reports
+        // ANDROID, so the persisted value must be "ANDROID" (the enum's
+        // `.name`-encoded form). `mineDeviceName` must remain null — its
+        // non-null shape is reserved for the D1 wire-string path.
+        assertNull(row.mineDeviceName, "D2 row must not carry a hardcoded English label")
+        assertEquals(
+            com.plcoding.foldio.core.domain.DevicePlatform.ANDROID.name,
+            row.minePlatform,
+            "D2 synthesis must stamp the structured platform identifier",
         )
     }
 
@@ -495,11 +503,12 @@ private object NoOpFileRepository : FileRepository {
 }
 
 /** Test [com.plcoding.foldio.core.data.network.DeviceIdProvider] returning the
- *  ANDROID platform — the synthesizeDeletedElsewhere helper inspects
- *  `platform.wireValue` to derive a human-readable "mine" label. */
+ *  ANDROID platform — the synthesizeDeletedElsewhere helper reads
+ *  `platform` to stamp the persisted `ConflictRecord.minePlatform` field
+ *  (EXT-014 — replaces the previous wireValue-string-derived label). */
 private object FakeDeviceIdProvider : com.plcoding.foldio.core.data.network.DeviceIdProvider {
-    override val platform: com.plcoding.foldio.core.data.network.DevicePlatform =
-        com.plcoding.foldio.core.data.network.DevicePlatform.ANDROID
+    override val platform: com.plcoding.foldio.core.domain.DevicePlatform =
+        com.plcoding.foldio.core.domain.DevicePlatform.ANDROID
     override fun deviceId(): String = "test-device-id"
 }
 
