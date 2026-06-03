@@ -14,7 +14,7 @@ import org.koin.dsl.module
 
 val conflictsModule = module {
     single { get<FoldioDatabase>().conflictDao() }
-    single { ConflictApiService(httpClient = get()) }
+    singleOf(::ConflictApiService)
     single<ConflictRepository> {
         ConflictRepositoryImpl(
             dao = get(),
