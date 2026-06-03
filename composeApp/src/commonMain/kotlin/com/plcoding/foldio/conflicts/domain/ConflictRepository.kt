@@ -120,4 +120,48 @@ interface ConflictRepository {
     suspend fun synthesizeDeletedElsewhere(
         fileId: String,
     ): Result<ConflictStatus, ConflictResolutionError>
+
+    /**
+     * D1 EditEdit client-side synthesis from a 409 `FILE_VERSION_CONFLICT`
+     * response body. Writes a `ConflictRecord` to Room with
+     * `Detection.EditEdit(theirsVersionId)` so the Sync screen surfaces the
+     * conflict **immediately** off the 409 — the user no longer waits for the
+     * SSE `FILE_VERSION_CONFLICT_DETECTED` round-trip to surface the row on
+     * their own device. The SSE handler still drives cross-device fan-out
+     * unchanged; when it eventually arrives on the conflicted device, the
+     * upsert refreshes the same row by `fileId` PK (semantically identical
+     * data — backend fanned out the same wire payload).
+     *
+     * Called from `UploadRepositoryImpl` at the `/uploads/initiate` and
+     * `/uploads/{id}/complete` failure paths when the typed error is
+     * `UploadErrorCode.VersionConflict` AND the response body carries the
+     * structured `conflictDetected` block (spec-015+ servers always do; older
+     * servers fall back to the SSE-only path which still works via the
+     * dispatcher).
+     *
+     * Fire-and-forget at the call site — synthesis failure must NOT mask the
+     * upload error.
+     *
+     * @param fileId            target file the upload was hitting
+     * @param theirsVersionId   the server's current version (the side the
+     *                          server kept; non-null per the 409 contract)
+     * @param mineVersionId     the local pending version (often null at
+     *                          initiate-stage 409 — the client hadn't minted
+     *                          one yet)
+     * @param mineDeviceName    free-form device label for the local side
+     *                          (often null at initiate-stage 409)
+     * @param theirsDeviceName  free-form device label for the server side
+     *                          (e.g. "Pixel 7", "iPhone 14 Pro")
+     * @param mineSizeBytes     plaintext size the client tried to upload
+     * @param theirsSizeBytes   plaintext size of the server's current version
+     */
+    suspend fun recordEditEditConflict(
+        fileId: String,
+        theirsVersionId: String,
+        mineVersionId: String?,
+        mineDeviceName: String?,
+        theirsDeviceName: String?,
+        mineSizeBytes: Long?,
+        theirsSizeBytes: Long?,
+    ): Result<Unit, ConflictResolutionError>
 }

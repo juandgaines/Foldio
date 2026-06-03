@@ -283,6 +283,38 @@ The W5'-era refactor (EXT-005) tightened this further by introducing the **`Save
 
 **Future evolution.** If a second screen ever needs to drive a save-as picker (e.g., a non-Main host activity), the bridge generalises trivially — `bindLauncher` accepts the new lambda, the new Activity owns the launcher registration. The bridge itself is host-agnostic.
 
+### Fire-and-forget synthesis helpers — exception policy
+
+`UploadRepositoryImpl` has two fire-and-forget helpers that lift conflicts out of the upload-failure path into the `ConflictRepository` store:
+
+- `maybeSynthesizeDeletedElsewhere(request, error)` — D2 Path II / III: synthesizes a `DeletedElsewhere` conflict on 404 against an update upload.
+- `maybeRecordEditEditConflict(error)` — D1: synthesizes an `EditEdit` conflict on 409 `FILE_VERSION_CONFLICT` so the Sync screen lights up off the 409 immediately, without waiting for the SSE round-trip (fix loop 1i, device-test 3.5).
+
+Both share the same contract: synthesize the conflict, log any failure, and **never propagate an error back into the upload-failure path** (which is already returning a typed `UploadError` for the caller). Structurally that's a try/catch with logging-only catches. The exception-handling shape is constrained by two non-negotiables:
+
+1. **`runCatching` is forbidden in these helpers.** It catches `Throwable` (including `CancellationException`) and laundering CE into a `Result.Failure` breaks structured concurrency — the caller's scope can no longer tear down children on a cancel. The `.onFailure { if (it is CancellationException) throw it; … }` rethrow pattern is too late — CE has already been laundered. See memory rule `[[feedback_avoid_runcatching_swallows_cancellation]]`.
+
+2. **The typed catch chain MUST start with `catch (CancellationException) { throw e }`.** `CancellationException` extends `IllegalStateException` → `RuntimeException` → `Exception`. ANY broader catch arm (`Exception`, `Throwable`, `IllegalStateException`) absorbs CE silently. The CE arm must short-circuit FIRST, before any other matching type sees the exception.
+
+The canonical shape for both helpers:
+
+```kotlin
+try {
+    val r = conflictRepositoryProvider().synthesize…(…)
+    if (r is Result.Failure) logger.warn(TAG, "synthesis returned Failure: ${r.error}")
+} catch (e: CancellationException) {
+    throw e                                  // FIRST
+} catch (e: IllegalStateException) {
+    logger.warn(TAG, "…", e)                 // Koin / Room internal
+} catch (e: Exception) {
+    logger.warn(TAG, "…", e)                 // defensive catch-all
+}
+```
+
+The `IllegalStateException` arm names the realistic source of the throw (Koin resolution edge case in the `conflictRepositoryProvider` lambda, or Room/SQLite internal error). The `Exception` arm is the defensive catch-all for any other infra failure; both arms log + swallow because the helper is fire-and-forget and the upload-error propagation continues regardless.
+
+This pattern applies to any future fire-and-forget conflict synthesis we add (e.g., if we ever synthesize from a `/uploads/chunks` 409, or from a server-pushed reconcile event).
+
 ### Editor compatibility (the real constraint)
 In-place write-back over a handed `ACTION_EDIT` content URI is **editor-dependent and outside our control** — we grant write and advertise `FLAG_SUPPORTS_WRITE`, but the editor decides whether to open for write. The table below lists ONLY editors that have been **device-verified** in this session; assumptions about other editors are explicitly out — when someone tests a new one, add a row with the date.
 

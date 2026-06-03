@@ -1230,5 +1230,20 @@ internal class RecordingConflictRepository : com.plcoding.foldio.conflicts.domai
         if (throwOnSynthesize) error("simulated synthesize failure")
         return nextSynthesizeResult
     }
+
+    /** Records every D1 synthesis call so tests can assert the 409 path fires. */
+    val recordEditEditCalls: MutableList<String> = mutableListOf()
+    override suspend fun recordEditEditConflict(
+        fileId: String,
+        theirsVersionId: String,
+        mineVersionId: String?,
+        mineDeviceName: String?,
+        theirsDeviceName: String?,
+        mineSizeBytes: Long?,
+        theirsSizeBytes: Long?,
+    ): Result<Unit, com.plcoding.foldio.conflicts.domain.ConflictResolutionError> {
+        recordEditEditCalls += fileId
+        return Result.Success(Unit)
+    }
 }
 

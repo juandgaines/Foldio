@@ -1585,6 +1585,15 @@ private class FakeConflictRepository(
         com.plcoding.foldio.core.domain.util.Result.Success(
             com.plcoding.foldio.conflicts.domain.ConflictStatus.NO_CONFLICT,
         )
+    override suspend fun recordEditEditConflict(
+        fileId: String,
+        theirsVersionId: String,
+        mineVersionId: String?,
+        mineDeviceName: String?,
+        theirsDeviceName: String?,
+        mineSizeBytes: Long?,
+        theirsSizeBytes: Long?,
+    ) = com.plcoding.foldio.core.domain.util.Result.Success(Unit)
 }
 
 /**

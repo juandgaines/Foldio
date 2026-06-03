@@ -218,3 +218,40 @@ Both `ConflictRepositoryImpl` and `SyncEventDispatcher` reach into `upload/data/
 3. `ConflictRepositoryImpl` and `SyncEventDispatcher` swap their constructor types from `PendingUploadDao` → `PendingUploadQuery`. Drop the cross-feature data import.
 
 Both call sites use only `findByFileId` (verified by the reviewer); no other methods need exposing today.
+
+---
+
+## Round 6 — re-trigger after ADR-020 doc commits (HEAD `6f68a6c`)
+
+The fork claude-review CI ran on the three docs/ADR-020 commits (`72cc896`, `27bf71d`, `6f68a6c`) and surfaced **4 new architectural P1 findings** — all real, all keep. These weren't caught by prior rounds because the surfaces only became scrutinised after EXT-006 (which moved doc-id helpers) and EXT-010 (which introduced the `SafSaveAsBridge` interface split) settled.
+
+| ID | Bucket | Severity | File:Line | Title |
+|---|---|---|---|---|
+| EXT-017 | architecture | **P1** | `composeApp/src/androidMain/.../externaledit/domain/ExternalEditDocId.kt:41` | Pure-Kotlin helper placed in `androidMain` — invisible to iOS |
+| EXT-018 | architecture | **P1** | `composeApp/src/androidMain/.../externaledit/data/SafSaveAsBridge.kt:39` | Data class not `internal` — `MainActivity` injects concrete data type |
+| EXT-019 | architecture | **P1** | `composeApp/src/commonMain/.../conflicts/data/database/Migration_9_10.kt:1` | Room migrations placed in feature module; `core:database` must reach into a feature |
+| EXT-020 | reliability | **P1** | `composeApp/src/commonMain/.../conflicts/presentation/ConflictResolutionSnackbarRelay.kt:35` | `trySend` result discarded — snackbar can vanish silently |
+
+### EXT-017 — Move `ExternalEditDocId` to `commonMain`
+
+After EXT-006 relocated `composeDocId` / `parseDocId` from data → domain, the file landed at `composeApp/src/androidMain/kotlin/com/plcoding/foldio/externaledit/domain/ExternalEditDocId.kt`. The file has zero Android imports — pure `String`/`Char` operations. Move to `composeApp/src/commonMain/kotlin/com/plcoding/foldio/externaledit/domain/ExternalEditDocId.kt` so any future iOS `ExternalEditor` impl can reuse the same doc-id grammar.
+
+**Fix scope (shared-dev):** package + file move; update imports in `FoldioDocumentsProvider` + `ExternalEditCoordinator` + `AndroidExternalEditor` + tests.
+
+### EXT-018 — `SafSaveAsBridge` not `internal`; MainActivity reaches across layers
+
+`SafSaveAsBridge` (after EXT-005) implements `SaveAsPicker` and is wired in `MainActivity.onCreate` via Koin. The problem: `MainActivity` injects it by the **concrete data type** because `bindLauncher`/`unbindLauncher`/`deliverResult` are NOT on the `SaveAsPicker` interface — they're Activity-lifecycle methods. So Presentation reaches into `data/` directly for a concrete class, violating "Presentation NEVER depends on data directly — only through domain interfaces."
+
+**Fix scope (android-dev):** introduce a second platform interface `ActivitySaveAsBridge` (or similar) in `composeApp/src/androidMain/kotlin/com/plcoding/foldio/externaledit/domain/` exposing only the lifecycle methods. `SafSaveAsBridge` implements both `SaveAsPicker` (for `AndroidExternalEditor`) AND `ActivitySaveAsBridge` (for `MainActivity`). Mark `SafSaveAsBridge` `internal`. Koin binds the same concrete to both interface keys.
+
+### EXT-019 — Room migrations in feature module reverse the dep direction
+
+`MIGRATION_9_10` lives in `composeApp/src/commonMain/kotlin/com/plcoding/foldio/conflicts/data/database/Migration_9_10.kt`. Same for `MIGRATION_10_11`. Both must be referenced from `FoldioDatabase` (in `core/database/`), so `core` ends up importing from a feature — exactly the dependency direction CLAUDE.md prohibits.
+
+**Fix scope (shared-dev):** move both `Migration_9_10.kt` and `Migration_10_11.kt` to `composeApp/src/commonMain/kotlin/com/plcoding/foldio/core/database/migrations/` (or wherever `core/database/` puts migrations — verify the existing pattern). Update package declarations + the `addMigrations(...)` references in `FoldioDatabase`/`CoreModule`. Pure relocation; no behavior change.
+
+### EXT-020 — `trySend` result discarded in `ConflictResolutionSnackbarRelay`
+
+`channel.trySend(event)` returns a `ChannelResult<Unit>`. If the channel is closed or the buffer is exhausted, the send silently drops — and a resolution-outcome snackbar (success / error) is the **only** user-visible feedback for conflict resolution. CLAUDE.md cross-cutting: "Surface failures with actionable recovery."
+
+**Fix scope (presentation-dev):** at minimum, attach `.onFailure { logger.warn(...) }` so a missed send is observable. Optional: switch from `trySend` to a suspending `send` if the relay is called from a coroutine context that can suspend (verify the call site).

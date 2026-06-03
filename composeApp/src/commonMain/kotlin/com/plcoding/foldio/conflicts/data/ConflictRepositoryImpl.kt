@@ -353,6 +353,58 @@ internal class ConflictRepositoryImpl(
         }
     }
 
+    override suspend fun recordEditEditConflict(
+        fileId: String,
+        theirsVersionId: String,
+        mineVersionId: String?,
+        mineDeviceName: String?,
+        theirsDeviceName: String?,
+        mineSizeBytes: Long?,
+        theirsSizeBytes: Long?,
+    ): Result<Unit, ConflictResolutionError> {
+        // D1 client-side synthesis from a 409 FILE_VERSION_CONFLICT response.
+        // Mirrors what SyncEventDispatcher.handleConflictDetected writes when
+        // the parallel SSE arrives — letting the Sync screen light up off the
+        // 409 immediately, without waiting for the SSE round-trip. The SSE
+        // upsert later overwrites this row by the `fileId` PK (semantically
+        // identical wire data), so the two paths converge.
+        //
+        // The D1 wire flow keeps the backend-supplied device labels verbatim
+        // in [mineDeviceName] / [theirsDeviceName] — distinct from D2 where the
+        // local synthesis must use [minePlatform] (no English copy in data).
+        // EXT-014: D1 uses the wire string; minePlatform stays null here.
+        return try {
+            dao.upsert(
+                ConflictRecord(
+                    fileId = fileId,
+                    mineVersionId = mineVersionId,
+                    detection = ConflictRecord.Detection.EditEdit(
+                        theirsVersionId = theirsVersionId,
+                    ),
+                    kind = null,
+                    status = ConflictRecord.STATUS_DETECTED,
+                    detectedAt = clock.now().toString(),
+                    mineDeviceName = mineDeviceName,
+                    theirsDeviceName = theirsDeviceName,
+                    mineSizeBytes = mineSizeBytes,
+                    theirsSizeBytes = theirsSizeBytes,
+                    minePlatform = null,
+                ).toEntity(),
+            )
+            logger.info(
+                tag = TAG,
+                message = "Recorded EditEdit conflict from 409 for fileId=$fileId " +
+                    "(theirsVersionId=$theirsVersionId mineVersionId=$mineVersionId)",
+            )
+            Result.Success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            logger.warn(TAG, "recordEditEditConflict failed for $fileId", e)
+            Result.Failure(ConflictResolutionError.Unknown(e.message))
+        }
+    }
+
     /**
      * Cancels the most recent pending upload session for [fileId] (if any),
      * removes the row from `pending_uploads`, and is a no-op when none

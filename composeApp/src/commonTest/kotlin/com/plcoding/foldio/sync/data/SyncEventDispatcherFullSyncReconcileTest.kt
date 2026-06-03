@@ -233,6 +233,15 @@ private class ReconcileRecordingConflictRepository : ConflictRepository {
         synthesizeCalls += fileId
         return Result.Success(ConflictStatus.CONFLICT)
     }
+    override suspend fun recordEditEditConflict(
+        fileId: String,
+        theirsVersionId: String,
+        mineVersionId: String?,
+        mineDeviceName: String?,
+        theirsDeviceName: String?,
+        mineSizeBytes: Long?,
+        theirsSizeBytes: Long?,
+    ): Result<Unit, ConflictResolutionError> = Result.Success(Unit)
 }
 
 /**

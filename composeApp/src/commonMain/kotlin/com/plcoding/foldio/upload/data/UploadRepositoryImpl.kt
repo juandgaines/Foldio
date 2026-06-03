@@ -306,6 +306,11 @@ internal class UploadRepositoryImpl(
                 // so the user sees an actionable Discard / Save-as-new dialog
                 // alongside the failed pending row.
                 maybeSynthesizeDeletedElsewhere(initiateRequest, r.error)
+                // D1 path: 409 FILE_VERSION_CONFLICT carries the structured
+                // `conflictDetected` block — synthesize a local ConflictRecord
+                // off the 409 so the Sync screen lights up immediately, no SSE
+                // round-trip needed. Idempotent vs the SSE-driven upsert.
+                maybeRecordEditEditConflict(r.error)
                 withContext(NonCancellable) { tempCipherStore.delete(tempHandle) }
                 return Result.Failure(r.error.toUploadError())
             }
@@ -458,6 +463,10 @@ internal class UploadRepositoryImpl(
                     // re-opening a session after expiry can hit the same 404
                     // race against a remote delete. Same precondition filter.
                     maybeSynthesizeDeletedElsewhere(request, r.error)
+                    // D1: a re-initiate can also hit a 409 if the file was
+                    // updated by another device between the first attempt and
+                    // the retry. Surface the local conflict row off the body.
+                    maybeRecordEditEditConflict(r.error)
                     return@withContext Result.Failure(r.error.toUploadError())
                 }
             }
@@ -849,10 +858,16 @@ internal class UploadRepositoryImpl(
             // The S3-object-gone 500 already arrives mapped as
             // UploadErrorCode.SessionExpired (UploadApiService.complete) and
             // flows through toUploadError() -> SessionExpired below.
-            is Result.Failure -> Result.Failure(
-                if (r.error == DataError.Remote.NOT_FOUND) UploadError.SessionExpired
-                else r.error.toUploadError(),
-            )
+            is Result.Failure -> {
+                // D1: a 409 on /complete is the "finalised under another
+                // device's racing complete" path — same conflict body shape as
+                // initiate. Synthesize off the body before propagating.
+                maybeRecordEditEditConflict(r.error)
+                Result.Failure(
+                    if (r.error == DataError.Remote.NOT_FOUND) UploadError.SessionExpired
+                    else r.error.toUploadError(),
+                )
+            }
         }
     }
 
@@ -889,18 +904,84 @@ internal class UploadRepositoryImpl(
         if (error != DataError.Remote.NOT_FOUND) return
         if (request.baseVersionId == null) return
         if (request.keepBothToken != null) return
-        runCatching {
-            conflictRepositoryProvider().synthesizeDeletedElsewhere(request.fileId)
-        }.onSuccess { r ->
+        // CancellationException FIRST — it extends IllegalStateException →
+        // RuntimeException → Exception, so any later catch arm (including
+        // the IllegalStateException one below and the Exception one below
+        // that) would absorb it and break structured concurrency.
+        // Memory rule [[feedback_avoid_runcatching_swallows_cancellation]].
+        // Possible non-cancellation throws:
+        //  - IllegalStateException — Koin resolution edge case (singleton
+        //    provider lambda) or Room/SQLite internal error.
+        //  - Generic Exception — defensive catch-all for any other infra
+        //    failure; the synthesis is fire-and-forget so logging + swallowing
+        //    is the correct policy (the upload error still propagates).
+        try {
+            val r = conflictRepositoryProvider().synthesizeDeletedElsewhere(request.fileId)
             if (r is Result.Failure) {
                 logger.warn(
                     TAG,
                     "D2 Path II synthesis returned Failure for ${request.fileId}: ${r.error}",
                 )
             }
-        }.onFailure {
-            if (it is CancellationException) throw it
-            logger.warn(TAG, "D2 Path II synthesis threw for ${request.fileId}", it)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: IllegalStateException) {
+            logger.warn(TAG, "D2 Path II synthesis IllegalStateException for ${request.fileId}", e)
+        } catch (e: Exception) {
+            logger.warn(TAG, "D2 Path II synthesis threw for ${request.fileId}", e)
+        }
+    }
+
+    /**
+     * D1: synthesize a local `ConflictRecord` from a 409 `FILE_VERSION_CONFLICT`
+     * response so the Sync screen lights up immediately, without waiting for
+     * the SSE `FILE_VERSION_CONFLICT_DETECTED` round-trip. Called at every
+     * `/uploads/initiate` and `/uploads/{id}/complete` failure path on the
+     * conflicted device.
+     *
+     * The SSE handler on `SyncEventDispatcher` continues to drive cross-device
+     * fan-out unchanged; when it later arrives on the conflicted device, the
+     * upsert refreshes the same row by `fileId` PK (semantically identical
+     * wire data).
+     *
+     * Fire-and-forget — synthesis MUST NOT mask the upload error. Skipped
+     * silently when the 409 body lacks the structured `conflictDetected` block
+     * (older servers; the SSE-only path still works).
+     */
+    private suspend fun maybeRecordEditEditConflict(error: DataError) {
+        val versionConflict = error as? UploadErrorCode.VersionConflict ?: return
+        val details = versionConflict.conflictDetected ?: return
+        // CancellationException FIRST — see maybeSynthesizeDeletedElsewhere
+        // above for the policy. CE extends Exception, so any other catch arm
+        // would silently absorb it and break structured concurrency.
+        // Memory rule [[feedback_avoid_runcatching_swallows_cancellation]].
+        try {
+            val r = conflictRepositoryProvider().recordEditEditConflict(
+                // fileId is required on the wire (parseVersionConflictDetected
+                // returns null otherwise) — taking it from the payload keeps
+                // the helper callable from any failure path regardless of
+                // local-variable scope (the /complete path doesn't have fileId
+                // in its `finalize` signature).
+                fileId = details.fileId,
+                theirsVersionId = details.theirsVersionId,
+                mineVersionId = details.mineVersionId,
+                mineDeviceName = details.mineDeviceName,
+                theirsDeviceName = details.theirsDeviceName,
+                mineSizeBytes = details.mineSizeBytes,
+                theirsSizeBytes = details.theirsSizeBytes,
+            )
+            if (r is Result.Failure) {
+                logger.warn(
+                    TAG,
+                    "D1 conflict synthesis returned Failure for ${details.fileId}: ${r.error}",
+                )
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: IllegalStateException) {
+            logger.warn(TAG, "D1 conflict synthesis IllegalStateException for ${details.fileId}", e)
+        } catch (e: Exception) {
+            logger.warn(TAG, "D1 conflict synthesis threw for ${details.fileId}", e)
         }
     }
 

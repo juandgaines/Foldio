@@ -3,6 +3,7 @@ package com.plcoding.foldio.sync.data
 import androidx.paging.PagingData
 import com.plcoding.foldio.conflicts.domain.ConflictRecord
 import com.plcoding.foldio.conflicts.domain.ConflictRepository
+import com.plcoding.foldio.conflicts.domain.ConflictResolutionError
 import com.plcoding.foldio.core.domain.storage.StorageUsage
 import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.EmptyResult
@@ -225,6 +226,15 @@ private class D2RecordingConflictRepository : ConflictRepository {
     override suspend fun saveAsNew(fileId: String) = Result.Success(Unit)
     override suspend fun synthesizeDeletedElsewhere(fileId: String) =
         nextSynthesizeResult.also { synthesizeCalls += fileId }
+    override suspend fun recordEditEditConflict(
+        fileId: String,
+        theirsVersionId: String,
+        mineVersionId: String?,
+        mineDeviceName: String?,
+        theirsDeviceName: String?,
+        mineSizeBytes: Long?,
+        theirsSizeBytes: Long?,
+    ): Result<Unit, ConflictResolutionError> = Result.Success(Unit)
 }
 
 private class D2FakeSyncRepository(

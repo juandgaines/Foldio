@@ -387,4 +387,13 @@ private object BatchNoOpConflictRepository : com.plcoding.foldio.conflicts.domai
     override suspend fun saveAsNew(fileId: String) = Result.Success(Unit)
     override suspend fun synthesizeDeletedElsewhere(fileId: String) =
         Result.Success(com.plcoding.foldio.conflicts.domain.ConflictStatus.NO_CONFLICT)
+    override suspend fun recordEditEditConflict(
+        fileId: String,
+        theirsVersionId: String,
+        mineVersionId: String?,
+        mineDeviceName: String?,
+        theirsDeviceName: String?,
+        mineSizeBytes: Long?,
+        theirsSizeBytes: Long?,
+    ) = Result.Success(Unit)
 }
