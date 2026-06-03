@@ -41,6 +41,112 @@ This is the actual handshake — how a foreign app receives, edits, and returns 
 - **Binary/image, network path** (`*.png`, view, 2026-05-27): cache MISS → `loadPlaintext` fetched a 115174-B envelope → decrypted 115146 B → opened `writable=false` (view-only) → no version. Confirms decrypt-on-access works for binary + the network leg ✅.
 - **Acode device re-verification** (`file.txt`, `com.foxdebug.acodefree`, 2026-05-28): `ACTION_EDIT` → `openDocument mode='r' writable=false` → decrypted 66 B → close with `writable=false`, no version. **Acode is read-only for ACTION_EDIT content URIs** — same behaviour as Markdown Editor. (The user re-verified with QuickEdit in the same session, which still opens `mode='rwt'` and rounds the edit through cleanly — `tempSizeOnClose=76`.)
 
+### `AndroidExternalEditor` — the app-facing Android entry point
+
+`AndroidExternalEditor` (`externaledit/domain/AndroidExternalEditor.kt`) is the Android `actual` for the commonMain `ExternalEditor` interface. Feature ViewModels (`FileBrowserViewModel`, `HomeViewModel`, `RecentsViewModel`, `FileVersionsViewModel`) inject `ExternalEditor` — on Android, Koin resolves to this class; on iOS, to `IosExternalEditor` (currently FAILED stubs per ADR-020's parity gap).
+
+```kotlin
+internal class AndroidExternalEditor(
+    private val context: Context,
+    private val activityHolder: BiometricActivityHolder,
+    private val saveAsPicker: SaveAsPicker,
+    private val applicationScope: CoroutineScope,
+    private val dispatchers: DispatcherProvider,
+    private val logger: FoldioLogger,
+) : ExternalEditor
+```
+
+**Why `internal class` in `externaledit/domain/`:** the commonMain `ExternalEditor` interface is the only callable surface for the app. `AndroidExternalEditor` is the platform-specific implementation — features should depend on the interface, not the impl. Marking it `internal` keeps it scoped to the `externaledit` module on Android.
+
+**Three suspend entry points** — each fires a distinct SAF intent over the same `FoldioDocumentsProvider`:
+
+| Method | Intent | Grant | Doc-id shape | Close semantics |
+|---|---|---|---|---|
+| `edit(fileId, versionId, …)` | `ACTION_EDIT` | `FLAG_GRANT_READ_URI_PERMISSION \| FLAG_GRANT_WRITE_URI_PERMISSION` | `fileId` (legacy, current-version) | Editor close → provider's close-listener mints new version (writable close-with-no-error branch) |
+| `view(fileId, versionId, …)` | `ACTION_VIEW` | `FLAG_GRANT_READ_URI_PERMISSION` only | `"$fileId#$versionId"` (composite, past-version) | Read-only open → provider's close-listener runs the `discard` branch unconditionally. **The R-only grant is the load-bearing security contract for the preview pivot** — even if the editor app tried to mutate, the OS refuses write through the URI permission alone. |
+| `download(fileId, versionId, …)` | `ACTION_CREATE_DOCUMENT` (via `SaveAsPicker`) | N/A — user picks a destination URI directly | `"$fileId#$versionId"` for reading the source via the provider | No close-listener involvement — the editor doesn't open our document. We stream plaintext from the provider's read-only fd straight into the user-picked destination via `ContentResolver.openOutputStream`. |
+
+**Shared `launchFromForegroundOrAppContext` helper** (used by `edit` + `view`, NOT `download`):
+
+```kotlin
+private fun launchFromForegroundOrAppContext(intent: Intent): LaunchOutcome {
+    val activity = activityHolder.current()           // BiometricActivityHolder
+    return try {
+        if (activity != null) activity.startActivity(intent)
+        else context.startActivity(intent)            // FLAG_ACTIVITY_NEW_TASK enabled
+        LaunchOutcome.LAUNCHED
+    } catch (e: ActivityNotFoundException) { LaunchOutcome.NO_APP }
+    catch (e: Exception) { LaunchOutcome.FAILED }
+}
+```
+
+The Activity-or-context dance reuses `BiometricActivityHolder` (the same `WeakReference<FragmentActivity>` holder `MasterKeyStore` uses — see the `SafSaveAsBridge` section below for the same pattern variant). Preferring the foregrounded Activity keeps the chooser as a clean task; the context fallback only fires if the app is backgrounded between the user's tap and the launch.
+
+**`download` does NOT use the helper** because `ACTION_CREATE_DOCUMENT` needs an `ActivityResultLauncher` (Activity-lifecycle-scoped), which is exactly what `SaveAsPicker` (and its `SafSaveAsBridge` impl below) handles. The save-as flow is fundamentally different — it doesn't fire-and-forget an intent; it suspends until the user picks a destination, then streams.
+
+**MIME consistency — the chooser/provider/grant must agree:**
+
+```kotlin
+private fun resolveMimeFor(providedMime: String, displayName: String): String {
+    val ext = displayName.substringAfterLast('.', "").lowercase()
+    val derivedFromExt = ext.takeIf { it.isNotEmpty() }
+        ?.let { MimeTypeMap.getSingleton().getMimeTypeFromExtension(it) }
+    return providedMime
+        .takeIf { it.isNotBlank() && it != GENERIC_MIME }   // application/octet-stream is too vague
+        ?: derivedFromExt
+        ?: WILDCARD_MIME                                      // */* — OS offers every app
+}
+```
+
+The same resolution is duplicated inside `FoldioDocumentsProvider.resolveMime` so the editor app sees the same content type it was picked for. If the two ever drift, the chooser would show editors that the provider then refuses to open under that MIME (silent mismatch). Worth a future consolidation into a shared helper.
+
+**Up-front `NO_APP` detection:**
+
+```kotlin
+val handlers = context.packageManager.queryIntentActivities(intent, 0)
+if (handlers.isEmpty()) {
+    logger.warn("no external editor for effectiveMime=$effectiveMime …")
+    return EditLaunchResult.NO_APP
+}
+```
+
+`queryIntentActivities` runs BEFORE `startActivity`. An empty handler list returns `NO_APP` synchronously instead of dead-ending the user at an empty chooser. The list is also logged with package names so a confused user report ("no app found") is debuggable from logcat without device reproduction.
+
+**Doc-id builder variants:**
+
+```kotlin
+private fun buildDocumentUri(fileId: String): Uri =
+    DocumentsContract.buildDocumentUri("${context.packageName}.edithub", fileId)
+
+private fun buildDocumentUri(fileId: String, versionId: String): Uri =
+    DocumentsContract.buildDocumentUri("${context.packageName}.edithub", composeDocId(fileId, versionId))
+```
+
+The `composeDocId` helper (EXT-006 / EXT-017 promotion) is the single canonical encoder; the provider's `parseDocId` is its inverse. Both live in `externaledit/domain/` so the encode/parse pair stays in one place — the Edit flow uses the fileId-only form for back-compat with the original ADR-020 docId shape, while View/Download use the composite form for past-version semantics.
+
+**Download stream pipeline:**
+
+```kotlin
+private fun copyDecryptedTo(resolver: ContentResolver, source: Uri, destination: Uri) {
+    resolver.openInputStream(source).use { reader ->         // provider decrypts on the fly
+        resolver.openOutputStream(destination).use { writer -> // user's chosen URI
+            reader.copyTo(writer, bufferSize = COPY_BUFFER_SIZE)
+            writer.flush()
+        }
+    }
+}
+```
+
+The provider's `openDocument(MODE_READ_ONLY)` decrypts on the fly (cache-first via `DownloadCacheStore`, network fallback via `FileContentResolver`); the InputStream we read from is the plaintext, never ciphertext. `dispatchers.io` wraps the copy. Plaintext bytes are streamed (64 KiB buffer) — never logged, never held in memory beyond the buffer, never landed in any shared location besides the user's explicit destination.
+
+**Diagnostic logging — every launch:**
+
+```kotlin
+logger.info("external-edit ext=$ext providedMime=$mime effectiveMime=$resolved handlers=$count [$packages]")
+```
+
+Same shape for `edit`/`view`/`download`. Tag is `"ExternalEdit"`. Makes per-flow regressions visible in `adb logcat -s ExternalEdit:*` without needing to attach a debugger or rerun.
+
 ### `FoldioDocumentsProvider` — the OS-facing entry point
 
 `FoldioDocumentsProvider` (`externaledit/data/FoldioDocumentsProvider.kt`) is the Android-side surface — the one class the OS actually constructs and binds. Everything else in `externaledit/` is reached *through* this provider via the coordinator-as-delegate pattern below.
