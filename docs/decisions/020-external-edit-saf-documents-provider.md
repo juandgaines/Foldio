@@ -41,6 +41,35 @@ This is the actual handshake — how a foreign app receives, edits, and returns 
 - **Binary/image, network path** (`*.png`, view, 2026-05-27): cache MISS → `loadPlaintext` fetched a 115174-B envelope → decrypted 115146 B → opened `writable=false` (view-only) → no version. Confirms decrypt-on-access works for binary + the network leg ✅.
 - **Acode device re-verification** (`file.txt`, `com.foxdebug.acodefree`, 2026-05-28): `ACTION_EDIT` → `openDocument mode='r' writable=false` → decrypted 66 B → close with `writable=false`, no version. **Acode is read-only for ACTION_EDIT content URIs** — same behaviour as Markdown Editor. (The user re-verified with QuickEdit in the same session, which still opens `mode='rwt'` and rounds the edit through cleanly — `tempSizeOnClose=76`.)
 
+### Download (save-as) — why `SafSaveAsBridge` exists (W5' preview pivot — #172)
+
+W5' added a second SAF surface to the same module: `ExternalEditor.download(...)` (`AndroidExternalEditor.kt`). The user picks a destination via the system's `ACTION_CREATE_DOCUMENT` save-as picker, and the file's decrypted plaintext is copied to that destination URI. Unlike Edit (which goes *out* through our `DocumentsProvider`), Download goes *in* through `ActivityResultContracts.CreateDocument` registered by the host Activity.
+
+That introduces a structural tension:
+
+- **`AndroidExternalEditor` is a Koin `single`** — process lifetime, no Activity reference. It exists so any feature ViewModel can call `view()` / `download()` without coupling to the navigation host.
+- **`ActivityResultLauncher` for `CreateDocument` must be registered during the Activity's `STARTED` lifecycle** (AndroidX lifecycle rule; lint enforces). A process-lifetime singleton cannot own a launcher — registration would either skip the lifecycle gate or leak the Activity.
+
+The fix is the same indirection pattern Wave-1 introduced for biometric prompt: **`BiometricActivityHolder`** (`composeApp/src/androidMain/.../auth/platform/BiometricActivityHolder.kt`) — a process-scoped service that stores a `WeakReference<FragmentActivity>` so `MasterKeyStore` can drive `BiometricPrompt` without compile-time coupling to `FragmentActivity`. `MainActivity.onResume` binds itself; `onPause` clears the slot; biometric calls that arrive while no Activity is foregrounded fail closed with `UNAVAILABLE`.
+
+`SafSaveAsBridge` (`externaledit/data/SafSaveAsBridge.kt`) is the same shape adapted for save-as:
+
+| Concern | `BiometricActivityHolder` | `SafSaveAsBridge` |
+|---|---|---|
+| Held reference shape | `WeakReference<FragmentActivity>` | `@Volatile` lambda `(displayName, mimeType) -> Unit` (captures the registered launcher) |
+| Bind / unbind site | `MainActivity.onResume` / `onPause` | `MainActivity.onCreate` (after `registerForActivityResult`) / `onDestroy` |
+| Reentrancy contract | One outstanding prompt at a time — Activity ownership | One outstanding save at a time — explicit `Mutex.withLock` |
+| Behaviour when no Activity is bound | `BiometricUnwrapFailure.UNAVAILABLE` | `requestSave` returns `null` (treated as user-cancelled — safer than silently dropping) |
+| Result delivery | Async via `BiometricPrompt.AuthenticationCallback` | Async via `CreateDocument` launcher callback → `deliverResult(uri)` → `CompletableDeferred.complete(uri)` |
+
+The W5'-era refactor (EXT-005) tightened this further by introducing the **`SaveAsPicker` domain interface** in `externaledit/domain/`. `AndroidExternalEditor` depends on the interface, not the concrete `SafSaveAsBridge` — `Module.android.kt` binds the concrete impl to the interface. The provider class stays internal to `data/`; the domain class has zero data-layer imports. This satisfies the project's clean-arch rule that domain code never reaches into data-layer concrete types (caught by the external claude-review CI on PR #198, round 2).
+
+**Cancellation safety.** The `requestSave` body wraps `deferred.await()` in a `try/catch (CancellationException) { pending = null; throw }` block so a late `ActivityResult` arriving after the caller scope was cancelled cannot complete a stale deferred. The `pending` slot is also cleared in `finally` if the deferred completed normally. Deduplicated against race conditions where the result lands after the Activity was destroyed: `deliverResult` is tolerant of a null `pending` (logs + returns).
+
+**Why not `WeakReference<MainActivity>` directly (per `BiometricActivityHolder`)?** The launcher lambda is the unit of work the bridge needs to invoke — capturing the Activity by reference would require the bridge to look up the launcher each call, AND would expose Activity-typed code into `externaledit/data` (currently the bridge has zero Android Activity types in its signature surface beyond `Uri`). Storing the launcher lambda is the smaller, less-coupled choice. The bind/unbind discipline of `MainActivity.onCreate` / `onDestroy` provides equivalent safety to a `WeakReference` GC sweep — provided the Activity is well-behaved, which we control.
+
+**Future evolution.** If a second screen ever needs to drive a save-as picker (e.g., a non-Main host activity), the bridge generalises trivially — `bindLauncher` accepts the new lambda, the new Activity owns the launcher registration. The bridge itself is host-agnostic.
+
 ### Editor compatibility (the real constraint)
 In-place write-back over a handed `ACTION_EDIT` content URI is **editor-dependent and outside our control** — we grant write and advertise `FLAG_SUPPORTS_WRITE`, but the editor decides whether to open for write. The table below lists ONLY editors that have been **device-verified** in this session; assumptions about other editors are explicitly out — when someone tests a new one, add a row with the date.
 
