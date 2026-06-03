@@ -992,3 +992,40 @@ fun ConflictResolutionDialogD1LoadingPreview() {
         }
     }
 }
+
+// fix-loop-2 — OFF-001: D1 + D2 offline goldens. The dialog renders an inline
+// Warning banner between the subtitle and the version-cells when isOffline=true.
+
+@PreviewTest
+@Preview(
+    name = "Conflict resolution — D1 EditEdit offline",
+    showBackground = true,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+)
+@Composable
+fun ConflictResolutionDialogD1OfflinePreview() {
+    FoldioTheme(darkTheme = true) {
+        DarkSurfacePart2 {
+            com.plcoding.foldio.conflicts.presentation.ConflictResolutionDialogPreviewBody(
+                state = com.plcoding.foldio.conflicts.presentation.previewStateEditEditOffline,
+            )
+        }
+    }
+}
+
+@PreviewTest
+@Preview(
+    name = "Conflict resolution — D2 DeletedElsewhere offline",
+    showBackground = true,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+)
+@Composable
+fun ConflictResolutionDialogD2OfflinePreview() {
+    FoldioTheme(darkTheme = true) {
+        DarkSurfacePart2 {
+            com.plcoding.foldio.conflicts.presentation.ConflictResolutionDialogPreviewBody(
+                state = com.plcoding.foldio.conflicts.presentation.previewStateDeletedElsewhereOffline,
+            )
+        }
+    }
+}
