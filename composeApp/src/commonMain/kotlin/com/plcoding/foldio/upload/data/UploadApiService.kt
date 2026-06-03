@@ -2,6 +2,7 @@ package com.plcoding.foldio.upload.data
 
 import com.plcoding.foldio.core.data.network.constructRoute
 import com.plcoding.foldio.core.data.network.deleteEmpty
+import com.plcoding.foldio.core.data.network.dto.ErrorResponseDto
 import com.plcoding.foldio.core.data.network.get
 import com.plcoding.foldio.core.data.network.platformSafeCall
 import com.plcoding.foldio.core.data.network.responseToResult
@@ -287,7 +288,7 @@ internal open class UploadApiService(
         response: HttpResponse,
     ): Result.Failure<DataError> {
         return try {
-            val errorBody = response.body<com.plcoding.foldio.filemanagement.data.dto.ErrorResponseDto>()
+            val errorBody = response.body<ErrorResponseDto>()
             when (errorBody.code) {
                 "FILE_VERSION_CONFLICT" -> {
                     val currentVersionId = errorBody.details

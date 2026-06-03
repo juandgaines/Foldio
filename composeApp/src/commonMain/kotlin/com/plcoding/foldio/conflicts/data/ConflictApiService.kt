@@ -7,10 +7,10 @@ import com.plcoding.foldio.conflicts.data.dto.ResolveKeepMineRequest
 import com.plcoding.foldio.conflicts.data.dto.ResolveKeepTheirsRequest
 import com.plcoding.foldio.conflicts.domain.ConflictResolutionError
 import com.plcoding.foldio.core.data.network.constructRoute
+import com.plcoding.foldio.core.data.network.dto.ErrorResponseDto
 import com.plcoding.foldio.core.data.network.platformSafeCall
 import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.Result
-import com.plcoding.foldio.filemanagement.data.dto.ErrorResponseDto
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
 import io.ktor.client.request.post

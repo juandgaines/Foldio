@@ -16,11 +16,11 @@ import com.plcoding.foldio.filemanagement.data.dto.BatchDeleteStatusDto
 import com.plcoding.foldio.filemanagement.data.dto.BatchMoveAcceptedDto
 import com.plcoding.foldio.filemanagement.data.dto.BatchMoveRequestDto
 import com.plcoding.foldio.filemanagement.data.dto.BatchMoveStatusDto
+import com.plcoding.foldio.core.data.network.dto.ErrorResponseDto
 import com.plcoding.foldio.filemanagement.data.dto.ContentItemDto
 import com.plcoding.foldio.filemanagement.data.dto.CopyFileRequest
 import com.plcoding.foldio.filemanagement.data.dto.CopyFileResultDto
 import com.plcoding.foldio.filemanagement.data.dto.CreateItemRequest
-import com.plcoding.foldio.filemanagement.data.dto.ErrorResponseDto
 import com.plcoding.foldio.filemanagement.data.dto.FolderCopyAcceptedDto
 import com.plcoding.foldio.filemanagement.data.dto.FolderCopyStatusDto
 import com.plcoding.foldio.filemanagement.data.dto.PaginatedItemsDto
