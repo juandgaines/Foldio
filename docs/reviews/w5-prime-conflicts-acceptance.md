@@ -260,3 +260,36 @@ No FAIL triggered for responsive variants — no Figma frames enumerate tablet/l
 5. **Create `docs/deviations/004-preview-delegated.md`** (doc gap) — document which §4.x criteria are dropped.
 6. **User device verification** per memory `[[feedback_pipeline_verdict_is_not_merge_authorization]]` — feature touches upload / download / crypto / on-disk state; explicit device-test confirmation required before merge.
 7. Run `./gradlew :androidApp:validateDebugScreenshotTest` after items 1–5 to confirm no golden regressions.
+
+---
+
+## Re-verification 2026-06-03 — HEAD ebee58e
+
+**Verdict: SHIPPED (clean)**
+
+All 5 previously-open gaps resolved at HEAD `ebee58e`. Zero P0 or P1 failures remain.
+
+### Gap re-verification results
+
+| # | Gap | New status | Evidence |
+|---|---|---|---|
+| 1 | AC-W5p-A-T-003 — `FileBrowserViewModelTest` missing `OnItemClick` tests | **PASS** | `FileBrowserViewModelTest.kt:673-713` — two new `@Test` functions: `OnItemClick on a regular file calls externalEditor view and does not navigate` (lines 674–694) and `OnItemClick on a folder navigates into it and does not call externalEditor view` (lines 697–713). Both test the AC-W5p-A-T-003 contract directly, assert `editor.viewed.size == 1` for regular-file and `editor.viewed.isEmpty()` + folder-navigation for folder. |
+| 2 | AC-W5p-B-047 — No `FoldioInlineCard` WARNING on Sync screen when `conflictsCount > 0` | **PASS** | `SyncScreen.kt:647-666` — `conflictsSection()` inserts a `FoldioInlineCard(kind = InlineCardKind.WARNING)` as the first item (key `"conflicts-banner"`) whenever `conflicts.isNotEmpty()`, carrying localized singular/plural copy. Tagged with `Modifier.testTag("sync-conflicts-banner")`. Triggered directly from `conflictsCount > 0` path via the non-empty list guard. |
+| 3 | AC-W5p-B-048 — No foreground SSE-driven WARNING snackbar on conflict detection | **PASS** | `SyncEvent.kt:41-44` — `ShowConflictDetectedSnackbar(fileId, displayName)` data class added. `SyncViewModel.kt:129-141, 561-592` — `snackbarFiredFileIds` dedup set + `hasSeededConflictSnackbarDedup` flag implement the first-emission flush; fresh fileIds emit `ShowConflictDetectedSnackbar`. `HomeNavGraph.kt:865-892` — event handler renders `FoldioSnackbarVisuals(kind = FoldioSnackbarKind.WARNING, actionLabel = resolveLabel)` and routes `SnackbarResult.ActionPerformed` to `ConflictResolutionRoute(fileId = event.fileId)`. |
+| 4 | OFF-001 — No inline explanation banner inside dialog when offline | **PASS** | `ConflictResolutionDialog.kt:158-167` (D1) and `ConflictResolutionDialog.kt:250-258` (D2) — both variants render `FoldioInlineCard(text = conflict_resolution_offline, kind = InlineCardKind.WARNING)` under an `if (state.isOffline)` guard, above the version cells / CTA row. Preview states `previewStateEditEditOffline` and `previewStateDeletedElsewhereOffline` added at lines 379–382 to drive offline-state goldens. |
+| 5 | Doc gap — `docs/deviations/004-preview-delegated.md` missing | **PASS** | File exists at `docs/deviations/004-preview-delegated.md` (72 lines). Documents the delegated-preview decision, lists all dropped §4.x criteria in a structured table, and enumerates what carries over. Filed by PR #198; references ADR-020 and ADR-022. |
+
+### Updated summary counts (HEAD ebee58e)
+
+| Priority | Total | PASS | PARTIAL | FAIL | DEFERRED | N/A |
+|---|---|---|---|---|---|---|
+| **P0** | 41 | 40 | 0 | 0 | 1 | 0 |
+| **P1** | 25 | 20 | 0 | 0 | 4 | 1 |
+| **P2** | 1 | 0 | 0 | 0 | 0 | 1 |
+| **Total** | 74 | 60 | 0 | 0 | 5 | 2 |
+
+DEFERRED items are unchanged from the prior verdict: AC-W5p-A-016 (cache-miss loading indicator, device-test only), AC-W5p-A-IOS-001/002 (iOS stub per ADR-020), REL-003 (SSE backlog reconnect, server-side contract), AC-W5p-B-T-005/T-006 (build CI gates).
+
+### Next step
+
+Per memory `[[feedback_pipeline_verdict_is_not_merge_authorization]]`: explicit user device-test confirmation required before merge (feature touches external-editor view/download, conflict resolution, offline guards, on-disk crypto state).
