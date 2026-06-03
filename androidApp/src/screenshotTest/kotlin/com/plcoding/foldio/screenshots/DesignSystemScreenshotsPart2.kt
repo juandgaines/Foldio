@@ -937,9 +937,13 @@ fun FoldioVersionCellYoursLocalPreview() {
 
 // ---------------------------------------------------------------------------
 // W5' ConflictResolutionDialog goldens (Figma 1537:8727 / 1537:8754).
-// The renderable inner body (Surface + Column) is exposed by
-// `ConflictResolutionDialogPreviewBody` since BasicAlertDialog's window
-// wrapper is unrendered in a preview surface.
+//
+// Per EXT-011: the preview state fixtures previously lived as public top-level
+// vals in production `ConflictResolutionDialog.kt`. They now live next door in
+// `ConflictResolutionPreviewFixtures.kt` (same screenshotTest source set), and
+// the goldens drive the production `ConflictResolutionDialog` composable
+// directly — same pattern as the `FoldioDialog` goldens above, whose
+// BasicAlertDialog wrapper renders inside the Compose Preview surface.
 // ---------------------------------------------------------------------------
 
 @PreviewTest
@@ -952,8 +956,9 @@ fun FoldioVersionCellYoursLocalPreview() {
 fun ConflictResolutionDialogD1Preview() {
     FoldioTheme(darkTheme = true) {
         DarkSurfacePart2 {
-            com.plcoding.foldio.conflicts.presentation.ConflictResolutionDialogPreviewBody(
-                state = com.plcoding.foldio.conflicts.presentation.previewStateEditEdit,
+            com.plcoding.foldio.conflicts.presentation.ConflictResolutionDialog(
+                state = previewStateEditEdit,
+                onAction = {},
             )
         }
     }
@@ -969,8 +974,9 @@ fun ConflictResolutionDialogD1Preview() {
 fun ConflictResolutionDialogD2Preview() {
     FoldioTheme(darkTheme = true) {
         DarkSurfacePart2 {
-            com.plcoding.foldio.conflicts.presentation.ConflictResolutionDialogPreviewBody(
-                state = com.plcoding.foldio.conflicts.presentation.previewStateDeletedElsewhere,
+            com.plcoding.foldio.conflicts.presentation.ConflictResolutionDialog(
+                state = previewStateDeletedElsewhere,
+                onAction = {},
             )
         }
     }
@@ -986,8 +992,9 @@ fun ConflictResolutionDialogD2Preview() {
 fun ConflictResolutionDialogD1LoadingPreview() {
     FoldioTheme(darkTheme = true) {
         DarkSurfacePart2 {
-            com.plcoding.foldio.conflicts.presentation.ConflictResolutionDialogPreviewBody(
-                state = com.plcoding.foldio.conflicts.presentation.previewStateLoadingD1,
+            com.plcoding.foldio.conflicts.presentation.ConflictResolutionDialog(
+                state = previewStateLoadingD1,
+                onAction = {},
             )
         }
     }
@@ -1006,8 +1013,9 @@ fun ConflictResolutionDialogD1LoadingPreview() {
 fun ConflictResolutionDialogD1OfflinePreview() {
     FoldioTheme(darkTheme = true) {
         DarkSurfacePart2 {
-            com.plcoding.foldio.conflicts.presentation.ConflictResolutionDialogPreviewBody(
-                state = com.plcoding.foldio.conflicts.presentation.previewStateEditEditOffline,
+            com.plcoding.foldio.conflicts.presentation.ConflictResolutionDialog(
+                state = previewStateEditEditOffline,
+                onAction = {},
             )
         }
     }
@@ -1023,8 +1031,9 @@ fun ConflictResolutionDialogD1OfflinePreview() {
 fun ConflictResolutionDialogD2OfflinePreview() {
     FoldioTheme(darkTheme = true) {
         DarkSurfacePart2 {
-            com.plcoding.foldio.conflicts.presentation.ConflictResolutionDialogPreviewBody(
-                state = com.plcoding.foldio.conflicts.presentation.previewStateDeletedElsewhereOffline,
+            com.plcoding.foldio.conflicts.presentation.ConflictResolutionDialog(
+                state = previewStateDeletedElsewhereOffline,
+                onAction = {},
             )
         }
     }

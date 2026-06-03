@@ -64,7 +64,7 @@ import org.jetbrains.compose.resources.stringResource
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun ConflictResolutionDialog(
+fun ConflictResolutionDialog(
     state: ConflictResolutionState,
     onAction: (ConflictResolutionAction) -> Unit,
     modifier: Modifier = Modifier,
@@ -323,103 +323,5 @@ private fun LoadingShellBody(
             color = MaterialTheme.colorScheme.primary,
             strokeWidth = 2.dp,
         )
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Preview helpers (renderable goldens — D1 + D2 + loading).
-// ---------------------------------------------------------------------------
-
-/**
- * Sample state for the D1 EditEdit preview / golden. Exposed as `public` so
- * the `androidApp` screenshot test module can drive the dialog without
- * instantiating the VM. NOT for production use — `previewState*` is a
- * presentation-test affordance only.
- */
-@Suppress("VisibilityChange")
-val previewStateEditEdit = ConflictResolutionState(
-    fileId = "preview-d1",
-    fileName = "banner_final.png",
-    detection = ConflictRecord.Detection.EditEdit(theirsVersionId = "v-server-1"),
-    mineCell = VersionCellData(
-        deviceName = com.plcoding.foldio.core.presentation.util.UiText.DynamicString("Pixel 7 Pro"),
-        deviceKind = VersionDeviceKind.PHONE,
-        timestamp = com.plcoding.foldio.core.presentation.util.UiText.DynamicString("Mar 15, 2:34 PM"),
-        sizeLabel = com.plcoding.foldio.core.presentation.util.UiText.DynamicString("2.1 MB"),
-    ),
-    theirsCell = VersionCellData(
-        deviceName = com.plcoding.foldio.core.presentation.util.UiText.DynamicString("MacBook Pro"),
-        deviceKind = VersionDeviceKind.LAPTOP,
-        timestamp = com.plcoding.foldio.core.presentation.util.UiText.DynamicString("Mar 15, 3:12 PM"),
-        sizeLabel = com.plcoding.foldio.core.presentation.util.UiText.DynamicString("2.3 MB"),
-    ),
-)
-
-val previewStateDeletedElsewhere = ConflictResolutionState(
-    fileId = "preview-d2",
-    fileName = "banner_final.png",
-    detection = ConflictRecord.Detection.DeletedElsewhere,
-    mineCell = VersionCellData(
-        deviceName = com.plcoding.foldio.core.presentation.util.UiText.DynamicString("iPhone 15"),
-        deviceKind = VersionDeviceKind.PHONE,
-        timestamp = com.plcoding.foldio.core.presentation.util.UiText.DynamicString("Mar 15, 4:18 PM"),
-        sizeLabel = com.plcoding.foldio.core.presentation.util.UiText.DynamicString("2.3 MB"),
-    ),
-    theirsCell = null,
-)
-
-val previewStateLoadingD1 = previewStateEditEdit.copy(isLoading = true)
-
-/**
- * OFF-001 / fix-loop-2 — D1 + offline inline-card golden state. Same content as
- * [previewStateEditEdit], with [ConflictResolutionState.isOffline] true so the
- * Warning explainer renders between the subtitle and the version-cell row.
- * CTAs are disabled at this isLoading=false / isOffline=true cross.
- */
-val previewStateEditEditOffline = previewStateEditEdit.copy(isOffline = true)
-
-/** D2 offline variant — twin of [previewStateEditEditOffline] for D2. */
-val previewStateDeletedElsewhereOffline = previewStateDeletedElsewhere.copy(isOffline = true)
-
-/**
- * Preview-only render of the dialog's INNER content (Surface + Column body),
- * without the [BasicAlertDialog] window wrapper. Used by the @PreviewTest
- * goldens — the dialog window is rendered by the OS at runtime and isn't a
- * meaningful golden surface; the inner content is the entire visual contract.
- *
- * `internal` because it is purely a preview affordance. Production code never
- * calls this directly — it uses [ConflictResolutionDialog].
- */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun ConflictResolutionDialogPreviewBody(
-    state: ConflictResolutionState,
-    onAction: (ConflictResolutionAction) -> Unit = {},
-) {
-    Surface(
-        shape = FoldioTheme.shapes.dialogShape,
-        color = MaterialTheme.colorScheme.surfaceVariant,
-    ) {
-        Column(
-            modifier = Modifier
-                .width(340.dp)
-                .padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
-            when (state.detection) {
-                is ConflictRecord.Detection.EditEdit -> EditEditBody(state, onAction)
-                ConflictRecord.Detection.DeletedElsewhere -> DeletedElsewhereBody(state, onAction)
-                null -> LoadingShellBody(state, onAction)
-            }
-            if (state.isLoading) {
-                Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(20.dp),
-                        color = MaterialTheme.colorScheme.primary,
-                        strokeWidth = 2.dp,
-                    )
-                }
-            }
-        }
     }
 }
