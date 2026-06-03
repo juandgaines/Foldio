@@ -7,8 +7,9 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.receiveAsFlow
 
 /**
- * Process-singleton relay that bridges the W5' conflict-resolution modal
- * dialog's success / error snackbars across to the Sync tab's `SnackbarHost`.
+ * Default implementation of [ConflictSnackbarRelay] — process-singleton bridge
+ * between the W5' conflict-resolution modal dialog and the Sync tab's
+ * `SnackbarHost`.
  *
  * The dialog is rendered on its own back-stack entry, so it can't reach the
  * `SnackbarHostState` owned by `composable<SyncRoute>`. Instead the dialog
@@ -21,25 +22,18 @@ import kotlinx.coroutines.flow.receiveAsFlow
  * Failures (`ShowError`) are routed identically to successes so the Sync
  * snackbar surface stays the single source of truth for both outcomes.
  *
- * Bound as a Koin `single` in `ConflictsModule`.
+ * Bound as a Koin `single` in `ConflictsModule` and aliased to the
+ * [ConflictSnackbarRelay] interface so cross-feature consumers depend on the
+ * contract rather than this concrete class (see EXT-010 in
+ * `docs/reviews/w5-prime-conflicts-external-review.md`).
  */
-class ConflictResolutionSnackbarRelay {
+internal class ConflictResolutionSnackbarRelay : ConflictSnackbarRelay {
 
-    private val channel = Channel<Event>(capacity = Channel.BUFFERED)
+    private val channel = Channel<ConflictSnackbarRelay.Event>(capacity = Channel.BUFFERED)
 
-    data class Event(val message: UiText, val kind: FoldioSnackbarKind)
-
-    /** Producer side — called by the dialog host on each outcome. */
-    fun send(message: UiText, kind: FoldioSnackbarKind) {
-        channel.trySend(Event(message, kind))
+    override fun send(message: UiText, kind: FoldioSnackbarKind) {
+        channel.trySend(ConflictSnackbarRelay.Event(message, kind))
     }
 
-    /**
-     * Consumer side — collected once by `composable<SyncRoute>` so the
-     * snackbar surfaces on the user's primary attention surface. The
-     * underlying channel is buffered + non-replaying, so an unmounted Sync
-     * tab keeps unread events queued and they fire on next resume; an
-     * already-mounted Sync tab fires them immediately.
-     */
-    val events: Flow<Event> = channel.receiveAsFlow()
+    override val events: Flow<ConflictSnackbarRelay.Event> = channel.receiveAsFlow()
 }

@@ -829,11 +829,11 @@ fun NavGraphBuilder.homeNavGraph(navController: NavController) {
             // handles teardown/re-subscribe — no imperative onStart() call.
             val state by viewModel.state.collectAsStateWithLifecycle()
             val snackbarHostState = remember { SnackbarHostState() }
-            // W5' relay (see ConflictResolutionSnackbarRelay KDoc) — drains
+            // W5' relay (see ConflictSnackbarRelay KDoc) — drains
             // resolution-outcome snackbars produced by the modal dialog into
             // the Sync tab's own SnackbarHost.
             val conflictResolutionRelay =
-                koinInject<com.plcoding.foldio.conflicts.presentation.ConflictResolutionSnackbarRelay>()
+                koinInject<com.plcoding.foldio.conflicts.presentation.ConflictSnackbarRelay>()
             ObserveAsEvents(conflictResolutionRelay.events) { event ->
                 snackbarHostState.currentSnackbarData?.dismiss()
                 snackbarHostState.showSnackbar(
@@ -933,7 +933,7 @@ fun NavGraphBuilder.homeNavGraph(navController: NavController) {
             val vm = koinViewModel<com.plcoding.foldio.conflicts.presentation.ConflictResolutionViewModel>(
                 parameters = { parametersOf(route.fileId) },
             )
-            val relay = koinInject<com.plcoding.foldio.conflicts.presentation.ConflictResolutionSnackbarRelay>()
+            val relay = koinInject<com.plcoding.foldio.conflicts.presentation.ConflictSnackbarRelay>()
             com.plcoding.foldio.conflicts.presentation.ConflictResolutionScreen(
                 viewModel = vm,
                 onDismiss = { navController.popBackStack() },

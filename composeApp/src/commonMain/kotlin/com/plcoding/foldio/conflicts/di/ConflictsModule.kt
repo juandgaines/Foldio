@@ -5,8 +5,11 @@ import com.plcoding.foldio.conflicts.data.ConflictRepositoryImpl
 import com.plcoding.foldio.conflicts.domain.ConflictRepository
 import com.plcoding.foldio.conflicts.presentation.ConflictResolutionSnackbarRelay
 import com.plcoding.foldio.conflicts.presentation.ConflictResolutionViewModel
+import com.plcoding.foldio.conflicts.presentation.ConflictSnackbarRelay
 import com.plcoding.foldio.core.database.FoldioDatabase
+import org.koin.core.module.dsl.singleOf
 import org.koin.core.module.dsl.viewModel
+import org.koin.dsl.bind
 import org.koin.dsl.module
 
 val conflictsModule = module {
@@ -43,6 +46,9 @@ val conflictsModule = module {
     }
 
     // W5' snackbar relay — process-singleton bridge between the dialog and
-    // the Sync tab's SnackbarHost (see ConflictResolutionSnackbarRelay KDoc).
-    single { ConflictResolutionSnackbarRelay() }
+    // the Sync tab's SnackbarHost. Bound under the [ConflictSnackbarRelay]
+    // interface so cross-feature consumers (HomeNavGraph) inject the
+    // contract, not the concrete `internal` impl. See EXT-010 in
+    // docs/reviews/w5-prime-conflicts-external-review.md.
+    singleOf(::ConflictResolutionSnackbarRelay) bind ConflictSnackbarRelay::class
 }
