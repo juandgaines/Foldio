@@ -13,6 +13,7 @@ import android.webkit.MimeTypeMap
 import com.plcoding.foldio.auth.di.ApplicationScopeQualifier
 import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
 import com.plcoding.foldio.core.logging.FoldioLogger
+import com.plcoding.foldio.externaledit.domain.parseDocId
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -74,7 +75,7 @@ internal class FoldioDocumentsProvider : DocumentsProvider(), KoinComponent {
         //  - legacy `fileId` (Edit's original form) → current-version semantics
         //  - composite `"$fileId#$versionId"` → past-version view/download
         // The Item lookup is file-scope either way (name, mime, parent id).
-        val (fileId, versionId) = ExternalEditCoordinator.parseDocId(documentId)
+        val (fileId, versionId) = parseDocId(documentId)
         val item = runBlocking { coordinator.cachedItem(fileId) }
         if (item == null) {
             logger.warn(tag = TAG, message = "queryDocument: no cached item for $documentId")
@@ -140,7 +141,7 @@ internal class FoldioDocumentsProvider : DocumentsProvider(), KoinComponent {
         // or a hand-crafted docId can't slip an empty string into the
         // past-version branch — that branch can never cache-hit on an empty
         // versionId and would 404 on the server.
-        val (fileId, versionId) = ExternalEditCoordinator.parseDocId(documentId)
+        val (fileId, versionId) = parseDocId(documentId)
         val temp = runBlocking {
             if (!versionId.isNullOrEmpty()) {
                 coordinator.decryptToTempForVersion(fileId, versionId)

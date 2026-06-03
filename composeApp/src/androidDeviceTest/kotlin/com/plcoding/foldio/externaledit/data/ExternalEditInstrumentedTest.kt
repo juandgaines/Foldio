@@ -5,6 +5,8 @@ import android.provider.DocumentsContract.Document
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.plcoding.foldio.core.logging.FoldioLogger
+import com.plcoding.foldio.externaledit.domain.composeDocId
+import com.plcoding.foldio.externaledit.domain.parseDocId
 import com.plcoding.foldio.filemanagement.domain.FileRepository
 import kotlinx.coroutines.test.runTest
 import org.junit.After
@@ -332,7 +334,7 @@ class ExternalEditInstrumentedTest {
         // Per-version temp file path so a concurrent Edit of the current
         // version doesn't share storage with the View of v-past.
         val pastTemp = EditTempStore(context, silentLogger)
-            .tempFileFor(ExternalEditCoordinator.composeDocId("doc-1", "v-past"))
+            .tempFileFor(composeDocId("doc-1", "v-past"))
         assertEquals(pastTemp.absolutePath, temp.absolutePath)
         // Clean up.
         EditTempStore(context, silentLogger).wipe(temp)
@@ -342,16 +344,16 @@ class ExternalEditInstrumentedTest {
     fun docId_parse_round_trips_through_compose() {
         // Canonical compose/parse pair lives on the coordinator's companion;
         // tested here because the provider + editor BOTH route through it.
-        val composite = ExternalEditCoordinator.composeDocId("file-uuid", "v-7")
+        val composite = composeDocId("file-uuid", "v-7")
         assertEquals("file-uuid#v-7", composite)
 
-        val (fileId, versionId) = ExternalEditCoordinator.parseDocId(composite)
+        val (fileId, versionId) = parseDocId(composite)
         assertEquals("file-uuid", fileId)
         assertEquals("v-7", versionId)
 
         // Legacy bare-fileId form: parse returns null versionId so the
         // provider routes through the original Edit current-version path.
-        val (legacyFile, legacyVersion) = ExternalEditCoordinator.parseDocId("file-uuid")
+        val (legacyFile, legacyVersion) = parseDocId("file-uuid")
         assertEquals("file-uuid", legacyFile)
         assertEquals(null, legacyVersion)
     }
@@ -365,7 +367,7 @@ class ExternalEditInstrumentedTest {
         // never cache-hit and 404s on the server. The parser now normalises
         // the empty suffix to `null` so the contract is one-shaped and the
         // current-version branch handles it correctly.
-        val (fileId, versionId) = ExternalEditCoordinator.parseDocId("file-uuid#")
+        val (fileId, versionId) = parseDocId("file-uuid#")
         assertEquals("file-uuid", fileId)
         assertEquals(
             null,
@@ -394,7 +396,7 @@ class ExternalEditInstrumentedTest {
         // openDocument would dispatch after `parseDocId` returns
         // `versionId = null` for "doc-1#". Asserts: decrypt happened, no
         // past-version network leg, temp landed at the current-version path.
-        val (fileId, versionId) = ExternalEditCoordinator.parseDocId("doc-1#")
+        val (fileId, versionId) = parseDocId("doc-1#")
         assertEquals(null, versionId, "preconditions: parser must yield null")
 
         val temp = coordinator.decryptToTemp(fileId)

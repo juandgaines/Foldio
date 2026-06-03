@@ -8,6 +8,7 @@ import com.plcoding.foldio.core.domain.util.Result
 import com.plcoding.foldio.core.logging.FoldioLogger
 import com.plcoding.foldio.downloads.domain.DownloadCacheStore
 import com.plcoding.foldio.downloads.domain.FileContentResolver
+import com.plcoding.foldio.externaledit.domain.composeDocId
 import com.plcoding.foldio.filemanagement.domain.FileRepository
 import com.plcoding.foldio.filemanagement.domain.Item
 import com.plcoding.foldio.upload.domain.BackgroundUploadScheduler
@@ -511,48 +512,7 @@ internal class ExternalEditCoordinator(
         }
     }
 
-    internal companion object {
-        private const val TAG = "ExternalEdit"
-
-        /**
-         * Composite SAF doc id separator for past-version opens. Round-trips
-         * safely through `DocumentsContract.buildDocumentUri` (path-segment
-         * URL encoding handles `#` as `%23`) and lands back at the provider
-         * as the same string. The legacy current-version docId form (no
-         * separator) remains valid; the provider parses both shapes.
-         *
-         * Exposed at companion scope so [FoldioDocumentsProvider] and
-         * [AndroidExternalEditor] share one canonical definition.
-         */
-        const val DOC_ID_VERSION_SEPARATOR = '#'
-
-        /** Build the composite docId. Inverse of [parseDocId]. */
-        fun composeDocId(fileId: String, versionId: String): String =
-            "$fileId$DOC_ID_VERSION_SEPARATOR$versionId"
-
-        /**
-         * Parse a SAF docId into `(fileId, versionId?)`. A docId with no
-         * separator is treated as a current-version request (legacy
-         * back-compat — the original Edit flow's docId shape).
-         *
-         * **Empty-string normalisation (EXT-002).** A trailing separator with
-         * no version suffix (`"fileId#"`) is normalised to `versionId = null`
-         * rather than `versionId = ""`. The empty-string flavour used to leak
-         * through whenever a caller built the docId from a nullable
-         * `currentVersionId` via `?: ""` — downstream `versionId != null`
-         * branches then misrouted the open to the past-version path
-         * ([decryptToTempForVersion]) with an empty versionId, which can never
-         * cache-hit and 404s on the server. Normalising at the parser keeps
-         * the contract one-shaped — callers see a clean nullable, not "non-null
-         * but empty".
-         */
-        fun parseDocId(rawDocId: String): Pair<String, String?> {
-            val sep = rawDocId.indexOf(DOC_ID_VERSION_SEPARATOR)
-            return if (sep < 0) {
-                rawDocId to null
-            } else {
-                rawDocId.substring(0, sep) to rawDocId.substring(sep + 1).takeIf { it.isNotEmpty() }
-            }
-        }
+    private companion object {
+        const val TAG = "ExternalEdit"
     }
 }

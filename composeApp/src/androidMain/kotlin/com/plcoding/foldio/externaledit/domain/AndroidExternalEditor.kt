@@ -10,7 +10,6 @@ import com.plcoding.foldio.auth.di.ApplicationScopeQualifier
 import com.plcoding.foldio.auth.platform.BiometricActivityHolder
 import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
 import com.plcoding.foldio.core.logging.FoldioLogger
-import com.plcoding.foldio.externaledit.data.ExternalEditCoordinator
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.withContext
@@ -309,15 +308,15 @@ internal class AndroidExternalEditor(
      * docId is parsed back into `(fileId, versionId)` by the provider; the
      * coordinator's version-aware decrypt path handles the open.
      *
-     * Uses [ExternalEditCoordinator.composeDocId] so the encode/parse pair
-     * stays in one canonical place — the provider's `parseDocId` is the
-     * inverse of this composer.
+     * Uses the domain-layer [composeDocId] so the encode/parse pair stays in
+     * one canonical place — the provider's `parseDocId` is the inverse of
+     * this composer.
      */
     private fun buildDocumentUri(fileId: String, versionId: String): Uri {
         val authority = "${context.packageName}.edithub"
         return DocumentsContract.buildDocumentUri(
             authority,
-            ExternalEditCoordinator.composeDocId(fileId, versionId),
+            composeDocId(fileId, versionId),
         )
     }
 
