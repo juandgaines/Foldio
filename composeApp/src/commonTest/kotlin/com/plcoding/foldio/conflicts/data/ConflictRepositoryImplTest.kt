@@ -126,6 +126,8 @@ class ConflictRepositoryImplTest {
         pendingQuery: RecordingPendingUploadQuery,
         conflictDao: ConflictDao,
         downloadCacheStore: DownloadCacheStore,
+        deviceIdProvider: com.plcoding.foldio.core.data.network.DeviceIdProvider = FakeDeviceIdProvider,
+        clock: kotlin.time.Clock = kotlin.time.Clock.System,
     ): ConflictRepositoryImpl = ConflictRepositoryImpl(
         dao = conflictDao,
         conflictApiService = ConflictApiService(
@@ -144,8 +146,130 @@ class ConflictRepositoryImplTest {
         fileContentResolver = NoOpFileContentResolver,
         downloadCacheStore = downloadCacheStore,
         fileRepository = NoOpFileRepository,
+        deviceIdProvider = deviceIdProvider,
         logger = NoOpLogger,
+        clock = clock,
     )
+
+    // -------- D2 synthesizeDeletedElsewhere coverage (Path X / II / III shared) --------
+
+    @Test
+    fun `synthesizeDeletedElsewhere upserts row when pending update-upload exists`() = runTest {
+        val fileId = "f-d2"
+        val pendingQuery = RecordingPendingUploadQuery().apply {
+            rows[fileId] = pendingRow(uploadId = "u-d2", fileId = fileId, baseVersionId = "v-base")
+                .copy(plaintextSize = 999L)
+        }
+        val conflictDao = RecordingConflictDao()
+        val repo = newRepository(
+            pendingQuery = pendingQuery,
+            conflictDao = conflictDao,
+            downloadCacheStore = RecordingDownloadCacheStore(),
+        )
+
+        val result = repo.synthesizeDeletedElsewhere(fileId)
+
+        assertIs<Result.Success<com.plcoding.foldio.conflicts.domain.ConflictStatus>>(result)
+        assertEquals(com.plcoding.foldio.conflicts.domain.ConflictStatus.CONFLICT, result.data)
+
+        val row = conflictDao.rows[fileId] ?: error("row must be upserted")
+        assertEquals("v-base", row.mineVersionId)
+        // detectionKind is the persisted wire value for Detection.DeletedElsewhere.
+        assertEquals(
+            com.plcoding.foldio.conflicts.domain.ConflictRecord.DETECTION_DELETED_ELSEWHERE,
+            row.detectionKind,
+        )
+        assertEquals(com.plcoding.foldio.conflicts.domain.ConflictRecord.STATUS_DETECTED, row.status)
+        assertEquals(999L, row.mineSizeBytes)
+        assertNull(row.theirsSizeBytes, "no `theirs` side in a DeletedElsewhere conflict")
+        assertNull(row.theirsVersionId)
+        assertTrue(
+            row.mineDeviceName?.contains("device", ignoreCase = true) == true,
+            "device label should be set, got: ${row.mineDeviceName}",
+        )
+    }
+
+    @Test
+    fun `synthesizeDeletedElsewhere returns NO_CONFLICT when pending row is a new-file upload`() = runTest {
+        // baseVersionId == null → not a D2 race; the upload was creating a
+        // brand-new file. Skip without writing a row.
+        val fileId = "f-new"
+        val pendingQuery = RecordingPendingUploadQuery().apply {
+            rows[fileId] = pendingRow(uploadId = "u-new", fileId = fileId, baseVersionId = null)
+        }
+        val conflictDao = RecordingConflictDao()
+        val repo = newRepository(
+            pendingQuery = pendingQuery,
+            conflictDao = conflictDao,
+            downloadCacheStore = RecordingDownloadCacheStore(),
+        )
+
+        val result = repo.synthesizeDeletedElsewhere(fileId)
+
+        assertIs<Result.Success<com.plcoding.foldio.conflicts.domain.ConflictStatus>>(result)
+        assertEquals(com.plcoding.foldio.conflicts.domain.ConflictStatus.NO_CONFLICT, result.data)
+        assertNull(conflictDao.rows[fileId], "no row may be upserted")
+    }
+
+    @Test
+    fun `synthesizeDeletedElsewhere returns NO_CONFLICT when no pending row exists`() = runTest {
+        val conflictDao = RecordingConflictDao()
+        val repo = newRepository(
+            pendingQuery = RecordingPendingUploadQuery(),
+            conflictDao = conflictDao,
+            downloadCacheStore = RecordingDownloadCacheStore(),
+        )
+
+        val result = repo.synthesizeDeletedElsewhere("f-missing")
+
+        assertIs<Result.Success<com.plcoding.foldio.conflicts.domain.ConflictStatus>>(result)
+        assertEquals(com.plcoding.foldio.conflicts.domain.ConflictStatus.NO_CONFLICT, result.data)
+        assertNull(conflictDao.rows["f-missing"])
+    }
+
+    @Test
+    fun `synthesizeDeletedElsewhere rethrows CancellationException`() = runTest {
+        val fileId = "f-cancel"
+        val pendingQuery = object : PendingUploadQuery {
+            override suspend fun findByFileId(fileId: String): PendingUpload? {
+                throw kotlinx.coroutines.CancellationException("cancel")
+            }
+            override suspend fun findAllWithBaseVersionId(): List<PendingUpload> = emptyList()
+        }
+        val repo = newRepository(
+            pendingQuery = RecordingPendingUploadQuery(), // unused — we pass our own below
+            conflictDao = RecordingConflictDao(),
+            downloadCacheStore = RecordingDownloadCacheStore(),
+        ).let {
+            // Rebuild with the throwing query — the helper only takes a
+            // RecordingPendingUploadQuery for the existing tests.
+            ConflictRepositoryImpl(
+                dao = RecordingConflictDao(),
+                conflictApiService = ConflictApiService(
+                    httpClient = HttpClient(MockEngine { respond("") }),
+                ),
+                pendingUploads = pendingQuery,
+                uploadRepository = DeletingPendingNoOpUploadRepository(RecordingPendingUploadQuery()),
+                scheduler = NoOpScheduler,
+                fileContentResolver = NoOpFileContentResolver,
+                downloadCacheStore = RecordingDownloadCacheStore(),
+                fileRepository = NoOpFileRepository,
+                deviceIdProvider = FakeDeviceIdProvider,
+                logger = NoOpLogger,
+            )
+        }
+
+        var caught: Throwable? = null
+        try {
+            repo.synthesizeDeletedElsewhere(fileId)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            caught = e
+        }
+        assertTrue(
+            caught is kotlinx.coroutines.CancellationException,
+            "CancellationException must propagate, not be mapped to Result.Failure",
+        )
+    }
 }
 
 // region Fakes — recording variants where the test asserts on call ordering / set
@@ -159,6 +283,9 @@ private class RecordingPendingUploadQuery : PendingUploadQuery {
     val rows: MutableMap<String, PendingUpload> = mutableMapOf()
 
     override suspend fun findByFileId(fileId: String): PendingUpload? = rows[fileId]
+
+    override suspend fun findAllWithBaseVersionId(): List<PendingUpload> =
+        rows.values.filter { it.baseVersionId != null }
 
     /** Simulates UploadRepository.cancel deleting the row by uploadId. */
     fun deleteByUploadId(uploadId: String) {
@@ -365,6 +492,15 @@ private object NoOpFileRepository : FileRepository {
         Result.Failure(DataError.Remote.UNKNOWN)
 
     override suspend fun invalidateAll() = Unit
+}
+
+/** Test [com.plcoding.foldio.core.data.network.DeviceIdProvider] returning the
+ *  ANDROID platform — the synthesizeDeletedElsewhere helper inspects
+ *  `platform.wireValue` to derive a human-readable "mine" label. */
+private object FakeDeviceIdProvider : com.plcoding.foldio.core.data.network.DeviceIdProvider {
+    override val platform: com.plcoding.foldio.core.data.network.DevicePlatform =
+        com.plcoding.foldio.core.data.network.DevicePlatform.ANDROID
+    override fun deviceId(): String = "test-device-id"
 }
 
 // endregion

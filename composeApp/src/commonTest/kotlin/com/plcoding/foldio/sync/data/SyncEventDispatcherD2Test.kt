@@ -60,42 +60,44 @@ import kotlin.test.assertTrue
 class SyncEventDispatcherD2Test {
 
     @Test
-    fun `ItemDeleted with pending update-upload synthesizes DeletedElsewhere conflict`() = runTest {
-        val pending = pendingRow(
-            uploadId = "u-1",
-            fileId = "file-1",
-            baseVersionId = "v-base",
-            plaintextSize = 12_345L,
-        )
+    fun `ItemDeleted delegates to conflictRepository synthesizeDeletedElsewhere`() = runTest {
+        // After the helper extraction, the dispatcher no longer reads from
+        // PendingUploadQuery / builds the conflict record itself — it
+        // delegates to ConflictRepository.synthesizeDeletedElsewhere, which
+        // owns the precondition filter (no pending row → NO_CONFLICT;
+        // baseVersionId == null → NO_CONFLICT). The dispatcher's job here is
+        // just to forward the fileId.
         val conflictRepo = D2RecordingConflictRepository()
         val events = MutableSharedFlow<SyncEvent>(extraBufferCapacity = 4)
         buildDispatcher(
             events = events,
             conflictRepository = conflictRepo,
-            pendingUploads = StubPendingUploadQuery(byFileId = mapOf("file-1" to pending)),
+            // PendingUploadQuery is no longer consulted by the dispatcher
+            // for Path X — irrelevant for this assertion but kept non-null.
+            pendingUploads = StubPendingUploadQuery(byFileId = emptyMap()),
             scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler)),
         )
 
         events.emit(SyncEvent.ItemDeleted(itemId = "file-1", eventId = "1"))
 
-        assertEquals(1, conflictRepo.upsertCalls.size, "expected one synthesis upsert")
-        val record = conflictRepo.upsertCalls.single()
-        assertEquals("file-1", record.fileId)
-        assertEquals("v-base", record.mineVersionId)
-        assertIs<ConflictRecord.Detection.DeletedElsewhere>(record.detection)
-        assertNull(record.theirsVersionId, "DeletedElsewhere has no remote version")
-        assertEquals(ConflictRecord.STATUS_DETECTED, record.status)
-        assertEquals(12_345L, record.mineSizeBytes)
-        assertNull(record.theirsSizeBytes, "no `theirs` side in a DeletedElsewhere conflict")
-        assertTrue(
-            record.mineDeviceName?.contains("device", ignoreCase = true) == true,
-            "device label should be set, got: ${record.mineDeviceName}",
+        assertEquals(
+            listOf("file-1"),
+            conflictRepo.synthesizeCalls,
+            "dispatcher must forward ITEM_DELETED.itemId to synthesizeDeletedElsewhere",
         )
+        // The dispatcher must NOT call the raw upsert directly — that's the
+        // repository's responsibility now.
+        assertEquals(0, conflictRepo.upsertCalls.size)
     }
 
     @Test
-    fun `ItemDeleted with no pending upload skips synthesis`() = runTest {
-        val conflictRepo = D2RecordingConflictRepository()
+    fun `ItemDeleted synthesizeDeletedElsewhere returning NO_CONFLICT is absorbed`() = runTest {
+        // Repository signals "skipped" via Result.Success(NO_CONFLICT). The
+        // dispatcher must accept that as a normal outcome — no exception
+        // bubbles, the invalidate(itemId) path still runs.
+        val conflictRepo = D2RecordingConflictRepository().apply {
+            nextSynthesizeResult = Result.Success(com.plcoding.foldio.conflicts.domain.ConflictStatus.NO_CONFLICT)
+        }
         val events = MutableSharedFlow<SyncEvent>(extraBufferCapacity = 4)
         buildDispatcher(
             events = events,
@@ -106,34 +108,35 @@ class SyncEventDispatcherD2Test {
 
         events.emit(SyncEvent.ItemDeleted(itemId = "file-1", eventId = "1"))
 
-        assertEquals(0, conflictRepo.upsertCalls.size, "no pending → no synthesis")
+        assertEquals(listOf("file-1"), conflictRepo.synthesizeCalls)
+        // No assertion on side effects beyond the call — the dispatcher's
+        // contract is "delegate + absorb"; the invalidate path continues
+        // either way.
     }
 
     @Test
-    fun `ItemDeleted with pending NEW-file upload skips synthesis`() = runTest {
-        // baseVersionId == null means the pending upload is a brand-new file,
-        // not an update — there's nothing to conflict against.
-        val pending = pendingRow(
-            uploadId = "u-1",
-            fileId = "file-1",
-            baseVersionId = null,
-            plaintextSize = 1L,
-        )
-        val conflictRepo = D2RecordingConflictRepository()
+    fun `ItemDeleted synthesizeDeletedElsewhere returning Failure is logged and absorbed`() = runTest {
+        // A repository-level Failure must NOT propagate to the dispatcher
+        // loop's catch (which would log it as a generic handler failure).
+        // The Path X site swallows the Failure explicitly with a warn log.
+        val conflictRepo = D2RecordingConflictRepository().apply {
+            nextSynthesizeResult = Result.Failure(
+                com.plcoding.foldio.conflicts.domain.ConflictResolutionError.Unknown("synthetic"),
+            )
+        }
         val events = MutableSharedFlow<SyncEvent>(extraBufferCapacity = 4)
         buildDispatcher(
             events = events,
             conflictRepository = conflictRepo,
-            pendingUploads = StubPendingUploadQuery(byFileId = mapOf("file-1" to pending)),
+            pendingUploads = StubPendingUploadQuery(byFileId = emptyMap()),
             scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler)),
         )
 
         events.emit(SyncEvent.ItemDeleted(itemId = "file-1", eventId = "1"))
 
-        assertEquals(
-            0, conflictRepo.upsertCalls.size,
-            "brand-new file upload + remote delete must not synthesize D2",
-        )
+        assertEquals(listOf("file-1"), conflictRepo.synthesizeCalls)
+        // No assertion needed beyond "didn't throw" — the dispatcher
+        // structurally absorbs repository Failures.
     }
 
     // region helpers --------------------------------------------------------------
@@ -150,6 +153,10 @@ class SyncEventDispatcherD2Test {
                 MockEngine { _ -> respond("", HttpStatusCode.OK, headersOf()) },
             ),
         ),
+        // Path X tests don't drive FULL_SYNC_REQUIRED reconcile — the
+        // always-404 engine is a safety net (and the empty pending query
+        // short-circuits before any HTTP call anyway).
+        filesApiService = newAlwaysNotFoundFilesApiService(),
         syncPreferences = FakeSyncPreferences(),
         fileRepository = D2NoOpFileRepository,
         sessionManager = FakeSessionManager(loggedIn = true),
@@ -160,7 +167,6 @@ class SyncEventDispatcherD2Test {
         ),
         versionRepository = NoOpVersionRepository,
         pendingUploads = pendingUploads,
-        deviceIdProvider = FakeDeviceIdProvider,
         applicationScope = scope,
         dispatchers = TestDispatcherProvider(),
         logger = NoOpLogger,
@@ -189,12 +195,22 @@ private class StubPendingUploadQuery(
     private val byFileId: Map<String, PendingUpload>,
 ) : PendingUploadQuery {
     override suspend fun findByFileId(fileId: String): PendingUpload? = byFileId[fileId]
+    override suspend fun findAllWithBaseVersionId(): List<PendingUpload> =
+        byFileId.values.filter { it.baseVersionId != null }
 }
 
-/** Records upsertConflict + deleteConflict calls in order. */
+/** Records upsertConflict + deleteConflict + synthesizeDeletedElsewhere calls
+ *  in order. The synthesize call site is what the post-extraction dispatcher
+ *  drives — upserts happen inside the repository now. */
 private class D2RecordingConflictRepository : ConflictRepository {
     val upsertCalls = mutableListOf<ConflictRecord>()
     val deleteCalls = mutableListOf<String>()
+    val synthesizeCalls = mutableListOf<String>()
+
+    /** Tunable result for synthesizeDeletedElsewhere. Default: CONFLICT. */
+    var nextSynthesizeResult: Result<com.plcoding.foldio.conflicts.domain.ConflictStatus, com.plcoding.foldio.conflicts.domain.ConflictResolutionError> =
+        Result.Success(com.plcoding.foldio.conflicts.domain.ConflictStatus.CONFLICT)
+
     override suspend fun upsertConflict(conflict: ConflictRecord) { upsertCalls += conflict }
     override suspend fun deleteConflict(fileId: String) { deleteCalls += fileId }
     override fun observeConflicts(): Flow<List<ConflictRecord>> = flowOf(emptyList())
@@ -206,6 +222,8 @@ private class D2RecordingConflictRepository : ConflictRepository {
         Result.Success(Unit)
     override suspend fun discardLocal(fileId: String) = Result.Success(Unit)
     override suspend fun saveAsNew(fileId: String) = Result.Success(Unit)
+    override suspend fun synthesizeDeletedElsewhere(fileId: String) =
+        nextSynthesizeResult.also { synthesizeCalls += fileId }
 }
 
 private class D2FakeSyncRepository(
@@ -219,8 +237,9 @@ private class D2FakeSyncRepository(
 
 /** Minimal FileRepository — every method returns harmless defaults / fails.
  *  invalidateItem on the ItemDeleted path is the only thing the dispatcher
- *  exercises here, and it's a Unit no-op. */
-private object D2NoOpFileRepository : FileRepository {
+ *  exercises here, and it's a Unit no-op. `internal` so the sibling
+ *  [SyncEventDispatcherFullSyncReconcileTest] can reuse it. */
+internal object D2NoOpFileRepository : FileRepository {
     override fun pagedItems(
         parentId: String?,
         sortBy: SortBy,

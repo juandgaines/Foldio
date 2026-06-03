@@ -475,8 +475,6 @@ class SyncEventDispatcherTest {
             NoOpVersionRepository,
         pendingUploads: com.plcoding.foldio.upload.domain.PendingUploadQuery =
             NoOpPendingUploadQuery,
-        deviceIdProvider: com.plcoding.foldio.core.data.network.DeviceIdProvider =
-            FakeDeviceIdProvider,
         scope: CoroutineScope,
     ): SyncEventDispatcher = SyncEventDispatcher(
         syncRepository = FakeSyncRepository(events),
@@ -487,6 +485,12 @@ class SyncEventDispatcherTest {
                 },
             ),
         ),
+        // D2 Path III reconcile probes `GET /files/{id}` per pending upload.
+        // The existing test scenarios don't exercise FULL_SYNC_REQUIRED, so
+        // we hand in an engine that always 404s — even if a reconcile
+        // accidentally fired, the empty NoOpPendingUploadQuery short-circuits
+        // before any HTTP call.
+        filesApiService = newAlwaysNotFoundFilesApiService(),
         syncPreferences = FakeSyncPreferences(),
         fileRepository = fileRepository,
         sessionManager = FakeSessionManager(loggedIn = true),
@@ -494,7 +498,6 @@ class SyncEventDispatcherTest {
         downloadsAligner = downloadsAligner,
         versionRepository = versionRepository,
         pendingUploads = pendingUploads,
-        deviceIdProvider = deviceIdProvider,
         applicationScope = scope,
         dispatchers = TestDispatcherProvider(),
         logger = NoOpLogger,
@@ -626,6 +629,8 @@ private class FakeConflictRepository : ConflictRepository {
 
     override suspend fun discardLocal(fileId: String) = Result.Success(Unit)
     override suspend fun saveAsNew(fileId: String) = Result.Success(Unit)
+    override suspend fun synthesizeDeletedElsewhere(fileId: String) =
+        Result.Success(com.plcoding.foldio.conflicts.domain.ConflictStatus.NO_CONFLICT)
 }
 
 private class FakeSyncRepository(
@@ -747,9 +752,11 @@ private class RecordingFileRepository : FileRepository {
 }
 
 /** No-op [com.plcoding.foldio.upload.domain.PendingUploadQuery] for tests
- *  that don't care about the D2 synthesis path — every query returns null. */
+ *  that don't care about the D2 synthesis path — every query returns null /
+ *  empty. */
 internal object NoOpPendingUploadQuery : com.plcoding.foldio.upload.domain.PendingUploadQuery {
     override suspend fun findByFileId(fileId: String): com.plcoding.foldio.upload.domain.PendingUpload? = null
+    override suspend fun findAllWithBaseVersionId(): List<com.plcoding.foldio.upload.domain.PendingUpload> = emptyList()
 }
 
 /** Default test [com.plcoding.foldio.core.data.network.DeviceIdProvider] for
@@ -759,5 +766,21 @@ internal object FakeDeviceIdProvider : com.plcoding.foldio.core.data.network.Dev
         com.plcoding.foldio.core.data.network.DevicePlatform.ANDROID
     override fun deviceId(): String = "test-device-id"
 }
+
+/**
+ * Builds a [com.plcoding.foldio.filemanagement.data.FilesApiService] whose
+ * MockEngine always returns 404 — used by dispatcher tests that don't drive
+ * the D2 Path III reconcile path. Even if a reconcile fired accidentally,
+ * the empty [NoOpPendingUploadQuery] short-circuits before this engine is
+ * touched.
+ */
+internal fun newAlwaysNotFoundFilesApiService(): com.plcoding.foldio.filemanagement.data.FilesApiService =
+    com.plcoding.foldio.filemanagement.data.FilesApiService(
+        httpClient = HttpClient(
+            MockEngine { _ ->
+                respond("", HttpStatusCode.NotFound, headersOf())
+            },
+        ),
+    )
 
 // endregion

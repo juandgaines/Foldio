@@ -1580,6 +1580,11 @@ private class FakeConflictRepository(
 
     override suspend fun saveAsNew(fileId: String) =
         com.plcoding.foldio.core.domain.util.Result.Success(Unit)
+
+    override suspend fun synthesizeDeletedElsewhere(fileId: String) =
+        com.plcoding.foldio.core.domain.util.Result.Success(
+            com.plcoding.foldio.conflicts.domain.ConflictStatus.NO_CONFLICT,
+        )
 }
 
 /**

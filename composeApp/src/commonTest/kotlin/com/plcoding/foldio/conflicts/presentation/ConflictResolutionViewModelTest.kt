@@ -755,6 +755,9 @@ private class FakeConflictRepository(
         saveAsNewCalls += fileId
         return nextSaveAsNewResult
     }
+
+    override suspend fun synthesizeDeletedElsewhere(fileId: String) =
+        Result.Success(com.plcoding.foldio.conflicts.domain.ConflictStatus.NO_CONFLICT)
 }
 
 /**
