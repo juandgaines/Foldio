@@ -1,6 +1,7 @@
 # Pending — Proactive SSE-driven background refresh of pinned files (ADR-026 Phase J)
 
 - **Status:** Pending (post-ADR-026 follow-up)
+- **Tracking issue:** [#199](https://github.com/PL-Coding-GmbH/Foldio/issues/199)
 - **Estimated scope:** ~250 LOC including Worker + budget + Sync feed integration
 - **Blocking nothing** — the lazy-refresh-on-Edit-open (Phase I, in ADR-026)
   already covers the common case

@@ -232,8 +232,8 @@ under `cacheDir` / `NSCachesDirectory`, which are excluded by OS default.
 
 ## Open follow-ups
 
-Tracked in `docs/pending/offline-pinned-files-auto-sync.md` (to be
-written when this PR merges):
+Tracked in `docs/pending/offline-pinned-files-auto-sync.md` +
+[#199](https://github.com/PL-Coding-GmbH/Foldio/issues/199):
 
 - **Phase J — Proactive SSE-driven background refresh of pinned files**
   using a `RefreshDownloadWorker`. Subscribe to `SyncRepository`
