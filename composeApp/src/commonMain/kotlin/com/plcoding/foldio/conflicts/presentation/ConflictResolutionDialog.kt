@@ -26,7 +26,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import com.plcoding.foldio.conflicts.domain.ConflictRecord
-import com.plcoding.foldio.core.designsystem.components.FoldioButtonSize
 import com.plcoding.foldio.core.designsystem.components.FoldioPrimaryButton
 import com.plcoding.foldio.core.designsystem.components.FoldioSecondaryButton
 import com.plcoding.foldio.core.designsystem.components.FoldioVersionCell
@@ -185,35 +184,40 @@ private fun EditEditBody(
         }
     }
 
-    // ADR-025 — three fixed buttons; no canResolveAsMine gate. The middle button
-    // is now "Save as new" (replaces the previous "Keep Both"). FoldioButtonSize.S
-    // drops the label to labelMedium (12sp) + 36dp min-height so all three CTAs
-    // render single-line at the 340dp dialog width.
+    // ADR-025 + fix-loop 1l — three fixed CTAs, stacked vertically, full-width
+    // at FoldioButtonSize.Default (15sp / 48dp). The previous weight(1f) row at
+    // size=S clipped "Save as new" to "Save as ne" on a 340dp dialog because
+    // Material3 Button surface-clips its content padding regardless of
+    // softWrap/overflow on the inner Text. Vertical stack reads cleaner, gives
+    // each CTA full readable width, and matches the M3 dialog convention for
+    // 3+ equivalent actions.
+    //
+    // Order: Keep Mine (user's likely intent) → Save as new (preserves both)
+    // → Use Server (accepts loss). Primary blue sits at the bottom per
+    // canonical M3 dialog affirmative-action placement.
+    //
     // EXT-001 — disable CTAs while offline so the user can't dispatch a write
     // that would 0-RTT fail. The VM rejects programmatic calls via the same
     // flag in launchResolution as defense-in-depth (emits an
     // error_no_internet snackbar).
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         FoldioSecondaryButton(
             text = stringResource(Res.string.conflict_keep_mine),
             onClick = { onAction(ConflictResolutionAction.OnKeepMine) },
             enabled = !state.isLoading && !state.isOffline,
-            size = FoldioButtonSize.S,
-            modifier = Modifier.weight(1f),
+            modifier = Modifier.fillMaxWidth(),
         )
         FoldioSecondaryButton(
             text = stringResource(Res.string.conflict_save_as_new),
             onClick = { onAction(ConflictResolutionAction.OnSaveAsNew) },
             enabled = !state.isLoading && !state.isOffline,
-            size = FoldioButtonSize.S,
-            modifier = Modifier.weight(1f),
+            modifier = Modifier.fillMaxWidth(),
         )
         FoldioPrimaryButton(
             text = stringResource(Res.string.conflict_use_server),
             onClick = { onAction(ConflictResolutionAction.OnKeepTheirs) },
             enabled = !state.isLoading && !state.isOffline,
-            size = FoldioButtonSize.S,
-            modifier = Modifier.weight(1f),
+            modifier = Modifier.fillMaxWidth(),
         )
     }
 }
@@ -250,10 +254,14 @@ private fun DeletedElsewhereBody(
         )
     }
 
-    // DES-001 — D2 keeps the same compact button size as D1 for visual
-    // consistency (two weight(1f) buttons fit fine at 15sp, but matching D1
-    // here means the two dialogs read at the same typographic weight).
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    // Fix-loop 1l — Vertical stack at Default size for visual consistency with
+    // the D1 dialog (whose 3-CTA row had to stack due to "Save as new" clipping).
+    // Mirroring the stack on D2 means both detection variants read at the same
+    // typographic weight + spatial rhythm regardless of CTA count.
+    //
+    // Order: Discard (drop local) → Save as new (preserves bytes). Primary
+    // blue on the recommended action (Save as new — no data loss) at bottom.
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         FoldioSecondaryButton(
             text = stringResource(Res.string.conflict_discard),
             onClick = { onAction(ConflictResolutionAction.OnDiscard) },
@@ -261,18 +269,13 @@ private fun DeletedElsewhereBody(
             // a write that would 0-RTT fail. The VM rejects programmatic calls
             // via the same flag in launchResolution as defense-in-depth.
             enabled = !state.isLoading && !state.isOffline,
-            size = FoldioButtonSize.S,
-            modifier = Modifier.weight(1f),
+            modifier = Modifier.fillMaxWidth(),
         )
         FoldioPrimaryButton(
             text = stringResource(Res.string.conflict_save_as_new),
             onClick = { onAction(ConflictResolutionAction.OnSaveAsNew) },
-            // EXT-001 — disable CTAs while offline so the user can't dispatch
-            // a write that would 0-RTT fail. The VM rejects programmatic calls
-            // via the same flag in launchResolution as defense-in-depth.
             enabled = !state.isLoading && !state.isOffline,
-            size = FoldioButtonSize.S,
-            modifier = Modifier.weight(1f),
+            modifier = Modifier.fillMaxWidth(),
         )
     }
 }
