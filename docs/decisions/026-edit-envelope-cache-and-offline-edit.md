@@ -141,7 +141,27 @@ Conflicts are EXPECTED to be rare. The architecture deliberately routes
 common cases (sync'd devices, single-user-multi-device) through the
 no-conflict happy path; only genuine race / stale-base scenarios hit 409.
 
-### 7. Warm cache eviction policy
+### 7a. Item-lifecycle alignment (fix-loop 1q)
+
+The warm cache MUST follow the same SSE-driven item-lifecycle contract
+as the persistent cache:
+
+| Event | Warm cache action |
+|---|---|
+| `ITEM_DELETED` | `EditEnvelopeAligner.onItemDeleted(itemId)` — drops every warm-cache entry (file + Room row) for the fileId across all versions. Sibling to `DownloadsAligner.onItemDeleted` which already drops the persistent cache. |
+| `ITEM_VERSION_CREATED` (a new version landed) | `EditEnvelopeAligner.onItemVersionAdvanced(fileId, currentVersionId)` — drops warm-cache entries whose `versionId != currentVersionId` for the same fileId. The current version's entry (if any) survives so the next Edit-open can short-circuit to the cache hit. |
+
+Both methods are idempotent best-effort. On half-failure the sweeper's
+orphan pass cleans up.
+
+Without this alignment the warm cache would only clean up via the
+internal sweeper (which cross-checks file ↔ Room row WITHIN the warm
+cache layer, not against the items table), TTL (15 days), or
+adaptive-budget LRU. Stale entries would eat into the 200 MB budget and
+violate the defense-in-depth posture from §8 (drop bytes you don't need
+anymore).
+
+### 7b. Warm cache eviction policy
 
 [`EditEnvelopeSweeper`](../../composeApp/src/commonMain/kotlin/com/plcoding/foldio/externaledit/data/EditEnvelopeSweeper.kt)
 runs on **three triggers**:

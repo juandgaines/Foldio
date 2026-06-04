@@ -78,6 +78,10 @@ val syncModule = module {
             sessionManager = get(),
             conflictRepository = get(),
             downloadsAligner = get(),
+            // ADR-026 §7 — warm-cache item-lifecycle alignment (drop on
+            // ITEM_DELETED + on version advance). Sibling to
+            // downloadsAligner above.
+            editEnvelopeAligner = get(),
             versionRepository = get(),
             pendingUploads = get(),
             applicationScope = get(qualifier = ApplicationScopeQualifier),

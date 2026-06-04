@@ -8,10 +8,8 @@ import com.plcoding.foldio.downloads.data.database.DownloadEntity
 import com.plcoding.foldio.downloads.domain.DownloadCacheStore
 import com.plcoding.foldio.downloads.domain.DownloadState
 import com.plcoding.foldio.downloads.domain.DownloadUrlInfo
-import com.plcoding.foldio.externaledit.data.database.EditEnvelopeDao
-import com.plcoding.foldio.externaledit.data.database.EditEnvelopeEntity
-import com.plcoding.foldio.externaledit.domain.EditEnvelopeCacheStore
-import com.plcoding.foldio.externaledit.domain.EnvelopeKey
+import com.plcoding.foldio.externaledit.data.NoopEditEnvelopeCacheStore
+import com.plcoding.foldio.externaledit.data.NoopEditEnvelopeDao
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
@@ -390,30 +388,8 @@ private class FakeDownloadDao : DownloadDao {
     }
 }
 
-/**
- * Empty stub — Phase E pin-elevation path is exercised by dedicated tests;
- * the [DownloadRepositoryImpl] queue/refresh tests don't pre-seed the warm
- * cache, so byFileVersion always returns null and the elevation branch is
- * skipped.
- */
-private class NoopEditEnvelopeCacheStore : EditEnvelopeCacheStore {
-    override suspend fun write(fileId: String, versionId: String, envelope: ByteArray): String = ""
-    override suspend fun read(fileId: String, versionId: String): ByteArray? = null
-    override suspend fun existsOnDisk(fileId: String, versionId: String): Boolean = false
-    override suspend fun size(fileId: String, versionId: String): Long? = null
-    override suspend fun delete(fileId: String, versionId: String) = Unit
-    override suspend fun deleteAll() = Unit
-    override suspend fun listOnDiskKeys(): Set<EnvelopeKey> = emptySet()
-}
-
-/** Empty stub — see [NoopEditEnvelopeCacheStore]. */
-private class NoopEditEnvelopeDao : EditEnvelopeDao {
-    override suspend fun upsert(entity: EditEnvelopeEntity) = Unit
-    override suspend fun byFileVersion(fileId: String, versionId: String): EditEnvelopeEntity? = null
-    override suspend fun allOrderedByLastAccessedAsc(): List<EditEnvelopeEntity> = emptyList()
-    override suspend fun totalSize(): Long = 0L
-    override suspend fun count(): Int = 0
-    override suspend fun touchLastAccessed(fileId: String, versionId: String, now: Long) = Unit
-    override suspend fun delete(fileId: String, versionId: String) = Unit
-    override suspend fun deleteAll() = Unit
-}
+// Warm-cache no-ops live in
+// composeApp/src/commonTest/.../externaledit/data/WarmCacheTestFakes.kt
+// — Phase E pin-elevation is exercised by dedicated tests; the queue /
+// refresh tests in this file don't pre-seed the warm cache, so
+// byFileVersion always returns null and the elevation branch is skipped.

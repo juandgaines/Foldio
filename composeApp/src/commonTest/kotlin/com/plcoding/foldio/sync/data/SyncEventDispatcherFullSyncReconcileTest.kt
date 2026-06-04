@@ -198,6 +198,7 @@ class SyncEventDispatcherFullSyncReconcileTest {
             downloadDao = NoOpDownloadDao,
             downloadRepository = NoOpDownloadRepository,
         ),
+        editEnvelopeAligner = com.plcoding.foldio.externaledit.data.noopEditEnvelopeAligner(NoOpLogger),
         versionRepository = NoOpVersionRepository,
         pendingUploads = pendingUploads,
         applicationScope = scope,

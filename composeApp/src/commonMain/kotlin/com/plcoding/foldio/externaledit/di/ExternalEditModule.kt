@@ -3,6 +3,7 @@ package com.plcoding.foldio.externaledit.di
 import com.plcoding.foldio.auth.di.ApplicationScopeQualifier
 import com.plcoding.foldio.core.database.FoldioDatabase
 import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
+import com.plcoding.foldio.externaledit.data.EditEnvelopeAligner
 import com.plcoding.foldio.externaledit.data.EditEnvelopeSweeper
 import org.koin.core.module.Module
 import org.koin.dsl.module
@@ -38,6 +39,17 @@ val externalEditModule: Module = module {
             store = get(),
             applicationScope = get(qualifier = ApplicationScopeQualifier),
             dispatchers = get<DispatcherProvider>(),
+            logger = get(),
+        )
+    }
+
+    // ADR-026 §7 — item-lifecycle alignment. Sibling to `DownloadsAligner`;
+    // drops warm-cache entries (file + Room rows) on SSE ITEM_DELETED + on
+    // version advance. Injected into SyncEventDispatcher.
+    single {
+        EditEnvelopeAligner(
+            cacheStore = get(),
+            dao = get(),
             logger = get(),
         )
     }

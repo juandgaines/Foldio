@@ -497,6 +497,7 @@ class SyncEventDispatcherTest {
         sessionManager = FakeSessionManager(loggedIn = true),
         conflictRepository = conflictRepository,
         downloadsAligner = downloadsAligner,
+        editEnvelopeAligner = com.plcoding.foldio.externaledit.data.noopEditEnvelopeAligner(NoOpLogger),
         versionRepository = versionRepository,
         pendingUploads = pendingUploads,
         applicationScope = scope,

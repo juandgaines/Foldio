@@ -363,6 +363,16 @@ class EditEnvelopeSweeperTest {
         override suspend fun delete(fileId: String, versionId: String) {
             rows.remove(EnvelopeKey(fileId, versionId))
         }
+        override suspend fun deleteByFileId(fileId: String) {
+            rows.keys.toList().filter { it.fileId == fileId }.forEach { rows.remove(it) }
+        }
+        override suspend fun deleteOtherVersions(fileId: String, keepVersionId: String) {
+            rows.keys.toList()
+                .filter { it.fileId == fileId && it.versionId != keepVersionId }
+                .forEach { rows.remove(it) }
+        }
+        override suspend fun versionsForFile(fileId: String): List<String> =
+            rows.keys.filter { it.fileId == fileId }.map { it.versionId }
         override suspend fun deleteAll() {
             rows.clear()
         }
@@ -385,6 +395,9 @@ class EditEnvelopeSweeperTest {
             if (EnvelopeKey(fileId, versionId) in onDisk) 0L else null
         override suspend fun delete(fileId: String, versionId: String) {
             onDisk -= EnvelopeKey(fileId, versionId)
+        }
+        override suspend fun deleteByFileId(fileId: String) {
+            onDisk.removeAll { it.fileId == fileId }
         }
         override suspend fun deleteAll() {
             onDisk.clear()

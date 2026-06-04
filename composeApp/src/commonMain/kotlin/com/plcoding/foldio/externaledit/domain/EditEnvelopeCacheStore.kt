@@ -74,6 +74,15 @@ interface EditEnvelopeCacheStore {
     suspend fun delete(fileId: String, versionId: String)
 
     /**
+     * Deletes every cached envelope for [fileId] across all versions.
+     * Idempotent. Used by
+     * [com.plcoding.foldio.externaledit.data.EditEnvelopeAligner.onItemDeleted]
+     * when an item is removed server-side — every version-keyed file in
+     * the warm cache dir for that fileId is dead weight.
+     */
+    suspend fun deleteByFileId(fileId: String)
+
+    /**
      * Drops every cached envelope and the directory itself. Used by the
      * Settings "Clear cache" action — persistent downloads are untouched.
      * Idempotent.

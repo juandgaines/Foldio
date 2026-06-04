@@ -151,6 +151,19 @@ internal class IosEditEnvelopeCacheStore(
             Unit
         }
 
+    override suspend fun deleteByFileId(fileId: String): Unit =
+        withContext(dispatchers.io + NonCancellable) {
+            val dir = ensureDir()
+            val manager = NSFileManager.defaultManager
+            val contents = manager.contentsOfDirectoryAtPath(dir, error = null)
+            val prefix = "${fileId}_"
+            contents
+                ?.filterIsInstance<String>()
+                ?.filter { it.startsWith(prefix) && it.endsWith(BIN_SUFFIX) }
+                ?.forEach { remove("$dir/$it") }
+            Unit
+        }
+
     override suspend fun deleteAll(): Unit = withContext(dispatchers.io + NonCancellable) {
         val dir = ensureDir()
         val manager = NSFileManager.defaultManager

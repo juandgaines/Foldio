@@ -90,6 +90,21 @@ internal class AndroidEditEnvelopeCacheStore(
             Unit
         }
 
+    override suspend fun deleteByFileId(fileId: String): Unit =
+        withContext(dispatchers.io + NonCancellable) {
+            val dir = File(context.cacheDir, DIR_NAME)
+            if (!dir.exists()) return@withContext
+            // Filename convention `<fileId>_<versionId>.bin` (see
+            // [editEnvelopeCacheFileName]) — match the `<fileId>_`
+            // prefix to drop every version of this file in one walk.
+            val prefix = "${fileId}_"
+            dir.listFiles()
+                ?.asSequence()
+                ?.filter { it.isFile && it.name.startsWith(prefix) && it.name.endsWith(BIN_SUFFIX) }
+                ?.forEach { it.delete() }
+            Unit
+        }
+
     override suspend fun deleteAll(): Unit = withContext(dispatchers.io + NonCancellable) {
         val dir = File(context.cacheDir, DIR_NAME)
         if (dir.exists()) {

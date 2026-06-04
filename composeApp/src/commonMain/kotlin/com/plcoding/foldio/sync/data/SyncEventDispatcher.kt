@@ -70,6 +70,7 @@ internal class SyncEventDispatcher(
     private val sessionManager: SessionManager,
     private val conflictRepository: ConflictRepository,
     private val downloadsAligner: com.plcoding.foldio.downloads.data.DownloadsAligner,
+    private val editEnvelopeAligner: com.plcoding.foldio.externaledit.data.EditEnvelopeAligner,
     private val versionRepository: VersionRepository,
     private val pendingUploads: PendingUploadQuery,
     private val applicationScope: CoroutineScope,
@@ -218,6 +219,21 @@ internal class SyncEventDispatcher(
                     if (it is CancellationException) throw it
                     logger.warn(TAG, "downloads aligner onItemDeleted failed for ${event.itemId}", it)
                 }
+                // ADR-026 §7 — drop the warm cache for the deleted item
+                // (file + Room rows for every version). Sibling to the
+                // downloads aligner above.
+                runCatching {
+                    withContext(dispatchers.io) {
+                        editEnvelopeAligner.onItemDeleted(event.itemId)
+                    }
+                }.onFailure {
+                    if (it is CancellationException) throw it
+                    logger.warn(
+                        TAG,
+                        "edit-envelope aligner onItemDeleted failed for ${event.itemId}",
+                        it,
+                    )
+                }
             }
 
             is SyncEvent.FullSyncRequired -> handleFullSync()
@@ -280,6 +296,22 @@ internal class SyncEventDispatcher(
                             if (it is CancellationException) throw it
                             logger.warn(TAG, "downloads aligner onItemUpserted failed for $itemId", it)
                         }
+                    // ADR-026 §7 — drop stale-version warm-cache entries
+                    // for this file. The current version's entry (if any)
+                    // survives; older versions are dead weight because the
+                    // editor always pins open-time `currentVersionId`.
+                    item.currentVersionId?.let { currentVersionId ->
+                        runCatching {
+                            editEnvelopeAligner.onItemVersionAdvanced(item.id, currentVersionId)
+                        }.onFailure {
+                            if (it is CancellationException) throw it
+                            logger.warn(
+                                TAG,
+                                "edit-envelope aligner onItemVersionAdvanced failed for $itemId",
+                                it,
+                            )
+                        }
+                    }
                 }.onFailure { error ->
                     logger.debug(TAG, "refreshItem failed for $itemId: $error")
                 }
