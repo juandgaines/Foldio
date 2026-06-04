@@ -41,12 +41,31 @@ import java.io.File
  * `MasterKeyVault` — the foreground vault is empty after process death, which
  * is precisely when the Worker is most likely to run.
  *
- * ## Temp file lifecycle
+ * ## Temp file lifecycle (ADR-026 §6 — offline-edit conflict trigger)
  *
- * The Worker OWNS the wipe: the caller MUST NOT wipe the temp before
- * enqueueing. The wipe runs in `finally` regardless of upload outcome — leaving
- * decrypted plaintext on disk after the editing session is the worse failure
- * mode than a failed upload (which can be retried by re-editing).
+ * The Worker OWNS the wipe but PRESERVES the plaintext temp across transient
+ * network failures so a `WorkManager`-driven retry can re-encrypt + re-issue
+ * `/uploads/initiate`. This is the load-bearing invariant for the offline-
+ * edit conflict-trigger path (X-1): the user edits offline, the Worker fires,
+ * the network call fails with `UnknownHostException`, but the temp survives
+ * → on reconnect the retry resolves to either a clean upload OR a 409 →
+ * conflict row, never to "your edit is gone".
+ *
+ * Wipe rules:
+ *  - **Success / terminal failure / cancellation / unexpected throw** → wipe.
+ *    The edit is either applied server-side OR the failure is non-recoverable
+ *    (vault locked, item vanished, terminal upload error) so further retries
+ *    are pointless.
+ *  - **Transient network failure** → KEEP the temp + return `Result.retry()`.
+ *    `WorkManager` will back off + retry on the next network availability
+ *    transition. The temp lives in the app-private no-backup edit-temp dir;
+ *    storage-pressure reclaim is the only way it disappears between retries.
+ *
+ * Pre-ADR-026 the Worker wiped on every exit ("user can re-edit") which
+ * destroyed offline edits — the original conflict-trigger device test
+ * surfaced this exactly: airplane-mode + Edit + save resulted in
+ * "edit save-back: network failure — wiping temp" and the conflict path
+ * could never be reached. See ADR-026 §6 + issue #199 for the full story.
  *
  * ## OCC base
  *
@@ -76,6 +95,13 @@ internal class ExternalEditUploadWorker(
             ?: return Result.failure()
 
         val tempFile = File(tempFilePath)
+        // Wipe gate (ADR-026 §6): default is "wipe on Worker exit". The single
+        // retry path that needs to KEEP the temp for a re-encrypt window flips
+        // this to false right before returning Result.retry(). The decision is
+        // local to each branch so a future code path can't accidentally
+        // suppress the wipe by adding an early return that doesn't touch the
+        // flag.
+        var shouldWipeTemp = true
         try {
             if (!tempFile.exists()) {
                 logger.warn(
@@ -127,25 +153,44 @@ internal class ExternalEditUploadWorker(
                         return Result.success()
                     }
                     is DomainResult.Failure -> {
-                        when (r.error) {
-                            // Transient — let WorkManager back off and retry. The
-                            // temp file is wiped in `finally` regardless, which
-                            // means a retry can't re-encrypt the same plaintext.
-                            // That's intentional: leaving plaintext on disk past
-                            // the editing session is a worse failure mode than a
-                            // missed retry. The user can re-edit if needed.
-                            is UploadError.Network ->
+                        return when (r.error) {
+                            // Transient — KEEP the plaintext temp + let
+                            // WorkManager back off and retry. This is the
+                            // load-bearing offline-edit invariant per
+                            // ADR-026 §6: airplane-mode + Edit + save MUST
+                            // produce a Queued upload that survives the
+                            // offline window, NOT "your edit is wiped". On
+                            // reconnect WorkManager re-fires this Worker and
+                            // the retry either succeeds OR hits a 409 →
+                            // conflict surfaces correctly.
+                            //
+                            // The constraint at enqueue time
+                            // (NetworkType.CONNECTED in
+                            // AndroidBackgroundUploadScheduler) is the FIRST
+                            // line of defense against this — but in practice
+                            // WorkManager 2.10's NetworkRequestConstraint
+                            // sometimes reports a usable network (Wi-Fi
+                            // connected, captive portal, stale validation)
+                            // when the actual `/uploads/initiate` HTTP call
+                            // still hits UnknownHostException at DNS resolve.
+                            // This Result.retry() arm is the SECOND line.
+                            is UploadError.Network -> {
                                 logger.warn(
                                     tag = TAG,
-                                    message = "edit save-back: network failure for $docId — wiping temp; user can re-edit",
+                                    message = "edit save-back: transient network failure for $docId — " +
+                                        "preserving temp + scheduling retry (ADR-026 §6)",
                                 )
-                            else ->
+                                shouldWipeTemp = false
+                                Result.retry()
+                            }
+                            else -> {
                                 logger.warn(
                                     tag = TAG,
                                     message = "edit save-back: terminal failure for $docId (${r.error})",
                                 )
+                                Result.failure()
+                            }
                         }
-                        return Result.failure()
                     }
                 }
             } finally {
@@ -161,9 +206,15 @@ internal class ExternalEditUploadWorker(
             )
             return Result.failure()
         } finally {
-            // Worker OWNS the wipe. Runs even on early-return / exception paths
-            // so plaintext never lingers past the editing session.
-            editTempStore.wipe(tempFile)
+            // Worker OWNS the wipe on every exit EXCEPT the
+            // UploadError.Network retry branch (which flipped the gate to
+            // false above). Plaintext never lingers past a successful
+            // save-back OR a terminal failure; only a transient retry
+            // window keeps it on disk in the app-private no-backup
+            // edit-temp dir.
+            if (shouldWipeTemp) {
+                editTempStore.wipe(tempFile)
+            }
         }
     }
 
