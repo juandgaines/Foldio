@@ -29,9 +29,13 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * ADR-025 — Keep Mine routes through `UploadRepository.upload(...)` with
- * `overwrite = true`, the same `fileId`, and no `baseVersionId`. The
- * preserved temp blob is decrypted first via [PreservedTempDecoder].
+ * ADR-025 + fix-loop 1r — Keep Mine routes through
+ * `UploadRepository.upload(...)` with `overwrite = true`, the same
+ * `fileId`, and `baseVersionId = conflict.theirsVersionId` (server's
+ * current at conflict-detect time). `overwrite=true` skips the OCC check
+ * on `/initiate`, but `baseVersionId` is still required at `/complete`
+ * for the version-chain metadata. The preserved temp blob is decrypted
+ * first via [PreservedTempDecoder].
  */
 class ConflictRepositoryKeepMineTest {
 
@@ -80,12 +84,18 @@ class ConflictRepositoryKeepMineTest {
         val result = repo.keepMine(fileId)
         assertIs<Result.Success<Unit>>(result)
 
-        // The upload call must use the SAME fileId, overwrite=true, no
-        // baseVersionId, no keepBothToken.
+        // The upload call must use the SAME fileId, overwrite=true, and
+        // baseVersionId == the conflict's theirsVersionId (the server's
+        // current at conflict-detect time — required at /complete per
+        // fix-loop 1r). No keepBothToken.
         val call = uploadRepo.uploadCalls.single()
         assertEquals(fileId, call.existingFileId, "Keep Mine targets the same fileId")
         assertEquals(true, call.overwrite, "Keep Mine must set overwrite=true")
-        assertNull(call.baseVersionId, "Keep Mine must NOT send a baseVersionId")
+        assertEquals(
+            "v-theirs",
+            call.baseVersionId,
+            "Keep Mine sends the conflict's theirsVersionId as baseVersionId (fix-loop 1r)",
+        )
         assertNull(call.keepBothToken, "Keep Mine must NOT carry a keepBothToken")
         // Decoder was consulted exactly once for the preserved temp.
         assertEquals(1, decoder.calls.size, "Keep Mine decrypts the preserved temp once")
@@ -159,6 +169,7 @@ internal class RecordingConflictDao : ConflictDao {
     override suspend fun upsert(entity: ConflictEntity) { rows[entity.fileId] = entity }
     override suspend fun delete(fileId: String) { rows.remove(fileId) }
     override fun observeAll(): Flow<List<ConflictEntity>> = flowOf(rows.values.toList())
+    override suspend fun findByFileId(fileId: String): ConflictEntity? = rows[fileId]
 }
 
 internal data class UploadCall(

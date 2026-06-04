@@ -85,6 +85,24 @@ internal class ConflictRepositoryImpl(
                 mimeType = pending.mimeType,
             )
 
+            // Read the conflict's theirsVersionId BEFORE we cancel the
+            // stale row + start the new upload. The conflict row's lifecycle
+            // is independent of the pending_uploads row; reading it up front
+            // makes the failure mode "no conflict row" (returns
+            // LocalSourceMissing) explicit instead of letting the upload
+            // attempt continue with a missing base. See fix-loop 1r below.
+            val conflictRow = dao.findByFileId(fileId)
+                ?: return Result.Failure(ConflictResolutionError.LocalSourceMissing)
+            // EditEdit conflicts carry theirsVersionId (the server's current
+            // version at conflict-detect time, i.e. what the OCC racing
+            // upload uncovered). DeletedElsewhere has no such value — Keep
+            // Mine is unavailable for D2 (the D2 dialog offers Discard /
+            // Save as new copy instead), so we never reach this path with a
+            // null theirsVersionId in practice. Defensive guard preserves
+            // the invariant.
+            val theirsVersionId = conflictRow.theirsVersionId
+                ?: return Result.Failure(ConflictResolutionError.LocalSourceMissing)
+
             // Cancel the stale conflict-awaiting row + wipe its temp BEFORE
             // enqueueing the new overwrite upload. The plaintext is already
             // in memory (decryptPreservedTemp above), so the source temp can
@@ -100,13 +118,26 @@ internal class ConflictRepositoryImpl(
             // "Keep Mine persisted Device A's version, not Device B's."
             cancelPendingUploadFor(fileId)
 
-            // Keep Mine — same fileId, no baseVersionId (server ignores OCC
-            // when overwrite=true), overwrite=true. Per ADR-025 + spec
-            // `docs/backend-api/04-upload-flow.md:101`.
+            // Keep Mine — same fileId, baseVersionId = the conflict's
+            // theirsVersionId (server's current at conflict-detect time),
+            // overwrite=true. Per ADR-025 + spec
+            // `docs/backend-api/04-upload-flow.md`.
+            //
+            // Fix-loop 1r (device-test, 2026-06-04): an earlier comment
+            // here claimed "no baseVersionId (server ignores OCC when
+            // overwrite=true)" and passed `null`. That was correct for the
+            // OCC check at `/initiate` (overwrite=true does bypass it) but
+            // wrong for the version-chain metadata required at `/complete`:
+            // the server's `/complete` rejects existing-file updates that
+            // omit baseVersionId with `400 INVALID_COMPLETE_REQUEST`
+            // ("baseVersionId is required for existing files"), and the
+            // Worker then retries the same 400 indefinitely. Thread
+            // theirsVersionId here so the eventual `/complete` body carries
+            // it; `overwrite=true` still skips the OCC validation.
             val uploadResult = uploadRepository.upload(
                 source = source,
                 parentId = pending.parentId,
-                baseVersionId = null,
+                baseVersionId = theirsVersionId,
                 keepBothToken = null,
                 existingFileId = fileId,
                 overwrite = true,

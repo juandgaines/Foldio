@@ -49,6 +49,7 @@ internal fun DataError.toUploadError(): UploadError = when (this) {
     UploadErrorCode.WrongChunkIndex -> UploadError.FatalUploadProtocol
     UploadErrorCode.SessionAlreadyCompleted -> UploadError.FatalUploadProtocol
     UploadErrorCode.SessionExpired -> UploadError.SessionExpired
+    UploadErrorCode.InvalidCompleteRequest -> UploadError.FatalUploadProtocol
     is DataError.Remote -> UploadError.Network(this)
     is UploadError -> this // pass-through for already-mapped values
     else -> UploadError.Network(DataError.Remote.UNKNOWN)

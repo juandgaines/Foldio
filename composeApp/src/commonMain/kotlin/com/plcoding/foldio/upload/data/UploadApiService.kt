@@ -332,6 +332,13 @@ internal open class UploadApiService(
                 "CHUNK_INDEX_OUT_OF_RANGE" -> Result.Failure(UploadErrorCode.WrongChunkIndex)
                 "SESSION_ALREADY_COMPLETED" -> Result.Failure(UploadErrorCode.SessionAlreadyCompleted)
                 "UPLOAD_SESSION_EXPIRED" -> Result.Failure(UploadErrorCode.SessionExpired)
+                // Schema-validation rejection from `/complete` (and
+                // potentially other steps). Terminal — retrying the same
+                // body never helps. Fix-loop 1r (device-test, 2026-06-04):
+                // Keep Mine was wedging here in an infinite Result.retry()
+                // loop because the default arm below collapsed this to a
+                // generic CONFLICT → Network classification.
+                "INVALID_COMPLETE_REQUEST" -> Result.Failure(UploadErrorCode.InvalidCompleteRequest)
                 else -> Result.Failure(DataError.Remote.CONFLICT)
             }
         } catch (e: CancellationException) {
@@ -386,6 +393,16 @@ internal sealed interface UploadErrorCode : com.plcoding.foldio.core.domain.util
     data object WrongChunkIndex : UploadErrorCode
     data object SessionAlreadyCompleted : UploadErrorCode
     data object SessionExpired : UploadErrorCode
+
+    /**
+     * `400 INVALID_COMPLETE_REQUEST` — the `/complete` body failed schema
+     * validation (e.g. missing `baseVersionId` on an existing-file update,
+     * malformed `fileChecksum` shape, totalChunks mismatch). Terminal —
+     * retrying the same body wouldn't help. Caller surfaces this as a
+     * FatalUploadProtocol so the Worker settles `Failed` instead of
+     * `Result.retry()`ing forever (fix-loop 1r device-test, 2026-06-04).
+     */
+    data object InvalidCompleteRequest : UploadErrorCode
 }
 
 /**
