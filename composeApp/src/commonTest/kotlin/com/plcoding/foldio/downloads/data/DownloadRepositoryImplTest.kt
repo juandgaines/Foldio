@@ -212,6 +212,94 @@ class DownloadRepositoryImplTest {
         assertIs<Result.Success<Unit>>(second, "retry must proceed after the row transitioned to FAILED")
         assertEquals(DownloadState.COMPLETED, repo.observeDownloads().first().single().state)
     }
+
+    // region Phase I — refreshDownload (ADR-026 §5)
+
+    @Test
+    fun `refreshDownload is a no-op success when no pin exists`() = runTest {
+        // No row in DAO — caller would normally use queueDownload instead.
+        // The refresh API is forgiving so Edit-open call sites don't need
+        // to pre-check existence (the warm cache leg takes over anyway).
+        val api = FakeDownloadApiService(envelope = ByteArray(10))
+        val repo = repo(api)
+
+        val result = repo.refreshDownload(fileId, "version-new")
+
+        assertIs<Result.Success<Unit>>(result)
+        assertEquals(0, api.getUrlCalls, "no pin → no network call")
+        assertTrue(dao.observeAll().first().isEmpty())
+    }
+
+    @Test
+    fun `refreshDownload is a no-op success when pin already at target version`() = runTest {
+        val api = FakeDownloadApiService(envelope = ByteArray(40))
+        val repo = repo(api)
+        // Seed a COMPLETED row at the requested version.
+        repo.queueDownload(fileId, versionId, displayName)
+        val callsAfterQueue = api.getUrlCalls
+
+        val result = repo.refreshDownload(fileId, versionId)
+
+        assertIs<Result.Success<Unit>>(result)
+        assertEquals(callsAfterQueue, api.getUrlCalls, "matching version → no fetch")
+    }
+
+    @Test
+    fun `refreshDownload replaces the row with new version + drops the old cache file`() = runTest {
+        val initial = ByteArray(20) { 1 }
+        val api = FakeDownloadApiService(envelope = initial, wrappedDek = "V1")
+        val repo = repo(api)
+        repo.queueDownload(fileId, versionId, displayName)
+
+        // Switch to a new "version" — emit different envelope bytes + wrap.
+        val newVersion = "33333333-3333-3333-3333-333333333333"
+        val fresh = ByteArray(30) { 2 }
+        val api2 = FakeDownloadApiService(envelope = fresh, wrappedDek = "V2")
+        val repo2 = DownloadRepositoryImpl(
+            apiService = api2,
+            downloadDao = dao,
+            cacheStore = cache,
+            editEnvelopeCacheStore = warmCache,
+            editEnvelopeDao = warmDao,
+            dispatchers = dispatchers,
+        )
+        val result = repo2.refreshDownload(fileId, newVersion)
+
+        assertIs<Result.Success<Unit>>(result)
+        val row = dao.byFileId(fileId)!!
+        assertEquals(newVersion, row.versionId, "row's versionId moved forward")
+        assertEquals("V2", row.wrappedDek, "wrappedDek refreshed")
+        assertContentEquals(fresh, cache.read(fileId, newVersion)!!, "new ciphertext landed")
+        assertNull(cache.read(fileId, versionId), "old version's bytes cleaned up")
+    }
+
+    @Test
+    fun `refreshDownload returns Failure on fetch error and leaves the existing pin intact`() = runTest {
+        val api = FakeDownloadApiService(envelope = ByteArray(15))
+        val repo = repo(api)
+        repo.queueDownload(fileId, versionId, displayName)
+
+        // New fetch fails — must not corrupt the existing pin.
+        val api2 = FakeDownloadApiService(
+            urlResult = Result.Failure(DataError.Remote.SERVER_ERROR),
+        )
+        val repo2 = DownloadRepositoryImpl(
+            apiService = api2,
+            downloadDao = dao,
+            cacheStore = cache,
+            editEnvelopeCacheStore = warmCache,
+            editEnvelopeDao = warmDao,
+            dispatchers = dispatchers,
+        )
+        val result = repo2.refreshDownload(fileId, "version-new")
+
+        assertIs<Result.Failure<DataError>>(result)
+        val row = dao.byFileId(fileId)!!
+        assertEquals(versionId, row.versionId, "existing pin untouched on refresh failure")
+        assertEquals(DownloadState.COMPLETED.name, row.state)
+    }
+
+    // endregion
 }
 
 private class FakeDownloadApiService(
