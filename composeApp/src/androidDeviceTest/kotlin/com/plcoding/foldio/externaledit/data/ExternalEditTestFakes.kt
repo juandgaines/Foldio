@@ -83,6 +83,21 @@ internal class RecordingFileContentResolver(
         lastVersionId = versionId
         return Result.Success(plaintext)
     }
+
+    override suspend fun loadEnvelopeAndPlaintext(
+        fileId: String,
+        versionId: String,
+    ): Result<com.plcoding.foldio.downloads.domain.EnvelopeAndPlaintext, DataError> {
+        loadCount++
+        lastVersionId = versionId
+        return Result.Success(
+            com.plcoding.foldio.downloads.domain.EnvelopeAndPlaintext(
+                ciphertext = ByteArray(0),
+                wrappedDek = "",
+                plaintext = plaintext,
+            ),
+        )
+    }
 }
 
 /**

@@ -33,11 +33,17 @@ class FakeDownloadRepository(
     /** fileIds passed to [pauseDownload], in order. */
     val paused = mutableListOf<String>()
 
+    /** (fileId, newVersionId) for every [refreshDownload] call. */
+    val refreshed = mutableListOf<Pair<String, String>>()
+
     /** Result returned by [queueDownload] (override to exercise the failure path). */
     var queueResult: Result<Unit, DataError> = Result.Success(Unit)
 
     /** Result returned by [pauseDownload]. */
     var pauseResult: Result<Unit, DataError> = Result.Success(Unit)
+
+    /** Result returned by [refreshDownload]. */
+    var refreshResult: Result<Unit, DataError> = Result.Success(Unit)
 
     /** If non-null, [queueDownload] throws this instead of returning. */
     var queueThrowable: Throwable? = null
@@ -57,6 +63,14 @@ class FakeDownloadRepository(
         queued += Triple(fileId, versionId, displayName)
         queueThrowable?.let { throw it }
         return queueResult
+    }
+
+    override suspend fun refreshDownload(
+        fileId: String,
+        newVersionId: String,
+    ): Result<Unit, DataError> {
+        refreshed += fileId to newVersionId
+        return refreshResult
     }
 
     override suspend fun pauseDownload(fileId: String): Result<Unit, DataError> {

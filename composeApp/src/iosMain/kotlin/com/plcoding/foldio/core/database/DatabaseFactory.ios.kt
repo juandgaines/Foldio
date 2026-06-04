@@ -7,6 +7,8 @@ import androidx.room.RoomDatabase
 import kotlinx.cinterop.ExperimentalForeignApi
 import platform.Foundation.NSDocumentDirectory
 import platform.Foundation.NSFileManager
+import platform.Foundation.NSURL
+import platform.Foundation.NSURLIsExcludedFromBackupKey
 import platform.Foundation.NSUserDomainMask
 
 /**
@@ -27,9 +29,25 @@ actual class DatabaseFactory(
     actual fun create(): RoomDatabase.Builder<FoldioDatabase> {
         val dbFilePath = documentDirectory() + "/$DB_NAME"
         val passphrase = passphraseProvider.getPassphrase()
-        return Room.databaseBuilder<FoldioDatabase>(
+        val builder = Room.databaseBuilder<FoldioDatabase>(
             name = dbFilePath,
         ).setDriver(SqlCipherNativeDriver(passphrase = passphrase))
+        // ADR-026 §8 / Phase K — defense-in-depth: exclude the SQLCipher DB
+        // file from iCloud + device-transfer backups. The passphrase
+        // ciphertext file is already excluded by [DatabasePassphraseProvider]
+        // (Keychain doesn't sync by default, so a restored DB would be
+        // undecryptable anyway); excluding the DB itself prevents the
+        // wrapped-DEK entries from ever leaving the device boundary.
+        // Best-effort — the call is no-op if the DB file doesn't yet exist
+        // (Room will create it on first open), in which case the next
+        // launch will re-apply.
+        excludeFromBackup(dbFilePath)
+        return builder
+    }
+
+    private fun excludeFromBackup(path: String) {
+        val url = NSURL.fileURLWithPath(path)
+        url.setResourceValue(true, forKey = NSURLIsExcludedFromBackupKey, error = null)
     }
 
     private fun documentDirectory(): String {

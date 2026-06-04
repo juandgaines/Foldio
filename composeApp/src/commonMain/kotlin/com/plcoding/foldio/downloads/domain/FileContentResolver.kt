@@ -30,4 +30,51 @@ interface FileContentResolver {
         fileId: String,
         versionId: String,
     ): Result<ByteArray, DataError>
+
+    /**
+     * Like [loadPlaintext], but also returns the encrypted envelope + the
+     * per-version `wrappedDek` — required by `ExternalEditCoordinator`'s warm-
+     * cache side-effect (ADR-026 Phase C). The plaintext is what the editor
+     * reads; the `(ciphertext, wrappedDek)` pair is written to
+     * [com.plcoding.foldio.externaledit.domain.EditEnvelopeCacheStore] so the
+     * next Edit-open of the same `(fileId, versionId)` can decrypt offline.
+     *
+     * Same URL-refresh + decrypt semantics as [loadPlaintext].
+     */
+    suspend fun loadEnvelopeAndPlaintext(
+        fileId: String,
+        versionId: String,
+    ): Result<EnvelopeAndPlaintext, DataError>
+}
+
+/**
+ * Triple returned by [FileContentResolver.loadEnvelopeAndPlaintext]: the
+ * encrypted ZK envelope (per-chunk `nonce ‖ ciphertext ‖ tag` bytes the
+ * `EditEnvelopeCacheStore` persists), the per-version `wrappedDek` (the AES-
+ * GCM seal of the DEK under the user's masterKey — ADR-023, persisted next
+ * to the bytes), and the decrypted plaintext (passed to the editor; NEVER
+ * written to disk by the resolver itself).
+ */
+data class EnvelopeAndPlaintext(
+    val ciphertext: ByteArray,
+    val wrappedDek: String,
+    val plaintext: ByteArray,
+) {
+    // ByteArray-bearing data class needs structural equality to avoid the
+    // accidental reference-equality from auto-generated equals/hashCode.
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is EnvelopeAndPlaintext) return false
+        if (wrappedDek != other.wrappedDek) return false
+        if (!ciphertext.contentEquals(other.ciphertext)) return false
+        if (!plaintext.contentEquals(other.plaintext)) return false
+        return true
+    }
+
+    override fun hashCode(): Int {
+        var result = ciphertext.contentHashCode()
+        result = 31 * result + wrappedDek.hashCode()
+        result = 31 * result + plaintext.contentHashCode()
+        return result
+    }
 }

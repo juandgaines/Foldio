@@ -147,9 +147,19 @@ actual val platformModule: Module = module {
     single<TempCipherStore> { IosFileTempCipherStore(get()) }
 
     // Settings (Wave 6) — CacheManager iOS binding. Operates on the evictable
-    // decrypt-on-access cache under NSCachesDirectory. Bound here for symmetry
-    // with the Android binding and because it touches platform directories.
-    single<CacheManager> { IosCacheManager(get()) }
+    // decrypt-on-access cache under NSCachesDirectory + the ADR-026 warm
+    // cache. Bound here for symmetry with the Android binding and because
+    // it touches platform directories.
+    single<CacheManager> {
+        IosCacheManager(
+            // ADR-026 Phase F — Clear cache also drops the warm-cache so
+            // the Settings affordance gives a single knob for ALL transient
+            // caches.
+            editEnvelopeCacheStore = get(),
+            editEnvelopeDao = get(),
+            dispatchers = get(),
+        )
+    }
 
     // R5.4 (ADR-019) — DownloadCacheStore iOS binding. File-backed under
     // NSDocumentDirectory/download_cipher_cache (NOT caches/temp — an offline

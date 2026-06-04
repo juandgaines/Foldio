@@ -5,6 +5,7 @@ import com.plcoding.foldio.core.domain.crypto.FileDecryptor
 import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.Result
 import com.plcoding.foldio.core.logging.FoldioLogger
+import com.plcoding.foldio.downloads.domain.EnvelopeAndPlaintext
 import com.plcoding.foldio.downloads.domain.FileContentResolver
 import kotlinx.coroutines.CancellationException
 
@@ -17,7 +18,15 @@ internal class DefaultFileContentResolver(
     override suspend fun loadPlaintext(
         fileId: String,
         versionId: String,
-    ): Result<ByteArray, DataError> {
+    ): Result<ByteArray, DataError> = when (val r = loadEnvelopeAndPlaintext(fileId, versionId)) {
+        is Result.Success -> Result.Success(r.data.plaintext)
+        is Result.Failure -> Result.Failure(r.error)
+    }
+
+    override suspend fun loadEnvelopeAndPlaintext(
+        fileId: String,
+        versionId: String,
+    ): Result<EnvelopeAndPlaintext, DataError> {
         val fetched = fetchWithUrlRefresh(fileId, versionId)
         val (ciphertext, wrappedDek) = when (fetched) {
             is Result.Success -> fetched.data.ciphertext to fetched.data.wrappedDek
@@ -30,8 +39,13 @@ internal class DefaultFileContentResolver(
         )
 
         return try {
+            val plaintext = fileDecryptor.decrypt(fileId, versionId, wrappedDek, ciphertext)
             Result.Success(
-                fileDecryptor.decrypt(fileId, versionId, wrappedDek, ciphertext),
+                EnvelopeAndPlaintext(
+                    ciphertext = ciphertext,
+                    wrappedDek = wrappedDek,
+                    plaintext = plaintext,
+                ),
             )
         } catch (e: CancellationException) {
             throw e

@@ -56,6 +56,12 @@ val downloadsModule: Module = module {
             apiService = get(),
             downloadDao = get(),
             cacheStore = get(),
+            // ADR-026 Phase E — pin elevation: a queueDownload that finds
+            // the requested (fileId, versionId) already in the warm cache
+            // promotes those bytes to persistent storage instead of
+            // re-fetching from the server.
+            editEnvelopeCacheStore = get(),
+            editEnvelopeDao = get(),
             dispatchers = get(),
         )
     }

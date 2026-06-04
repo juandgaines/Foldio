@@ -1,5 +1,6 @@
 package com.plcoding.foldio.externaledit.data
 
+import com.plcoding.foldio.core.data.network.NetworkObserver
 import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
 import com.plcoding.foldio.core.domain.crypto.DecryptionException
 import com.plcoding.foldio.core.domain.crypto.FileDecryptor
@@ -7,7 +8,11 @@ import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.Result
 import com.plcoding.foldio.core.logging.FoldioLogger
 import com.plcoding.foldio.downloads.domain.DownloadCacheStore
+import com.plcoding.foldio.downloads.domain.DownloadRepository
 import com.plcoding.foldio.downloads.domain.FileContentResolver
+import com.plcoding.foldio.externaledit.data.database.EditEnvelopeDao
+import com.plcoding.foldio.externaledit.data.database.EditEnvelopeEntity
+import com.plcoding.foldio.externaledit.domain.EditEnvelopeCacheStore
 import com.plcoding.foldio.externaledit.domain.composeDocId
 import com.plcoding.foldio.filemanagement.domain.FileRepository
 import com.plcoding.foldio.filemanagement.domain.Item
@@ -15,12 +20,16 @@ import com.plcoding.foldio.upload.domain.BackgroundUploadScheduler
 import com.plcoding.foldio.versioning.domain.Version
 import com.plcoding.foldio.versioning.domain.VersionRepository
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.time.Clock
 
 /**
  * Holds the domain dependencies the [FoldioDocumentsProvider] needs and owns the
@@ -38,12 +47,19 @@ internal class ExternalEditCoordinator(
     private val versionRepository: VersionRepository,
     private val downloadCacheStore: DownloadCacheStore,
     private val downloadDao: com.plcoding.foldio.downloads.data.database.DownloadDao,
+    private val downloadRepository: DownloadRepository,
+    private val networkObserver: NetworkObserver,
     private val fileDecryptor: FileDecryptor,
     private val fileContentResolver: FileContentResolver,
     private val backgroundUploadScheduler: BackgroundUploadScheduler,
     private val editTempStore: EditTempStore,
+    private val editEnvelopeCacheStore: EditEnvelopeCacheStore,
+    private val editEnvelopeDao: EditEnvelopeDao,
+    private val editEnvelopeSweeper: EditEnvelopeSweeper,
+    private val applicationScope: CoroutineScope,
     private val dispatchers: DispatcherProvider,
     private val logger: FoldioLogger,
+    private val clock: Clock = Clock.System,
 ) {
 
     // One Mutex per edited document id, never removed. Removing on completion
@@ -223,6 +239,39 @@ internal class ExternalEditCoordinator(
                 "mime=${item.mimeType} storedSize=${item.sizeBytes} (encrypted; plaintext derived from envelope)",
         )
 
+        // ADR-026 §5 / Phase I — lazy refresh of pinned files. When the user
+        // taps Edit on a pinned file AND we're online AND the server's
+        // currentVersionId is newer than the persistent-cache pin, refresh
+        // the persistent cache to the latest BEFORE decrypting. Matches the
+        // industry "Available offline" UX (Dropbox / Drive / OneDrive):
+        // pinned files always track the server's current version when
+        // online. Stale-on-pin then only happens during offline windows —
+        // which is the natural conflict-trigger entry point.
+        val pinned = downloadDao.byFileId(docId)
+        if (
+            pinned != null &&
+            pinned.versionId != versionId &&
+            networkObserver.isConnected.value
+        ) {
+            logger.info(
+                tag = TAG,
+                message = "edit open: pinned $docId is at ${pinned.versionId} but server " +
+                    "currentVersionId=$versionId — refreshing persistent cache",
+            )
+            // Best-effort: a refresh failure (transient network blip, server
+            // 5xx) is non-fatal — we fall through to the normal cache-hit
+            // path, which will surface either the old persistent bytes
+            // (offline-clean) or fall to the warm/network legs.
+            when (val r = downloadRepository.refreshDownload(docId, versionId)) {
+                is Result.Success -> Unit
+                is Result.Failure -> logger.warn(
+                    tag = TAG,
+                    message = "edit open: refreshDownload failed for $docId (${r.error}) — " +
+                        "falling through to existing pin",
+                )
+            }
+        }
+
         val plaintext = resolvePlaintext(docId, versionId) ?: return null
         // Diagnostic: the decrypted plaintext size (derived from the envelope).
         // We log the SIZE only — never the plaintext bytes (SEC).
@@ -296,8 +345,11 @@ internal class ExternalEditCoordinator(
         docId: String,
         versionId: String,
     ): ByteArray? {
-        // Cache-hit shortcut: if the at-rest ciphertext AND the per-version
-        // wrappedDek are both present locally, decrypt offline. No network.
+        // 1. Persistent cache-hit shortcut: if the at-rest ciphertext AND the
+        //    per-version wrappedDek are both present locally (user
+        //    explicitly Downloaded this file), decrypt offline. No network.
+        //    This leg is authoritative because the row signals "user wants
+        //    this kept" (ADR-026 §2 cache-hit precedence: persistent first).
         val cacheRow = downloadDao.byFileId(docId)
         if (cacheRow != null &&
             cacheRow.versionId == versionId &&
@@ -305,49 +357,170 @@ internal class ExternalEditCoordinator(
         ) {
             val ciphertext = downloadCacheStore.read(docId, versionId)
             if (ciphertext != null) {
-                try {
-                    return fileDecryptor.decrypt(
-                        fileId = docId,
-                        versionId = versionId,
-                        wrappedDek = cacheRow.wrappedDek,
-                        ciphertext = ciphertext,
-                    )
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: DecryptionException) {
-                    // VAULT_LOCKED is terminal — the network path would hit
-                    // the same locked vault, so don't fall back.
-                    if (e.reason == DecryptionException.Reason.VAULT_LOCKED) {
-                        logger.warn(
-                            tag = TAG,
-                            message = "edit open: cache-hit decrypt VAULT_LOCKED for $docId — terminal",
-                        )
-                        return null
-                    }
-                    // MALFORMED_ENVELOPE / INTEGRITY: the cached bytes or DEK
-                    // could be corrupt or substituted (within-user DEK
-                    // substitution surfaces here under the per-chunk AEAD).
-                    // Fall through to network leg — a re-fetched envelope +
-                    // wrappedDek may be intact. If the attack persists
-                    // server-side, the network leg will also fail.
-                    logger.warn(
-                        tag = TAG,
-                        message = "edit open: cache-hit decrypt failed reason=${e.reason} " +
-                            "for $docId — falling back to network leg",
-                    )
+                when (val r = tryDecrypt(docId, versionId, cacheRow.wrappedDek, ciphertext)) {
+                    is DecryptOutcome.Success -> return r.plaintext
+                    DecryptOutcome.Terminal -> return null
+                    DecryptOutcome.FallThrough -> Unit
                 }
             }
         }
 
-        // Cache miss / corrupt cached envelope / legacy pre-v9 row with
-        // empty wrappedDek: fetch over the network. `loadPlaintext` returns
-        // wrappedDek from the download-url response (ADR-023).
-        return when (val r = fileContentResolver.loadPlaintext(docId, versionId)) {
-            is Result.Success -> r.data
+        // 2. Warm cache leg (ADR-026 §2 precedence #2): if a recent Edit-open
+        //    of this exact `(fileId, versionId)` populated the warm cache,
+        //    decrypt locally and touch lastAccessedAt. Same fall-through
+        //    posture as the persistent leg.
+        val warmRow = editEnvelopeDao.byFileVersion(docId, versionId)
+        if (warmRow != null && warmRow.wrappedDek.isNotEmpty()) {
+            val warmCiphertext = editEnvelopeCacheStore.read(docId, versionId)
+            if (warmCiphertext != null) {
+                when (val r = tryDecrypt(docId, versionId, warmRow.wrappedDek, warmCiphertext)) {
+                    is DecryptOutcome.Success -> {
+                        // Touch + opportunistic sweep are best-effort
+                        // side-effects — don't fail the open if Room
+                        // hiccups.
+                        applicationScope.launch(dispatchers.io + NonCancellable) {
+                            try {
+                                editEnvelopeDao.touchLastAccessed(
+                                    fileId = docId,
+                                    versionId = versionId,
+                                    now = clock.now().toEpochMilliseconds(),
+                                )
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Throwable) {
+                                logger.warn(
+                                    tag = TAG,
+                                    message = "warm-cache touchLastAccessed failed for " +
+                                        "$docId/$versionId",
+                                    throwable = e,
+                                )
+                            }
+                        }
+                        return r.plaintext
+                    }
+                    DecryptOutcome.Terminal -> return null
+                    DecryptOutcome.FallThrough -> Unit
+                }
+            }
+        }
+
+        // 3. Network leg (ADR-026 §2 precedence #3). `loadEnvelopeAndPlaintext`
+        //    returns the ciphertext + wrappedDek + plaintext so we can
+        //    populate the warm cache as a side-effect on success.
+        return when (val r = fileContentResolver.loadEnvelopeAndPlaintext(docId, versionId)) {
+            is Result.Success -> {
+                writeWarmCache(docId, versionId, r.data.ciphertext, r.data.wrappedDek)
+                r.data.plaintext
+            }
             is Result.Failure -> {
                 logger.warn(tag = TAG, message = "edit open: decrypt/fetch failed for $docId (${r.error})")
                 null
             }
+        }
+    }
+
+    /**
+     * Side-effect: write the network-fetched envelope to the warm cache so
+     * the next Edit-open of the same `(fileId, versionId)` (and the offline-
+     * edit-with-conflict path) is offline-capable.
+     *
+     * Runs on [applicationScope] so a SAF binder cancellation racing the
+     * write doesn't abort the populate. `NonCancellable` inside guarantees
+     * the Room upsert + file write commit together even under scope cancel.
+     *
+     * Failures are logged but never propagated — the resolve already
+     * succeeded; a half-failed populate just means the next open falls
+     * through to network again (the sweeper's orphan pass cleans up any
+     * mismatch).
+     */
+    private fun writeWarmCache(
+        fileId: String,
+        versionId: String,
+        ciphertext: ByteArray,
+        wrappedDek: String,
+    ) {
+        applicationScope.launch(dispatchers.io) {
+            withContext(NonCancellable) {
+                try {
+                    editEnvelopeCacheStore.write(fileId, versionId, ciphertext)
+                    val now = clock.now().toEpochMilliseconds()
+                    editEnvelopeDao.upsert(
+                        EditEnvelopeEntity(
+                            fileId = fileId,
+                            versionId = versionId,
+                            wrappedDek = wrappedDek,
+                            byteSize = ciphertext.size.toLong(),
+                            lastAccessedAt = now,
+                            createdAt = now,
+                        ),
+                    )
+                    // Opportunistic post-write sweep (ADR-026 §7, trigger
+                    // #3) — fire-and-forget; cheap if we're under budget.
+                    editEnvelopeSweeper.maybeSweepIfOverBudget()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Throwable) {
+                    logger.warn(
+                        tag = TAG,
+                        message = "warm-cache populate failed for $fileId/$versionId",
+                        throwable = e,
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * Outcome of a single cache-hit decrypt attempt:
+     *
+     *  - [Success] — plaintext is ready; caller returns it.
+     *  - [Terminal] — VAULT_LOCKED. The next leg would hit the same locked
+     *    vault, so [resolvePlaintext] returns null without falling through.
+     *  - [FallThrough] — MALFORMED_ENVELOPE / INTEGRITY. The bytes or DEK
+     *    may be locally corrupt; the caller SHOULD try the next leg.
+     *
+     * Modelled as a sealed return type (not a flag) so concurrent
+     * [resolvePlaintext] calls for different docIds never race a shared
+     * field — `resolvePlaintext` is intentionally invoked OUTSIDE the
+     * per-doc Mutex (see [decryptToTemp]'s KDoc).
+     */
+    private sealed interface DecryptOutcome {
+        data class Success(val plaintext: ByteArray) : DecryptOutcome
+        data object Terminal : DecryptOutcome
+        data object FallThrough : DecryptOutcome
+    }
+
+    /** Single point where the per-leg decrypt happens. See [DecryptOutcome]. */
+    private suspend fun tryDecrypt(
+        docId: String,
+        versionId: String,
+        wrappedDek: String,
+        ciphertext: ByteArray,
+    ): DecryptOutcome = try {
+        DecryptOutcome.Success(
+            fileDecryptor.decrypt(
+                fileId = docId,
+                versionId = versionId,
+                wrappedDek = wrappedDek,
+                ciphertext = ciphertext,
+            ),
+        )
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: DecryptionException) {
+        if (e.reason == DecryptionException.Reason.VAULT_LOCKED) {
+            logger.warn(
+                tag = TAG,
+                message = "edit open: cache-hit decrypt VAULT_LOCKED for $docId — terminal",
+            )
+            DecryptOutcome.Terminal
+        } else {
+            logger.warn(
+                tag = TAG,
+                message = "edit open: cache-hit decrypt failed reason=${e.reason} " +
+                    "for $docId — falling back to next leg",
+            )
+            DecryptOutcome.FallThrough
         }
     }
 
@@ -397,7 +570,17 @@ internal class ExternalEditCoordinator(
             // defensive case where no entry was pinned (no prior
             // [decryptToTemp] succeeded), which shouldn't happen on the
             // normal close-after-edit path. See spec 007.
-            val baseVersionId = pinnedVersionIds[docId] ?: item.currentVersionId
+            val pinnedBase = pinnedVersionIds[docId]
+            val baseVersionId = pinnedBase ?: item.currentVersionId
+            // ADR-026 §6 / Phase G — race-window diagnostic. Logs both the
+            // OPEN-time pinned versionId AND the close-time currentVersionId
+            // so a future stale-base mismatch ("uploaded as old version
+            // base") can be debugged from logcat in seconds.
+            logger.info(
+                tag = TAG,
+                message = "edit close: docId=$docId pinned=$pinnedBase " +
+                    "currentAtClose=${item.currentVersionId} → baseVersionId=$baseVersionId",
+            )
             try {
                 backgroundUploadScheduler.enqueueExternalEditUpload(
                     existingFileId = item.id,

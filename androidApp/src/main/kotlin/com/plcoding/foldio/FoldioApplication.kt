@@ -13,10 +13,14 @@ import org.koin.android.ext.koin.androidContext
  *
  * Registered in AndroidManifest.xml via `android:name=".FoldioApplication"`.
  *
- * External-Edit's orphaned-temp sweep (ADR-020) runs without any wiring here:
- * its sweeper is a `createdAtStart` Koin `single` constructed during
- * [initKoin], so the directory walk fires at boot inside the composeApp module
- * — keeping the platform store `internal` to that module.
+ * Background sweepers run without any wiring here — each is a `createdAtStart`
+ * Koin `single` constructed during [initKoin]:
+ *  - External-Edit's orphaned-temp sweeper (ADR-020).
+ *  - Edit-envelope warm-cache cold-start sweeper (ADR-026 §7, trigger #1).
+ *  - Edit-envelope warm-cache 24 h periodic Worker (ADR-026 §7, trigger #2)
+ *    is enqueued by `EditEnvelopeSweeperScheduler` via the same
+ *    `createdAtStart` pattern — Worker registration is Android-specific
+ *    (no Koin equivalent) and idempotent via `ExistingPeriodicWorkPolicy.KEEP`.
  */
 class FoldioApplication : Application() {
 

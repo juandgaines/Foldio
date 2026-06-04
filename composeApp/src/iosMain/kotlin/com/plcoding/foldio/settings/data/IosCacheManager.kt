@@ -4,6 +4,8 @@ import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
 import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.EmptyResult
 import com.plcoding.foldio.core.domain.util.Result
+import com.plcoding.foldio.externaledit.data.database.EditEnvelopeDao
+import com.plcoding.foldio.externaledit.domain.EditEnvelopeCacheStore
 import com.plcoding.foldio.settings.domain.CacheManager
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.coroutines.CancellationException
@@ -40,6 +42,8 @@ import platform.Foundation.NSUserDomainMask
  */
 @OptIn(ExperimentalForeignApi::class)
 internal class IosCacheManager(
+    private val editEnvelopeCacheStore: EditEnvelopeCacheStore,
+    private val editEnvelopeDao: EditEnvelopeDao,
     private val dispatchers: DispatcherProvider,
 ) : CacheManager {
 
@@ -51,20 +55,34 @@ internal class IosCacheManager(
 
     override suspend fun clearCache(): EmptyResult<DataError> =
         withContext(dispatchers.io + NonCancellable) {
+            var anyFailure = false
+            // 1. Decrypt-on-access plaintext cache (existing; R5.4 / ADR-019).
             try {
                 val dir = cacheDir()
                 val manager = NSFileManager.defaultManager
                 if (manager.fileExistsAtPath(dir)) {
                     manager.removeItemAtPath(dir, error = null)
                 }
-                sizeState.value = 0L
-                Result.Success(Unit)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                sizeState.value = runCatching { readSize() }.getOrDefault(0L)
-                Result.Failure(DataError.Local.UNKNOWN)
+                anyFailure = true
             }
+            // 2. ADR-026 warm-cache (edit-envelope ciphertext + Room rows).
+            try {
+                editEnvelopeCacheStore.deleteAll()
+                editEnvelopeDao.deleteAll()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                anyFailure = true
+            }
+            sizeState.value = if (anyFailure) {
+                runCatching { readSize() }.getOrDefault(0L)
+            } else {
+                0L
+            }
+            if (anyFailure) Result.Failure(DataError.Local.UNKNOWN) else Result.Success(Unit)
         }
 
     private suspend fun readSize(): Long = withContext(dispatchers.io) {

@@ -179,7 +179,18 @@ actual val platformModule: Module = module {
     // Settings (Wave 6) — CacheManager Android binding. Bound here (not in
     // settingsModule) because the actual takes the Android Context to reach
     // `cacheDir`. Operates only on the evictable decrypt-on-access cache.
-    single<CacheManager> { AndroidCacheManager(androidContext(), get()) }
+    single<CacheManager> {
+        AndroidCacheManager(
+            context = androidContext(),
+            // ADR-026 Phase F — Clear cache also drops the warm-cache so
+            // the Settings affordance gives a single knob for ALL transient
+            // caches. Persistent downloads are still managed from Offline
+            // Files only.
+            editEnvelopeCacheStore = get(),
+            editEnvelopeDao = get(),
+            dispatchers = get(),
+        )
+    }
 
     // External-Edit (track D, ADR-020). The DocumentsProvider is OS-instantiated
     // and pulls these from the global Koin context; the ExternalEditor impl
@@ -196,10 +207,21 @@ actual val platformModule: Module = module {
             versionRepository = get(),
             downloadCacheStore = get(),
             downloadDao = get(),
+            // ADR-026 Phase I — lazy refresh of pinned files on Edit-open
+            // (pinned + online + server ahead → refresh persistent cache).
+            downloadRepository = get(),
+            networkObserver = get(),
             fileDecryptor = get(),
             fileContentResolver = get(),
             backgroundUploadScheduler = get(),
             editTempStore = get(),
+            // ADR-026 Phase C — warm-cache leg between persistent cache
+            // and network. Side-effect write on every successful network
+            // fetch + opportunistic post-write sweep.
+            editEnvelopeCacheStore = get(),
+            editEnvelopeDao = get(),
+            editEnvelopeSweeper = get(),
+            applicationScope = get(qualifier = ApplicationScopeQualifier),
             dispatchers = get<DispatcherProvider>(),
             logger = get(),
         )
