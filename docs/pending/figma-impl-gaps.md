@@ -28,7 +28,7 @@
 
 ## Behaviour to pin down (Figma underspecifies)
 
-- [ ] **Auto-lock durations.** Frame shows "Auto-lock · 1 minute". → Enumerate the full option set (e.g. Immediately / 1 min / 5 min / 15 min / Never) and confirm the lock-timer + biometric re-lock behaviour.
+- [x] **Auto-lock durations — option set enumerated.** Frame shows "Auto-lock · 1 minute"; full option set landed as `AutoLockTimeout` enum: Immediately / 1 minute / 5 minutes / 15 minutes / Never. Settings UI + DataStore persistence both wired (`composeApp/.../settings/domain/AutoLockTimeout.kt`). **BUT the lock-timer + biometric re-prompt behaviour is NOT yet wired** — the setting is currently a placebo (no consumer). Tracked as a SECURITY issue, not a Figma gap, at **#201 — Auto-lock setting has no consumer — vault never re-locks after background**.
 - [ ] **Background sync cadence.** Frame shows a "Background sync" toggle with "Foldio decides the cadence to save your battery". → Define the actual cadence/scheduling behaviour the toggle controls.
 - [ ] **Storage numbers.** Frame shows "4.2 GB of 15 GB used", "Manage offline files 2.1 GB", "Clear cache 204 MB". Implementation computes real values (`GET /storage/usage` for quota; local cache size for the others). → Confirm what "Clear cache" removes (stalled temp-cipher / evictable decrypt artifacts) vs offline downloads (which evict from Offline Files).
 
