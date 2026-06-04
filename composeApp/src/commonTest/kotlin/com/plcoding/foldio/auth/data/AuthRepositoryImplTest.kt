@@ -680,6 +680,7 @@ class AuthRepositoryImplTest {
             baseVersionId: String?,
             keepBothToken: String?,
             existingFileId: String?,
+            overwrite: Boolean,
         ): com.plcoding.foldio.core.domain.util.Result<String, com.plcoding.foldio.upload.domain.UploadError> =
             com.plcoding.foldio.core.domain.util.Result.Failure(
                 com.plcoding.foldio.upload.domain.UploadError.SessionExpired,

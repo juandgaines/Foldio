@@ -6,13 +6,13 @@ import com.plcoding.foldio.conflicts.domain.ConflictRepository
 import com.plcoding.foldio.conflicts.domain.ConflictResolutionError
 import com.plcoding.foldio.conflicts.domain.ConflictStatus
 import com.plcoding.foldio.core.data.network.DeviceIdProvider
+import com.plcoding.foldio.core.domain.crypto.MasterKeyVault
 import com.plcoding.foldio.core.domain.util.Result
 import com.plcoding.foldio.core.logging.FoldioLogger
-import com.plcoding.foldio.downloads.domain.DownloadCacheStore
-import com.plcoding.foldio.downloads.domain.FileContentResolver
-import com.plcoding.foldio.filemanagement.domain.FileRepository
 import com.plcoding.foldio.upload.domain.BackgroundUploadScheduler
 import com.plcoding.foldio.upload.domain.PendingUploadQuery
+import com.plcoding.foldio.upload.domain.PreservedTempDecoder
+import com.plcoding.foldio.upload.domain.UploadError
 import com.plcoding.foldio.upload.domain.UploadRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
@@ -20,32 +20,34 @@ import kotlinx.coroutines.flow.map
 import kotlin.time.Clock
 
 /**
- * Production [ConflictRepository]. Three roles:
+ * Production [ConflictRepository] (ADR-025).
+ *
+ * Three roles:
  *
  *  1. R4 store wrapper: upsert / delete / observe rows from the `conflicts`
  *     table via [dao]. Unchanged from R4.
- *  2. W5' D1 EditEdit resolution: calls into [conflictApiService] for the
- *     three resolve endpoints. Keep-Both additionally orchestrates a
- *     brand-new background upload via [uploadRepository] / [scheduler] using
- *     the user's local plaintext recovered through [fileContentResolver].
- *  3. W5' D2 DeletedElsewhere resolution: client-side cleanup only. No
- *     server resolve call — the file is already gone server-side and
- *     would return 404. Cancels the now-stale pending upload, wipes cached
- *     plaintext, deletes the conflict row.
+ *  2. Client-local resolution: [keepMine] / [saveAsNew] / [discardLocal].
+ *     The first two route through [uploadRepository.upload] with the
+ *     preserved temp blob's plaintext; the third is purely local
+ *     cleanup. No server `/resolve/...` endpoint exists — the phantom
+ *     `ConflictApiService` was deleted alongside this rewrite.
+ *  3. D1 / D2 synthesis bridges ([recordEditEditConflict],
+ *     [synthesizeDeletedElsewhere]) — unchanged from the pre-ADR-025
+ *     implementation. The Sync screen + ConflictResolutionViewModel both
+ *     observe via [observeConflicts].
  *
- * All methods catch broad exceptions to keep the dispatcher / VM loop alive
- * (a single failed resolution must not break the conflicts surface), but
- * rethrow [CancellationException] per [[feedback_data_layer_patterns]].
+ * All methods rethrow [CancellationException] per
+ * [[feedback_data_layer_patterns]]; other throwables map to
+ * [ConflictResolutionError.Unknown] so a single failed resolution doesn't
+ * tear down the dispatcher / VM loop.
  */
 internal class ConflictRepositoryImpl(
     private val dao: ConflictDao,
-    private val conflictApiService: ConflictApiService,
     private val pendingUploads: PendingUploadQuery,
     private val uploadRepository: UploadRepository,
     private val scheduler: BackgroundUploadScheduler,
-    private val fileContentResolver: FileContentResolver,
-    private val downloadCacheStore: DownloadCacheStore,
-    private val fileRepository: FileRepository,
+    private val preservedTempDecoder: PreservedTempDecoder,
+    private val masterKeyVault: MasterKeyVault,
     private val deviceIdProvider: DeviceIdProvider,
     private val logger: FoldioLogger,
     private val clock: Clock = Clock.System,
@@ -62,136 +64,134 @@ internal class ConflictRepositoryImpl(
     override fun observeConflicts(): Flow<List<ConflictRecord>> =
         dao.observeAll().map { rows -> rows.map { it.toDomain() } }
 
+    // ------------------------------------------------------------------------
+    // ADR-025 — Keep Mine / Save As New / Discard
+    // ------------------------------------------------------------------------
+
     override suspend fun keepMine(
         fileId: String,
-        baseVersionId: String,
-        mineVersionId: String,
     ): Result<Unit, ConflictResolutionError> {
-        // Server-side compare-and-swap. On success, the SSE
-        // `FILE_VERSION_CONFLICT_RESOLVED` clears the local row via
-        // SyncEventDispatcher.handleConflictResolved — we don't delete here.
-        return when (val r = conflictApiService.keepMine(
-            fileId = fileId,
-            baseVersionId = baseVersionId,
-            mineVersionId = mineVersionId,
-        )) {
-            is Result.Success -> Result.Success(Unit)
-            is Result.Failure -> Result.Failure(r.error)
-        }
-    }
-
-    override suspend fun keepTheirs(
-        fileId: String,
-        baseVersionId: String,
-    ): Result<Unit, ConflictResolutionError> {
-        return when (val r = conflictApiService.keepTheirs(
-            fileId = fileId,
-            baseVersionId = baseVersionId,
-        )) {
-            is Result.Success -> {
-                // The user has chosen the server's version. The local pending
-                // update-upload (if any) is now meaningless — cancel it so we
-                // don't keep retrying against a base that the user just
-                // abandoned. Best-effort: failure to cancel doesn't fail the
-                // resolution (the server call already succeeded; SSE will
-                // clear the conflict row).
-                cancelPendingUploadFor(fileId)
-                Result.Success(Unit)
-            }
-            is Result.Failure -> Result.Failure(r.error)
-        }
-    }
-
-    override suspend fun keepBoth(
-        fileId: String,
-        baseVersionId: String,
-        mineVersionId: String,
-    ): Result<Unit, ConflictResolutionError> {
-        // (a) Mint the keep-both token. Server emits SSE
-        //     `..._RESOLVED(KEEP_BOTH, PENDING)` here; FINALIZED arrives after
-        //     the orchestrated upload completes.
-        val coordination = when (val r = conflictApiService.keepBoth(
-            fileId = fileId,
-            baseVersionId = baseVersionId,
-            sourceVersionId = mineVersionId,
-        )) {
-            is Result.Success -> r.data
-            is Result.Failure -> return Result.Failure(r.error)
-        }
-
-        // (b) Resolve the local plaintext for `mineVersionId`. R5.4
-        //     `FileContentResolver` handles both cache-hit and cache-miss
-        //     paths transparently (it falls back to a network fetch + decrypt
-        //     when bytes aren't already on disk).
-        val plaintext = try {
-            when (val r = fileContentResolver.loadPlaintext(fileId, mineVersionId)) {
-                is Result.Success -> r.data
-                is Result.Failure -> {
-                    logger.warn(
-                        tag = TAG,
-                        message = "keepBoth: failed to load plaintext for " +
-                            "fileId=$fileId versionId=$mineVersionId — ${r.error}",
-                    )
-                    return Result.Failure(ConflictResolutionError.LocalSourceMissing)
-                }
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Throwable) {
-            logger.warn(TAG, "keepBoth: plaintext load threw", e)
-            return Result.Failure(ConflictResolutionError.LocalSourceMissing)
-        }
-
-        // (c) Recover the original metadata (parent folder, MIME) — try the
-        //     pending upload row first (still has the user's intended values),
-        //     fall back to the cached Item, then to safe defaults.
-        val pending = pendingUploads.findByFileId(fileId)
-        val cachedItem = fileRepository.getCachedItem(fileId)
-        val parentId: String? = pending?.parentId ?: cachedItem?.parentId
-        val mimeType: String = pending?.mimeType
-            ?: cachedItem?.mimeType
-            ?: "application/octet-stream"
-        val displayName = coordination.suggestedFileName
-
-        val source = ByteArraySourceFile(
-            bytes = plaintext,
-            displayName = displayName,
-            mimeType = mimeType,
-        )
-
-        // (d) Enqueue the brand-new upload through the regular pipeline. The
-        //     keepBothToken authorizes /uploads/initiate to mint a new fileId
-        //     server-side; baseVersionId = null + existingFileId = null
-        //     because this is a NEW file (not a version-update of the
-        //     conflicting one).
         return try {
-            when (val r = uploadRepository.upload(
+            val pending = pendingUploads.findByFileId(fileId)
+                ?: return Result.Failure(ConflictResolutionError.LocalSourceMissing)
+            val masterKey = masterKeyVault.get()
+                ?: return Result.Failure(ConflictResolutionError.LocalSourceMissing)
+            val plaintext = preservedTempDecoder.decryptPreservedTemp(pending, masterKey)
+                ?: return Result.Failure(ConflictResolutionError.LocalSourceMissing)
+
+            val source = ByteArraySourceFile(
+                bytes = plaintext,
+                displayName = pending.displayName,
+                mimeType = pending.mimeType,
+            )
+
+            // Keep Mine — same fileId, no baseVersionId (server ignores OCC
+            // when overwrite=true), overwrite=true. Per ADR-025 + spec
+            // `docs/backend-api/04-upload-flow.md:101`.
+            val uploadResult = uploadRepository.upload(
                 source = source,
-                parentId = parentId,
+                parentId = pending.parentId,
                 baseVersionId = null,
-                keepBothToken = coordination.keepBothToken,
-                existingFileId = null,
-            )) {
+                keepBothToken = null,
+                existingFileId = fileId,
+                overwrite = true,
+            )
+            when (uploadResult) {
                 is Result.Success -> {
                     logger.info(
                         tag = TAG,
-                        message = "keepBoth: enqueued new upload uploadId=${r.data} " +
-                            "for fileId=$fileId (suggested name=$displayName)",
+                        message = "keepMine: enqueued recovery upload uploadId=${uploadResult.data} " +
+                            "for fileId=$fileId (overwrite=true)",
                     )
+                    cancelPendingUploadFor(fileId)
+                    dao.delete(fileId)
                     Result.Success(Unit)
                 }
                 is Result.Failure -> {
                     logger.warn(
                         tag = TAG,
-                        message = "keepBoth: upload enqueue failed for fileId=$fileId — ${r.error}",
+                        message = "keepMine: upload enqueue failed for fileId=$fileId — ${uploadResult.error}",
                     )
-                    Result.Failure(ConflictResolutionError.Unknown(r.error.toString()))
+                    Result.Failure(uploadResult.error.toConflictResolutionError())
                 }
             }
         } catch (e: CancellationException) {
             throw e
-        } catch (e: Throwable) {
-            logger.warn(TAG, "keepBoth: enqueue threw", e)
+        } catch (e: IllegalStateException) {
+            logger.warn(TAG, "keepMine: IllegalStateException for $fileId", e)
+            Result.Failure(ConflictResolutionError.Unknown(e.message))
+        } catch (e: Exception) {
+            logger.warn(TAG, "keepMine: failed for $fileId", e)
+            Result.Failure(ConflictResolutionError.Unknown(e.message))
+        }
+    }
+
+    override suspend fun saveAsNew(
+        fileId: String,
+    ): Result<Unit, ConflictResolutionError> {
+        return try {
+            val pending = pendingUploads.findByFileId(fileId)
+                ?: return Result.Failure(ConflictResolutionError.LocalSourceMissing)
+            val masterKey = masterKeyVault.get()
+                ?: return Result.Failure(ConflictResolutionError.LocalSourceMissing)
+            // ADR-025 — uses the PRESERVED temp ciphertext (the user's
+            // intended-upload bytes) rather than re-loading the BASE version
+            // from disk. The previous implementation called
+            // `FileContentResolver.loadPlaintext(fileId, baseVersionId)` which
+            // returned the BASE-version plaintext — semantically broken: the
+            // recovery file would have been a copy of an already-superseded
+            // version, not the user's edits.
+            val plaintext = preservedTempDecoder.decryptPreservedTemp(pending, masterKey)
+                ?: return Result.Failure(ConflictResolutionError.LocalSourceMissing)
+
+            val recoveredName = recoveredDisplayName(pending.displayName)
+            val source = ByteArraySourceFile(
+                bytes = plaintext,
+                displayName = recoveredName,
+                mimeType = pending.mimeType,
+            )
+
+            // Cancel the stale pending row BEFORE enqueueing the new upload
+            // so a race on the same fileId doesn't end up with two competing
+            // Workers.
+            cancelPendingUploadFor(fileId)
+
+            // Save As New — brand-new file (existingFileId=null, no
+            // baseVersionId, no overwrite, no keepBothToken). Creates an
+            // entirely separate fileId server-side.
+            val uploadResult = uploadRepository.upload(
+                source = source,
+                parentId = pending.parentId,
+                baseVersionId = null,
+                keepBothToken = null,
+                existingFileId = null,
+                overwrite = false,
+            )
+            when (uploadResult) {
+                is Result.Success -> {
+                    logger.info(
+                        tag = TAG,
+                        message = "saveAsNew: enqueued recovery upload uploadId=${uploadResult.data} " +
+                            "for original fileId=$fileId as name=$recoveredName",
+                    )
+                    dao.delete(fileId)
+                    Result.Success(Unit)
+                }
+                is Result.Failure -> {
+                    logger.warn(
+                        tag = TAG,
+                        message = "saveAsNew: upload enqueue failed for fileId=$fileId — ${uploadResult.error}",
+                    )
+                    Result.Failure(uploadResult.error.toConflictResolutionError())
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: IllegalStateException) {
+            logger.warn(TAG, "saveAsNew: IllegalStateException for $fileId", e)
+            Result.Failure(ConflictResolutionError.Unknown(e.message))
+        } catch (e: Exception) {
+            logger.warn(TAG, "saveAsNew: failed for $fileId", e)
             Result.Failure(ConflictResolutionError.Unknown(e.message))
         }
     }
@@ -200,114 +200,31 @@ internal class ConflictRepositoryImpl(
         fileId: String,
     ): Result<Unit, ConflictResolutionError> {
         return try {
-            // Capture baseVersionId BEFORE cancelling — cancelPendingUploadFor
-            // deletes the pending_uploads row, so a re-query afterwards returns
-            // null and the cache wipe below would become dead code (EXT-004).
-            // DownloadCacheStore is keyed on (fileId, versionId); we wipe the
-            // only versionId we know about (the pending upload's
-            // baseVersionId), which is the version the user's pending update
-            // was based on.
-            val baseVersionId = pendingUploads.findByFileId(fileId)?.baseVersionId
+            // No server call — used for both D1 "Use Server" (accept the
+            // server's current version) AND D2 "Discard" (file gone
+            // server-side, nothing to accept). The repository action is
+            // semantically identical in both cases.
             cancelPendingUploadFor(fileId)
-            baseVersionId?.let { versionId ->
-                runCatching { downloadCacheStore.delete(fileId, versionId) }
-                    .onFailure {
-                        if (it is CancellationException) throw it
-                        logger.warn(TAG, "discardLocal: cache delete failed for $fileId/$versionId", it)
-                    }
-            }
             dao.delete(fileId)
             Result.Success(Unit)
         } catch (e: CancellationException) {
             throw e
-        } catch (e: Throwable) {
+        } catch (e: IllegalStateException) {
+            logger.warn(TAG, "discardLocal: IllegalStateException for $fileId", e)
+            Result.Failure(ConflictResolutionError.Unknown(e.message))
+        } catch (e: Exception) {
             logger.warn(TAG, "discardLocal: failed for $fileId", e)
             Result.Failure(ConflictResolutionError.Unknown(e.message))
         }
     }
 
-    override suspend fun saveAsNew(
-        fileId: String,
-    ): Result<Unit, ConflictResolutionError> {
-        // D2 save-as-new: enqueue a brand-new upload (no baseVersionId, no
-        // keepBothToken) using the local plaintext from the pending upload's
-        // baseVersion. Recover everything from the pending row + cache.
-        val pending = pendingUploads.findByFileId(fileId)
-            ?: return Result.Failure(ConflictResolutionError.LocalSourceMissing)
-        val baseVersionId = pending.baseVersionId
-            ?: return Result.Failure(ConflictResolutionError.LocalSourceMissing)
-
-        val plaintext = try {
-            when (val r = fileContentResolver.loadPlaintext(fileId, baseVersionId)) {
-                is Result.Success -> r.data
-                is Result.Failure -> {
-                    logger.warn(
-                        tag = TAG,
-                        message = "saveAsNew: failed to load plaintext for " +
-                            "fileId=$fileId versionId=$baseVersionId — ${r.error}",
-                    )
-                    return Result.Failure(ConflictResolutionError.LocalSourceMissing)
-                }
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Throwable) {
-            logger.warn(TAG, "saveAsNew: plaintext load threw", e)
-            return Result.Failure(ConflictResolutionError.LocalSourceMissing)
-        }
-
-        val recoveredName = recoveredDisplayName(pending.displayName)
-        val source = ByteArraySourceFile(
-            bytes = plaintext,
-            displayName = recoveredName,
-            mimeType = pending.mimeType,
-        )
-
-        // Cancel the stale pending row BEFORE enqueueing the new upload so a
-        // race on the same fileId doesn't end up with two competing Workers.
-        cancelPendingUploadFor(fileId)
-
-        return try {
-            when (val r = uploadRepository.upload(
-                source = source,
-                parentId = pending.parentId,
-                baseVersionId = null,
-                keepBothToken = null,
-                existingFileId = null,
-            )) {
-                is Result.Success -> {
-                    logger.info(
-                        tag = TAG,
-                        message = "saveAsNew: enqueued recovery upload uploadId=${r.data} " +
-                            "for fileId=$fileId as name=$recoveredName",
-                    )
-                    dao.delete(fileId)
-                    Result.Success(Unit)
-                }
-                is Result.Failure -> {
-                    logger.warn(
-                        tag = TAG,
-                        message = "saveAsNew: upload enqueue failed for fileId=$fileId — ${r.error}",
-                    )
-                    Result.Failure(ConflictResolutionError.Unknown(r.error.toString()))
-                }
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Throwable) {
-            logger.warn(TAG, "saveAsNew: enqueue threw", e)
-            Result.Failure(ConflictResolutionError.Unknown(e.message))
-        }
-    }
+    // ------------------------------------------------------------------------
+    // D1 / D2 synthesis (unchanged from pre-ADR-025)
+    // ------------------------------------------------------------------------
 
     override suspend fun synthesizeDeletedElsewhere(
         fileId: String,
     ): Result<ConflictStatus, ConflictResolutionError> {
-        // Single helper for the three D2 triggers (Path X / II / III). Body
-        // lifted verbatim from the previous private
-        // SyncEventDispatcher.synthesizeDeletedElsewhereIfNeeded so all three
-        // callers go through one code path; de-dup is implicit via the
-        // `conflicts` table PK on `fileId` + `@Upsert`.
         return try {
             val pending = pendingUploads.findByFileId(fileId)
                 ?: return Result.Success(ConflictStatus.NO_CONFLICT)
@@ -318,9 +235,7 @@ internal class ConflictRepositoryImpl(
             // copy in the data layer (kmp-architecture rule). Persist the
             // structured platform identifier instead; the VM resolves it to
             // a localized `Res.string.device_label_*` resource at render
-            // time. `mineDeviceName` stays null on the D2 path — its
-            // non-null shape is reserved for the D1 wire-string flow where
-            // the backend supplies a per-model label.
+            // time. `mineDeviceName` stays null on the D2 path.
             dao.upsert(
                 ConflictRecord(
                     fileId = fileId,
@@ -330,9 +245,6 @@ internal class ConflictRepositoryImpl(
                     status = ConflictRecord.STATUS_DETECTED,
                     detectedAt = clock.now().toString(),
                     mineDeviceName = null,
-                    // No "theirs" in a DeletedElsewhere conflict — the
-                    // other side IS the deletion. The dialog renders only
-                    // the local cell.
                     theirsDeviceName = null,
                     mineSizeBytes = pending.plaintextSize,
                     theirsSizeBytes = null,
@@ -347,7 +259,10 @@ internal class ConflictRepositoryImpl(
             Result.Success(ConflictStatus.CONFLICT)
         } catch (e: CancellationException) {
             throw e
-        } catch (e: Throwable) {
+        } catch (e: IllegalStateException) {
+            logger.warn(TAG, "synthesizeDeletedElsewhere IllegalStateException for $fileId", e)
+            Result.Failure(ConflictResolutionError.Unknown(e.message))
+        } catch (e: Exception) {
             logger.warn(TAG, "synthesizeDeletedElsewhere failed for $fileId", e)
             Result.Failure(ConflictResolutionError.Unknown(e.message))
         }
@@ -362,17 +277,6 @@ internal class ConflictRepositoryImpl(
         mineSizeBytes: Long?,
         theirsSizeBytes: Long?,
     ): Result<Unit, ConflictResolutionError> {
-        // D1 client-side synthesis from a 409 FILE_VERSION_CONFLICT response.
-        // Mirrors what SyncEventDispatcher.handleConflictDetected writes when
-        // the parallel SSE arrives — letting the Sync screen light up off the
-        // 409 immediately, without waiting for the SSE round-trip. The SSE
-        // upsert later overwrites this row by the `fileId` PK (semantically
-        // identical wire data), so the two paths converge.
-        //
-        // The D1 wire flow keeps the backend-supplied device labels verbatim
-        // in [mineDeviceName] / [theirsDeviceName] — distinct from D2 where the
-        // local synthesis must use [minePlatform] (no English copy in data).
-        // EXT-014: D1 uses the wire string; minePlatform stays null here.
         return try {
             dao.upsert(
                 ConflictRecord(
@@ -399,43 +303,58 @@ internal class ConflictRepositoryImpl(
             Result.Success(Unit)
         } catch (e: CancellationException) {
             throw e
-        } catch (e: Throwable) {
+        } catch (e: IllegalStateException) {
+            logger.warn(TAG, "recordEditEditConflict IllegalStateException for $fileId", e)
+            Result.Failure(ConflictResolutionError.Unknown(e.message))
+        } catch (e: Exception) {
             logger.warn(TAG, "recordEditEditConflict failed for $fileId", e)
             Result.Failure(ConflictResolutionError.Unknown(e.message))
         }
     }
 
+    // ------------------------------------------------------------------------
+    // Helpers
+    // ------------------------------------------------------------------------
+
     /**
      * Cancels the most recent pending upload session for [fileId] (if any),
-     * removes the row from `pending_uploads`, and is a no-op when none
-     * exists. Used by both keepTheirs and the D2 discard / save-as-new paths.
+     * removes the row from `pending_uploads`, and wipes the temp blob.
+     * Best-effort: scheduler / repository failures are logged + swallowed so
+     * the calling resolution path doesn't surface them. No-op when no
+     * pending row exists.
      */
     private suspend fun cancelPendingUploadFor(fileId: String) {
         val pending = pendingUploads.findByFileId(fileId) ?: return
-        // Best-effort Worker cancel — if the Worker is mid-chunk it will tear
-        // down cooperatively; if it's already finished we're a no-op.
-        runCatching { scheduler.cancelUpload(pending.uploadId) }
-            .onFailure {
-                if (it is CancellationException) throw it
-                logger.warn(TAG, "cancelPending: scheduler.cancelUpload threw for ${pending.uploadId}", it)
-            }
-        // uploadRepository.cancel unconditionally deletes the row inside its
-        // withContext block (see UploadRepositoryImpl.cancel) — the API call
-        // failure is absorbed there, so a successful return implies the row is
-        // gone. The previous belt-and-braces `pendingUploadDao.delete` was
-        // dropped together with the cross-feature DAO dependency (EXT-007);
-        // the only way the row survives is if cancel() throws, in which case
-        // we log and continue per existing best-effort semantics.
-        runCatching { uploadRepository.cancel(pending.uploadId) }
-            .onFailure {
-                if (it is CancellationException) throw it
-                logger.warn(TAG, "cancelPending: uploadRepository.cancel threw for ${pending.uploadId}", it)
-            }
+        // Best-effort Worker cancel — if the Worker is mid-chunk it tears
+        // down cooperatively; if it's already finished we're a no-op. Don't
+        // use runCatching here per
+        // [[feedback_avoid_runcatching_swallows_cancellation]].
+        try {
+            scheduler.cancelUpload(pending.uploadId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            logger.warn(TAG, "cancelPending: scheduler.cancelUpload threw for ${pending.uploadId}", e)
+        }
+        // uploadRepository.cancel unconditionally deletes the pending row +
+        // wipes the temp blob inside its withContext block (see
+        // UploadRepositoryImpl.cancel).
+        try {
+            uploadRepository.cancel(pending.uploadId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            logger.warn(TAG, "cancelPending: uploadRepository.cancel threw for ${pending.uploadId}", e)
+        }
     }
 
     /**
-     * Builds the "{stem} (recovered).{ext}" display name for the D2 save-as-new
-     * path. Falls back to suffix-append when there's no extension dot.
+     * Builds the "{stem} (recovered).{ext}" display name for the
+     * Save As New path. Handles:
+     *  - normal `report.pdf` → `report (recovered).pdf`
+     *  - no-extension `report` → `report (recovered)`
+     *  - multi-dot `archive.tar.gz` → `archive.tar (recovered).gz`
+     *  - leading dot `.bashrc` → `.bashrc (recovered)` (treated as no-ext)
      */
     private fun recoveredDisplayName(original: String): String {
         val lastDot = original.lastIndexOf('.')
@@ -446,6 +365,21 @@ internal class ConflictRepositoryImpl(
         } else {
             "$original (recovered)"
         }
+    }
+
+    /**
+     * Maps the upload-layer's [UploadError] surface (returned by Keep Mine /
+     * Save As New's re-upload call) into the feature-local
+     * [ConflictResolutionError] sealed shape so the dialog VM can pattern
+     * match without re-importing the upload domain.
+     */
+    private fun UploadError.toConflictResolutionError(): ConflictResolutionError = when (this) {
+        UploadError.FileNotFound -> ConflictResolutionError.FileNotFound
+        is UploadError.VersionConflict -> ConflictResolutionError.VersionMismatch
+        is UploadError.Network -> ConflictResolutionError.Network
+        UploadError.VaultLocked -> ConflictResolutionError.LocalSourceMissing
+        is UploadError.SourceUnreadable -> ConflictResolutionError.LocalSourceMissing
+        else -> ConflictResolutionError.Unknown(this::class.simpleName)
     }
 
     private companion object {

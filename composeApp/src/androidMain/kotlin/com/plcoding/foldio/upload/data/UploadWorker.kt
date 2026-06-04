@@ -57,13 +57,27 @@ internal class UploadWorker(
         val masterKey = workerMasterKeyProvider.unwrapWorkerKey()
             ?: return@coroutineScope Result.failure()
 
+        // ADR-025 — early-exit if this row was quarantined for user
+        // conflict resolution. The Worker MUST NOT touch the temp blob
+        // for these rows (Keep Mine / Save As New will re-upload from
+        // it); a Result.success() drops the unique work entry so
+        // WorkManager won't retry. The row stays in the DB until the
+        // user resolves via ConflictRepository.
+        val pending = pendingUploadDao.findById(uploadId)
+        if (pending?.status ==
+            com.plcoding.foldio.upload.data.database.PendingUploadEntity
+                .STATUS_AWAITING_CONFLICT_RESOLUTION
+        ) {
+            return@coroutineScope Result.success()
+        }
+
         // R5.2d fix-loop — resolve displayName at Worker start so the
         // notification can show the filename + percentage. Held in a
         // member so both publishProgress and createForegroundInfo can
         // read it without re-querying. The DAO row exists here because
         // the Worker hasn't yet called complete (which deletes the row
         // on success).
-        displayName = pendingUploadDao.findById(uploadId)?.displayName.orEmpty()
+        displayName = pending?.displayName.orEmpty()
 
         trySetForeground(progress = 0, total = 0)
 

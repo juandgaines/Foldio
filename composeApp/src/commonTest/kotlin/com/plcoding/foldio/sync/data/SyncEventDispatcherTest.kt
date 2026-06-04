@@ -611,23 +611,7 @@ private class FakeConflictRepository : ConflictRepository {
 
     override fun observeConflicts(): Flow<List<ConflictRecord>> = flowOf(emptyList())
 
-    override suspend fun keepMine(
-        fileId: String,
-        baseVersionId: String,
-        mineVersionId: String,
-    ) = Result.Success(Unit)
-
-    override suspend fun keepTheirs(
-        fileId: String,
-        baseVersionId: String,
-    ) = Result.Success(Unit)
-
-    override suspend fun keepBoth(
-        fileId: String,
-        baseVersionId: String,
-        mineVersionId: String,
-    ) = Result.Success(Unit)
-
+    override suspend fun keepMine(fileId: String) = Result.Success(Unit)
     override suspend fun discardLocal(fileId: String) = Result.Success(Unit)
     override suspend fun saveAsNew(fileId: String) = Result.Success(Unit)
     override suspend fun synthesizeDeletedElsewhere(fileId: String) =

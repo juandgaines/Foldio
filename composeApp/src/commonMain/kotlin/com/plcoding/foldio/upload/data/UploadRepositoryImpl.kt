@@ -31,7 +31,9 @@ import com.plcoding.foldio.upload.domain.UploadProgress
 import com.plcoding.foldio.upload.domain.UploadProgress.Phase
 import com.plcoding.foldio.upload.domain.UploadRepository
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
@@ -42,6 +44,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.takeWhile
 import kotlinx.coroutines.withContext
 import kotlin.time.Clock
+import kotlin.time.Duration.Companion.days
 import kotlin.uuid.ExperimentalUuidApi
 import kotlin.uuid.Uuid
 
@@ -118,6 +121,15 @@ internal class UploadRepositoryImpl(
      * after module load. See [maybeSynthesizeDeletedElsewhere].
      */
     private val conflictRepositoryProvider: () -> ConflictRepository,
+    /**
+     * Process-lifetime supervisor scope (bound in `coreModule`) used to make
+     * the conflict-awaiting row persistence in [internalUpload] outlive a
+     * Worker cancellation. The persist `async { … }.await()` (ADR-025 Phase
+     * A.2) is the only call site; the caller still awaits the result so the
+     * `Result.Failure` returned from `/uploads/initiate` propagates AFTER
+     * the durable row is committed.
+     */
+    private val applicationScope: CoroutineScope,
     private val logger: FoldioLogger,
     private val ciphertextDigestFactory: () -> CiphertextDigest = ::CiphertextDigest,
     private val uuidFactory: () -> String = { Uuid.random().toString() },
@@ -152,6 +164,7 @@ internal class UploadRepositoryImpl(
         baseVersionId: String?,
         keepBothToken: String?,
         existingFileId: String?,
+        overwrite: Boolean,
     ): Result<String, UploadError> = withContext(dispatchers.default) {
         val masterKey = masterKeyVault.get()
             ?: return@withContext Result.Failure(UploadError.VaultLocked)
@@ -161,6 +174,7 @@ internal class UploadRepositoryImpl(
             baseVersionId = baseVersionId,
             keepBothToken = keepBothToken,
             existingFileId = existingFileId,
+            overwrite = overwrite,
             masterKey = masterKey,
         )
     }
@@ -181,6 +195,7 @@ internal class UploadRepositoryImpl(
             baseVersionId = baseVersionId,
             keepBothToken = null,
             existingFileId = existingFileId,
+            overwrite = false,
             masterKey = masterKey,
         )
     }
@@ -191,6 +206,7 @@ internal class UploadRepositoryImpl(
         baseVersionId: String?,
         keepBothToken: String?,
         existingFileId: String?,
+        overwrite: Boolean,
         masterKey: MasterKey,
     ): Result<String, UploadError> {
         // Pre-flight validation: don't open a session if the encrypted
@@ -282,6 +298,10 @@ internal class UploadRepositoryImpl(
             wrappedDek = wrappedDek,
             baseVersionId = baseVersionId,
             keepBothToken = keepBothToken,
+            // ADR-025 — Keep Mine resolution sets this to true so the server
+            // skips OCC and advances `currentVersionId` unconditionally on
+            // complete. Every other caller passes false (or default).
+            overwrite = overwrite,
         )
 
         // Pre-session phase: key on the client-generated fileId. See
@@ -311,8 +331,42 @@ internal class UploadRepositoryImpl(
                 // off the 409 so the Sync screen lights up immediately, no SSE
                 // round-trip needed. Idempotent vs the SSE-driven upsert.
                 maybeRecordEditEditConflict(r.error)
-                withContext(NonCancellable) { tempCipherStore.delete(tempHandle) }
-                return Result.Failure(r.error.toUploadError())
+                // ADR-025 — branch on error class so the user's encrypted
+                // plaintext is preserved for the two recoverable cases
+                // (VersionConflict at /initiate; FileNotFound when the file
+                // was deleted server-side mid-queue). Everything else wipes
+                // the temp. `mapInitiateError` re-maps a bare 404 against an
+                // UPDATE upload to [UploadError.FileNotFound] (the typed
+                // recoverable variant) so this branch and the durable feed
+                // both surface the same semantic.
+                val uploadErr = mapInitiateError(r.error, initiateRequest)
+                val recoverable = isRecoverableInitiate(uploadErr)
+                if (recoverable) {
+                    // Persist on the app-lifetime scope so a Worker cancel
+                    // mid-persist cannot leak the temp (the Worker's
+                    // viewModelScope-equivalent would otherwise cancel this
+                    // suspend chain before the row hits disk). We still
+                    // `.await()` so the caller's `Result.Failure` returns
+                    // AFTER the row is durably committed — the conflict
+                    // dialog opens immediately after this on the foreground
+                    // side and must find the row.
+                    applicationScope.async {
+                        persistConflictAwaitingRow(
+                            initiateRequest = initiateRequest,
+                            tempHandle = tempHandle,
+                            wrappedDek = wrappedDek,
+                            ciphertextSha256 = ciphertextSha256,
+                            chunkCount = chunkCount,
+                            lastErrorCode = uploadErr.toErrorCode(),
+                        )
+                    }.await()
+                } else {
+                    // Non-recoverable (validation, fatal protocol, etc.) —
+                    // wipe under NonCancellable so a parent cancellation
+                    // racing with this branch still completes the I/O.
+                    withContext(NonCancellable) { tempCipherStore.delete(tempHandle) }
+                }
+                return Result.Failure(uploadErr)
             }
         }
 
@@ -467,7 +521,24 @@ internal class UploadRepositoryImpl(
                     // updated by another device between the first attempt and
                     // the retry. Surface the local conflict row off the body.
                     maybeRecordEditEditConflict(r.error)
-                    return@withContext Result.Failure(r.error.toUploadError())
+                    // ADR-025 — when the re-initiate failure is recoverable
+                    // (D1 / D2), flip the existing row to AWAITING so the
+                    // Worker doesn't spin on it. The temp blob stays put for
+                    // Keep Mine / Save As New to re-upload from.
+                    val mapped = mapInitiateError(r.error, request)
+                    if (isRecoverableInitiate(mapped)) {
+                        applicationScope.async {
+                            pendingUploadDao.setStatus(
+                                uploadId = uploadId,
+                                status = PendingUploadEntity.STATUS_AWAITING_CONFLICT_RESOLUTION,
+                            )
+                            pendingUploadDao.setLastErrorCode(
+                                uploadId = uploadId,
+                                code = mapped.toErrorCode(),
+                            )
+                        }.await()
+                    }
+                    return@withContext Result.Failure(mapped)
                 }
             }
 
@@ -863,10 +934,23 @@ internal class UploadRepositoryImpl(
                 // device's racing complete" path — same conflict body shape as
                 // initiate. Synthesize off the body before propagating.
                 maybeRecordEditEditConflict(r.error)
-                Result.Failure(
+                val mapped =
                     if (r.error == DataError.Remote.NOT_FOUND) UploadError.SessionExpired
-                    else r.error.toUploadError(),
-                )
+                    else r.error.toUploadError()
+                // ADR-025 — chunk-stage VersionConflict quarantines the row.
+                // The temp ciphertext blob stays on disk so Keep Mine can
+                // re-upload it via /uploads/initiate with overwrite=true.
+                // App-lifetime scope so a Worker cancellation racing with this
+                // branch doesn't leak the temp.
+                if (mapped is UploadError.VersionConflict) {
+                    applicationScope.async {
+                        pendingUploadDao.setStatus(
+                            uploadId = uploadId,
+                            status = PendingUploadEntity.STATUS_AWAITING_CONFLICT_RESOLUTION,
+                        )
+                    }.await()
+                }
+                Result.Failure(mapped)
             }
         }
     }
@@ -992,6 +1076,95 @@ internal class UploadRepositoryImpl(
         } catch (e: Exception) {
             logger.warn(TAG, "D1 conflict synthesis threw for ${details.fileId}", e)
         }
+    }
+
+    /**
+     * ADR-025 — maps a `/uploads/initiate` failure into the typed
+     * [UploadError] surface, with the extra refinement that a bare 404
+     * (`DataError.Remote.NOT_FOUND`) against an UPDATE upload
+     * (`baseVersionId != null` AND no `keepBothToken`) becomes
+     * [UploadError.FileNotFound] — the recoverable D2 case — rather than
+     * the generic [UploadError.Network] wrapper. Every other 404 (new file,
+     * keepBoth) still maps via the generic mapper so the error surface
+     * stays narrow.
+     */
+    private fun mapInitiateError(
+        error: DataError,
+        request: InitiateUploadRequest,
+    ): UploadError {
+        val isUpdateUpload = request.baseVersionId != null && request.keepBothToken == null
+        if (error == DataError.Remote.NOT_FOUND && isUpdateUpload) {
+            return UploadError.FileNotFound
+        }
+        return error.toUploadError()
+    }
+
+    /**
+     * ADR-025 — returns `true` for the two recoverable initiate-error
+     * classes that preserve the temp ciphertext: [UploadError.VersionConflict]
+     * (D1 EditEdit at /initiate) and [UploadError.FileNotFound] (D2
+     * DeletedElsewhere). Every other error class wipes the temp and lets
+     * the user re-pick a file.
+     */
+    private fun isRecoverableInitiate(error: UploadError): Boolean = when (error) {
+        is UploadError.VersionConflict, UploadError.FileNotFound -> true
+        else -> false
+    }
+
+    /**
+     * ADR-025 — persists a `pending_uploads` row with `status =
+     * AWAITING_CONFLICT_RESOLUTION` so the resolution UI can find the
+     * encrypted plaintext that was just produced by the encrypt pass. The
+     * row carries everything Keep Mine / Save As New need to re-upload from
+     * the preserved temp: handle, wrappedDek, plaintextSize, chunk plan,
+     * expectedCiphertextSha256, displayName, mimeType, parentId,
+     * baseVersionId, lastErrorCode. Status defaults to AWAITING here.
+     *
+     * The uploadId is synthesised locally (`awaiting-{fileId}-{nowMs}`)
+     * because the server never minted one — the conflict happened before
+     * `/uploads/initiate` returned a server session id. The locally-minted
+     * id is human-debuggable and collision-free across concurrent
+     * conflict-awaiting rows for the same file.
+     *
+     * `expiresAt` is set to now + 30 days per the ADR-025 §8 TTL policy.
+     * The cold-start sweep (future follow-up) deletes rows whose expiresAt
+     * has passed AND whose status is AWAITING.
+     */
+    private suspend fun persistConflictAwaitingRow(
+        initiateRequest: InitiateUploadRequest,
+        tempHandle: String,
+        wrappedDek: String,
+        ciphertextSha256: String,
+        chunkCount: Int,
+        lastErrorCode: String,
+    ) {
+        val now = Clock.System.now()
+        val expiresAt = (now + 30.days).toString()
+        val syntheticUploadId =
+            "awaiting-${initiateRequest.fileId}-${now.toEpochMilliseconds()}"
+        pendingUploadDao.upsert(
+            PendingUploadEntity(
+                uploadId = syntheticUploadId,
+                fileId = initiateRequest.fileId,
+                versionId = initiateRequest.versionId,
+                plaintextSize = initiateRequest.plaintextSize,
+                chunkSize = initiateRequest.chunkSize,
+                chunkCount = chunkCount,
+                lastSuccessfulChunk = -1,
+                temporaryCipherFilePath = tempHandle,
+                displayName = initiateRequest.fileName,
+                mimeType = initiateRequest.mimeType,
+                parentId = initiateRequest.parentId,
+                baseVersionId = initiateRequest.baseVersionId,
+                keepBothToken = initiateRequest.keepBothToken,
+                expectedCiphertextSha256 = ciphertextSha256,
+                expiresAt = expiresAt,
+                createdAt = now.toEpochMilliseconds(),
+                lastErrorCode = lastErrorCode,
+                wrappedDek = wrappedDek,
+                status = PendingUploadEntity.STATUS_AWAITING_CONFLICT_RESOLUTION,
+            ),
+        )
     }
 
     private companion object {

@@ -84,6 +84,14 @@ class UploadRepositoryImplTest {
         fun next(): String = sequentialUuids[index++]
     }
 
+    // ADR-025 — `internalUpload` persists the conflict-awaiting row on this
+    // scope so a Worker cancel mid-persist can't leak the temp. In tests we
+    // share `dispatchers.io` so the persist still runs synchronously under
+    // runTest's StandardTestDispatcher.
+    private val applicationScope = kotlinx.coroutines.CoroutineScope(
+        kotlinx.coroutines.SupervisorJob() + dispatchers.io,
+    )
+
     private val repo = UploadRepositoryImpl(
         apiService = api,
         chunkCipher = cipher,
@@ -95,6 +103,7 @@ class UploadRepositoryImplTest {
         backgroundUploadScheduler = scheduler,
         deviceInfoProvider = deviceInfoProvider,
         conflictRepositoryProvider = { conflictRepo },
+        applicationScope = applicationScope,
         logger = com.plcoding.foldio.sync.data.fakes.NoOpLogger,
         uuidFactory = { uuidIterator.next() },
     )
@@ -207,6 +216,7 @@ class UploadRepositoryImplTest {
             backgroundUploadScheduler = scheduler,
             deviceInfoProvider = provider,
             conflictRepositoryProvider = { conflictRepo },
+            applicationScope = applicationScope,
             logger = com.plcoding.foldio.sync.data.fakes.NoOpLogger,
             uuidFactory = { uuidIterator.next() },
         )
@@ -1090,13 +1100,15 @@ private class FakeMasterKeyVault : MasterKeyVault {
     override fun clear() { ref.value = null; unlocked.value = false }
 }
 
-private class FakePendingUploadDao : PendingUploadDao {
-    private val rows = mutableMapOf<String, PendingUploadEntity>()
+internal class FakePendingUploadDao : PendingUploadDao {
+    val rows = mutableMapOf<String, PendingUploadEntity>()
     override suspend fun upsert(entity: PendingUploadEntity) { rows[entity.uploadId] = entity }
     override suspend fun findById(uploadId: String): PendingUploadEntity? = rows[uploadId]
     override suspend fun findByFileId(fileId: String): PendingUploadEntity? =
         rows.values.filter { it.fileId == fileId }.maxByOrNull { it.createdAt }
     override suspend fun findAll(): List<PendingUploadEntity> = rows.values.sortedBy { it.createdAt }
+    override suspend fun findAllByStatus(status: String): List<PendingUploadEntity> =
+        rows.values.filter { it.status == status }.sortedBy { it.createdAt }
     override suspend fun findAllWithBaseVersionId(): List<PendingUploadEntity> =
         rows.values.filter { it.baseVersionId != null }
     override fun observeAll(): kotlinx.coroutines.flow.Flow<List<PendingUploadEntity>> =
@@ -1107,10 +1119,13 @@ private class FakePendingUploadDao : PendingUploadDao {
     override suspend fun setLastErrorCode(uploadId: String, code: String?) {
         rows[uploadId] = rows[uploadId]!!.copy(lastErrorCode = code)
     }
+    override suspend fun setStatus(uploadId: String, status: String) {
+        rows[uploadId]?.let { rows[uploadId] = it.copy(status = status) }
+    }
     override suspend fun delete(uploadId: String) { rows.remove(uploadId) }
 }
 
-private class FakeDeviceInfoProvider(
+internal class FakeDeviceInfoProvider(
     private val deviceName: String,
 ) : DeviceInfoProvider {
     override fun getDeviceInfo(): DeviceInfo =
@@ -1121,7 +1136,7 @@ private class FakeDeviceInfoProvider(
         )
 }
 
-private class FakeBackgroundUploadScheduler : BackgroundUploadScheduler {
+internal class FakeBackgroundUploadScheduler : BackgroundUploadScheduler {
     val enqueueCalls = mutableListOf<String>()
     val cancelCalls = mutableListOf<String>()
     var cancelAllUploadsCallCount: Int = 0
@@ -1148,7 +1163,7 @@ private class FakeBackgroundUploadScheduler : BackgroundUploadScheduler {
     ) = Unit
 }
 
-private class FakeUploadApiService : UploadApiService(io.ktor.client.HttpClient { }) {
+internal class FakeUploadApiService : UploadApiService(io.ktor.client.HttpClient { }) {
     var initiateResponse: Result<InitiateUploadResponse, DataError> = Result.Failure(DataError.Remote.UNKNOWN)
     var completeResponse: Result<CompleteUploadDto, DataError> = Result.Failure(DataError.Remote.UNKNOWN)
     var statusResponse: Result<UploadStatusDto, DataError.Remote> = Result.Failure(DataError.Remote.UNKNOWN)
@@ -1218,11 +1233,7 @@ internal class RecordingConflictRepository : com.plcoding.foldio.conflicts.domai
     override suspend fun upsertConflict(conflict: com.plcoding.foldio.conflicts.domain.ConflictRecord) = Unit
     override suspend fun deleteConflict(fileId: String) = Unit
     override fun observeConflicts() = kotlinx.coroutines.flow.flowOf(emptyList<com.plcoding.foldio.conflicts.domain.ConflictRecord>())
-    override suspend fun keepMine(fileId: String, baseVersionId: String, mineVersionId: String) =
-        Result.Success(Unit)
-    override suspend fun keepTheirs(fileId: String, baseVersionId: String) = Result.Success(Unit)
-    override suspend fun keepBoth(fileId: String, baseVersionId: String, mineVersionId: String) =
-        Result.Success(Unit)
+    override suspend fun keepMine(fileId: String) = Result.Success(Unit)
     override suspend fun discardLocal(fileId: String) = Result.Success(Unit)
     override suspend fun saveAsNew(fileId: String) = Result.Success(Unit)
     override suspend fun synthesizeDeletedElsewhere(fileId: String): Result<com.plcoding.foldio.conflicts.domain.ConflictStatus, com.plcoding.foldio.conflicts.domain.ConflictResolutionError> {

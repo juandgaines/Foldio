@@ -182,48 +182,38 @@ internal class ConflictResolutionViewModel(
     // ------------------------------------------------------------------------
 
     private fun keepMine() {
-        val record = currentRecordOrNull() ?: return
-        val mineVersionId = record.mineVersionId.cleanVersionId() ?: return
-        val detection = record.detection as? ConflictRecord.Detection.EditEdit ?: return
-        // baseVersionId is the EditEdit theirs side per docs/backend-api/10-conflict-resolution.md
-        // ("the version the user is competing against"). The repository implementation owns the
-        // exact wire mapping; the VM only forwards the three opaque ids.
+        // ADR-025 — Keep Mine no longer requires mineVersionId / baseVersionId
+        // ids on the wire; the repository decrypts the preserved temp blob
+        // and re-uploads via `/uploads/initiate` with `overwrite=true`.
+        // Presentation-dev rebuilds the UX in Phase C — this method is the
+        // minimal data-layer-call-site swap shared-dev is allowed to make.
         launchResolution(
             successMessage = UiText.Resource(Res.string.conflict_resolved_keep_mine_snackbar),
         ) {
-            conflictRepository.keepMine(
-                fileId = fileId,
-                mineVersionId = mineVersionId,
-                baseVersionId = detection.theirsVersionId,
-            )
+            conflictRepository.keepMine(fileId)
         }
     }
 
     private fun keepTheirs() {
-        val record = currentRecordOrNull() ?: return
-        val detection = record.detection as? ConflictRecord.Detection.EditEdit ?: return
+        // ADR-025 — "Use Server" semantically maps to discardLocal: drop the
+        // local pending upload + temp blob, accept the server's current
+        // version. No `/resolve/keep-theirs` endpoint exists on the backend.
         launchResolution(
             successMessage = UiText.Resource(Res.string.conflict_resolved_keep_theirs_snackbar),
         ) {
-            conflictRepository.keepTheirs(
-                fileId = fileId,
-                baseVersionId = detection.theirsVersionId,
-            )
+            conflictRepository.discardLocal(fileId)
         }
     }
 
     private fun keepBoth() {
-        val record = currentRecordOrNull() ?: return
-        val mineVersionId = record.mineVersionId.cleanVersionId() ?: return
-        val detection = record.detection as? ConflictRecord.Detection.EditEdit ?: return
+        // ADR-025 — Keep Both was renamed to Save As New and routes through
+        // the same client-local pipeline as the D2 saveAsNew (decrypt
+        // preserved temp + re-upload as a brand-new file with " (recovered)"
+        // suffix). No `/resolve/keep-both` endpoint exists on the backend.
         launchResolution(
             successMessage = UiText.Resource(Res.string.conflict_resolved_keep_both_snackbar),
         ) {
-            conflictRepository.keepBoth(
-                fileId = fileId,
-                mineVersionId = mineVersionId,
-                baseVersionId = detection.theirsVersionId,
-            )
+            conflictRepository.saveAsNew(fileId)
         }
     }
 

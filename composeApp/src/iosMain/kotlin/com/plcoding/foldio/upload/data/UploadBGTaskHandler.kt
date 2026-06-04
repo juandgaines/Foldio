@@ -126,11 +126,17 @@ object UploadBGTaskHandler {
             }
 
             val pending = try {
-                pendingUploadDao.findAll()
+                // ADR-025 — only drain IN_FLIGHT rows; AWAITING rows are
+                // quarantined pending user conflict resolution (Keep Mine /
+                // Save As New / Discard) and must NOT be touched here.
+                pendingUploadDao.findAllByStatus(
+                    com.plcoding.foldio.upload.data.database.PendingUploadEntity
+                        .STATUS_IN_FLIGHT,
+                )
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
-                logger.error(tag = TAG, message = "findAll failed", throwable = e)
+                logger.error(tag = TAG, message = "findAllByStatus failed", throwable = e)
                 completed.complete(false)
                 return@launch
             }
@@ -304,13 +310,19 @@ object UploadBGTaskHandler {
                     // while other throwables are swallowed best-effort.
                     try {
                         val remaining = try {
-                            pendingUploadDao.findAll()
+                            // ADR-025 — same status filter as the drain
+                            // pass so an AWAITING row never triggers a
+                            // BGTask resubmission for itself.
+                            pendingUploadDao.findAllByStatus(
+                                com.plcoding.foldio.upload.data.database.PendingUploadEntity
+                                    .STATUS_IN_FLIGHT,
+                            )
                         } catch (e: CancellationException) {
                             throw e
                         } catch (e: Throwable) {
                             logger.warn(
                                 tag = TAG,
-                                message = "reschedule findAll failed — skipping resubmit",
+                                message = "reschedule findAllByStatus failed — skipping resubmit",
                                 throwable = e,
                             )
                             emptyList()

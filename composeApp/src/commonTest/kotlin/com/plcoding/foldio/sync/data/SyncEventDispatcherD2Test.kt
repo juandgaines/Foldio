@@ -187,6 +187,10 @@ class SyncEventDispatcherD2Test {
         displayName = "x.txt",
         mimeType = "text/plain",
         plaintextSize = plaintextSize,
+        wrappedDek = "wrapped-dek-test",
+        temporaryCipherFilePath = "/tmp/x.bin",
+        chunkSize = 5_242_880,
+        chunkCount = 1,
     )
 
     // endregion
@@ -216,12 +220,7 @@ private class D2RecordingConflictRepository : ConflictRepository {
     override suspend fun upsertConflict(conflict: ConflictRecord) { upsertCalls += conflict }
     override suspend fun deleteConflict(fileId: String) { deleteCalls += fileId }
     override fun observeConflicts(): Flow<List<ConflictRecord>> = flowOf(emptyList())
-    override suspend fun keepMine(fileId: String, baseVersionId: String, mineVersionId: String) =
-        Result.Success(Unit)
-    override suspend fun keepTheirs(fileId: String, baseVersionId: String) =
-        Result.Success(Unit)
-    override suspend fun keepBoth(fileId: String, baseVersionId: String, mineVersionId: String) =
-        Result.Success(Unit)
+    override suspend fun keepMine(fileId: String) = Result.Success(Unit)
     override suspend fun discardLocal(fileId: String) = Result.Success(Unit)
     override suspend fun saveAsNew(fileId: String) = Result.Success(Unit)
     override suspend fun synthesizeDeletedElsewhere(fileId: String) =

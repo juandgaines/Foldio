@@ -4,11 +4,28 @@ import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.Error
 
 /**
- * Feature-local error type for conflict-resolution API failures (W5').
+ * Feature-local error type for conflict-resolution failures (W5' / ADR-025).
+ *
+ * ADR-025 simplified the resolution surface to three client-local paths:
+ *
+ *  - **Keep Mine** — re-upload preserved temp via `/uploads/initiate` with
+ *    `overwrite=true`.
+ *  - **Save As New** — re-upload preserved temp via `/uploads/initiate` with
+ *    a renamed display name + no `baseVersionId`.
+ *  - **Discard / Use Server** — purely local cleanup; no server call.
+ *
+ * Since there are no dedicated resolve endpoints, the
+ * `KEEP_BOTH_TOKEN_INVALID` variant has been deleted — it could only ever
+ * surface from the phantom `/resolve/keep-both` endpoint that the backend
+ * never exposed. The remaining variants come either from local-side
+ * failure (LocalSourceMissing) or from the `/uploads/initiate` re-upload
+ * path (FileNotFound / Network / Unknown), mapped from the upload layer's
+ * [com.plcoding.foldio.upload.domain.UploadError].
+ *
  * Implements [DataError] so `Result<_, DataError>` contracts across the
  * repository boundary still hold — but kept in the feature's domain so
- * `core` doesn't have to know about KEEP_BOTH_TOKEN_INVALID / version-mismatch
- * subtypes (per [[feedback_error_layer_boundaries]]).
+ * `core` doesn't have to know about the conflict-specific subtypes (per
+ * [[feedback_error_layer_boundaries]]).
  *
  * UiText mapping for these variants lives in the presentation layer (the
  * VM at the call site dispatches `is ConflictResolutionError -> featureMap()
@@ -17,29 +34,19 @@ import com.plcoding.foldio.core.domain.util.Error
 sealed interface ConflictResolutionError : DataError, Error {
 
     /**
-     * 400 KEEP_BOTH_TOKEN_INVALID from `POST /uploads/initiate` (or the
-     * resolve endpoint itself) — the opaque keep-both token is missing,
-     * expired, or owned by another user. The token is single-use; a second
-     * attempt with the same token returns this error. UI: re-prompt the
-     * user to restart the keep-both flow.
-     */
-    data object KeepBothTokenInvalid : ConflictResolutionError
-
-    /**
-     * 404 FILE_NOT_FOUND from any of the three resolve endpoints — the file
-     * has been deleted server-side (e.g. another device deleted it after
-     * the conflict was raised). For D1 EditEdit this is rare; for D2 the
-     * server returns 404 by design and we never call resolve at all
-     * (the discard / save-as-new paths are client-side only).
+     * 404 from `/uploads/initiate` (or the local upload path's
+     * [com.plcoding.foldio.upload.domain.UploadError.FileNotFound]) — the
+     * file has been deleted server-side. D1 callers retrying Keep Mine
+     * after a parallel-device deletion hit this; D2's `saveAsNew` does
+     * not — that path always uploads as a brand-new file regardless of
+     * the original file's server-side state.
      */
     data object FileNotFound : ConflictResolutionError
 
     /**
      * 409 FILE_VERSION_CONFLICT — the resolution attempt itself raced with
-     * yet another concurrent edit. The server returns a fresh
-     * `ConflictDetectedPayload` and the SSE re-fires `..._DETECTED`. UI:
-     * keep the dialog open, surface "another device modified this again",
-     * let the user re-try.
+     * yet another concurrent edit. UI: keep the dialog open, surface
+     * "another device modified this again", let the user re-try.
      */
     data object VersionMismatch : ConflictResolutionError
 
@@ -56,10 +63,11 @@ sealed interface ConflictResolutionError : DataError, Error {
     data class Unknown(val message: String?) : ConflictResolutionError
 
     /**
-     * Local-only failure (D2 paths): the cached plaintext / pending row
-     * needed to discard / save-as-new is missing. Surfaces when the user's
-     * cache has been evicted between the conflict-detect synthesis and the
-     * resolve attempt. UI: "local change no longer available".
+     * Local-only failure: the preserved temp ciphertext, pending row, or
+     * master key needed to discard / save-as-new / keep-mine is missing.
+     * Surfaces when the user's cache has been evicted between the
+     * conflict-detect synthesis and the resolve attempt, or when the vault
+     * is locked at resolution time. UI: "local change no longer available".
      */
     data object LocalSourceMissing : ConflictResolutionError
 }

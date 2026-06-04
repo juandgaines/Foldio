@@ -1,29 +1,33 @@
 package com.plcoding.foldio.conflicts.di
 
-import com.plcoding.foldio.conflicts.data.ConflictApiService
 import com.plcoding.foldio.conflicts.data.ConflictRepositoryImpl
 import com.plcoding.foldio.conflicts.domain.ConflictRepository
 import com.plcoding.foldio.conflicts.presentation.ConflictResolutionSnackbarRelay
 import com.plcoding.foldio.conflicts.presentation.ConflictResolutionViewModel
 import com.plcoding.foldio.conflicts.presentation.ConflictSnackbarRelay
 import com.plcoding.foldio.core.database.FoldioDatabase
-import org.koin.core.module.dsl.singleOf
 import org.koin.core.module.dsl.viewModel
 import org.koin.dsl.module
 
 val conflictsModule = module {
     single { get<FoldioDatabase>().conflictDao() }
-    singleOf(::ConflictApiService)
+    // ADR-025 — `ConflictApiService` has been deleted. Resolution is
+    // client-local (Keep Mine / Save As New / Discard) and routes through
+    // `/uploads/initiate` (or no server call at all), so no resolve-endpoint
+    // Ktor surface exists.
     single<ConflictRepository> {
         ConflictRepositoryImpl(
             dao = get(),
-            conflictApiService = get(),
             pendingUploads = get(),
             uploadRepository = get(),
             scheduler = get(),
-            fileContentResolver = get(),
-            downloadCacheStore = get(),
-            fileRepository = get(),
+            // ADR-025 — bound in uploadModule. Recovers plaintext from a
+            // preserved temp ciphertext blob for Keep Mine / Save As New.
+            preservedTempDecoder = get(),
+            // Conflict resolution needs the unwrapped master key to decrypt
+            // the preserved temp; the vault returns null when locked, which
+            // the impl maps to LocalSourceMissing.
+            masterKeyVault = get(),
             // Sourced from `coreModule` — used to derive the "mine" device
             // label inside synthesizeDeletedElsewhere (D2 Paths X / II / III).
             deviceIdProvider = get(),

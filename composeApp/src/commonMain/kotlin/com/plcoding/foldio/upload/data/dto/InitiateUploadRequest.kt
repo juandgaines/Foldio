@@ -42,6 +42,15 @@ internal data class InitiateUploadRequest(
     val wrappedDek: String,
     val baseVersionId: String? = null,
     val keepBothToken: String? = null,
+    /**
+     * ADR-025 — when `true`, the server skips OCC and advances
+     * `currentVersionId` unconditionally on `/uploads/complete`. Used by
+     * Keep Mine conflict resolution to promote the client's edits over the
+     * server's current version without an OCC round-trip. The field is
+     * omitted on the wire when `null` (server treats `null` and `false`
+     * identically — see `docs/backend-api/04-upload-flow.md:101`).
+     */
+    val overwrite: Boolean? = null,
 ) {
     companion object {
         /**
@@ -61,6 +70,7 @@ internal data class InitiateUploadRequest(
             wrappedDek: String,
             baseVersionId: String? = null,
             keepBothToken: String? = null,
+            overwrite: Boolean? = null,
         ): InitiateUploadRequest {
             require(plaintextSize >= 1) { "plaintextSize must be >= 1, was $plaintextSize" }
             require(chunkSize == ChunkCipher.CHUNK_SIZE_BYTES) {
@@ -90,6 +100,10 @@ internal data class InitiateUploadRequest(
                 wrappedDek = wrappedDek,
                 baseVersionId = baseVersionId,
                 keepBothToken = keepBothToken,
+                // Null-when-false so the field is elided on the wire for the
+                // common case (`encodeDefaults = false` on the shared Ktor
+                // Json plugin). Only Keep Mine resolution sets `true`.
+                overwrite = overwrite.takeIf { it == true },
             )
         }
     }

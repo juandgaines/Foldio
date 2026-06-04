@@ -91,6 +91,15 @@ interface UploadRepository {
          * (the server stores it under the existing file's id).
          */
         existingFileId: String? = null,
+        /**
+         * ADR-025 — when `true`, the server skips OCC and advances
+         * `currentVersionId` unconditionally on `/uploads/complete`. Set by
+         * the Keep Mine conflict-resolution path (and only that path) to
+         * promote the client's preserved bytes over the server's current
+         * version without an OCC round-trip. `false` (default) for every
+         * other caller.
+         */
+        overwrite: Boolean = false,
     ): Result<String, UploadError>
 
     /**

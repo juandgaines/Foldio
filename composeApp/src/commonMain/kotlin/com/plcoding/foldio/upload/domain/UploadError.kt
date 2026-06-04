@@ -135,4 +135,16 @@ sealed interface UploadError : DataError, Error {
      * without re-importing the core `DataError.Remote` enum at the UI layer.
      */
     data class Network(val cause: DataError.Remote) : UploadError
+
+    /**
+     * 404 NOT_FOUND from `/uploads/initiate` against an UPDATE upload
+     * (`baseVersionId != null`): the file the client is trying to add a
+     * new version to has been deleted server-side while the upload was
+     * queued. Recoverable per ADR-025 — the temp ciphertext is preserved
+     * and the user is given Save As New / Discard via the D2 conflict
+     * dialog. Distinct from [Network] so the repository's recoverable-error
+     * branch can pattern-match cleanly without re-deriving the meaning of
+     * a bare 404.
+     */
+    data object FileNotFound : UploadError
 }

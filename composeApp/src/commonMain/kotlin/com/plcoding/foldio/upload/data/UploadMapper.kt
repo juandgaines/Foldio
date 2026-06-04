@@ -85,4 +85,8 @@ fun UploadError.toErrorCode(): String = when (this) {
     is UploadError.SourceUnreadable -> "SOURCE_UNREADABLE"
     UploadError.PickerCancelled -> "PICKER_CANCELLED"
     is UploadError.Network -> "NETWORK_${cause.name}"
+    // ADR-025 — recoverable initiate-404 (file deleted server-side). The row
+    // stays in `pending_uploads` with `status = AWAITING_CONFLICT_RESOLUTION`
+    // so the durable Sync feed can surface it.
+    UploadError.FileNotFound -> "FILE_NOT_FOUND"
 }

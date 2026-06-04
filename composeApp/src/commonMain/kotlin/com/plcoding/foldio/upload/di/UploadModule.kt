@@ -9,7 +9,9 @@ import com.plcoding.foldio.upload.data.PendingUploadQueryImpl
 import com.plcoding.foldio.upload.data.UploadApiService
 import com.plcoding.foldio.upload.data.UploadRepositoryImpl
 import com.plcoding.foldio.upload.data.WorkerMasterKeyProvider
+import com.plcoding.foldio.upload.data.PreservedTempDecryptor
 import com.plcoding.foldio.upload.domain.PendingUploadQuery
+import com.plcoding.foldio.upload.domain.PreservedTempDecoder
 import com.plcoding.foldio.upload.domain.UploadRepository
 import org.koin.core.module.dsl.singleOf
 import org.koin.dsl.bind
@@ -63,6 +65,11 @@ val uploadModule = module {
             // Resolved at 404 time inside maybeSynthesizeDeletedElsewhere,
             // well after module-load.
             conflictRepositoryProvider = { get() },
+            // ADR-025 — the app-lifetime supervisor scope bound in
+            // coreModule. Used to make persistConflictAwaitingRow + the
+            // chunk-stage AWAITING status flips survive a Worker
+            // cancellation racing with the persist.
+            applicationScope = get(),
             logger = get(),
         )
     }
@@ -72,4 +79,10 @@ val uploadModule = module {
     // the DAO stays internal to the upload data layer.
     singleOf(::PendingUploadQueryImpl) bind PendingUploadQuery::class
     singleOf(::WorkerMasterKeyProvider)
+    // ADR-025 — helper that reverses the chunk-wire format of a preserved
+    // temp blob back to plaintext. Consumed by ConflictRepositoryImpl's
+    // Keep Mine / Save As New paths via the [PreservedTempDecoder] domain
+    // contract (interface lives in upload.domain so feature consumers
+    // never import upload.data classes).
+    singleOf(::PreservedTempDecryptor) bind PreservedTempDecoder::class
 }

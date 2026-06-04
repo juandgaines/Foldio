@@ -164,6 +164,10 @@ class SyncEventDispatcherFullSyncReconcileTest {
         displayName = "$fileId.txt",
         mimeType = "text/plain",
         plaintextSize = 1L,
+        wrappedDek = "wrapped-dek-test",
+        temporaryCipherFilePath = "/tmp/$fileId.bin",
+        chunkSize = 5_242_880,
+        chunkCount = 1,
     )
 
     private fun buildDispatcher(
@@ -221,12 +225,7 @@ private class ReconcileRecordingConflictRepository : ConflictRepository {
     override suspend fun upsertConflict(conflict: ConflictRecord) = Unit
     override suspend fun deleteConflict(fileId: String) = Unit
     override fun observeConflicts(): Flow<List<ConflictRecord>> = flowOf(emptyList())
-    override suspend fun keepMine(fileId: String, baseVersionId: String, mineVersionId: String) =
-        Result.Success(Unit)
-    override suspend fun keepTheirs(fileId: String, baseVersionId: String) =
-        Result.Success(Unit)
-    override suspend fun keepBoth(fileId: String, baseVersionId: String, mineVersionId: String) =
-        Result.Success(Unit)
+    override suspend fun keepMine(fileId: String) = Result.Success(Unit)
     override suspend fun discardLocal(fileId: String) = Result.Success(Unit)
     override suspend fun saveAsNew(fileId: String) = Result.Success(Unit)
     override suspend fun synthesizeDeletedElsewhere(fileId: String): Result<ConflictStatus, ConflictResolutionError> {

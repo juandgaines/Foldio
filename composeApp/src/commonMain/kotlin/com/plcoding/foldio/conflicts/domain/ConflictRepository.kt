@@ -8,16 +8,24 @@ import kotlinx.coroutines.flow.Flow
  * the SSE dispatcher upserts on `FILE_VERSION_CONFLICT_DETECTED` and deletes
  * on `FILE_VERSION_CONFLICT_RESOLVED`.
  *
- * W5' extends it with the resolution surface that the
- * `ConflictResolutionDialog` calls:
- *  - [keepMine], [keepTheirs], [keepBoth] for the D1 EditEdit branch.
- *    These hit the three resolve endpoints documented in
- *    `docs/backend-api/10-conflict-resolution.md`.
- *  - [discardLocal], [saveAsNew] for the D2 DeletedElsewhere branch.
- *    Client-side only — D2 conflicts are synthesized client-side from
- *    `FILE_DELETED` SSE events when a pending update-upload exists, and the
- *    server has no resolve endpoint for them (the file is already gone
- *    server-side).
+ * ADR-025 collapsed resolution to **three client-local paths**, all routed
+ * through `/uploads/initiate` (or no server call at all):
+ *
+ *  - [keepMine] — re-upload preserved temp via `/uploads/initiate` with
+ *    `overwrite=true` on the SAME `fileId`. Server skips OCC and advances
+ *    `currentVersionId` unconditionally on complete.
+ *  - [saveAsNew] — re-upload preserved temp via `/uploads/initiate` with a
+ *    renamed display name (`{stem} (recovered){.ext}`) and no
+ *    `baseVersionId`. Creates a brand-new file alongside whatever the server
+ *    currently has.
+ *  - [discardLocal] — purely local cleanup; no server call. Used for both
+ *    D1 "Use Server" (accept the server's current version) and D2 "Discard"
+ *    (the file was deleted, nothing to accept) — the repository action is
+ *    identical in both cases.
+ *
+ * The phantom `/resolve/keep-mine`, `/resolve/keep-theirs`, and
+ * `/resolve/keep-both` endpoints (`ConflictApiService`) have been deleted —
+ * the backend never exposed them; see `docs/backend-api/10-conflict-resolution.md`.
  */
 interface ConflictRepository {
 
@@ -28,66 +36,44 @@ interface ConflictRepository {
     fun observeConflicts(): Flow<List<ConflictRecord>>
 
     /**
-     * KEEP_MINE — promote the user's version to current via
-     * `POST /resolve/keep-mine`. Compare-and-swap; surfaces
-     * [ConflictResolutionError.VersionMismatch] on 409 stale-base. The
-     * SSE `FILE_VERSION_CONFLICT_RESOLVED` clears the local conflict row.
+     * Keep Mine — re-upload the preserved temp ciphertext via
+     * `/uploads/initiate` with `overwrite=true` on the same `fileId`. The
+     * server skips OCC and advances `currentVersionId` unconditionally on
+     * `/uploads/complete`. On success, deletes the conflict row + the
+     * AWAITING pending-upload row + temp blob.
+     *
+     * Returns [Result.Success] as soon as the re-upload is ENQUEUED (the
+     * Worker drives the chunk loop). [Result.Failure] covers:
+     *  - missing pending row / wrong vault state →
+     *    [ConflictResolutionError.LocalSourceMissing]
+     *  - 404 file deleted server-side → [ConflictResolutionError.FileNotFound]
+     *  - 409 another concurrent edit → [ConflictResolutionError.VersionMismatch]
+     *  - transport → [ConflictResolutionError.Network]
      */
     suspend fun keepMine(
         fileId: String,
-        baseVersionId: String,
-        mineVersionId: String,
     ): Result<Unit, ConflictResolutionError>
 
     /**
-     * KEEP_THEIRS — drop the user's pending version via
-     * `POST /resolve/keep-theirs`. Validation only on the server. The
-     * pending [PendingUploadEntity] (if any) is cancelled and removed
-     * locally so the user's queued upload doesn't keep retrying against
-     * a server-side state that's no longer relevant. The user's lost
-     * `FileVersion` is preserved in version history per Constitution §XIII
-     * and can be restored / deleted later.
-     */
-    suspend fun keepTheirs(
-        fileId: String,
-        baseVersionId: String,
-    ): Result<Unit, ConflictResolutionError>
-
-    /**
-     * KEEP_BOTH — orchestrates `POST /resolve/keep-both` + a brand-new
-     * background upload of the user's plaintext version under a fresh
-     * `fileId` via [com.plcoding.foldio.upload.domain.BackgroundUploadScheduler].
-     *
-     * Returns `Result.Success(Unit)` as soon as the re-upload is ENQUEUED
-     * (the Worker pipeline drives the actual chunked upload). The conflict
-     * row clears on the SSE `FILE_VERSION_CONFLICT_RESOLVED(KEEP_BOTH,
-     * FINALIZED)` after the upload completes server-side; the new file
-     * surfaces via the standard `ITEM_CREATED` SSE.
-     */
-    suspend fun keepBoth(
-        fileId: String,
-        baseVersionId: String,
-        mineVersionId: String,
-    ): Result<Unit, ConflictResolutionError>
-
-    /**
-     * D2 "Discard" — cancels the pending update-upload for [fileId] (if
-     * in-flight), wipes the cached plaintext / pending row, and deletes
-     * the local conflict row. No server call — the file is already gone
-     * server-side and any resolve call would return 404.
-     */
-    suspend fun discardLocal(
-        fileId: String,
-    ): Result<Unit, ConflictResolutionError>
-
-    /**
-     * D2 "Save as new" — enqueues a brand-new upload (`baseVersionId = null`,
-     * `keepBothToken = null`) under a fresh `fileId` with the display name
-     * `"{original} (recovered)"`, cancels the now-stale pending update-upload,
-     * and deletes the local conflict row. No server resolve call — the
-     * file is gone server-side.
+     * Save As New — re-upload preserved temp under a renamed display name
+     * via `/uploads/initiate` with no `baseVersionId`. Creates a brand-new
+     * file (fresh `fileId` minted by the upload layer). Used by both D1
+     * EditEdit ("save my edits as a separate file") and D2 DeletedElsewhere
+     * ("recover my edits to a new file"). On success, deletes the conflict
+     * row + the AWAITING pending-upload row + temp blob.
      */
     suspend fun saveAsNew(
+        fileId: String,
+    ): Result<Unit, ConflictResolutionError>
+
+    /**
+     * Discard / Use Server — purely local cleanup. Cancels the pending
+     * upload, deletes the temp ciphertext blob, deletes the pending row,
+     * and deletes the conflict row. No server call. Used for both D1
+     * "Use Server" (accept the server's current version) and D2 "Discard"
+     * (the file was deleted, nothing to accept).
+     */
+    suspend fun discardLocal(
         fileId: String,
     ): Result<Unit, ConflictResolutionError>
 
@@ -105,17 +91,6 @@ interface ConflictRepository {
      *  - Path III — `FULL_SYNC_REQUIRED` catch-up reconcile: per pending
      *    fileId, `GET /files/{id}` returns 404 (called from
      *    `SyncEventDispatcher.handleFullSync`).
-     *
-     * Returns:
-     *  - `Result.Success(ConflictStatus.CONFLICT)` — a row was synthesized.
-     *  - `Result.Success(ConflictStatus.NO_CONFLICT)` — skipped (no pending
-     *    row, or the pending row's `baseVersionId` is null).
-     *  - `Result.Failure(...)` — only on a true error (e.g., DB throw —
-     *    extremely unlikely; mapped to [ConflictResolutionError.Unknown]).
-     *
-     * De-dup is implicit via the `conflicts` table PK on `fileId` + `@Upsert`
-     * — duplicate calls across the three trigger paths overwrite the same
-     * row with semantically identical data.
      */
     suspend fun synthesizeDeletedElsewhere(
         fileId: String,
@@ -141,19 +116,6 @@ interface ConflictRepository {
      *
      * Fire-and-forget at the call site — synthesis failure must NOT mask the
      * upload error.
-     *
-     * @param fileId            target file the upload was hitting
-     * @param theirsVersionId   the server's current version (the side the
-     *                          server kept; non-null per the 409 contract)
-     * @param mineVersionId     the local pending version (often null at
-     *                          initiate-stage 409 — the client hadn't minted
-     *                          one yet)
-     * @param mineDeviceName    free-form device label for the local side
-     *                          (often null at initiate-stage 409)
-     * @param theirsDeviceName  free-form device label for the server side
-     *                          (e.g. "Pixel 7", "iPhone 14 Pro")
-     * @param mineSizeBytes     plaintext size the client tried to upload
-     * @param theirsSizeBytes   plaintext size of the server's current version
      */
     suspend fun recordEditEditConflict(
         fileId: String,

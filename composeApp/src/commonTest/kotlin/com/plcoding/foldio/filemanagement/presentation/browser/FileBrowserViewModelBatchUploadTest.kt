@@ -410,6 +410,7 @@ internal class BatchAwareFakeUploadRepository :
         baseVersionId: String?,
         keepBothToken: String?,
         existingFileId: String?,
+        overwrite: Boolean,
     ): Result<String, UploadError> {
         uploadCalls += UploadCall(
             displayName = source.displayName,

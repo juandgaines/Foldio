@@ -30,4 +30,8 @@ private fun PendingUploadEntity.toDomain(): PendingUpload = PendingUpload(
     displayName = displayName,
     mimeType = mimeType,
     plaintextSize = plaintextSize,
+    wrappedDek = wrappedDek,
+    temporaryCipherFilePath = temporaryCipherFilePath,
+    chunkSize = chunkSize,
+    chunkCount = chunkCount,
 )

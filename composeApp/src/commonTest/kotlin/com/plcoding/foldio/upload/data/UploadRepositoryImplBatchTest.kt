@@ -84,6 +84,9 @@ class UploadRepositoryImplBatchTest {
         // D2 Path II is not exercised by uploadBatch tests; a no-op
         // conflict repo + silent logger satisfy the new constructor.
         conflictRepositoryProvider = { BatchNoOpConflictRepository },
+        applicationScope = kotlinx.coroutines.CoroutineScope(
+            kotlinx.coroutines.SupervisorJob() + dispatchers.io,
+        ),
         logger = com.plcoding.foldio.sync.data.fakes.NoOpLogger,
         uuidFactory = { uuidIterator.next() },
     )
@@ -278,6 +281,8 @@ private class BatchFakePendingUploadDao : PendingUploadDao {
     override suspend fun findByFileId(fileId: String): PendingUploadEntity? =
         rows.values.filter { it.fileId == fileId }.maxByOrNull { it.createdAt }
     override suspend fun findAll(): List<PendingUploadEntity> = rows.values.sortedBy { it.createdAt }
+    override suspend fun findAllByStatus(status: String): List<PendingUploadEntity> =
+        rows.values.filter { it.status == status }.sortedBy { it.createdAt }
     override suspend fun findAllWithBaseVersionId(): List<PendingUploadEntity> =
         rows.values.filter { it.baseVersionId != null }
     override fun observeAll(): kotlinx.coroutines.flow.Flow<List<PendingUploadEntity>> =
@@ -287,6 +292,9 @@ private class BatchFakePendingUploadDao : PendingUploadDao {
     }
     override suspend fun setLastErrorCode(uploadId: String, code: String?) {
         rows[uploadId] = rows[uploadId]!!.copy(lastErrorCode = code)
+    }
+    override suspend fun setStatus(uploadId: String, status: String) {
+        rows[uploadId]?.let { rows[uploadId] = it.copy(status = status) }
     }
     override suspend fun delete(uploadId: String) { rows.remove(uploadId) }
 }
@@ -378,11 +386,7 @@ private object BatchNoOpConflictRepository : com.plcoding.foldio.conflicts.domai
     override suspend fun deleteConflict(fileId: String) = Unit
     override fun observeConflicts() =
         kotlinx.coroutines.flow.flowOf(emptyList<com.plcoding.foldio.conflicts.domain.ConflictRecord>())
-    override suspend fun keepMine(fileId: String, baseVersionId: String, mineVersionId: String) =
-        Result.Success(Unit)
-    override suspend fun keepTheirs(fileId: String, baseVersionId: String) = Result.Success(Unit)
-    override suspend fun keepBoth(fileId: String, baseVersionId: String, mineVersionId: String) =
-        Result.Success(Unit)
+    override suspend fun keepMine(fileId: String) = Result.Success(Unit)
     override suspend fun discardLocal(fileId: String) = Result.Success(Unit)
     override suspend fun saveAsNew(fileId: String) = Result.Success(Unit)
     override suspend fun synthesizeDeletedElsewhere(fileId: String) =

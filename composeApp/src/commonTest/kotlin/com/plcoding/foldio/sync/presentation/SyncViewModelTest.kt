@@ -1337,6 +1337,7 @@ private class FakeUploadRepository : UploadRepository {
         baseVersionId: String?,
         keepBothToken: String?,
         existingFileId: String?,
+        overwrite: Boolean,
     ): Result<String, UploadError> = Result.Success("upload-id")
 
     override suspend fun uploadBatch(
@@ -1558,22 +1559,8 @@ private class FakeConflictRepository(
     override suspend fun upsertConflict(conflict: ConflictRecord) = Unit
     override suspend fun deleteConflict(fileId: String) = Unit
 
-    override suspend fun keepMine(
-        fileId: String,
-        baseVersionId: String,
-        mineVersionId: String,
-    ) = com.plcoding.foldio.core.domain.util.Result.Success(Unit)
-
-    override suspend fun keepTheirs(
-        fileId: String,
-        baseVersionId: String,
-    ) = com.plcoding.foldio.core.domain.util.Result.Success(Unit)
-
-    override suspend fun keepBoth(
-        fileId: String,
-        baseVersionId: String,
-        mineVersionId: String,
-    ) = com.plcoding.foldio.core.domain.util.Result.Success(Unit)
+    override suspend fun keepMine(fileId: String) =
+        com.plcoding.foldio.core.domain.util.Result.Success(Unit)
 
     override suspend fun discardLocal(fileId: String) =
         com.plcoding.foldio.core.domain.util.Result.Success(Unit)

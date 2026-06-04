@@ -38,6 +38,20 @@ interface PendingUploadDao {
     suspend fun findAll(): List<PendingUploadEntity>
 
     /**
+     * ADR-025 — fetch only rows with the supplied [status]. Used by Worker /
+     * BGTask batch loops to skip rows that are
+     * `AWAITING_CONFLICT_RESOLUTION` (those rows have temp ciphertext the
+     * user has not yet decided how to resolve — uploading them would either
+     * re-trigger the conflict or destroy the local edits).
+     *
+     * Callers pass [PendingUploadEntity.STATUS_IN_FLIGHT] from cold-start
+     * sweeps; [PendingUploadEntity.STATUS_AWAITING_CONFLICT_RESOLUTION] is
+     * not currently queried, but the column is human-debuggable.
+     */
+    @Query("SELECT * FROM pending_uploads WHERE status = :status ORDER BY createdAt ASC")
+    suspend fun findAllByStatus(status: String): List<PendingUploadEntity>
+
+    /**
      * W5' D2 Path III — list every pending upload that is an UPDATE
      * (`baseVersionId != null`). Used by `SyncEventDispatcher.handleFullSync`
      * on `FULL_SYNC_REQUIRED` to probe each fileId server-side and
@@ -71,6 +85,21 @@ interface PendingUploadDao {
      */
     @Query("UPDATE pending_uploads SET lastErrorCode = :code WHERE uploadId = :uploadId")
     suspend fun setLastErrorCode(uploadId: String, code: String?)
+
+    /**
+     * ADR-025 — flip the lifecycle [PendingUploadEntity.status] for an
+     * existing row. Used by:
+     *
+     *  - [com.plcoding.foldio.upload.data.UploadRepositoryImpl.resumeUpload]
+     *    on chunk-stage `VersionConflict` to quarantine the row pending
+     *    user resolution (transitions `IN_FLIGHT` →
+     *    `AWAITING_CONFLICT_RESOLUTION`).
+     *
+     * No-op when the [uploadId] is unknown — the calling code is
+     * idempotent-friendly.
+     */
+    @Query("UPDATE pending_uploads SET status = :status WHERE uploadId = :uploadId")
+    suspend fun setStatus(uploadId: String, status: String)
 
     @Query("DELETE FROM pending_uploads WHERE uploadId = :uploadId")
     suspend fun delete(uploadId: String)
