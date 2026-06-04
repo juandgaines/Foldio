@@ -85,6 +85,21 @@ internal class ConflictRepositoryImpl(
                 mimeType = pending.mimeType,
             )
 
+            // Cancel the stale conflict-awaiting row + wipe its temp BEFORE
+            // enqueueing the new overwrite upload. The plaintext is already
+            // in memory (decryptPreservedTemp above), so the source temp can
+            // be safely wiped now. If we cancelled AFTER upload(...) instead,
+            // `cancelPendingUploadFor` would call `findByFileId(fileId)`
+            // which returns the most recent row by createdAt DESC — that's
+            // the NEW IN_FLIGHT row created by upload(...), not the OLD
+            // AWAITING_CONFLICT_RESOLUTION row. The Worker would then run
+            // against a deleted row + missing temp, and Device B's bytes
+            // would never reach the server.
+            // Mirrors the order saveAsNew uses for the same fileId-collision
+            // reason. Bug surfaced on PR #198 device-test (fix-loop 1n) —
+            // "Keep Mine persisted Device A's version, not Device B's."
+            cancelPendingUploadFor(fileId)
+
             // Keep Mine — same fileId, no baseVersionId (server ignores OCC
             // when overwrite=true), overwrite=true. Per ADR-025 + spec
             // `docs/backend-api/04-upload-flow.md:101`.
@@ -103,7 +118,6 @@ internal class ConflictRepositoryImpl(
                         message = "keepMine: enqueued recovery upload uploadId=${uploadResult.data} " +
                             "for fileId=$fileId (overwrite=true)",
                     )
-                    cancelPendingUploadFor(fileId)
                     dao.delete(fileId)
                     Result.Success(Unit)
                 }
