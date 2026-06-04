@@ -88,7 +88,15 @@ internal class IosUploadProgressSource(
             pendingUploadDao.observeAll(),
             IosUploadRunningProgressBus.active,
         ) { entities, active ->
-            entities.map { entity -> entity.toActivity(active) }
+            // Rows quarantined for conflict resolution (fix-loop 1k) are owned by
+            // the Conflicts surface — not the Transferring / Failed feed. Filtering
+            // them at the source prevents the same fileId appearing in BOTH
+            // SyncState.failed AND SyncState.conflicts (the row carries
+            // `lastErrorCode = "VERSION_CONFLICT_AT_INITIATE"` which would otherwise
+            // classify it as Failed via toActivity's lastErrorCode branch).
+            entities
+                .filter { it.status == PendingUploadEntity.STATUS_IN_FLIGHT }
+                .map { entity -> entity.toActivity(active) }
         }
 }
 
