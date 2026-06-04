@@ -10,6 +10,8 @@ import com.plcoding.foldio.core.database.pagination.RemoteKeysDao
 import com.plcoding.foldio.core.database.pagination.RemoteKeysEntity
 import com.plcoding.foldio.downloads.data.database.DownloadDao
 import com.plcoding.foldio.downloads.data.database.DownloadEntity
+import com.plcoding.foldio.externaledit.data.database.EditEnvelopeDao
+import com.plcoding.foldio.externaledit.data.database.EditEnvelopeEntity
 import com.plcoding.foldio.filemanagement.data.database.ItemDao
 import com.plcoding.foldio.filemanagement.data.database.ItemEntity
 import com.plcoding.foldio.filemanagement.data.database.RecentSearchEntity
@@ -29,8 +31,9 @@ import com.plcoding.foldio.versioning.data.database.VersionEntity
         PendingUploadEntity::class,
         DownloadEntity::class,
         VersionEntity::class,
+        EditEnvelopeEntity::class,
     ],
-    version = 12
+    version = 13
 )
 @ConstructedBy(FoldioDatabaseConstructor::class)
 abstract class FoldioDatabase : RoomDatabase() {
@@ -41,6 +44,7 @@ abstract class FoldioDatabase : RoomDatabase() {
     abstract fun pendingUploadDao(): PendingUploadDao
     abstract fun downloadDao(): DownloadDao
     abstract fun versionDao(): VersionDao
+    abstract fun editEnvelopeDao(): EditEnvelopeDao
 }
 
 @Suppress("NO_ACTUAL_FOR_EXPECT")
