@@ -22,6 +22,12 @@ import com.plcoding.foldio.core.presentation.util.UiText
 // screenshot tests can call the actual production composable directly — same
 // pattern as `FoldioDialog`, whose `BasicAlertDialog`-wrapped body renders
 // inside Compose Preview surfaces.
+//
+// Fix-loop 1k (ADR-025 / Phase C.3) — the offline-variant fixtures were
+// removed alongside the in-dialog offline banner. The CTA `enabled` gate +
+// the VM's defense-in-depth `error_no_internet` snackbar are the offline
+// affordance now; there is no rendered chrome difference between an online
+// and offline dialog for a golden to capture.
 // ---------------------------------------------------------------------------
 
 /** Sample state for the D1 EditEdit preview / golden. */
@@ -59,15 +65,3 @@ internal val previewStateDeletedElsewhere = ConflictResolutionState(
 
 /** D1 + isLoading=true variant — every CTA disabled, inline spinner visible. */
 internal val previewStateLoadingD1 = previewStateEditEdit.copy(isLoading = true)
-
-/**
- * OFF-001 / fix-loop-2 — D1 + offline inline-card golden state. Same content
- * as [previewStateEditEdit], with [ConflictResolutionState.isOffline] true so
- * the Warning explainer renders between the subtitle and the version-cell row.
- * CTAs are disabled at this isLoading=false / isOffline=true cross.
- */
-internal val previewStateEditEditOffline = previewStateEditEdit.copy(isOffline = true)
-
-/** D2 offline variant — twin of [previewStateEditEditOffline] for D2. */
-internal val previewStateDeletedElsewhereOffline =
-    previewStateDeletedElsewhere.copy(isOffline = true)

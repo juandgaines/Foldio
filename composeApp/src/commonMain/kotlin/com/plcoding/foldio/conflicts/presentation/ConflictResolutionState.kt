@@ -22,6 +22,12 @@ import com.plcoding.foldio.core.presentation.util.UiText
  *
  * State is pure data per [[feedback_presentation_patterns]] — no Compose types,
  * no Route classes, no flows.
+ *
+ * ADR-025 removed `canResolveAsMine` — Keep Mine no longer needs a server-side
+ * `mineVersionId`; it decrypts the preserved temp ciphertext and re-uploads via
+ * `/uploads/initiate` with `overwrite=true`. The button is always actionable
+ * when there's a preserved temp blob (the repository handles the
+ * `LocalSourceMissing` case if there isn't).
  */
 data class ConflictResolutionState(
     val fileId: String,
@@ -49,26 +55,12 @@ data class ConflictResolutionState(
      * The UI disables every CTA when this is `true`; the VM also rejects the
      * action with an [ConflictResolutionEvent.ShowError] using the canonical
      * `error_no_internet` string. The guard is uniform across keepMine /
-     * keepTheirs / keepBoth / discardLocal / saveAsNew — even though
-     * `discardLocal` is purely client-side, keeping the guard uniform avoids
-     * the offline-then-discard race noted by the reviewer (a partially
-     * completed re-upload could leave inconsistent state if discard fires
-     * while offline).
+     * saveAsNew / discardLocal — even though `discardLocal` is purely
+     * client-side, keeping the guard uniform avoids the offline-then-discard
+     * race noted by the reviewer (a partially completed re-upload could leave
+     * inconsistent state if discard fires while offline).
      */
     val isOffline: Boolean = false,
-    /**
-     * `false` when the conflict has no real `mineVersionId` (initiate-stage 409 —
-     * the client hadn't minted a version yet, so the server-side payload's
-     * `mine.versionId` is null). Keep Mine and Keep Both both need this id to
-     * call their resolve endpoints; they're disabled on D1 dialogs when this is
-     * `false`. Use Server still works (only needs `theirsVersionId`).
-     *
-     * Defends the user against the literal string `"null"` that leaked into
-     * Room from pre-fix-1j rows (kotlinx-serialization JsonNull → "null"
-     * gotcha) — the VM treats `mineVersionId == "null"` the same as actually
-     * null.
-     */
-    val canResolveAsMine: Boolean = false,
 ) {
 
     /** Convenience for the dialog's `when` on which variant to render. */

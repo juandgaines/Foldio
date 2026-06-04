@@ -13,9 +13,7 @@ import com.plcoding.foldio.core.presentation.util.UiText
 import com.plcoding.foldio.core.presentation.util.formatFileSize
 import com.plcoding.foldio.filemanagement.domain.FileRepository
 import foldio.composeapp.generated.resources.Res
-import foldio.composeapp.generated.resources.conflict_d2_discard_snackbar
 import foldio.composeapp.generated.resources.conflict_d2_save_as_new_snackbar
-import foldio.composeapp.generated.resources.conflict_resolved_keep_both_snackbar
 import foldio.composeapp.generated.resources.conflict_resolved_keep_mine_snackbar
 import foldio.composeapp.generated.resources.conflict_resolved_keep_theirs_snackbar
 import foldio.composeapp.generated.resources.device_label_android
@@ -51,8 +49,13 @@ import kotlinx.coroutines.launch
  *    `ConflictRecord.Detection` — the dialog does an exhaustive `when` on it,
  *    not on `theirsVersionId == null`.
  *
- * Resolution actions ([OnKeepMine] / [OnKeepBoth] / [OnKeepTheirs] / [OnDiscard]
- * / [OnSaveAsNew]) follow the same pattern:
+ * ADR-025 — resolution actions ([OnKeepMine] / [OnKeepTheirs] / [OnDiscard] /
+ * [OnSaveAsNew]) collapse to **three repository calls**:
+ *  - `OnKeepMine` → `conflictRepository.keepMine(fileId)`
+ *  - `OnSaveAsNew` → `conflictRepository.saveAsNew(fileId)`
+ *  - `OnKeepTheirs` and `OnDiscard` → `conflictRepository.discardLocal(fileId)`
+ *
+ * Each follows the same pattern:
  *  1. Set `isLoading = true` (disables CTAs + × per AC-W5p-B-011).
  *  2. Call the repository.
  *  3. On Success → emit [ConflictResolutionEvent.DismissWithSuccess] with the
@@ -106,11 +109,16 @@ internal class ConflictResolutionViewModel(
 
     fun onAction(action: ConflictResolutionAction) {
         when (action) {
-            ConflictResolutionAction.OnKeepMine -> keepMine()
-            ConflictResolutionAction.OnKeepBoth -> keepBoth()
-            ConflictResolutionAction.OnKeepTheirs -> keepTheirs()
-            ConflictResolutionAction.OnDiscard -> discardLocal()
-            ConflictResolutionAction.OnSaveAsNew -> saveAsNew()
+            ConflictResolutionAction.OnKeepMine -> launchResolution(
+                successMessage = UiText.Resource(Res.string.conflict_resolved_keep_mine_snackbar),
+            ) { conflictRepository.keepMine(fileId) }
+            ConflictResolutionAction.OnSaveAsNew -> launchResolution(
+                successMessage = UiText.Resource(Res.string.conflict_d2_save_as_new_snackbar),
+            ) { conflictRepository.saveAsNew(fileId) }
+            ConflictResolutionAction.OnKeepTheirs,
+            ConflictResolutionAction.OnDiscard -> launchResolution(
+                successMessage = UiText.Resource(Res.string.conflict_resolved_keep_theirs_snackbar),
+            ) { conflictRepository.discardLocal(fileId) }
             ConflictResolutionAction.OnDismiss -> dispatch(ConflictResolutionEvent.Dismiss)
         }
     }
@@ -150,7 +158,6 @@ internal class ConflictResolutionViewModel(
                     detection = record.detection,
                     mineCell = record.toMineCell(),
                     theirsCell = record.toTheirsCellOrNull(),
-                    canResolveAsMine = record.mineVersionId.cleanVersionId() != null,
                 )
             }
         }
@@ -181,63 +188,8 @@ internal class ConflictResolutionViewModel(
     // Resolution actions
     // ------------------------------------------------------------------------
 
-    private fun keepMine() {
-        // ADR-025 — Keep Mine no longer requires mineVersionId / baseVersionId
-        // ids on the wire; the repository decrypts the preserved temp blob
-        // and re-uploads via `/uploads/initiate` with `overwrite=true`.
-        // Presentation-dev rebuilds the UX in Phase C — this method is the
-        // minimal data-layer-call-site swap shared-dev is allowed to make.
-        launchResolution(
-            successMessage = UiText.Resource(Res.string.conflict_resolved_keep_mine_snackbar),
-        ) {
-            conflictRepository.keepMine(fileId)
-        }
-    }
-
-    private fun keepTheirs() {
-        // ADR-025 — "Use Server" semantically maps to discardLocal: drop the
-        // local pending upload + temp blob, accept the server's current
-        // version. No `/resolve/keep-theirs` endpoint exists on the backend.
-        launchResolution(
-            successMessage = UiText.Resource(Res.string.conflict_resolved_keep_theirs_snackbar),
-        ) {
-            conflictRepository.discardLocal(fileId)
-        }
-    }
-
-    private fun keepBoth() {
-        // ADR-025 — Keep Both was renamed to Save As New and routes through
-        // the same client-local pipeline as the D2 saveAsNew (decrypt
-        // preserved temp + re-upload as a brand-new file with " (recovered)"
-        // suffix). No `/resolve/keep-both` endpoint exists on the backend.
-        launchResolution(
-            successMessage = UiText.Resource(Res.string.conflict_resolved_keep_both_snackbar),
-        ) {
-            conflictRepository.saveAsNew(fileId)
-        }
-    }
-
-    private fun discardLocal() {
-        // D2 — no server call (the file is already gone). Repository wipes the
-        // pending upload row + cached plaintext + conflict row.
-        launchResolution(
-            successMessage = UiText.Resource(Res.string.conflict_d2_discard_snackbar),
-        ) {
-            conflictRepository.discardLocal(fileId)
-        }
-    }
-
-    private fun saveAsNew() {
-        // D2 — client-side enqueue of a brand-new upload under "{original} (recovered)".
-        launchResolution(
-            successMessage = UiText.Resource(Res.string.conflict_d2_save_as_new_snackbar),
-        ) {
-            conflictRepository.saveAsNew(fileId)
-        }
-    }
-
     /**
-     * Common launch wrapper for the five resolution paths. Sets the loading
+     * Common launch wrapper for the three resolution paths. Sets the loading
      * flag before the call, surfaces success / failure via one-shot events,
      * keeps the dialog open on failure (AC-W5p-B-043), and always clears the
      * flag — including on a `CancellationException`, which is rethrown so VM
@@ -253,9 +205,8 @@ internal class ConflictResolutionViewModel(
         // via `enabled = !state.isOffline && !state.isLoading`, but we keep the
         // VM-side guard as a defense-in-depth check in case a future caller
         // dispatches the action programmatically. Guard is uniform across all
-        // five paths (including the client-side `discardLocal` /
-        // `saveAsNew`) — see [ConflictResolutionState.isOffline] KDoc for the
-        // race-rationale.
+        // three paths (including the client-side `discardLocal`) — see
+        // [ConflictResolutionState.isOffline] KDoc for the race-rationale.
         if (_state.value.isOffline) {
             dispatch(
                 ConflictResolutionEvent.ShowError(
@@ -293,8 +244,6 @@ internal class ConflictResolutionViewModel(
     // ------------------------------------------------------------------------
     // Helpers
     // ------------------------------------------------------------------------
-
-    private fun currentRecordOrNull(): ConflictRecord? = latestRecord
 
     private companion object {
         const val SUBSCRIPTION_TIMEOUT_MS = 5_000L
@@ -369,22 +318,6 @@ internal class ConflictResolutionViewModel(
      * rather than literally "null".
      */
     private fun String?.cleanDeviceLabel(): String? = when {
-        this == null -> null
-        this.isBlank() -> null
-        this == "null" -> null
-        else -> this
-    }
-
-    /**
-     * Same defensive filter as [cleanDeviceLabel] but applied to opaque
-     * version-id strings before they're forwarded to the resolve endpoints.
-     * The kotlinx-serialization JsonNull → "null" gotcha could leak the
-     * four-char string into [ConflictRecord.mineVersionId] via the same
-     * code path; without this filter the keep-mine / keep-both request body
-     * carries `"mineVersionId":"null"` and the server returns
-     * 400 VALIDATION_ERROR (caught by device-test 3.7).
-     */
-    private fun String?.cleanVersionId(): String? = when {
         this == null -> null
         this.isBlank() -> null
         this == "null" -> null

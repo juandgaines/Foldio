@@ -27,13 +27,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import com.plcoding.foldio.conflicts.domain.ConflictRecord
 import com.plcoding.foldio.core.designsystem.components.FoldioButtonSize
-import com.plcoding.foldio.core.designsystem.components.FoldioInlineCard
 import com.plcoding.foldio.core.designsystem.components.FoldioPrimaryButton
 import com.plcoding.foldio.core.designsystem.components.FoldioSecondaryButton
 import com.plcoding.foldio.core.designsystem.components.FoldioVersionCell
-import com.plcoding.foldio.core.designsystem.components.InlineCardKind
 import com.plcoding.foldio.core.designsystem.components.VersionCellKind
-import com.plcoding.foldio.core.designsystem.components.VersionDeviceKind
 import com.plcoding.foldio.core.designsystem.theme.FoldioTheme
 import foldio.composeapp.generated.resources.Res
 import foldio.composeapp.generated.resources.conflict_dialog_close_a11y
@@ -43,9 +40,7 @@ import foldio.composeapp.generated.resources.conflict_dialog_d2_subtitle
 import foldio.composeapp.generated.resources.conflict_dialog_d2_title
 import foldio.composeapp.generated.resources.conflict_dialog_filename_fallback
 import foldio.composeapp.generated.resources.conflict_discard
-import foldio.composeapp.generated.resources.conflict_keep_both
 import foldio.composeapp.generated.resources.conflict_keep_mine
-import foldio.composeapp.generated.resources.conflict_resolution_offline
 import foldio.composeapp.generated.resources.conflict_save_as_new
 import foldio.composeapp.generated.resources.conflict_use_server
 import org.jetbrains.compose.resources.stringResource
@@ -62,6 +57,12 @@ import org.jetbrains.compose.resources.stringResource
  * ViewModel and forwards state + actions. Loading state disables every CTA and
  * the × close, and locks scrim/back dismissal so the user can't dismiss
  * mid-call.
+ *
+ * ADR-025 — D1 row is always three fixed buttons (Keep Mine / Save as new /
+ * Use Server). The previous `canResolveAsMine` gate is gone: the repository
+ * keeps the preserved temp ciphertext available for all three actions. The
+ * in-dialog offline banner was also removed — CTAs disable on offline + the
+ * VM emits an error_no_internet snackbar as defense-in-depth.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -159,17 +160,6 @@ private fun EditEditBody(
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
 
-    // OFF-001: while offline render an explanatory Warning inline-card ABOVE
-    // the version cells. CTAs are already disabled (EXT-001) — this banner
-    // tells the user WHY. Same DS atom the Sync screen uses (kind=WARNING).
-    if (state.isOffline) {
-        FoldioInlineCard(
-            text = stringResource(Res.string.conflict_resolution_offline),
-            kind = InlineCardKind.WARNING,
-            modifier = Modifier.fillMaxWidth(),
-        )
-    }
-
     val mine = state.mineCell
     val theirs = state.theirsCell
     if (mine != null && theirs != null) {
@@ -195,39 +185,32 @@ private fun EditEditBody(
         }
     }
 
-    // DES-001 — three weight(1f) buttons in a 340dp dialog wrap labels at the
-    // Default 15sp / 48dp size. FoldioButtonSize.S drops the label to
-    // labelMedium (12sp) + 36dp min-height so each CTA renders single-line.
+    // ADR-025 — three fixed buttons; no canResolveAsMine gate. The middle button
+    // is now "Save as new" (replaces the previous "Keep Both"). FoldioButtonSize.S
+    // drops the label to labelMedium (12sp) + 36dp min-height so all three CTAs
+    // render single-line at the 340dp dialog width.
+    // EXT-001 — disable CTAs while offline so the user can't dispatch a write
+    // that would 0-RTT fail. The VM rejects programmatic calls via the same
+    // flag in launchResolution as defense-in-depth (emits an
+    // error_no_internet snackbar).
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         FoldioSecondaryButton(
             text = stringResource(Res.string.conflict_keep_mine),
             onClick = { onAction(ConflictResolutionAction.OnKeepMine) },
-            // EXT-001 — disable CTAs while offline so the user can't dispatch
-            // a write that would 0-RTT fail. The VM rejects programmatic calls
-            // via the same flag in launchResolution as defense-in-depth.
-            // canResolveAsMine — disable when there's no real `mineVersionId`
-            // (initiate-stage 409: client hadn't minted a version yet, so the
-            // server-side endpoint has nothing to promote). Use Server still
-            // works in that case. Device-test 3.7.
-            enabled = !state.isLoading && !state.isOffline && state.canResolveAsMine,
+            enabled = !state.isLoading && !state.isOffline,
             size = FoldioButtonSize.S,
             modifier = Modifier.weight(1f),
         )
         FoldioSecondaryButton(
-            text = stringResource(Res.string.conflict_keep_both),
-            onClick = { onAction(ConflictResolutionAction.OnKeepBoth) },
-            // Same canResolveAsMine gate as Keep Mine — keep-both also needs
-            // a real `sourceVersionId` per the resolve-endpoints contract.
-            enabled = !state.isLoading && !state.isOffline && state.canResolveAsMine,
+            text = stringResource(Res.string.conflict_save_as_new),
+            onClick = { onAction(ConflictResolutionAction.OnSaveAsNew) },
+            enabled = !state.isLoading && !state.isOffline,
             size = FoldioButtonSize.S,
             modifier = Modifier.weight(1f),
         )
         FoldioPrimaryButton(
             text = stringResource(Res.string.conflict_use_server),
             onClick = { onAction(ConflictResolutionAction.OnKeepTheirs) },
-            // EXT-001 — disable CTAs while offline so the user can't dispatch
-            // a write that would 0-RTT fail. The VM rejects programmatic calls
-            // via the same flag in launchResolution as defense-in-depth.
             enabled = !state.isLoading && !state.isOffline,
             size = FoldioButtonSize.S,
             modifier = Modifier.weight(1f),
@@ -254,16 +237,6 @@ private fun DeletedElsewhereBody(
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
-
-    // OFF-001: see D1 — same offline banner so D2 (Discard / Save-as-new) is
-    // explained when both CTAs are disabled by [state.isOffline].
-    if (state.isOffline) {
-        FoldioInlineCard(
-            text = stringResource(Res.string.conflict_resolution_offline),
-            kind = InlineCardKind.WARNING,
-            modifier = Modifier.fillMaxWidth(),
-        )
-    }
 
     state.mineCell?.let { mine ->
         FoldioVersionCell(

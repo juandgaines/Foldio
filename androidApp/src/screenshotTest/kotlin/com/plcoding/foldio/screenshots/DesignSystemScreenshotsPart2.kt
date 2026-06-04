@@ -844,18 +844,6 @@ fun FoldioVersionRowPreview() {
                     onOpenActions = {},
                 )
                 FoldioVersionRow(
-                    versionLabel = "v3",
-                    timestamp = "Tue, 4:18 PM",
-                    deviceName = "MacBook Pro",
-                    sizeLabel = "4.3 MB",
-                    deviceKind = VersionDeviceKind.LAPTOP,
-                    state = FoldioVersionState.CONFLICT,
-                    isPinned = false,
-                    onClick = {},
-                    onTogglePin = {},
-                    onOpenActions = {},
-                )
-                FoldioVersionRow(
                     versionLabel = "v2",
                     timestamp = "Mon, 9:15 AM",
                     deviceName = "iPad Pro",
@@ -1000,41 +988,3 @@ fun ConflictResolutionDialogD1LoadingPreview() {
     }
 }
 
-// fix-loop-2 — OFF-001: D1 + D2 offline goldens. The dialog renders an inline
-// Warning banner between the subtitle and the version-cells when isOffline=true.
-
-@PreviewTest
-@Preview(
-    name = "Conflict resolution — D1 EditEdit offline",
-    showBackground = true,
-    uiMode = Configuration.UI_MODE_NIGHT_YES,
-)
-@Composable
-fun ConflictResolutionDialogD1OfflinePreview() {
-    FoldioTheme(darkTheme = true) {
-        DarkSurfacePart2 {
-            com.plcoding.foldio.conflicts.presentation.ConflictResolutionDialog(
-                state = previewStateEditEditOffline,
-                onAction = {},
-            )
-        }
-    }
-}
-
-@PreviewTest
-@Preview(
-    name = "Conflict resolution — D2 DeletedElsewhere offline",
-    showBackground = true,
-    uiMode = Configuration.UI_MODE_NIGHT_YES,
-)
-@Composable
-fun ConflictResolutionDialogD2OfflinePreview() {
-    FoldioTheme(darkTheme = true) {
-        DarkSurfacePart2 {
-            com.plcoding.foldio.conflicts.presentation.ConflictResolutionDialog(
-                state = previewStateDeletedElsewhereOffline,
-                onAction = {},
-            )
-        }
-    }
-}

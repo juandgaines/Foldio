@@ -736,7 +736,6 @@
     <string name="versions_row_pin_a11y">Pin version %1$s</string>
     <string name="versions_row_unpin_a11y">Unpin version %1$s</string>
     <string name="versions_chip_current">CURRENT</string>
-    <string name="versions_chip_conflict">CONFLICT</string>
 
     <!-- Per-version actions sheet (Figma 1819:11261) -->
     <string name="versions_sheet_header_title">%1$s · %2$s</string>
@@ -800,7 +799,6 @@
     <string name="device_label_unknown">This device</string>
     <string name="conflict_dialog_close_a11y">Close conflict resolution dialog</string>
     <string name="conflict_keep_mine">Keep Mine</string>
-    <string name="conflict_keep_both">Keep Both</string>
     <string name="conflict_use_server">Use Server</string>
     <string name="conflict_discard">Discard</string>
     <string name="conflict_save_as_new">Save as new</string>
@@ -808,11 +806,9 @@
     <!-- W5' post-resolution snackbars. -->
     <string name="conflict_resolved_keep_mine_snackbar">Conflict resolved — keeping your version</string>
     <string name="conflict_resolved_keep_theirs_snackbar">Conflict resolved — server version kept</string>
-    <string name="conflict_resolved_keep_both_snackbar">Saving both versions</string>
     <string name="conflict_d2_discard_snackbar">Local changes discarded</string>
     <string name="conflict_d2_save_as_new_snackbar">Saved as new file</string>
     <string name="conflict_stale_retry_snackbar">Sync state changed — try resolving again</string>
-    <string name="conflict_resolution_offline">Reconnect to resolve this conflict</string>
     <string name="conflict_resolution_generic_error">Couldn't resolve conflict — try again</string>
     <string name="conflict_resolution_not_found">This conflict is no longer available</string>
 

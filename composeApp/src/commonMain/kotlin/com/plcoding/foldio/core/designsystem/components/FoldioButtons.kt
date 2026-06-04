@@ -1,6 +1,8 @@
 package com.plcoding.foldio.core.designsystem.components
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -13,6 +15,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
@@ -91,11 +94,16 @@ fun FoldioPrimaryButton(
         )
     ) {
         if (isLoading) {
-            CircularProgressIndicator(
-                modifier = Modifier.size(20.dp),
-                color = MaterialTheme.colorScheme.onPrimary,
-                strokeWidth = 2.dp
-            )
+            // PR comment 3350098581 — center the spinner in the button content area so it
+            // does not drift left of center (Material's default ButtonContentPadding is
+            // asymmetric relative to a 20dp spinner without an explicit Alignment).
+            Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(20.dp),
+                    color = MaterialTheme.colorScheme.onPrimary,
+                    strokeWidth = 2.dp,
+                )
+            }
         } else {
             // softWrap = false: without it Compose word-wraps "Keep Mine" to a
             // second line and then maxLines=1 clips "Mine" off, leaving just
@@ -153,11 +161,16 @@ fun FoldioSecondaryButton(
         )
     ) {
         if (isLoading) {
-            CircularProgressIndicator(
-                modifier = Modifier.size(20.dp),
-                color = MaterialTheme.colorScheme.primary,
-                strokeWidth = 2.dp
-            )
+            // PR comment 3350098581 — center the spinner in the button content area so it
+            // does not drift left of center (Material's default ButtonContentPadding is
+            // asymmetric relative to a 20dp spinner without an explicit Alignment).
+            Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(20.dp),
+                    color = MaterialTheme.colorScheme.primary,
+                    strokeWidth = 2.dp,
+                )
+            }
         } else {
             // softWrap = false: without it Compose word-wraps "Keep Mine" to a
             // second line and then maxLines=1 clips "Mine" off, leaving just
@@ -207,11 +220,16 @@ fun FoldioDestructiveButton(
         )
     ) {
         if (isLoading) {
-            CircularProgressIndicator(
-                modifier = Modifier.size(20.dp),
-                color = MaterialTheme.colorScheme.onError,
-                strokeWidth = 2.dp
-            )
+            // PR comment 3350098581 — center the spinner in the button content area so it
+            // does not drift left of center (Material's default ButtonContentPadding is
+            // asymmetric relative to a 20dp spinner without an explicit Alignment).
+            Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(20.dp),
+                    color = MaterialTheme.colorScheme.onError,
+                    strokeWidth = 2.dp,
+                )
+            }
         } else {
             Text(
                 text,
@@ -257,11 +275,16 @@ fun FoldioGhostButton(
         ),
     ) {
         if (isLoading) {
-            CircularProgressIndicator(
-                modifier = Modifier.size(20.dp),
-                color = contentColor,
-                strokeWidth = 2.dp
-            )
+            // PR comment 3350098581 — center the spinner in the button content area so it
+            // does not drift left of center (Material's default ButtonContentPadding is
+            // asymmetric relative to a 20dp spinner without an explicit Alignment).
+            Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(20.dp),
+                    color = contentColor,
+                    strokeWidth = 2.dp,
+                )
+            }
         } else {
             // softWrap = false: without it Compose word-wraps "Keep Mine" to a
             // second line and then maxLines=1 clips "Mine" off, leaving just
