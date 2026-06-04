@@ -87,7 +87,6 @@ The same `conflictDetected` payload is also pushed over SSE as `FILE_VERSION_CON
 | 400 | `CHUNK_INDEX_OUT_OF_RANGE` | `chunkIndex ≥ totalChunks`. | `{ "totalChunks", "receivedChunkIndex" }` |
 | 400 | `CIPHERTEXT_CHECKSUM_MISMATCH` | Assembled-ciphertext SHA-256 ≠ `expectedCiphertextSha256`. | — |
 | 400 | `INVALID_COMPLETE_REQUEST` | `totalChunks` mismatch or other malformed complete request. | — |
-| 400 | `KEEP_BOTH_TOKEN_INVALID` | Token missing, expired, or owned by a different user. | — |
 | 404 | `NOT_DOWNLOADABLE` | Folder (or item with no associated content). | — |
 | 409 | `FILE_CHECKSUM_MISMATCH` | Declared `fileChecksum` doesn't match the assembled-ciphertext SHA-256. | — |
 | 409 | `WRONG_CHUNK_INDEX` | Out-of-order chunk. | `{ "expectedChunkIndex", "receivedChunkIndex" }` |

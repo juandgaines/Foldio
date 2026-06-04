@@ -18,7 +18,7 @@
 | 7 | [Search](07-search.md) | `07-search.md` | Full-text item search (1 endpoint) |
 | 8 | [Storage](08-storage.md) | `08-storage.md` | Storage quota usage with breakdown by FileKind (1 endpoint) |
 | 9 | [Error Reference](09-errors.md) | `09-errors.md` | All error codes, HTTP statuses, error envelope shape |
-| 10 | [Conflict Resolution](10-conflict-resolution.md) | `10-conflict-resolution.md` | Stateless KEEP_MINE / KEEP_THEIRS / KEEP_BOTH (3 endpoints) |
+| 10 | [Conflict Resolution](10-conflict-resolution.md) | `10-conflict-resolution.md` | OCC detection at upload-time; client-local resolution via the `overwrite` flag on `/uploads/initiate` (no dedicated resolve endpoints) |
 | 11 | [Async Operations](11-operations.md) | `11-operations.md` | Discovery endpoint for batch operations (1 endpoint) |
 
 ## Quick Reference: All Endpoints
@@ -64,9 +64,6 @@
 | PATCH | `/content-items/{fileId}/versions/{versionId}` | Yes | [Versions](06-versions.md) |
 | DELETE | `/content-items/{fileId}/versions/{versionId}` | Yes | [Versions](06-versions.md) |
 | POST | `/content-items/{fileId}/versions/cleanup` | Yes | [Versions](06-versions.md) |
-| POST | `/files/{fileId}/versions/resolve/keep-mine` | Yes | [Conflicts](10-conflict-resolution.md) |
-| POST | `/files/{fileId}/versions/resolve/keep-theirs` | Yes | [Conflicts](10-conflict-resolution.md) |
-| POST | `/files/{fileId}/versions/resolve/keep-both` | Yes | [Conflicts](10-conflict-resolution.md) |
 | GET  | `/operations` | Yes | [Operations](11-operations.md) |
 | GET  | `/search` | Yes | [Search](07-search.md) |
 | GET  | `/storage/usage` | Yes | [Storage](08-storage.md) |
@@ -77,7 +74,7 @@
 - **Zero-knowledge auth (specs 007 + 008).** Login no longer takes a plaintext password. The client derives an `authKey` from the password using Argon2id parameters fetched via `/auth/params`. Registration is two-phase (register → email verify) and password reset has been replaced by a token-gated `/auth/password-change` flow. See [Authentication](01-authentication.md).
 - **`/items` is now `/files`.** Every items endpoint moved. The `type` enum value `FILE` was renamed to `REGULAR`. See [Files](03-items.md).
 - **Zero-knowledge content encryption (spec 011).** Uploads carry encrypted chunks; the request DTO gained `plaintextSize`, `chunkSize`, `chunkCount`, `expectedCiphertextSha256`. See [Upload](04-upload-flow.md).
-- **Stateless conflict resolution (spec 016).** New endpoints under `/files/{fileId}/versions/resolve/...` plus two new SSE events (`FILE_VERSION_CONFLICT_DETECTED`, `FILE_VERSION_CONFLICT_RESOLVED`). The `/fork` endpoint was removed. See [Conflict Resolution](10-conflict-resolution.md).
+- **Conflict resolution via `overwrite` flag.** OCC at `/uploads/initiate` and `/uploads/complete` surfaces conflicts as `FILE_VERSION_CONFLICT` 409s + `FILE_VERSION_CONFLICT_DETECTED` SSE. The conflicting client decides locally: retry the upload with `overwrite: true`, discard local bytes, or save-as-new-file with a different `fileName`. There are no dedicated `/resolve/*` endpoints. See [Conflict Resolution](10-conflict-resolution.md).
 - **Storage breakdown (spec 012).** `GET /storage/usage` now returns a per-`FileKind` breakdown.
 - **Files filters & sort (spec 014).** `GET /files` now accepts `sort`, `order`, `kind`.
 - **Async operation discovery (spec 010).** New `GET /operations` endpoint. Async batch operations now expose durable `failedItemsDetail` and a typed `ITEM_OPERATION_FAILED` SSE event.

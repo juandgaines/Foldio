@@ -18,7 +18,7 @@ client                                  server                    S3
   │       expectedCiphertextSha256,       │                        │
   │       wrappedDek,                     │                        │
   │       baseVersionId?,                 │                        │
-  │       keepBothToken? }                │                        │
+  │       overwrite? }                    │                        │
   │──────────────────────────────────────▶│                        │
   │◀── 200 { uploadId, chunkSize,        │                        │
   │           totalChunks, expiresAt } ──│                        │
@@ -81,7 +81,7 @@ Create an upload session. The client commits to the chunk plan (`chunkSize`, `ch
   "expectedCiphertextSha256": "abcdef1234567890…",
   "wrappedDek": "<base64 AES-GCM wrap of the per-version DEK under the user's masterKey>",
   "baseVersionId": null,
-  "keepBothToken": null
+  "overwrite": false
 }
 ```
 
@@ -97,8 +97,8 @@ Create an upload session. The client commits to the chunk plan (`chunkSize`, `ch
 | `chunkCount` | Int | Yes | `ceil(plaintextSize / chunkSize)`. |
 | `expectedCiphertextSha256` | String | Yes | 64 lowercase hex chars; SHA-256 over the assembled ciphertext (no `sha256:` prefix). |
 | `wrappedDek` | String | **Yes** | Base64-encoded AES-GCM ciphertext (`nonce ‖ ct ‖ tag`) of the per-version DEK under the user's masterKey. Regex `^[A-Za-z0-9+/]+={0,2}$`, ≤ 512 chars (~80 typical). Server stores opaquely; never decrypts. Spec 019 / ADR-023. See [Versions](06-versions.md) for how readers consume it. |
-| `baseVersionId` | UUID | No | If set and the target file already has a current version that doesn't match, returns `409 FILE_VERSION_CONFLICT` **before** any S3 work begins (spec 016 zero-bandwidth conflict check). |
-| `keepBothToken` | String | No | Set when re-uploading after `POST /resolve/keep-both`. Validated against `keep_both_tokens`. See [Conflict Resolution](10-conflict-resolution.md). |
+| `baseVersionId` | UUID | No | If set and the target file already has a current version that doesn't match, returns `409 FILE_VERSION_CONFLICT` **before** any S3 work begins (zero-bandwidth conflict check). Ignored when `overwrite` is `true`. |
+| `overwrite` | Boolean | No | Default `false`. When `true`, the server skips OCC checks at **both** initiate and complete and unconditionally advances the file's `currentVersionId` on completion. Use this when the client has detected a conflict and the user explicitly chose to keep their local edits. The client UI should warn before sending — there is no after-the-fact race auditing, so a newer version uploaded by another device between the user's decision and this upload's completion will be silently demoted. See [Conflict Resolution → Resolving a conflict](10-conflict-resolution.md#resolving-a-conflict). |
 
 #### Per-version DEK note
 
@@ -125,9 +125,8 @@ Server persists `wrappedDek` on the eventual `file_versions` row at `/complete`.
 
 - `400 VALIDATION_ERROR` — missing/invalid request fields. Includes `wrappedDek` missing, non-base64, or > 512 chars.
 - `400 FILE_TOO_LARGE` — `fileSize > 1 GB`. `details: { "maxBytes": 1073741824 }`.
-- `400 KEEP_BOTH_TOKEN_INVALID` — `keepBothToken` missing from `keep_both_tokens` or expired.
 - `409 FILE_VERSION_CONFLICT` — initiate-time OCC failed. `details: { "currentVersionId", "conflictDetected": ConflictDetectedPayload }`. See [Conflict Resolution](10-conflict-resolution.md#conflict-payload).
-- `404 FILE_NOT_FOUND` — `baseVersionId` was supplied (update intent) **and** no file with this `owner + parentId + fileName` exists anymore — i.e. it was **deleted on another device** while this upload was queued. Surfaces the "Deleted Elsewhere" race; the client uses it as a secondary trigger for that conflict. A plain initiate **without** `baseVersionId` (and without `keepBothToken`) is treated as a brand-new file and succeeds (200) instead. See [Conflict Resolution → Deleted Elsewhere](10-conflict-resolution.md#deleted-elsewhere-d2).
+- `404 FILE_NOT_FOUND` — `baseVersionId` was supplied (update intent) **and** no file with this `owner + parentId + fileName` exists anymore — i.e. it was **deleted on another device** while this upload was queued. Surfaces the "Deleted Elsewhere" race; the client uses it as a secondary trigger for that conflict. A plain initiate **without** `baseVersionId` is treated as a brand-new file and succeeds (200) instead. See [Conflict Resolution → Deleted Elsewhere](10-conflict-resolution.md#deleted-elsewhere-d2).
 - `409 STORAGE_QUOTA_EXCEEDED`.
 
 ---
