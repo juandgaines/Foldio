@@ -29,6 +29,24 @@ struct iOSApp: App {
             }
             UploadBGTaskHandlerKt.handleUploadBackgroundTask(task: continuedTask)
         }
+
+        // ADR-026 §7 — daily warm-cache sweep BGAppRefreshTask. Same
+        // contract as the upload registration above (identifiers MUST
+        // match Info.plist and the Kotlin-side
+        // `EditEnvelopeBGTaskHandler.TASK_IDENTIFIER`). Unlike the upload
+        // task, this one is silent — no Control Center surface, no Live
+        // Activity — because periodic cache cleanup is not a user-facing
+        // operation.
+        BGTaskScheduler.shared.register(
+            forTaskWithIdentifier: "com.plcoding.foldio.editEnvelopeSweep",
+            using: nil
+        ) { task in
+            guard let refreshTask = task as? BGAppRefreshTask else {
+                task.setTaskCompleted(success: false)
+                return
+            }
+            EditEnvelopeBGTaskHandler.shared.handle(task: refreshTask)
+        }
     }
 
     var body: some Scene {

@@ -26,6 +26,7 @@ import com.plcoding.foldio.settings.data.IosCacheManager
 import com.plcoding.foldio.settings.domain.CacheManager
 import com.plcoding.foldio.downloads.data.IosFileDownloadCacheStore
 import com.plcoding.foldio.downloads.domain.DownloadCacheStore
+import com.plcoding.foldio.externaledit.data.IosEditEnvelopeBGTaskScheduler
 import com.plcoding.foldio.externaledit.data.IosEditEnvelopeCacheStore
 import com.plcoding.foldio.externaledit.domain.EditEnvelopeCacheStore
 import com.plcoding.foldio.externaledit.domain.ExternalEditor
@@ -160,6 +161,15 @@ actual val platformModule: Module = module {
     // NSCachesDirectory/edit_envelope_cache (NOT NSDocumentDirectory —
     // warm-cache bytes are re-derivable and SHOULD be OS-reclaimable).
     single<EditEnvelopeCacheStore> { IosEditEnvelopeCacheStore(get()) }
+
+    // ADR-026 §7 — daily BGAppRefreshTask submission. createdAtStart so the
+    // BGAppRefreshTaskRequest is enqueued at app launch; the Swift side in
+    // iosApp/iosApp/iOSApp.swift registers the launch handler against
+    // `EditEnvelopeBGTaskHandler.TASK_IDENTIFIER` and delegates to its
+    // `handle(task:)` entry point.
+    single(createdAtStart = true) {
+        IosEditEnvelopeBGTaskScheduler(logger = get())
+    }
 
     // External-Edit (track D, ADR-020) — iOS no-op actual. Editing is
     // Android-only in v1; this binding exists so commonMain consumers can

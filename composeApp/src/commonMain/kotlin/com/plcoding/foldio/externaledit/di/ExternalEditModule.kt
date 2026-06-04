@@ -1,6 +1,9 @@
 package com.plcoding.foldio.externaledit.di
 
+import com.plcoding.foldio.auth.di.ApplicationScopeQualifier
 import com.plcoding.foldio.core.database.FoldioDatabase
+import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
+import com.plcoding.foldio.externaledit.data.EditEnvelopeSweeper
 import org.koin.core.module.Module
 import org.koin.dsl.module
 
@@ -11,12 +14,31 @@ import org.koin.dsl.module
  * (ADR-020). Registered in [com.plcoding.foldio.core.di.initKoin] up front so
  * D only edits this file (commonMain side).
  *
- * Warm-cache wiring (ADR-026): exposes the `EditEnvelopeDao` for the
- * `ExternalEditCoordinator` to read at decrypt-time + write to as the
- * side-effect of the network leg. The `EditEnvelopeCacheStore` itself is
- * bound platform-side (`AndroidEditEnvelopeCacheStore` /
- * `IosEditEnvelopeCacheStore`) because the cache dir is a platform concept.
+ * Warm-cache wiring (ADR-026):
+ *  - Exposes the `EditEnvelopeDao` for the `ExternalEditCoordinator` to read
+ *    at decrypt-time + write to as the side-effect of the network leg.
+ *  - Binds [EditEnvelopeSweeper] as a `createdAtStart` single so the
+ *    cold-start orphan + TTL + LRU sweep fires at app boot on both platforms.
+ *
+ * The `EditEnvelopeCacheStore` itself is bound platform-side
+ * (`AndroidEditEnvelopeCacheStore` / `IosEditEnvelopeCacheStore`) because
+ * the cache dir is a platform concept.
  */
 val externalEditModule: Module = module {
     single { get<FoldioDatabase>().editEnvelopeDao() }
+
+    // ADR-026 §7 — cold-start sweep. `createdAtStart` constructs the sweeper
+    // during initKoin; its init launches the orphan + TTL + LRU pass on the
+    // process-lifetime application scope (WARN-002 — structured, not a
+    // floating scope). Daily and opportunistic triggers wire from
+    // platform-side workers / write call sites.
+    single(createdAtStart = true) {
+        EditEnvelopeSweeper(
+            dao = get(),
+            store = get(),
+            applicationScope = get(qualifier = ApplicationScopeQualifier),
+            dispatchers = get<DispatcherProvider>(),
+            logger = get(),
+        )
+    }
 }

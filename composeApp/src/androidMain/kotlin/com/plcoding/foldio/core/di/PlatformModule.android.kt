@@ -33,6 +33,7 @@ import com.plcoding.foldio.downloads.data.AndroidFileDownloadCacheStore
 import com.plcoding.foldio.downloads.domain.DownloadCacheStore
 import com.plcoding.foldio.externaledit.data.AndroidEditEnvelopeCacheStore
 import com.plcoding.foldio.externaledit.domain.EditEnvelopeCacheStore
+import com.plcoding.foldio.externaledit.data.EditEnvelopeSweeperScheduler
 import com.plcoding.foldio.externaledit.data.EditTempStore
 import com.plcoding.foldio.externaledit.data.EditTempSweeper
 import com.plcoding.foldio.externaledit.data.ExternalEditCoordinator
@@ -242,5 +243,15 @@ actual val platformModule: Module = module {
             applicationScope = get(qualifier = ApplicationScopeQualifier),
             dispatchers = get<DispatcherProvider>(),
         )
+    }
+
+    // ADR-026 §7 — daily periodic Worker that runs the warm-cache sweep on a
+    // 24 h cadence. The scheduler enqueues a `PeriodicWorkRequest` with
+    // `ExistingPeriodicWorkPolicy.KEEP` so re-launches don't churn the
+    // schedule. Bound as `createdAtStart` so registration happens once at
+    // boot — keeps the Worker class `internal` to composeApp (same
+    // visibility discipline as UploadWorker / ExternalEditUploadWorker).
+    single(createdAtStart = true) {
+        EditEnvelopeSweeperScheduler(context = androidContext())
     }
 }
