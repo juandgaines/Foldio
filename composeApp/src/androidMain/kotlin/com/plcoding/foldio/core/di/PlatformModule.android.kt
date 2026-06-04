@@ -31,6 +31,8 @@ import com.plcoding.foldio.settings.data.AndroidCacheManager
 import com.plcoding.foldio.settings.domain.CacheManager
 import com.plcoding.foldio.downloads.data.AndroidFileDownloadCacheStore
 import com.plcoding.foldio.downloads.domain.DownloadCacheStore
+import com.plcoding.foldio.externaledit.data.AndroidEditEnvelopeCacheStore
+import com.plcoding.foldio.externaledit.domain.EditEnvelopeCacheStore
 import com.plcoding.foldio.externaledit.data.EditTempStore
 import com.plcoding.foldio.externaledit.data.EditTempSweeper
 import com.plcoding.foldio.externaledit.data.ExternalEditCoordinator
@@ -153,6 +155,16 @@ actual val platformModule: Module = module {
     // filesDir/download_cipher_cache (NOT cacheDir — an offline file must not
     // be OS-reclaimable). Stores the encrypted-at-rest download envelope.
     single<DownloadCacheStore> { AndroidFileDownloadCacheStore(androidContext(), get()) }
+
+    // ADR-026 — EditEnvelopeCacheStore Android binding. File-backed under
+    // cacheDir/edit_envelope_cache (NOT filesDir — warm-cache bytes are
+    // re-derivable from /download-url and SHOULD be OS-reclaimable under
+    // storage pressure). Sibling to DownloadCacheStore with deliberately
+    // transient semantics — populated as a side-effect of every successful
+    // ExternalEditCoordinator.resolvePlaintext network leg.
+    single<EditEnvelopeCacheStore> {
+        AndroidEditEnvelopeCacheStore(androidContext(), get())
+    }
 
     // R5.2c — Worker terminal-state observer. ViewModel collects this in
     // onStart() to fire the post-Worker terminal snackbars
