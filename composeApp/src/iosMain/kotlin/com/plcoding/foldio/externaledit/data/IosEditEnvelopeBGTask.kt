@@ -1,5 +1,6 @@
 package com.plcoding.foldio.externaledit.data
 
+import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
 import com.plcoding.foldio.core.logging.FoldioLogger
 import kotlinx.cinterop.BetaInteropApi
 import kotlinx.cinterop.ExperimentalForeignApi
@@ -11,7 +12,6 @@ import kotlinx.cinterop.value
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
@@ -94,7 +94,21 @@ object EditEnvelopeBGTaskHandler {
             return
         }
 
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        // Fix-loop 1u — pull the dispatcher from the injected provider rather
+        // than hardcoding `Dispatchers.Default`. CLAUDE.md + `kmp-dispatcher-
+        // provider` skill require all production coroutine scopes to be
+        // testable via DispatcherProvider injection. The sibling
+        // [UploadBGTaskHandler] uses the same Koin-lookup pattern.
+        // `.io` because the sweep does Room queries + file I/O.
+        val dispatchers = resolveDispatchers()
+        if (dispatchers == null) {
+            logger?.warn(tag = TAG, message = "handle: no DispatcherProvider available — completing")
+            task.setTaskCompletedWithSuccess(false)
+            scheduleNext(logger)
+            return
+        }
+
+        val scope = CoroutineScope(SupervisorJob() + dispatchers.io)
         val sweepJob: Job = scope.launch {
             try {
                 sweeper.sweep()
@@ -164,6 +178,13 @@ object EditEnvelopeBGTaskHandler {
     private fun resolveLogger(): FoldioLogger? = try {
         KoinPlatformTools.defaultContext().get().get<FoldioLogger>()
     } catch (e: Throwable) {
+        null
+    }
+
+    private fun resolveDispatchers(): DispatcherProvider? = try {
+        KoinPlatformTools.defaultContext().get().get<DispatcherProvider>()
+    } catch (e: Throwable) {
+        // Koin not ready (pre-login / process just spawned) — bail.
         null
     }
 }
