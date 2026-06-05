@@ -8,6 +8,9 @@ import com.plcoding.foldio.core.logging.FoldioLogger
 import com.plcoding.foldio.externaledit.domain.composeDocId
 import com.plcoding.foldio.externaledit.domain.parseDocId
 import com.plcoding.foldio.filemanagement.domain.FileRepository
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Before
@@ -55,6 +58,14 @@ class ExternalEditInstrumentedTest {
     private lateinit var fakeFiles: FakeFileRepository
     private lateinit var fakeVersions: FakeVersionRepository
 
+    /**
+     * ADR-026 Phase C — [ExternalEditCoordinator] grew an `applicationScope`
+     * dep (warm-cache write-side launches + lazy refresh). Owned by the
+     * test so it's cancelled in `tearDown` and doesn't leak into siblings.
+     * SupervisorJob so a noop child failure can't cancel the test scope.
+     */
+    private lateinit var applicationScope: CoroutineScope
+
     @Before
     fun setUp() {
         if (KoinPlatformTools.defaultContext().getOrNull() != null) stopKoin()
@@ -80,15 +91,36 @@ class ExternalEditInstrumentedTest {
                 ),
             ).toMutableMap(),
         )
+        applicationScope = CoroutineScope(SupervisorJob() + dispatchers.io)
         coordinator = ExternalEditCoordinator(
             fileRepository = fakeFiles,
             versionRepository = fakeVersions,
             downloadCacheStore = cacheStore,
             downloadDao = downloadDao,
+            // ADR-026 Phase I — lazy refresh on Edit-open. This test
+            // exercises queryDocument (no decrypt) + read-only/write
+            // close paths; neither drives the refresh leg. Noop returns
+            // Success so any incidental call is benign.
+            downloadRepository = NoopDownloadRepository(),
+            // ADR-026 Phase I — refresh short-circuits when offline. The
+            // existing test was written pre-Phase-I and assumes "online";
+            // the always-connected fake preserves that baseline.
+            networkObserver = FakeNetworkObserver(),
             fileDecryptor = decryptor,
             fileContentResolver = resolver,
             backgroundUploadScheduler = scheduler,
             editTempStore = editTempStore,
+            // ADR-026 Phase A/C — warm-cache wiring. This test asserts on
+            // metadata-only / save-back enqueue / discard behaviour, none
+            // of which touches the warm cache; noop impls are correct.
+            editEnvelopeCacheStore = NoopEditEnvelopeCacheStore(),
+            editEnvelopeDao = NoopEditEnvelopeDao(),
+            editEnvelopeSweeper = noopEditEnvelopeSweeper(
+                applicationScope = applicationScope,
+                dispatchers = dispatchers,
+                logger = silentLogger,
+            ),
+            applicationScope = applicationScope,
             dispatchers = dispatchers,
             logger = silentLogger,
         )
@@ -117,6 +149,10 @@ class ExternalEditInstrumentedTest {
 
     @After
     fun tearDown() {
+        // Cancel the test-owned applicationScope BEFORE stopKoin so the
+        // sweeper init-launched fire-and-forget jobs terminate cleanly
+        // (structured-concurrency boundary — no leaked Job across tests).
+        applicationScope.cancel()
         stopKoin()
     }
 

@@ -80,7 +80,7 @@ class SettingsPreferencesIntegrationTest {
 
         assertEquals(ThemeMode.SYSTEM, prefs.themeMode.first())
         assertEquals(AutoLockTimeout.DEFAULT, prefs.autoLockTimeout.first())
-        assertEquals(true, prefs.backgroundSyncEnabled.first())
+        // backgroundSyncEnabled removed in Phase 6c (issue #6); see SettingsPreferences.
     }
 
     @Test
@@ -101,14 +101,7 @@ class SettingsPreferencesIntegrationTest {
         assertEquals(AutoLockTimeout.FIVE_MINUTES, prefs.autoLockTimeout.first())
     }
 
-    @Test
-    fun backgroundSync_round_trips_through_real_datastore() = runTest {
-        val prefs = DataStoreSettingsPreferences(newStore().first)
-
-        prefs.setBackgroundSyncEnabled(false)
-
-        assertEquals(false, prefs.backgroundSyncEnabled.first())
-    }
+    // backgroundSync_round_trips_through_real_datastore removed in Phase 6c (issue #6).
 
     @Test
     fun written_values_survive_a_store_reopen() = runTest {
@@ -117,7 +110,6 @@ class SettingsPreferencesIntegrationTest {
         val writer = DataStoreSettingsPreferences(writerStore)
         writer.setThemeMode(ThemeMode.LIGHT)
         writer.setAutoLockTimeout(AutoLockTimeout.FIVE_MINUTES)
-        writer.setBackgroundSyncEnabled(false)
 
         // ...release the first store's file lock (the process-restart analogue),
         // then read through a brand-new store over the SAME file. DataStore must
@@ -128,6 +120,5 @@ class SettingsPreferencesIntegrationTest {
 
         assertEquals(ThemeMode.LIGHT, reader.themeMode.first())
         assertEquals(AutoLockTimeout.FIVE_MINUTES, reader.autoLockTimeout.first())
-        assertEquals(false, reader.backgroundSyncEnabled.first())
     }
 }

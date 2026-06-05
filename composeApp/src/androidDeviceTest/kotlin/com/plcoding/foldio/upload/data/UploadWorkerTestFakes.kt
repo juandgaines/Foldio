@@ -41,6 +41,7 @@ internal class FakeUploadRepository : UploadRepository {
         baseVersionId: String?,
         keepBothToken: String?,
         existingFileId: String?,
+        overwrite: Boolean,
     ): DomainResult<String, UploadError> =
         DomainResult.Failure(UploadError.SourceUnreadable())
 

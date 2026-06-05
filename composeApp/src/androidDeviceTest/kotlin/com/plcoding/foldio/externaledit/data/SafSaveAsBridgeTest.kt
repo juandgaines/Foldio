@@ -42,7 +42,7 @@ class SafSaveAsBridgeTest {
     }
 
     @Test
-    fun `requestSave with no launcher bound returns null without suspending forever`() = runTest {
+    fun requestSave_with_no_launcher_bound_returns_null_without_suspending_forever() = runTest {
         val bridge = SafSaveAsBridge(silentLogger)
         // No bindLauncher(...) call — no foreground host is "available".
         val result = bridge.requestSave("notes.txt", "text/plain")
@@ -50,7 +50,7 @@ class SafSaveAsBridgeTest {
     }
 
     @Test
-    fun `requestSave resolves to the URI delivered by the bound launcher`() = runTest {
+    fun requestSave_resolves_to_the_URI_delivered_by_the_bound_launcher() = runTest {
         val bridge = SafSaveAsBridge(silentLogger)
         val captured = mutableListOf<Pair<String, String>>()
         bridge.bindLauncher { displayName, mime -> captured += displayName to mime }
@@ -68,7 +68,7 @@ class SafSaveAsBridgeTest {
     }
 
     @Test
-    fun `requestSave resolves to null when the user cancels the picker`() = runTest {
+    fun requestSave_resolves_to_null_when_the_user_cancels_the_picker() = runTest {
         val bridge = SafSaveAsBridge(silentLogger)
         bridge.bindLauncher { _, _ -> /* launcher fires, user cancels later */ }
 
@@ -79,7 +79,7 @@ class SafSaveAsBridgeTest {
     }
 
     @Test
-    fun `deliverResult before any requestSave is a tolerated no-op`() = runTest {
+    fun deliverResult_before_any_requestSave_is_a_tolerated_no_op() = runTest {
         val bridge = SafSaveAsBridge(silentLogger)
         bridge.bindLauncher { _, _ -> }
 
@@ -95,7 +95,7 @@ class SafSaveAsBridgeTest {
     }
 
     @Test
-    fun `unbindLauncher only clears when the identity matches`() = runTest {
+    fun unbindLauncher_only_clears_when_the_identity_matches() = runTest {
         val bridge = SafSaveAsBridge(silentLogger)
         val first: (String, String) -> Unit = { _, _ -> }
         val second: (String, String) -> Unit = { _, _ -> }

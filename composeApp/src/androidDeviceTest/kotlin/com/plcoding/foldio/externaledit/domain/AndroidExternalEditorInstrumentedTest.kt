@@ -62,7 +62,7 @@ class AndroidExternalEditorInstrumentedTest {
     }
 
     @Test
-    fun `view returns NO_APP for a MIME no installed app handles`() = runTest {
+    fun view_returns_NO_APP_for_a_MIME_no_installed_app_handles() = runTest {
         // No installed app on any test image registers for this synthetic
         // MIME, and the editor short-circuits on the empty
         // queryIntentActivities result before ever attempting startActivity.
@@ -87,7 +87,7 @@ class AndroidExternalEditorInstrumentedTest {
     }
 
     @Test
-    fun `download returns CANCELLED when the user dismisses the SAF picker`() = runTest {
+    fun download_returns_CANCELLED_when_the_user_dismisses_the_SAF_picker() = runTest {
         val context = RecordingContextWrapper(realContext)
         val bridge = SafSaveAsBridge(silentLogger)
         // Bound launcher fires synchronously and funnels a null result back
@@ -107,7 +107,7 @@ class AndroidExternalEditorInstrumentedTest {
     }
 
     @Test
-    fun `download returns FAILED when the destination openOutputStream blows up`() = runTest {
+    fun download_returns_FAILED_when_the_destination_openOutputStream_blows_up() = runTest {
         // Destination URI that the platform can't resolve to a writable
         // stream. The editor's copyDecryptedTo call propagates the failure
         // through the IO catch → FAILED.
@@ -129,7 +129,7 @@ class AndroidExternalEditorInstrumentedTest {
     }
 
     @Test
-    fun `download returns CANCELLED when no Activity launcher is bound`() = runTest {
+    fun download_returns_CANCELLED_when_no_Activity_launcher_is_bound() = runTest {
         // No foreground host — the bridge short-circuits to null which the
         // editor maps to CANCELLED. Safer than silently hanging.
         val context = RecordingContextWrapper(realContext)

@@ -1,16 +1,26 @@
 package com.plcoding.foldio.externaledit.data
 
 import androidx.paging.PagingData
+import com.plcoding.foldio.core.data.network.NetworkObserver
 import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
 import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.EmptyResult
 import com.plcoding.foldio.core.domain.crypto.FileDecryptor
 import com.plcoding.foldio.core.domain.util.Result
+import com.plcoding.foldio.core.logging.FoldioLogger
 import com.plcoding.foldio.downloads.data.database.DownloadDao
 import com.plcoding.foldio.downloads.domain.DownloadCacheStore
+import com.plcoding.foldio.downloads.domain.DownloadRepository
+import com.plcoding.foldio.downloads.domain.DownloadStatus
 import com.plcoding.foldio.downloads.domain.FileContentResolver
 import com.plcoding.foldio.downloads.data.database.DownloadEntity
+import com.plcoding.foldio.externaledit.data.database.EditEnvelopeDao
+import com.plcoding.foldio.externaledit.data.database.EditEnvelopeEntity
+import com.plcoding.foldio.externaledit.domain.EditEnvelopeCacheStore
+import com.plcoding.foldio.externaledit.domain.EnvelopeKey
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import com.plcoding.foldio.filemanagement.domain.BatchOperationHandle
 import com.plcoding.foldio.filemanagement.domain.BatchOperationStatus
 import com.plcoding.foldio.filemanagement.domain.FileKind
@@ -31,6 +41,7 @@ import com.plcoding.foldio.core.domain.crypto.MasterKey
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.flowOf
 import kotlin.time.Instant
 
 /** Single-thread-friendly dispatcher provider for the instrumented tests. */
@@ -280,6 +291,7 @@ internal class RecordingUploadRepository : UploadRepository {
         baseVersionId: String?,
         keepBothToken: String?,
         existingFileId: String?,
+        overwrite: Boolean,
     ): Result<String, UploadError> {
         uploadCount++
         lastBaseVersionId = baseVersionId
@@ -487,3 +499,104 @@ internal fun stubVersion(
         isCurrent = isCurrent,
         wrappedDek = wrappedDek,
     )
+
+// region ADR-026 warm-cache noop fakes ------------------------------------
+
+/**
+ * Mirrors `commonTest`'s [com.plcoding.foldio.externaledit.data.NoopEditEnvelopeCacheStore]
+ * in [WarmCacheTestFakes.kt]. Duplicated here because the `androidDeviceTest`
+ * source set deliberately does NOT inherit from `commonTest`
+ * (`sourceSetTreeName` unset per `docs/testing/instrumented-tests.md`), so
+ * `internal` symbols from commonTest aren't visible. Small intentional
+ * duplication — the canonical noop trio shape MUST match.
+ *
+ * Used by tests composing [ExternalEditCoordinator] or
+ * [DownloadRepositoryImpl] that don't exercise the warm-cache lifecycle.
+ */
+internal class NoopEditEnvelopeCacheStore : EditEnvelopeCacheStore {
+    override suspend fun write(fileId: String, versionId: String, envelope: ByteArray): String = ""
+    override suspend fun read(fileId: String, versionId: String): ByteArray? = null
+    override suspend fun existsOnDisk(fileId: String, versionId: String): Boolean = false
+    override suspend fun size(fileId: String, versionId: String): Long? = null
+    override suspend fun delete(fileId: String, versionId: String) = Unit
+    override suspend fun deleteByFileId(fileId: String) = Unit
+    override suspend fun deleteAll() = Unit
+    override suspend fun listOnDiskKeys(): Set<EnvelopeKey> = emptySet()
+}
+
+internal class NoopEditEnvelopeDao : EditEnvelopeDao {
+    override suspend fun upsert(entity: EditEnvelopeEntity) = Unit
+    override suspend fun byFileVersion(fileId: String, versionId: String): EditEnvelopeEntity? = null
+    override suspend fun allOrderedByLastAccessedAsc(): List<EditEnvelopeEntity> = emptyList()
+    override suspend fun totalSize(): Long = 0L
+    override suspend fun count(): Int = 0
+    override suspend fun touchLastAccessed(fileId: String, versionId: String, now: Long) = Unit
+    override suspend fun delete(fileId: String, versionId: String) = Unit
+    override suspend fun deleteByFileId(fileId: String) = Unit
+    override suspend fun deleteOtherVersions(fileId: String, keepVersionId: String) = Unit
+    override suspend fun versionsForFile(fileId: String): List<String> = emptyList()
+    override suspend fun deleteAll() = Unit
+}
+
+/**
+ * Always-connected [NetworkObserver] for tests that don't exercise the
+ * connectivity gate. ADR-026 Phase I added a `networkObserver` dep to
+ * [ExternalEditCoordinator] so the lazy-refresh path can short-circuit
+ * when offline; the pre-Phase-I tests don't drive that gate and want the
+ * "online" baseline.
+ */
+internal class FakeNetworkObserver(
+    isConnected: Boolean = true,
+    isOnWifi: Boolean = true,
+) : NetworkObserver {
+    private val _connected = MutableStateFlow(isConnected)
+    private val _wifi = MutableStateFlow(isOnWifi)
+    override val isConnected: StateFlow<Boolean> get() = _connected
+    override val isOnWifi: StateFlow<Boolean> get() = _wifi
+}
+
+/**
+ * No-op [DownloadRepository] for tests that compose [ExternalEditCoordinator]
+ * but never exercise the download / lazy-refresh leg. Every method returns
+ * a success with no side effects; `observeDownloads()` emits an empty list
+ * once and stays open.
+ */
+internal class NoopDownloadRepository : DownloadRepository {
+    override fun observeDownloads(): Flow<List<DownloadStatus>> = flowOf(emptyList())
+    override suspend fun queueDownload(
+        fileId: String,
+        versionId: String,
+        displayName: String,
+    ): Result<Unit, DataError> = Result.Success(Unit)
+
+    override suspend fun refreshDownload(
+        fileId: String,
+        newVersionId: String,
+    ): Result<Unit, DataError> = Result.Success(Unit)
+
+    override suspend fun pauseDownload(fileId: String): Result<Unit, DataError> = Result.Success(Unit)
+    override suspend fun cancelDownload(fileId: String) = Unit
+    override suspend fun evictDownload(fileId: String) = Unit
+}
+
+/**
+ * Single-line factory for tests that need an [EditEnvelopeSweeper] instance
+ * but never exercise its behaviour. Composes the noop dao + store from this
+ * file with a unconfined [DispatcherProvider] and a child [CoroutineScope]
+ * of the caller's choice. The caller owns scope lifecycle (cancel it in
+ * `@After`) so the sweeper's `init`-launched cold-start sweep doesn't
+ * outlive the test.
+ */
+internal fun noopEditEnvelopeSweeper(
+    applicationScope: CoroutineScope,
+    dispatchers: DispatcherProvider = TestDispatchers(),
+    logger: FoldioLogger,
+): EditEnvelopeSweeper = EditEnvelopeSweeper(
+    dao = NoopEditEnvelopeDao(),
+    store = NoopEditEnvelopeCacheStore(),
+    applicationScope = applicationScope,
+    dispatchers = dispatchers,
+    logger = logger,
+)
+
+// endregion
