@@ -208,6 +208,7 @@ private fun HomeItemActionsSheet(
         onMove = { onAction(HomeAction.OnItemMoveClick(item)) },
         onCopy = { onAction(HomeAction.OnItemCopyClick(item)) },
         onDownload = { onAction(HomeAction.OnItemDownloadClick(item)) },
+        onAvailableOffline = { onAction(HomeAction.OnItemAvailableOfflineClick(item)) },
         // Share is "future wave" everywhere; surface the not-yet snackbar
         // instead of leaving the row inert (which would look broken to QA).
         onShare = { onAction(HomeAction.OnItemShareClick(item)) },

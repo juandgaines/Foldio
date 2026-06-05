@@ -71,13 +71,15 @@ class RecentsViewModelTest {
         downloadRepository: FakeDownloadRepositoryForRecents = FakeDownloadRepositoryForRecents(),
         copyClipboard: com.plcoding.foldio.filemanagement.domain.clipboard.CopyClipboard =
             com.plcoding.foldio.filemanagement.domain.clipboard.InMemoryCopyClipboard(),
+        externalEditor: com.plcoding.foldio.externaledit.fakes.FakeExternalEditor =
+            com.plcoding.foldio.externaledit.fakes.FakeExternalEditor(),
     ): Triple<RecentsViewModel, RecordingFileRepository, FakeDownloadRepositoryForRecents> {
         val vm = RecentsViewModel(
             fileRepository = repository,
             networkObserver = networkObserver,
             downloadRepository = downloadRepository,
             copyClipboard = copyClipboard,
-            externalEditor = com.plcoding.foldio.externaledit.fakes.FakeExternalEditor(),
+            externalEditor = externalEditor,
         )
         return Triple(vm, repository, downloadRepository)
     }
@@ -282,22 +284,50 @@ class RecentsViewModelTest {
     }
 
     @Test
-    fun `OnItemDownloadClick queues download and emits ShowDownloadStartedSnackbar`() = runTest(dispatcher) {
+    fun `OnItemDownloadClick dispatches externalEditor download and does not queue offline pin`() = runTest(dispatcher) {
+        // W5' preview pivot — kebab Download is SAF export now.
         val item = sampleItem(id = "i1", parentId = "p1")
         val downloadRepo = FakeDownloadRepositoryForRecents()
-        val (vm, _, _) = viewModel(downloadRepository = downloadRepo)
+        val externalEditor = com.plcoding.foldio.externaledit.fakes.FakeExternalEditor()
+        val (vm, _, _) = viewModel(downloadRepository = downloadRepo, externalEditor = externalEditor)
+
+        vm.onAction(RecentsAction.OnItemDownloadClick(item))
+        dispatcher.scheduler.advanceUntilIdle()
+
+        // SAF export fired with the right ids + name + mime + size.
+        assertEquals(1, externalEditor.downloaded.size)
+        val call = externalEditor.downloaded.single()
+        assertEquals(item.id, call.fileId)
+        assertEquals("v1", call.versionId)
+        assertEquals(item.name, call.displayName)
+        assertEquals("application/pdf", call.mimeType)
+        assertEquals(1_000L, call.plaintextSize)
+
+        // The internal-cache pin path must NOT have been touched.
+        assertEquals(0, downloadRepo.queueCallCount)
+    }
+
+    @Test
+    fun `OnItemAvailableOfflineClick dispatches queueDownload and emits ShowAvailableOfflineStartedSnackbar`() = runTest(dispatcher) {
+        // W5' preview pivot — Available offline preserves pre-pivot Download semantics.
+        val item = sampleItem(id = "i1", parentId = "p1")
+        val downloadRepo = FakeDownloadRepositoryForRecents()
+        val externalEditor = com.plcoding.foldio.externaledit.fakes.FakeExternalEditor()
+        val (vm, _, _) = viewModel(downloadRepository = downloadRepo, externalEditor = externalEditor)
 
         val eventDeferred = launch {
             val event = vm.events.first()
-            assertTrue(event is RecentsEvent.ShowDownloadStartedSnackbar)
+            assertTrue(event is RecentsEvent.ShowAvailableOfflineStartedSnackbar)
             assertEquals(item.name, event.displayName)
         }
-        vm.onAction(RecentsAction.OnItemDownloadClick(item))
+        vm.onAction(RecentsAction.OnItemAvailableOfflineClick(item))
         dispatcher.scheduler.advanceUntilIdle()
         eventDeferred.join()
 
         assertEquals(1, downloadRepo.queueCallCount)
         assertEquals(item.id, downloadRepo.lastQueuedFileId)
+        // SAF path must NOT fire.
+        assertEquals(0, externalEditor.downloaded.size)
     }
 
     @Test

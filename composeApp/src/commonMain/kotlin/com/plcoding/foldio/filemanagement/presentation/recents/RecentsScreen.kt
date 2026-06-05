@@ -166,6 +166,7 @@ private fun RecentsItemActionsSheet(
         onMove = { onAction(RecentsAction.OnItemMoveClick(item)) },
         onCopy = { onAction(RecentsAction.OnItemCopyClick(item)) },
         onDownload = { onAction(RecentsAction.OnItemDownloadClick(item)) },
+        onAvailableOffline = { onAction(RecentsAction.OnItemAvailableOfflineClick(item)) },
         onShare = { onAction(RecentsAction.OnItemShareClick(item)) },
         onDelete = { onAction(RecentsAction.OnItemDeleteClick(item)) },
         onShowVersions = { onAction(RecentsAction.OnItemShowVersionsClick(item)) },

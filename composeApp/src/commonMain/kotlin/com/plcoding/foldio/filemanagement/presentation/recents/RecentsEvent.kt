@@ -20,7 +20,19 @@ sealed interface RecentsEvent {
      */
     data class ShowClipboardStagedSnackbar(val displayName: String) : RecentsEvent
     data object ShowDeleteSuccessSnackbar : RecentsEvent
-    data class ShowDownloadStartedSnackbar(val displayName: String) : RecentsEvent
+    /**
+     * W5' preview pivot — emitted by [OnItemAvailableOfflineClick]. Renamed
+     * from `ShowDownloadStartedSnackbar` (the old kebab Download semantic
+     * matched this internal-cache pin, but is now split off onto the new
+     * Available-offline row).
+     */
+    data class ShowAvailableOfflineStartedSnackbar(val displayName: String) : RecentsEvent
+    /**
+     * W5' preview pivot — emitted when `ExternalEditor.download` returns
+     * FAILED on the SAF Download row. Mirrors the `external_download_failed`
+     * snackbar from FileVersionsViewModel. LAUNCHED / CANCELLED are silent.
+     */
+    data class ShowDownloadFailedSnackbar(val displayName: String) : RecentsEvent
     data class ShowError(val message: UiText) : RecentsEvent
     data object ShowShareNotYetSnackbar : RecentsEvent
     data class OpenInFilesForRename(val itemId: String, val parentId: String?) : RecentsEvent

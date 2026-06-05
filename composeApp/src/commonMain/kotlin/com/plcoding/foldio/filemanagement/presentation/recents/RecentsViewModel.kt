@@ -145,6 +145,7 @@ class RecentsViewModel(
                 _state.update { it.copy(selectedItemForActions = null) }
             is RecentsAction.OnItemCopyClick -> onItemCopyClick(action.item)
             is RecentsAction.OnItemDownloadClick -> onItemDownloadClick(action.item)
+            is RecentsAction.OnItemAvailableOfflineClick -> onItemAvailableOfflineClick(action.item)
             is RecentsAction.OnItemDeleteClick -> onItemDeleteClick(action.item)
             is RecentsAction.OnItemShowVersionsClick -> onItemShowVersionsClick(action.item)
             is RecentsAction.OnItemRenameClick -> openInFilesFor(
@@ -279,16 +280,61 @@ class RecentsViewModel(
         }
     }
 
+    /**
+     * W5' preview pivot — kebab Download is now an SAF export via
+     * [com.plcoding.foldio.externaledit.domain.ExternalEditor.download], NOT a
+     * pin to the internal cache. Mirrors `launchExternalDownload` in
+     * `FileVersionsViewModel:359` — LAUNCHED / CANCELLED silent, FAILED
+     * surfaces the `external_download_failed` snackbar. The internal-cache pin
+     * is now [onItemAvailableOfflineClick].
+     */
     private fun onItemDownloadClick(item: Item) {
+        _state.update { it.copy(selectedItemForActions = null) }
+        if (item.type == FileType.FOLDER) return
+        val versionId = item.currentVersionId ?: return
+        val mimeType = item.mimeType ?: RECENTS_DEFAULT_VIEW_MIME_TYPE
+        val plaintextSize = item.sizeBytes ?: 0L
+        viewModelScope.launch {
+            try {
+                when (
+                    externalEditor.download(
+                        fileId = item.id,
+                        versionId = versionId,
+                        displayName = item.name,
+                        mimeType = mimeType,
+                        plaintextSize = plaintextSize,
+                    )
+                ) {
+                    com.plcoding.foldio.externaledit.domain.DownloadLaunchResult.LAUNCHED -> Unit
+                    com.plcoding.foldio.externaledit.domain.DownloadLaunchResult.CANCELLED -> Unit
+                    com.plcoding.foldio.externaledit.domain.DownloadLaunchResult.FAILED ->
+                        eventChannel.send(RecentsEvent.ShowDownloadFailedSnackbar(item.name))
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                eventChannel.send(RecentsEvent.ShowDownloadFailedSnackbar(item.name))
+            }
+        }
+    }
+
+    /**
+     * W5' preview pivot — "Available offline" pins the file to
+     * `files/download_cipher_cache/` via [DownloadRepository.queueDownload].
+     * The Sync feed (ADR-018) is the progress + failure surface; only the
+     * up-front "Downloading for offline access" snackbar fires here.
+     */
+    private fun onItemAvailableOfflineClick(item: Item) {
         _state.update { it.copy(selectedItemForActions = null) }
         if (item.type == FileType.FOLDER) return
         val versionId = item.currentVersionId ?: return
         viewModelScope.launch {
             try {
                 downloadRepository.queueDownload(item.id, versionId, item.name)
-                eventChannel.send(RecentsEvent.ShowDownloadStartedSnackbar(item.name))
-            } catch (e: Throwable) {
-                if (e is kotlinx.coroutines.CancellationException) throw e
+                eventChannel.send(RecentsEvent.ShowAvailableOfflineStartedSnackbar(item.name))
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Throwable) {
                 // Best-effort — the Sync feed surfaces a failed download row.
             }
         }

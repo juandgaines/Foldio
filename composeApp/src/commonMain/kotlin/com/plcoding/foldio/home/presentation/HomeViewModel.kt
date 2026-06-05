@@ -10,6 +10,7 @@ import com.plcoding.foldio.core.domain.util.onFailure
 import com.plcoding.foldio.core.domain.util.onSuccess
 import com.plcoding.foldio.core.presentation.util.toUiText
 import com.plcoding.foldio.downloads.domain.DownloadRepository
+import com.plcoding.foldio.externaledit.domain.DownloadLaunchResult
 import com.plcoding.foldio.filemanagement.domain.FileRepository
 import com.plcoding.foldio.filemanagement.domain.FileType
 import com.plcoding.foldio.filemanagement.domain.Item
@@ -133,6 +134,7 @@ class HomeViewModel(
                 _state.update { it.copy(selectedItemForActions = null) }
             is HomeAction.OnItemCopyClick -> onItemCopyClick(action.item)
             is HomeAction.OnItemDownloadClick -> onItemDownloadClick(action.item)
+            is HomeAction.OnItemAvailableOfflineClick -> onItemAvailableOfflineClick(action.item)
             is HomeAction.OnItemDeleteClick -> onItemDeleteClick(action.item)
             is HomeAction.OnItemShowVersionsClick -> onItemShowVersionsClick(action.item)
             is HomeAction.OnItemRenameClick -> openInFilesFor(
@@ -188,21 +190,67 @@ class HomeViewModel(
     }
 
     /**
-     * Same shape as `FileBrowserViewModel.onDownloadClick`: best-effort queue;
-     * the Sync feed (ADR-018) is the progress + failure surface so a
-     * Result.Failure does NOT raise a snackbar here — we only emit a single
-     * "Download queued" info snackbar on the happy path.
+     * W5' preview pivot — kebab Download is now an SAF export via
+     * [com.plcoding.foldio.externaledit.domain.ExternalEditor.download], NOT a
+     * pin to the internal cache. The plaintext lands at the user-picked OS
+     * location. Mirrors the `launchExternalDownload` path in
+     * `FileVersionsViewModel:359` — LAUNCHED / CANCELLED are silent (picker
+     * cancellation is a non-failure), FAILED surfaces a snackbar parameterised
+     * with the filename. `CancellationException` propagates so VM teardown
+     * cancels cleanly.
+     *
+     * The internal-cache pin (the OLD body of this method) is now triggered
+     * by [HomeAction.OnItemAvailableOfflineClick] → [onItemAvailableOfflineClick].
      */
     private fun onItemDownloadClick(item: Item) {
+        _state.update { it.copy(selectedItemForActions = null) }
+        if (item.type == FileType.FOLDER) return
+        val versionId = item.currentVersionId ?: return
+        val mimeType = item.mimeType ?: HOME_DEFAULT_VIEW_MIME_TYPE
+        val plaintextSize = item.sizeBytes ?: 0L
+        viewModelScope.launch {
+            try {
+                when (
+                    externalEditor.download(
+                        fileId = item.id,
+                        versionId = versionId,
+                        displayName = item.name,
+                        mimeType = mimeType,
+                        plaintextSize = plaintextSize,
+                    )
+                ) {
+                    DownloadLaunchResult.LAUNCHED -> Unit
+                    DownloadLaunchResult.CANCELLED -> Unit
+                    DownloadLaunchResult.FAILED ->
+                        dispatch(HomeEvent.ShowDownloadFailedSnackbar(item.name))
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                dispatch(HomeEvent.ShowDownloadFailedSnackbar(item.name))
+            }
+        }
+    }
+
+    /**
+     * W5' preview pivot — "Available offline" pins the file's ciphertext to
+     * `files/download_cipher_cache/` via [DownloadRepository.queueDownload].
+     * Same shape as `FileBrowserViewModel.onDownloadClick` (pre-pivot): the
+     * Sync feed (ADR-018) is the progress + failure surface so a
+     * `Result.Failure` does NOT raise a snackbar here — we only emit the
+     * up-front "Downloading for offline access" snackbar on the happy path.
+     */
+    private fun onItemAvailableOfflineClick(item: Item) {
         _state.update { it.copy(selectedItemForActions = null) }
         if (item.type == FileType.FOLDER) return
         val versionId = item.currentVersionId ?: return
         viewModelScope.launch {
             try {
                 downloadRepository.queueDownload(item.id, versionId, item.name)
-                dispatch(HomeEvent.ShowDownloadStartedSnackbar(item.name))
-            } catch (e: Throwable) {
-                if (e is kotlinx.coroutines.CancellationException) throw e
+                dispatch(HomeEvent.ShowAvailableOfflineStartedSnackbar(item.name))
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Throwable) {
                 // Best-effort — the Sync feed surfaces a failed download row.
             }
         }

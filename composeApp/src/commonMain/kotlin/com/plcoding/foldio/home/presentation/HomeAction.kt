@@ -25,8 +25,18 @@ sealed interface HomeAction {
     data object DismissItemActionsSheet : HomeAction
     /** Sheet "Copy" row — calls `FileRepository.copyFile`. Files + folders. */
     data class OnItemCopyClick(val item: Item) : HomeAction
-    /** Sheet "Download" row — calls `DownloadRepository.queueDownload`. Files only. */
+    /**
+     * Sheet "Download" row — W5' preview pivot: SAF export
+     * (`ExternalEditor.download`). Plaintext lands at the user-chosen OS
+     * location. Files only.
+     */
     data class OnItemDownloadClick(val item: Item) : HomeAction
+    /**
+     * Sheet "Available offline" row — pins the file's ciphertext to the
+     * internal `download_cipher_cache/` (`DownloadRepository.queueDownload`).
+     * Visible from Settings → Offline Files. Files only.
+     */
+    data class OnItemAvailableOfflineClick(val item: Item) : HomeAction
     /** Sheet "Delete" row — calls `FileRepository.deleteItem`. */
     data class OnItemDeleteClick(val item: Item) : HomeAction
     /** Sheet "Versions" row — navigates to the Versions screen. Files only. */

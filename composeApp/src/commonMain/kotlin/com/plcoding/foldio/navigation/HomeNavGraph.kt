@@ -39,7 +39,8 @@ import foldio.composeapp.generated.resources.files_batch_move_success
 import foldio.composeapp.generated.resources.file_copy_staged_snackbar
 import foldio.composeapp.generated.resources.file_copy_success
 import foldio.composeapp.generated.resources.file_paste_inflight_snackbar
-import foldio.composeapp.generated.resources.home_download_started
+import foldio.composeapp.generated.resources.external_download_failed
+import foldio.composeapp.generated.resources.snackbar_available_offline_started
 import foldio.composeapp.generated.resources.home_item_deleted
 import foldio.composeapp.generated.resources.home_open_in_files_for_edit
 import foldio.composeapp.generated.resources.home_open_in_files_for_move
@@ -168,11 +169,24 @@ fun NavGraphBuilder.homeNavGraph(navController: NavController) {
                             duration = SnackbarDuration.Short,
                         )
                     }
-                    is HomeEvent.ShowDownloadStartedSnackbar -> {
+                    is HomeEvent.ShowAvailableOfflineStartedSnackbar -> {
                         snackbarHostState.currentSnackbarData?.dismiss()
                         snackbarHostState.showSnackbar(
                             message = getString(
-                                Res.string.home_download_started,
+                                Res.string.snackbar_available_offline_started,
+                                event.displayName,
+                            ),
+                            duration = SnackbarDuration.Short,
+                        )
+                    }
+                    is HomeEvent.ShowDownloadFailedSnackbar -> {
+                        // W5' preview pivot — mirrors the
+                        // `external_download_failed` snackbar from
+                        // FileVersionsViewModel for the SAF Download path.
+                        snackbarHostState.currentSnackbarData?.dismiss()
+                        snackbarHostState.showSnackbar(
+                            message = getString(
+                                Res.string.external_download_failed,
                                 event.displayName,
                             ),
                             duration = SnackbarDuration.Short,
@@ -617,11 +631,21 @@ fun NavGraphBuilder.homeNavGraph(navController: NavController) {
                             duration = SnackbarDuration.Short,
                         )
                     }
-                    is RecentsEvent.ShowDownloadStartedSnackbar -> {
+                    is RecentsEvent.ShowAvailableOfflineStartedSnackbar -> {
                         snackbarHostState.currentSnackbarData?.dismiss()
                         snackbarHostState.showSnackbar(
                             message = getString(
-                                Res.string.home_download_started,
+                                Res.string.snackbar_available_offline_started,
+                                event.displayName,
+                            ),
+                            duration = SnackbarDuration.Short,
+                        )
+                    }
+                    is RecentsEvent.ShowDownloadFailedSnackbar -> {
+                        snackbarHostState.currentSnackbarData?.dismiss()
+                        snackbarHostState.showSnackbar(
+                            message = getString(
+                                Res.string.external_download_failed,
                                 event.displayName,
                             ),
                             duration = SnackbarDuration.Short,

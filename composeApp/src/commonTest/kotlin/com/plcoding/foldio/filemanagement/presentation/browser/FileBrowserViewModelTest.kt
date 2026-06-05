@@ -1071,6 +1071,55 @@ class FileBrowserViewModelTest {
         assertEquals(0, repository.copyFileCalls.size)
     }
 
+    // --- W5' preview pivot: kebab Download vs Available offline --------------
+
+    @Test
+    fun `OnDownloadClick dispatches externalEditor download and does not queue offline pin`() = runTest {
+        // W5' preview pivot — kebab Download is SAF export (ExternalEditor.download).
+        // The internal-cache pin (the old behavior) moved to OnAvailableOfflineClick.
+        val item = sampleItems(1).first()
+        val downloads = FakeDownloadRepository()
+        val editor = FakeExternalEditor()
+        val viewModel = createViewModel(downloadRepository = downloads, externalEditor = editor)
+
+        viewModel.onAction(FileBrowserAction.OnDownloadClick(item))
+        runCurrent()
+
+        // SAF export fired with the right ids + name + mime + size.
+        assertEquals(1, editor.downloaded.size)
+        val call = editor.downloaded.single()
+        assertEquals(item.id, call.fileId)
+        assertEquals(item.currentVersionId, call.versionId)
+        assertEquals(item.name, call.displayName)
+        assertEquals(item.mimeType, call.mimeType)
+        assertEquals(item.sizeBytes, call.plaintextSize)
+
+        // The internal-cache pin path must NOT have been touched.
+        assertTrue(downloads.queued.isEmpty(), "kebab Download must not call queueDownload")
+    }
+
+    @Test
+    fun `OnAvailableOfflineClick dispatches queueDownload and does not invoke externalEditor`() = runTest {
+        // W5' preview pivot — Available offline preserves pre-pivot Download semantics.
+        val item = sampleItems(1).first()
+        val downloads = FakeDownloadRepository()
+        val editor = FakeExternalEditor()
+        val viewModel = createViewModel(downloadRepository = downloads, externalEditor = editor)
+
+        viewModel.onAction(FileBrowserAction.OnAvailableOfflineClick(item))
+        runCurrent()
+
+        // queueDownload fired with the right ids + name.
+        assertEquals(1, downloads.queued.size)
+        val (fileId, versionId, displayName) = downloads.queued.single()
+        assertEquals(item.id, fileId)
+        assertEquals(item.currentVersionId, versionId)
+        assertEquals(item.name, displayName)
+
+        // The SAF path must NOT have been touched.
+        assertTrue(editor.downloaded.isEmpty(), "Available offline must not call ExternalEditor.download")
+    }
+
     // --- helpers --------------------------------------------------------------
 
     private fun enterSelectionWith(viewModel: FileBrowserViewModel, items: List<Item>) {

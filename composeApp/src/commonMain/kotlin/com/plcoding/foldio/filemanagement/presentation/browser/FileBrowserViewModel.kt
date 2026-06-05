@@ -40,6 +40,7 @@ import com.plcoding.foldio.upload.domain.UploadRepository
 import com.plcoding.foldio.upload.presentation.toUploadUiText
 import foldio.composeapp.generated.resources.Res
 import foldio.composeapp.generated.resources.batch_upload_too_large_template
+import foldio.composeapp.generated.resources.external_download_failed
 import foldio.composeapp.generated.resources.external_edit_download_failed
 import foldio.composeapp.generated.resources.external_edit_failed
 import foldio.composeapp.generated.resources.external_edit_no_app
@@ -372,6 +373,7 @@ class FileBrowserViewModel(
             // W5b / ADR-018/019: queue the file for offline download. Progress
             // surfaces in the unified Sync feed (this VM does not track it).
             is FileBrowserAction.OnDownloadClick -> onDownloadClick(action.item)
+            is FileBrowserAction.OnAvailableOfflineClick -> onAvailableOfflineClick(action.item)
             // Track D (ADR-020): download-gated SAF external-edit round-trip.
             is FileBrowserAction.OnEditClick -> onEditClick(action.item)
             // AC-005-003: open the per-file Version History screen.
@@ -1306,17 +1308,73 @@ class FileBrowserViewModel(
     }
 
     /**
-     * W5b / ADR-018/019: queue [item] for offline download (file-actions sheet →
-     * Download). Closes the context sheet first, then idempotently queues via
-     * [DownloadRepository.queueDownload]. Progress + failure surface in the unified
-     * Sync feed (ADR-018), not here — so a `Result.Failure` is swallowed rather
-     * than raised as a browser snackbar (the Sync feed shows the failed row with a
-     * Retry). A folder or an item with no current version (`currentVersionId ==
-     * null`) is not downloadable, so the call is skipped (the sheet still closes).
-     * `CancellationException` propagates so VM teardown cancels cleanly.
+     * W5' preview pivot — kebab Download is now an SAF export via
+     * [ExternalEditor.download], NOT a pin to the internal cache. The
+     * plaintext lands at the user-chosen OS location. Mirrors the past-version
+     * `launchExternalDownload` path in `FileVersionsViewModel:359` —
+     * LAUNCHED / CANCELLED are silent (picker cancellation is a non-failure),
+     * FAILED surfaces an `external_download_failed` error snackbar.
+     * `CancellationException` propagates so VM teardown cancels cleanly. The
+     * internal-cache pin (the OLD body of this method) is now triggered by
+     * [FileBrowserAction.OnAvailableOfflineClick] → [onAvailableOfflineClick].
      */
     private fun onDownloadClick(item: Item) {
         dismissDialogs()
+        if (item.type == FileType.FOLDER) return
+        val versionId = item.currentVersionId ?: return
+        val mimeType = item.mimeType ?: DEFAULT_EDIT_MIME_TYPE
+        val plaintextSize = item.sizeBytes ?: 0L
+        viewModelScope.launch {
+            try {
+                when (
+                    externalEditor.download(
+                        fileId = item.id,
+                        versionId = versionId,
+                        displayName = item.name,
+                        mimeType = mimeType,
+                        plaintextSize = plaintextSize,
+                    )
+                ) {
+                    com.plcoding.foldio.externaledit.domain.DownloadLaunchResult.LAUNCHED -> Unit
+                    com.plcoding.foldio.externaledit.domain.DownloadLaunchResult.CANCELLED -> Unit
+                    com.plcoding.foldio.externaledit.domain.DownloadLaunchResult.FAILED ->
+                        eventChannel.send(
+                            FileBrowserEvent.ShowError(
+                                UiText.Resource(
+                                    Res.string.external_download_failed,
+                                    arrayOf(item.name),
+                                ),
+                            ),
+                        )
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                eventChannel.send(
+                    FileBrowserEvent.ShowError(
+                        UiText.Resource(
+                            Res.string.external_download_failed,
+                            arrayOf(item.name),
+                        ),
+                    ),
+                )
+            }
+        }
+    }
+
+    /**
+     * W5' preview pivot — "Available offline" pins the file's ciphertext to
+     * `files/download_cipher_cache/` via [DownloadRepository.queueDownload].
+     * Same behavior as the pre-pivot Download: progress + failure surface in
+     * the unified Sync feed (ADR-018), so a `Result.Failure` is swallowed
+     * rather than raised as a browser snackbar (the Sync feed shows the failed
+     * row with a Retry). A folder or item with no `currentVersionId` is not
+     * pinnable, so the call is skipped (the sheet still closes).
+     * `CancellationException` propagates so VM teardown cancels cleanly.
+     */
+    private fun onAvailableOfflineClick(item: Item) {
+        dismissDialogs()
+        if (item.type == FileType.FOLDER) return
         val versionId = item.currentVersionId ?: return
         viewModelScope.launch {
             try {
@@ -1324,8 +1382,9 @@ class FileBrowserViewModel(
                 // the Item) so the downloads layer never reaches into the
                 // file-management data layer to resolve it.
                 downloadRepository.queueDownload(item.id, versionId, item.name)
-            } catch (e: Throwable) {
-                if (e is kotlinx.coroutines.CancellationException) throw e
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Throwable) {
                 // Best-effort — the Sync feed surfaces a failed download row.
             }
         }

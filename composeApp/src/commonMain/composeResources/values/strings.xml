@@ -410,6 +410,12 @@
          FileBrowser-only); the user is told where to go. -->
     <string name="home_item_deleted">Item deleted</string>
     <string name="home_download_started">Downloading "%1$s"…</string>
+    <!-- W5' preview pivot — snackbar shown when the user taps "Available
+         offline" on the kebab sheet. Distinct from `home_download_started`
+         which historically meant the same thing but is being repurposed for
+         the new SAF Download row (the wording "Downloading…" is ambiguous
+         enough to cover both — see ShowAvailableOfflineStartedSnackbar). -->
+    <string name="snackbar_available_offline_started">Downloading "%1$s" for offline access…</string>
     <string name="home_share_not_yet">Share is not available yet</string>
     <string name="home_open_in_files_for_rename">Open in Files to rename</string>
     <string name="home_open_in_files_for_move">Open in Files to move</string>

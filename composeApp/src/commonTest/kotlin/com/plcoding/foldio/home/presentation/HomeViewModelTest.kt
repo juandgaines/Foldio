@@ -495,9 +495,12 @@ class HomeViewModelTest {
     }
 
     @Test
-    fun `OnItemDownloadClick queues download and emits ShowDownloadStartedSnackbar`() = runTest {
-        val item = sampleItem()  // currentVersionId = "v1"
+    fun `OnItemDownloadClick dispatches externalEditor download and does not queue offline pin`() = runTest {
+        // W5' preview pivot — kebab Download is now SAF export. The internal-cache
+        // pin (the old behavior) moved to OnItemAvailableOfflineClick.
+        val item = sampleItem()  // currentVersionId = "v1", mimeType = "application/pdf"
         val downloadRepo = FakeDownloadRepositoryForHome()
+        val externalEditor = com.plcoding.foldio.externaledit.fakes.FakeExternalEditor()
         val vm = homeVm(
             homeRepository = FakeHomeRepository(
                 storageResult = Result.Success(sampleStorage()),
@@ -507,6 +510,7 @@ class HomeViewModelTest {
             syncRepository = FakeSyncRepository(SyncStatus.SYNCED),
             sessionManager = FakeSessionManager(email = "jane@example.com"),
             downloadRepository = downloadRepo,
+            externalEditor = externalEditor,
         )
         val job = subscribe(vm, this)
         advanceUntilIdle()
@@ -514,11 +518,52 @@ class HomeViewModelTest {
         vm.onAction(HomeAction.OnItemDownloadClick(item))
         advanceUntilIdle()
 
+        // SAF export fired with the right ids + name + mime.
+        assertEquals(1, externalEditor.downloaded.size)
+        val call = externalEditor.downloaded.single()
+        assertEquals(item.id, call.fileId)
+        assertEquals("v1", call.versionId)
+        assertEquals(item.name, call.displayName)
+        assertEquals("application/pdf", call.mimeType)
+        assertEquals(1_024L, call.plaintextSize)
+
+        // The internal-cache pin path must NOT have been touched.
+        assertEquals(0, downloadRepo.queueCallCount)
+        job.cancel()
+    }
+
+    @Test
+    fun `OnItemAvailableOfflineClick dispatches queueDownload and emits ShowAvailableOfflineStartedSnackbar`() = runTest {
+        // W5' preview pivot — Available offline preserves the pre-pivot Download
+        // semantics: pin to download_cipher_cache/ + up-front snackbar.
+        val item = sampleItem()
+        val downloadRepo = FakeDownloadRepositoryForHome()
+        val externalEditor = com.plcoding.foldio.externaledit.fakes.FakeExternalEditor()
+        val vm = homeVm(
+            homeRepository = FakeHomeRepository(
+                storageResult = Result.Success(sampleStorage()),
+                recentsResult = Result.Success(listOf(item)),
+            ),
+            networkObserver = FakeNetworkObserver(connected = true),
+            syncRepository = FakeSyncRepository(SyncStatus.SYNCED),
+            sessionManager = FakeSessionManager(email = "jane@example.com"),
+            downloadRepository = downloadRepo,
+            externalEditor = externalEditor,
+        )
+        val job = subscribe(vm, this)
+        advanceUntilIdle()
+
+        vm.onAction(HomeAction.OnItemAvailableOfflineClick(item))
+        advanceUntilIdle()
+
         assertEquals(1, downloadRepo.queueCallCount)
         assertEquals(item.id, downloadRepo.lastQueuedFileId)
         val event = vm.events.first()
-        assertTrue(event is HomeEvent.ShowDownloadStartedSnackbar)
+        assertTrue(event is HomeEvent.ShowAvailableOfflineStartedSnackbar)
         assertEquals(item.name, event.displayName)
+
+        // The SAF path must NOT have been touched.
+        assertEquals(0, externalEditor.downloaded.size)
         job.cancel()
     }
 

@@ -27,6 +27,7 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.OfflinePin
 import androidx.compose.material.icons.automirrored.filled.DriveFileMove
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.EditNote
@@ -525,6 +526,7 @@ fun FileBrowserScreen(
             onCopy = { onAction(FileBrowserAction.OnCopyClick(state.selectedItem)) },
             onDelete = { onAction(FileBrowserAction.ShowDeleteDialog(state.selectedItem)) },
             onDownload = { onAction(FileBrowserAction.OnDownloadClick(state.selectedItem)) },
+            onAvailableOffline = { onAction(FileBrowserAction.OnAvailableOfflineClick(state.selectedItem)) },
             onEdit = { onAction(FileBrowserAction.OnEditClick(state.selectedItem)) },
             onShowVersions = { onAction(FileBrowserAction.OnShowVersionsClick(state.selectedItem)) },
         )
@@ -1805,6 +1807,7 @@ private fun FileContextMenu(
     onCopy: () -> Unit,
     onDelete: () -> Unit,
     onDownload: () -> Unit,
+    onAvailableOffline: () -> Unit,
     onEdit: () -> Unit,
     onShowVersions: () -> Unit,
 ) {
@@ -1878,10 +1881,20 @@ private fun FileContextMenu(
                 BottomSheetAction(
                     icon = Icons.Default.Download,
                     label = "Download",
-                    // W5b / ADR-018/019: queue for offline access. Only a regular file
-                    // with a current version is downloadable — disabled for folders.
+                    // W5' preview pivot — kebab Download is SAF export. Folder rows and
+                    // version-less files (offline-only stubs) aren't downloadable.
                     enabled = item.type != FileType.FOLDER && item.currentVersionId != null,
                     onClick = onDownload,
+                ),
+            )
+            add(
+                BottomSheetAction(
+                    icon = Icons.Default.OfflinePin,
+                    // W5' preview pivot — "Available offline" pins to the internal
+                    // download_cipher_cache/. Distinct from Download (SAF export).
+                    label = "Available offline",
+                    enabled = item.type != FileType.FOLDER && item.currentVersionId != null,
+                    onClick = onAvailableOffline,
                 ),
             )
             add(
