@@ -301,7 +301,20 @@ internal class ExternalEditCoordinator(
             // `baseVersionId` instead of re-reading `currentVersionId` from the
             // cache (which an SSE-driven update could have advanced mid-edit,
             // silently masking a multi-device conflict). See spec 007 / OCC.
-            pinnedVersionIds[docId] = versionId
+            //
+            // **Fix-loop 1s — write-once-per-session invariant.** QuickEdit (and
+            // other SAF editors) call `openDocument` MULTIPLE times per
+            // editing session — once on initial display, once during the
+            // write flow. If we re-pinned on every call (unconditional put),
+            // an SSE-delivered V_new between calls would silently mutate the
+            // pin → upload would use V_new as baseVersionId → server accepts
+            // (V_new matches current) → no conflict surfaced → A's edit
+            // gets silently overwritten by B. `putIfAbsent` enforces that
+            // only the FIRST `decryptToTemp` per docId sets the pin; the
+            // session must explicitly end via [captureNewVersion] or
+            // [discard] (both `remove(docId)`) before the next session's
+            // first call can take effect.
+            pinnedVersionIds.putIfAbsent(docId, versionId)
             temp
         }
     }
@@ -570,7 +583,14 @@ internal class ExternalEditCoordinator(
             // defensive case where no entry was pinned (no prior
             // [decryptToTemp] succeeded), which shouldn't happen on the
             // normal close-after-edit path. See spec 007.
-            val pinnedBase = pinnedVersionIds[docId]
+            //
+            // **Fix-loop 1s** — `.remove(docId)` instead of `[docId]` so the
+            // pin clears at session end. Pairs with the `putIfAbsent` in
+            // [decryptToTemp]: a fresh session's first SAF re-open will
+            // then re-pin to the (potentially advanced) currentVersionId.
+            // Without this clear, the pin would survive across sessions
+            // and `putIfAbsent` would block legitimate re-pinning.
+            val pinnedBase = pinnedVersionIds.remove(docId)
             val baseVersionId = pinnedBase ?: item.currentVersionId
             // ADR-026 §6 / Phase G — race-window diagnostic. Logs both the
             // OPEN-time pinned versionId AND the close-time currentVersionId
@@ -609,6 +629,13 @@ internal class ExternalEditCoordinator(
 
     /** Read-only / error CLOSE: no version, just wipe the temp. */
     fun discard(docId: String) {
+        // Fix-loop 1s — clear the pin so the next session's first
+        // `decryptToTemp` re-pins to the (potentially advanced)
+        // currentVersionId. Without this, a discarded session would
+        // leave a stale pin that blocks the next session's pin write
+        // (since [decryptToTemp] uses `putIfAbsent`), and the next save
+        // would upload with the stale baseVersionId.
+        pinnedVersionIds.remove(docId)
         editTempStore.wipe(editTempStore.tempFileFor(docId))
     }
 

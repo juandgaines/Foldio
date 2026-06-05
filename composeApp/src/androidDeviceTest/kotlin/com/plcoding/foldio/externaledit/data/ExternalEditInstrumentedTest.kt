@@ -267,6 +267,113 @@ class ExternalEditInstrumentedTest {
     }
 
     @Test
+    fun fixloop_1s_pin_is_write_once_per_session_against_SAF_reopen() = runTest {
+        // Fix-loop 1s — QuickEdit (and other SAF editors) call openDocument
+        // multiple times per editing session: once for initial display,
+        // once during the write/save flow. If decryptToTemp re-pinned on
+        // every call (unconditional `put`), an SSE-delivered V_new
+        // between calls would silently mutate the pin → upload would use
+        // V_new as baseVersionId → server accepts → conflict masked.
+        //
+        // This test pins the write-once invariant: ONLY the first
+        // decryptToTemp per docId sets the pin; subsequent calls must NOT
+        // overwrite it, even when freshItemForOpen returns a different
+        // currentVersionId.
+        //
+        // Setup: open at "v-1".
+        coordinator.decryptToTemp("doc-1")
+
+        // SSE delivers V_new from another device → Room.currentVersionId
+        // advances to v-2.
+        val openTimeItem = fakeFiles.cached.getValue("doc-1")
+        fakeFiles.cached["doc-1"] = openTimeItem.copy(currentVersionId = "v-2-from-other-device")
+
+        // QuickEdit's save flow triggers a SECOND openDocument →
+        // decryptToTemp #2 → without fix-loop 1s, the pin would be
+        // clobbered with v-2-from-other-device.
+        coordinator.decryptToTemp("doc-1")
+
+        coordinator.captureNewVersion("doc-1")
+
+        assertEquals(
+            "v-1",
+            scheduler.lastExternalEditBaseVersionId,
+            "fix-loop 1s: pin must survive a second decryptToTemp call " +
+                "(SAF write-mode re-open) even when Room.currentVersionId " +
+                "has advanced. If this is v-2-from-other-device, fix-loop " +
+                "1s regressed and silent overwrites are back.",
+        )
+
+        // Wipe the surviving temp so the test directory is clean for the next case.
+        val temp = EditTempStore(context, silentLogger).tempFileFor("doc-1")
+        EditTempStore(context, silentLogger).wipe(temp)
+    }
+
+    @Test
+    fun fixloop_1s_pin_clears_after_captureNewVersion_so_next_session_repins() = runTest {
+        // Fix-loop 1s pairs `putIfAbsent` in decryptToTemp with
+        // `remove(docId)` in captureNewVersion + discard. Without the
+        // remove, the pin would survive across sessions, blocking
+        // legitimate re-pinning on the next user-initiated Edit tap.
+        //
+        // Session 1: open + save → pin set to v-1, captureNewVersion
+        // consumes it.
+        coordinator.decryptToTemp("doc-1")
+        coordinator.captureNewVersion("doc-1")
+        assertEquals(
+            "v-1",
+            scheduler.lastExternalEditBaseVersionId,
+            "session 1: baseVersionId is the open-time pin",
+        )
+
+        // Server advances. User starts a NEW edit session.
+        val openTimeItem = fakeFiles.cached.getValue("doc-1")
+        fakeFiles.cached["doc-1"] = openTimeItem.copy(currentVersionId = "v-2-newly-current")
+
+        // Session 2: open → pin should re-set to v-2 (because session 1's
+        // captureNewVersion cleared the previous entry). Without the
+        // clear, putIfAbsent would no-op and the pin would stay at v-1.
+        coordinator.decryptToTemp("doc-1")
+        coordinator.captureNewVersion("doc-1")
+        assertEquals(
+            "v-2-newly-current",
+            scheduler.lastExternalEditBaseVersionId,
+            "session 2: pin from session 1 must have been cleared so the " +
+                "new session can pin v-2. If this is still v-1, the pin " +
+                "didn't clear in captureNewVersion — fix-loop 1s regressed.",
+        )
+
+        // Wipe both temps (one per captureNewVersion call).
+        EditTempStore(context, silentLogger).wipe(EditTempStore(context, silentLogger).tempFileFor("doc-1"))
+    }
+
+    @Test
+    fun fixloop_1s_pin_clears_after_discard_so_next_session_repins() = runTest {
+        // Same invariant as the captureNewVersion path, but for the
+        // read-only / error close path (discard).
+        coordinator.decryptToTemp("doc-1")
+        coordinator.discard("doc-1")
+
+        // Server advances between sessions.
+        val openTimeItem = fakeFiles.cached.getValue("doc-1")
+        fakeFiles.cached["doc-1"] = openTimeItem.copy(currentVersionId = "v-2-newly-current")
+
+        // New session — pin must re-set to v-2 because discard cleared
+        // the previous entry.
+        coordinator.decryptToTemp("doc-1")
+        coordinator.captureNewVersion("doc-1")
+        assertEquals(
+            "v-2-newly-current",
+            scheduler.lastExternalEditBaseVersionId,
+            "discard must clear the pin so the next session can re-pin. " +
+                "If this is v-1, discard didn't remove the pin — fix-loop " +
+                "1s regressed.",
+        )
+
+        EditTempStore(context, silentLogger).wipe(EditTempStore(context, silentLogger).tempFileFor("doc-1"))
+    }
+
+    @Test
     fun open_decrypts_from_cache_without_network_when_cached() = runTest {
         // S1: a download-gated file has its ciphertext envelope in the cache.
         // Both stores must be seeded: cacheStore holds the ciphertext bytes,
