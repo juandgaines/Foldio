@@ -371,7 +371,7 @@ fun FoldioSortFilterSheetActiveFiltersDarkPreview() {
     showBackground = true,
     uiMode = Configuration.UI_MODE_NIGHT_YES,
     widthDp = PREVIEW_WIDTH_SHEET,
-    heightDp = 480,
+    heightDp = 528,
 )
 @Composable
 fun FoldioItemActionsSheetFileDarkPreview() {
@@ -387,6 +387,7 @@ fun FoldioItemActionsSheetFileDarkPreview() {
                     Action("Move", PlaceholderActionIconPart3, false),
                     Action("Copy", PlaceholderActionIconPart3, false),
                     Action("Download", PlaceholderActionIconPart3, false),
+                    Action("Available offline", PlaceholderActionIconPart3, false),
                     Action("Share", PlaceholderActionIconPart3, false),
                     Action("Delete", PlaceholderActionIconPart3, true),
                 ),

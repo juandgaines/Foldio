@@ -191,6 +191,12 @@
     <string name="action_move">Move</string>
     <string name="action_copy">Copy</string>
     <string name="action_download">Download</string>
+    <!-- W5' preview pivot — "Available offline" pins the file to the internal
+         encrypted cache (DownloadRepository.queueDownload); the row is visible
+         from Settings → Offline Files. Distinct from `action_download` which
+         is the SAF export to a user-chosen OS location. -->
+    <string name="action_available_offline">Available offline</string>
+    <string name="action_available_offline_content_description">Available offline — toggle storage on this device for offline access</string>
     <string name="action_share">Share</string>
     <string name="action_delete">Delete</string>
     <string name="action_more_options">More options</string>
