@@ -348,26 +348,50 @@ class ExternalEditInstrumentedTest {
     }
 
     @Test
-    fun fixloop_1s_pin_clears_after_discard_so_next_session_repins() = runTest {
-        // Same invariant as the captureNewVersion path, but for the
-        // read-only / error close path (discard).
+    fun fixloop_1t_pin_survives_discard_so_SAF_readmode_close_doesnt_clobber_it() = runTest {
+        // Fix-loop 1t — SUPERSEDES fix-loop 1s's clear-on-discard.
+        //
+        // SAF editors emit TWO openDocument calls per editing session:
+        //   fd#1 mode="r"  at editor display time
+        //   fd#2 mode="rwt" at save flow time
+        // Each fd gets its own OnCloseListener.
+        // FoldioDocumentsProvider routes:
+        //   - fd#1 close (read-mode)  → coordinator.discard(docId)
+        //   - fd#2 close (write-mode) → coordinator.captureNewVersion(docId)
+        // fd#1's close fires FIRST (just before QuickEdit opens fd#2
+        // for write). Under fix-loop 1s, that wiped the open-time pin
+        // before captureNewVersion could read it → captureNewVersion
+        // fell back to currentVersionId (SSE-advanced to V_new) →
+        // silent overwrite of the other device's commit.
+        //
+        // Fix-loop 1t: discard wipes the temp ONLY, never the pin.
+        // The pin is cleared exclusively by captureNewVersion's
+        // success path.
+
+        // fd#1 opens, pin set to V_pre:
         coordinator.decryptToTemp("doc-1")
+
+        // SSE delivers V_new from another device while editor's open:
+        val openTimeItem = fakeFiles.cached.getValue("doc-1")
+        fakeFiles.cached["doc-1"] = openTimeItem.copy(currentVersionId = "v-2-from-other-device")
+
+        // fd#1's close-listener fires (read-mode → discard):
         coordinator.discard("doc-1")
 
-        // Server advances between sessions.
-        val openTimeItem = fakeFiles.cached.getValue("doc-1")
-        fakeFiles.cached["doc-1"] = openTimeItem.copy(currentVersionId = "v-2-newly-current")
-
-        // New session — pin must re-set to v-2 because discard cleared
-        // the previous entry.
+        // fd#2 opens (write-mode). putIfAbsent NO-OP — pin stays V_pre:
         coordinator.decryptToTemp("doc-1")
+
+        // fd#2's close-listener fires (write-mode → captureNewVersion):
         coordinator.captureNewVersion("doc-1")
+
         assertEquals(
-            "v-2-newly-current",
+            "v-1",
             scheduler.lastExternalEditBaseVersionId,
-            "discard must clear the pin so the next session can re-pin. " +
-                "If this is v-1, discard didn't remove the pin — fix-loop " +
-                "1s regressed.",
+            "fix-loop 1t: pin must survive an intermediate discard() so " +
+                "SAF's read-mode close-listener can't clobber the open-time " +
+                "pin before the write-mode close-listener can use it. If " +
+                "this is v-2-from-other-device, fix-loop 1t regressed " +
+                "and silent overwrites are back.",
         )
 
         EditTempStore(context, silentLogger).wipe(EditTempStore(context, silentLogger).tempFileFor("doc-1"))

@@ -627,15 +627,43 @@ internal class ExternalEditCoordinator(
         }
     }
 
-    /** Read-only / error CLOSE: no version, just wipe the temp. */
+    /**
+     * Read-only / error CLOSE: wipe the temp, **leave the pin alone**.
+     *
+     * **Fix-loop 1t — pin lifecycle decoupled from SAF fd lifecycle.**
+     * SAF editors (QuickEdit, Acode, etc.) emit TWO `openDocument`
+     * calls per editing session:
+     *  - fd#1 at editor display time — `mode = "r"` (read-only)
+     *  - fd#2 at save flow time — `mode = "rwt"` (write + truncate)
+     *
+     * Each fd gets its own [ParcelFileDescriptor.OnCloseListener].
+     * `FoldioDocumentsProvider` routes the read-mode close-listener
+     * here (`writable=false → discard(docId)`) and the write-mode
+     * close-listener to [captureNewVersion] (`writable=true`). The
+     * read-mode close fires FIRST (when QuickEdit releases fd#1 just
+     * before opening fd#2 for write).
+     *
+     * Fix-loop 1s called `pinnedVersionIds.remove(docId)` here. That
+     * meant fd#1's close wiped the open-time pin BEFORE fd#2's
+     * [captureNewVersion] could read it. captureNewVersion then fell
+     * back to `item.currentVersionId` — which may have advanced via
+     * SSE to V_new — silently masking the multi-device conflict.
+     *
+     * The pin is now cleared ONLY by [captureNewVersion] on the
+     * upload-enqueue success path — the only event that semantically
+     * ends the editing intent. If the user truly abandons the session
+     * (kill editor, no save), the pin survives until the next
+     * [captureNewVersion] for this docId OR process death (the
+     * `ConcurrentHashMap` is JVM-heap; restart resets it).
+     *
+     * A stale pin across abandoned sessions is **harmless**: a future
+     * save uses the old V_pre as `baseVersionId`; the server
+     * (potentially at V_new via other devices) returns 409; the
+     * conflict UI surfaces; the user picks Keep Mine / Use Server /
+     * Keep Both — never silent overwrite. Cautious-behavior is the
+     * correct regression direction.
+     */
     fun discard(docId: String) {
-        // Fix-loop 1s — clear the pin so the next session's first
-        // `decryptToTemp` re-pins to the (potentially advanced)
-        // currentVersionId. Without this, a discarded session would
-        // leave a stale pin that blocks the next session's pin write
-        // (since [decryptToTemp] uses `putIfAbsent`), and the next save
-        // would upload with the stale baseVersionId.
-        pinnedVersionIds.remove(docId)
         editTempStore.wipe(editTempStore.tempFileFor(docId))
     }
 
