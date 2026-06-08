@@ -132,6 +132,28 @@ internal class AndroidFileTempCipherStore(
             file.delete()
         }
 
+    override suspend fun listHandles(): List<String> = withContext(dispatchers.io) {
+        currentCoroutineContext().ensureActive()
+        // Don't create the dir just to list it — absent dir = no blobs.
+        val dir = File(context.filesDir, DIR_NAME)
+        dir.listFiles()
+            ?.filter { it.isFile }
+            ?.map { "$SCHEME${it.absolutePath}" }
+            ?: emptyList()
+    }
+
+    override suspend fun lastModifiedEpochMs(handle: String): Long? = withContext(dispatchers.io) {
+        val file = try {
+            handleToFile(handle)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: IllegalArgumentException) {
+            return@withContext null
+        }
+        // File.lastModified() returns 0L if the file is gone / unreadable.
+        file.lastModified().takeIf { it > 0L }
+    }
+
     private fun ensureDir(): File {
         val dir = File(context.filesDir, DIR_NAME)
         if (!dir.exists()) dir.mkdirs()
