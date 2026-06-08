@@ -68,6 +68,7 @@ Load only what you need for the phase you're in:
 | How to close a `DEV-NNN` entry during an improvement run + post-merge edit to the deviations doc | `deviation-resolution.md` |
 | Copy-pasteable `Agent` / `TeamCreate` / `SendMessage` templates per (track × phase) | `examples/phase-dispatches.md` |
 | Per-track fix-loop behavior — Hotfix skips fix-loop-1, DSM requires designer peer, Upgrade regression semantics | `examples/fix-loops.md` |
+| Manual device-test protocol for strict-scope PRs (Bugfix on crypto/Worker/upload/etc.) — load BEFORE `gh pr create` | `kmp-pr-manual-test-protocol` (sibling skill) |
 
 **Shared with `kmp-feature-pipeline` — load from there, never duplicate:**
 
@@ -98,6 +99,10 @@ These three reference files from the sibling skill are unchanged for improvement
 12. **Track is declared explicitly at Phase 0.** The team lead states the track (Bugfix / Hotfix / DS Migration / Upgrade) in the same message that creates the branch. Changing tracks mid-pipeline is forbidden — abort and restart. Silent track drift corrupts the acceptance-criteria format.
 13. **Hotfix sub-variant has no Phase 2, no designer-peer in Phase 6, and no fix-loop-1.** See `examples/fix-loops.md`. The "hotfix" label must be justified by actual P0 severity — never use it as a shortcut for regular bugs.
 14. **Hotfix sub-variant also skips Phase 6c and 6d entirely.** A P0/security hotfix ships under time pressure; waiting for external reviewers (GitHub Copilot + humans) before merging defeats the compression the Hotfix variant exists for. Any external review comments that arrive AFTER the hotfix merge become follow-up bugfix tickets, not fix-loop-1b triggers. Bugfix (standard), DSM, and Upgrade all run Phase 6c normally when a PR is open.
+
+15. **PR creation MUST run `kmp-pr-manual-test-protocol` for strict-scope improvement PRs.** Same shape as `kmp-feature-pipeline` rule 13 — before `gh pr create` (or `gh pr edit` to finalize the body), apply that skill's strict-scope criteria. Bugfix track is the most frequent trigger (a fix touching crypto / Worker / upload / download / on-disk state by definition needs device verification). DSM and pure-UI Upgrade tracks usually skip (designer audit + screenshot gates suffice). **Hotfix track skips the protocol entirely** — same logic as rule 14: P0 ships under time pressure; the post-merge follow-up bugfix carries the protocol if needed.
+
+16. **Strict-scope merge gate (when rule 15 applies).** Do NOT `gh pr merge` until the maintainer explicitly confirms ("all tests checked", "device verified, merge it") — Phase 6c + Phase 7 + external CI green are necessary but not sufficient. Per memory `feedback_pipeline_verdict_is_not_merge_authorization`. Hotfix track is exempt (rule 13).
 
 ## Common mistakes (learned the hard way)
 
