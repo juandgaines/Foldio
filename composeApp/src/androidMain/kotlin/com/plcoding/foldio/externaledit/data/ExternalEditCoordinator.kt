@@ -1,22 +1,35 @@
 package com.plcoding.foldio.externaledit.data
 
+import com.plcoding.foldio.core.data.network.NetworkObserver
 import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
 import com.plcoding.foldio.core.domain.crypto.DecryptionException
 import com.plcoding.foldio.core.domain.crypto.FileDecryptor
 import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.Result
 import com.plcoding.foldio.core.logging.FoldioLogger
-import com.plcoding.foldio.downloads.data.DownloadCacheStore
-import com.plcoding.foldio.downloads.data.FileContentResolver
+import com.plcoding.foldio.downloads.domain.DownloadCacheStore
+import com.plcoding.foldio.downloads.domain.DownloadRepository
+import com.plcoding.foldio.downloads.domain.FileContentResolver
+import com.plcoding.foldio.externaledit.data.database.EditEnvelopeDao
+import com.plcoding.foldio.externaledit.data.database.EditEnvelopeEntity
+import com.plcoding.foldio.externaledit.domain.EditEnvelopeCacheStore
+import com.plcoding.foldio.externaledit.domain.composeDocId
 import com.plcoding.foldio.filemanagement.domain.FileRepository
 import com.plcoding.foldio.filemanagement.domain.Item
 import com.plcoding.foldio.upload.domain.BackgroundUploadScheduler
+import com.plcoding.foldio.versioning.domain.Version
+import com.plcoding.foldio.versioning.domain.VersionRepository
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.time.Clock
 
 /**
  * Holds the domain dependencies the [FoldioDocumentsProvider] needs and owns the
@@ -31,14 +44,22 @@ import java.util.concurrent.ConcurrentHashMap
  */
 internal class ExternalEditCoordinator(
     private val fileRepository: FileRepository,
+    private val versionRepository: VersionRepository,
     private val downloadCacheStore: DownloadCacheStore,
     private val downloadDao: com.plcoding.foldio.downloads.data.database.DownloadDao,
+    private val downloadRepository: DownloadRepository,
+    private val networkObserver: NetworkObserver,
     private val fileDecryptor: FileDecryptor,
     private val fileContentResolver: FileContentResolver,
     private val backgroundUploadScheduler: BackgroundUploadScheduler,
     private val editTempStore: EditTempStore,
+    private val editEnvelopeCacheStore: EditEnvelopeCacheStore,
+    private val editEnvelopeDao: EditEnvelopeDao,
+    private val editEnvelopeSweeper: EditEnvelopeSweeper,
+    private val applicationScope: CoroutineScope,
     private val dispatchers: DispatcherProvider,
     private val logger: FoldioLogger,
+    private val clock: Clock = Clock.System,
 ) {
 
     // One Mutex per edited document id, never removed. Removing on completion
@@ -218,6 +239,39 @@ internal class ExternalEditCoordinator(
                 "mime=${item.mimeType} storedSize=${item.sizeBytes} (encrypted; plaintext derived from envelope)",
         )
 
+        // ADR-026 §5 / Phase I — lazy refresh of pinned files. When the user
+        // taps Edit on a pinned file AND we're online AND the server's
+        // currentVersionId is newer than the persistent-cache pin, refresh
+        // the persistent cache to the latest BEFORE decrypting. Matches the
+        // industry "Available offline" UX (Dropbox / Drive / OneDrive):
+        // pinned files always track the server's current version when
+        // online. Stale-on-pin then only happens during offline windows —
+        // which is the natural conflict-trigger entry point.
+        val pinned = downloadDao.byFileId(docId)
+        if (
+            pinned != null &&
+            pinned.versionId != versionId &&
+            networkObserver.isConnected.value
+        ) {
+            logger.info(
+                tag = TAG,
+                message = "edit open: pinned $docId is at ${pinned.versionId} but server " +
+                    "currentVersionId=$versionId — refreshing persistent cache",
+            )
+            // Best-effort: a refresh failure (transient network blip, server
+            // 5xx) is non-fatal — we fall through to the normal cache-hit
+            // path, which will surface either the old persistent bytes
+            // (offline-clean) or fall to the warm/network legs.
+            when (val r = downloadRepository.refreshDownload(docId, versionId)) {
+                is Result.Success -> Unit
+                is Result.Failure -> logger.warn(
+                    tag = TAG,
+                    message = "edit open: refreshDownload failed for $docId (${r.error}) — " +
+                        "falling through to existing pin",
+                )
+            }
+        }
+
         val plaintext = resolvePlaintext(docId, versionId) ?: return null
         // Diagnostic: the decrypted plaintext size (derived from the envelope).
         // We log the SIZE only — never the plaintext bytes (SEC).
@@ -247,7 +301,20 @@ internal class ExternalEditCoordinator(
             // `baseVersionId` instead of re-reading `currentVersionId` from the
             // cache (which an SSE-driven update could have advanced mid-edit,
             // silently masking a multi-device conflict). See spec 007 / OCC.
-            pinnedVersionIds[docId] = versionId
+            //
+            // **Fix-loop 1s — write-once-per-session invariant.** QuickEdit (and
+            // other SAF editors) call `openDocument` MULTIPLE times per
+            // editing session — once on initial display, once during the
+            // write flow. If we re-pinned on every call (unconditional put),
+            // an SSE-delivered V_new between calls would silently mutate the
+            // pin → upload would use V_new as baseVersionId → server accepts
+            // (V_new matches current) → no conflict surfaced → A's edit
+            // gets silently overwritten by B. `putIfAbsent` enforces that
+            // only the FIRST `decryptToTemp` per docId sets the pin; the
+            // session must explicitly end via [captureNewVersion] or
+            // [discard] (both `remove(docId)`) before the next session's
+            // first call can take effect.
+            pinnedVersionIds.putIfAbsent(docId, versionId)
             temp
         }
     }
@@ -291,8 +358,11 @@ internal class ExternalEditCoordinator(
         docId: String,
         versionId: String,
     ): ByteArray? {
-        // Cache-hit shortcut: if the at-rest ciphertext AND the per-version
-        // wrappedDek are both present locally, decrypt offline. No network.
+        // 1. Persistent cache-hit shortcut: if the at-rest ciphertext AND the
+        //    per-version wrappedDek are both present locally (user
+        //    explicitly Downloaded this file), decrypt offline. No network.
+        //    This leg is authoritative because the row signals "user wants
+        //    this kept" (ADR-026 §2 cache-hit precedence: persistent first).
         val cacheRow = downloadDao.byFileId(docId)
         if (cacheRow != null &&
             cacheRow.versionId == versionId &&
@@ -300,49 +370,170 @@ internal class ExternalEditCoordinator(
         ) {
             val ciphertext = downloadCacheStore.read(docId, versionId)
             if (ciphertext != null) {
-                try {
-                    return fileDecryptor.decrypt(
-                        fileId = docId,
-                        versionId = versionId,
-                        wrappedDek = cacheRow.wrappedDek,
-                        ciphertext = ciphertext,
-                    )
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: DecryptionException) {
-                    // VAULT_LOCKED is terminal — the network path would hit
-                    // the same locked vault, so don't fall back.
-                    if (e.reason == DecryptionException.Reason.VAULT_LOCKED) {
-                        logger.warn(
-                            tag = TAG,
-                            message = "edit open: cache-hit decrypt VAULT_LOCKED for $docId — terminal",
-                        )
-                        return null
-                    }
-                    // MALFORMED_ENVELOPE / INTEGRITY: the cached bytes or DEK
-                    // could be corrupt or substituted (within-user DEK
-                    // substitution surfaces here under the per-chunk AEAD).
-                    // Fall through to network leg — a re-fetched envelope +
-                    // wrappedDek may be intact. If the attack persists
-                    // server-side, the network leg will also fail.
-                    logger.warn(
-                        tag = TAG,
-                        message = "edit open: cache-hit decrypt failed reason=${e.reason} " +
-                            "for $docId — falling back to network leg",
-                    )
+                when (val r = tryDecrypt(docId, versionId, cacheRow.wrappedDek, ciphertext)) {
+                    is DecryptOutcome.Success -> return r.plaintext
+                    DecryptOutcome.Terminal -> return null
+                    DecryptOutcome.FallThrough -> Unit
                 }
             }
         }
 
-        // Cache miss / corrupt cached envelope / legacy pre-v9 row with
-        // empty wrappedDek: fetch over the network. `loadPlaintext` returns
-        // wrappedDek from the download-url response (ADR-023).
-        return when (val r = fileContentResolver.loadPlaintext(docId, versionId)) {
-            is Result.Success -> r.data
+        // 2. Warm cache leg (ADR-026 §2 precedence #2): if a recent Edit-open
+        //    of this exact `(fileId, versionId)` populated the warm cache,
+        //    decrypt locally and touch lastAccessedAt. Same fall-through
+        //    posture as the persistent leg.
+        val warmRow = editEnvelopeDao.byFileVersion(docId, versionId)
+        if (warmRow != null && warmRow.wrappedDek.isNotEmpty()) {
+            val warmCiphertext = editEnvelopeCacheStore.read(docId, versionId)
+            if (warmCiphertext != null) {
+                when (val r = tryDecrypt(docId, versionId, warmRow.wrappedDek, warmCiphertext)) {
+                    is DecryptOutcome.Success -> {
+                        // Touch + opportunistic sweep are best-effort
+                        // side-effects — don't fail the open if Room
+                        // hiccups.
+                        applicationScope.launch(dispatchers.io + NonCancellable) {
+                            try {
+                                editEnvelopeDao.touchLastAccessed(
+                                    fileId = docId,
+                                    versionId = versionId,
+                                    now = clock.now().toEpochMilliseconds(),
+                                )
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Throwable) {
+                                logger.warn(
+                                    tag = TAG,
+                                    message = "warm-cache touchLastAccessed failed for " +
+                                        "$docId/$versionId",
+                                    throwable = e,
+                                )
+                            }
+                        }
+                        return r.plaintext
+                    }
+                    DecryptOutcome.Terminal -> return null
+                    DecryptOutcome.FallThrough -> Unit
+                }
+            }
+        }
+
+        // 3. Network leg (ADR-026 §2 precedence #3). `loadEnvelopeAndPlaintext`
+        //    returns the ciphertext + wrappedDek + plaintext so we can
+        //    populate the warm cache as a side-effect on success.
+        return when (val r = fileContentResolver.loadEnvelopeAndPlaintext(docId, versionId)) {
+            is Result.Success -> {
+                writeWarmCache(docId, versionId, r.data.ciphertext, r.data.wrappedDek)
+                r.data.plaintext
+            }
             is Result.Failure -> {
                 logger.warn(tag = TAG, message = "edit open: decrypt/fetch failed for $docId (${r.error})")
                 null
             }
+        }
+    }
+
+    /**
+     * Side-effect: write the network-fetched envelope to the warm cache so
+     * the next Edit-open of the same `(fileId, versionId)` (and the offline-
+     * edit-with-conflict path) is offline-capable.
+     *
+     * Runs on [applicationScope] so a SAF binder cancellation racing the
+     * write doesn't abort the populate. `NonCancellable` inside guarantees
+     * the Room upsert + file write commit together even under scope cancel.
+     *
+     * Failures are logged but never propagated — the resolve already
+     * succeeded; a half-failed populate just means the next open falls
+     * through to network again (the sweeper's orphan pass cleans up any
+     * mismatch).
+     */
+    private fun writeWarmCache(
+        fileId: String,
+        versionId: String,
+        ciphertext: ByteArray,
+        wrappedDek: String,
+    ) {
+        applicationScope.launch(dispatchers.io) {
+            withContext(NonCancellable) {
+                try {
+                    editEnvelopeCacheStore.write(fileId, versionId, ciphertext)
+                    val now = clock.now().toEpochMilliseconds()
+                    editEnvelopeDao.upsert(
+                        EditEnvelopeEntity(
+                            fileId = fileId,
+                            versionId = versionId,
+                            wrappedDek = wrappedDek,
+                            byteSize = ciphertext.size.toLong(),
+                            lastAccessedAt = now,
+                            createdAt = now,
+                        ),
+                    )
+                    // Opportunistic post-write sweep (ADR-026 §7, trigger
+                    // #3) — fire-and-forget; cheap if we're under budget.
+                    editEnvelopeSweeper.maybeSweepIfOverBudget()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Throwable) {
+                    logger.warn(
+                        tag = TAG,
+                        message = "warm-cache populate failed for $fileId/$versionId",
+                        throwable = e,
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * Outcome of a single cache-hit decrypt attempt:
+     *
+     *  - [Success] — plaintext is ready; caller returns it.
+     *  - [Terminal] — VAULT_LOCKED. The next leg would hit the same locked
+     *    vault, so [resolvePlaintext] returns null without falling through.
+     *  - [FallThrough] — MALFORMED_ENVELOPE / INTEGRITY. The bytes or DEK
+     *    may be locally corrupt; the caller SHOULD try the next leg.
+     *
+     * Modelled as a sealed return type (not a flag) so concurrent
+     * [resolvePlaintext] calls for different docIds never race a shared
+     * field — `resolvePlaintext` is intentionally invoked OUTSIDE the
+     * per-doc Mutex (see [decryptToTemp]'s KDoc).
+     */
+    private sealed interface DecryptOutcome {
+        data class Success(val plaintext: ByteArray) : DecryptOutcome
+        data object Terminal : DecryptOutcome
+        data object FallThrough : DecryptOutcome
+    }
+
+    /** Single point where the per-leg decrypt happens. See [DecryptOutcome]. */
+    private suspend fun tryDecrypt(
+        docId: String,
+        versionId: String,
+        wrappedDek: String,
+        ciphertext: ByteArray,
+    ): DecryptOutcome = try {
+        DecryptOutcome.Success(
+            fileDecryptor.decrypt(
+                fileId = docId,
+                versionId = versionId,
+                wrappedDek = wrappedDek,
+                ciphertext = ciphertext,
+            ),
+        )
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: DecryptionException) {
+        if (e.reason == DecryptionException.Reason.VAULT_LOCKED) {
+            logger.warn(
+                tag = TAG,
+                message = "edit open: cache-hit decrypt VAULT_LOCKED for $docId — terminal",
+            )
+            DecryptOutcome.Terminal
+        } else {
+            logger.warn(
+                tag = TAG,
+                message = "edit open: cache-hit decrypt failed reason=${e.reason} " +
+                    "for $docId — falling back to next leg",
+            )
+            DecryptOutcome.FallThrough
         }
     }
 
@@ -392,7 +583,24 @@ internal class ExternalEditCoordinator(
             // defensive case where no entry was pinned (no prior
             // [decryptToTemp] succeeded), which shouldn't happen on the
             // normal close-after-edit path. See spec 007.
-            val baseVersionId = pinnedVersionIds[docId] ?: item.currentVersionId
+            //
+            // **Fix-loop 1s** — `.remove(docId)` instead of `[docId]` so the
+            // pin clears at session end. Pairs with the `putIfAbsent` in
+            // [decryptToTemp]: a fresh session's first SAF re-open will
+            // then re-pin to the (potentially advanced) currentVersionId.
+            // Without this clear, the pin would survive across sessions
+            // and `putIfAbsent` would block legitimate re-pinning.
+            val pinnedBase = pinnedVersionIds.remove(docId)
+            val baseVersionId = pinnedBase ?: item.currentVersionId
+            // ADR-026 §6 / Phase G — race-window diagnostic. Logs both the
+            // OPEN-time pinned versionId AND the close-time currentVersionId
+            // so a future stale-base mismatch ("uploaded as old version
+            // base") can be debugged from logcat in seconds.
+            logger.info(
+                tag = TAG,
+                message = "edit close: docId=$docId pinned=$pinnedBase " +
+                    "currentAtClose=${item.currentVersionId} → baseVersionId=$baseVersionId",
+            )
             try {
                 backgroundUploadScheduler.enqueueExternalEditUpload(
                     existingFileId = item.id,
@@ -419,10 +627,169 @@ internal class ExternalEditCoordinator(
         }
     }
 
-    /** Read-only / error CLOSE: no version, just wipe the temp. */
+    /**
+     * Read-only / error CLOSE: wipe the temp, **leave the pin alone**.
+     *
+     * **Fix-loop 1t — pin lifecycle decoupled from SAF fd lifecycle.**
+     * SAF editors (QuickEdit, Acode, etc.) emit TWO `openDocument`
+     * calls per editing session:
+     *  - fd#1 at editor display time — `mode = "r"` (read-only)
+     *  - fd#2 at save flow time — `mode = "rwt"` (write + truncate)
+     *
+     * Each fd gets its own [ParcelFileDescriptor.OnCloseListener].
+     * `FoldioDocumentsProvider` routes the read-mode close-listener
+     * here (`writable=false → discard(docId)`) and the write-mode
+     * close-listener to [captureNewVersion] (`writable=true`). The
+     * read-mode close fires FIRST (when QuickEdit releases fd#1 just
+     * before opening fd#2 for write).
+     *
+     * Fix-loop 1s called `pinnedVersionIds.remove(docId)` here. That
+     * meant fd#1's close wiped the open-time pin BEFORE fd#2's
+     * [captureNewVersion] could read it. captureNewVersion then fell
+     * back to `item.currentVersionId` — which may have advanced via
+     * SSE to V_new — silently masking the multi-device conflict.
+     *
+     * The pin is now cleared ONLY by [captureNewVersion] on the
+     * upload-enqueue success path — the only event that semantically
+     * ends the editing intent. If the user truly abandons the session
+     * (kill editor, no save), the pin survives until the next
+     * [captureNewVersion] for this docId OR process death (the
+     * `ConcurrentHashMap` is JVM-heap; restart resets it).
+     *
+     * A stale pin across abandoned sessions is **harmless**: a future
+     * save uses the old V_pre as `baseVersionId`; the server
+     * (potentially at V_new via other devices) returns 409; the
+     * conflict UI surfaces; the user picks Keep Mine / Use Server /
+     * Keep Both — never silent overwrite. Cautious-behavior is the
+     * correct regression direction.
+     */
     fun discard(docId: String) {
         editTempStore.wipe(editTempStore.tempFileFor(docId))
     }
+
+    /**
+     * Past-version metadata for [FoldioDocumentsProvider.queryDocument] when the
+     * SAF docId encodes an explicit `versionId` (W5' preview pivot — #165 /
+     * #172). Returns the version's plaintext size so the SAF cursor reports
+     * the cleartext byte count to the viewer, not the encrypted envelope
+     * size on the parent `Item`.
+     *
+     * Cache-first via `versionRepository.getCachedVersions(fileId)`: the
+     * `FileVersionsScreen` that surfaces the View/Download row already hydrated
+     * the version list before the user tapped, so the lookup is a Room read on
+     * the happy path. Returns `null` on a miss — provider falls back to the
+     * parent Item's size, which is acceptable since [openDocument] decrypts
+     * via [decryptToTempForVersion] regardless of the cursor size.
+     */
+    suspend fun cachedVersion(fileId: String, versionId: String): Version? =
+        versionRepository.getCachedVersions(fileId).firstOrNull { it.id == versionId }
+
+    /**
+     * Past-version decrypt entry point used by [FoldioDocumentsProvider.openDocument]
+     * when the SAF docId encodes an explicit `versionId` (W5' preview pivot —
+     * #165 / #172). Distinct from [decryptToTemp]:
+     *
+     *  - **No `freshItemForOpen` server-confirm.** Past versions are immutable
+     *    on the server (#178 restore-race doesn't apply); we trust the caller's
+     *    `versionId`.
+     *  - **No pinning into `pinnedVersionIds`.** View/Download is read-only —
+     *    there is no OCC `baseVersionId` for a future close, because no close
+     *    will mint a new version (provider's `MODE_READ_ONLY` open hits its
+     *    discard branch).
+     *  - **Per-version temp file.** Uses the `"$fileId#$versionId"` docId
+     *    (sanitised) so a concurrent View of v1 and Edit of the current
+     *    version don't collide on the same temp.
+     *
+     * Re-uses [resolvePlaintext], which already keys cache hits on
+     * `(fileId, versionId)` — past versions miss the cache (only the current
+     * download is cached) and fall through to the network leg via
+     * [FileContentResolver.loadPlaintext], which fetches the per-version
+     * download URL + per-version `wrappedDek` from the server (ADR-023).
+     */
+    suspend fun decryptToTempForVersion(fileId: String, versionId: String): File? {
+        // Item lookup is for the display-name log line + the cache key — not
+        // version-specific (Item is file-scope). If the row is missing we can
+        // still proceed: resolvePlaintext goes through the network leg which
+        // doesn't depend on a local Item row.
+        val item = fileRepository.getCachedItem(fileId)
+        logger.info(
+            tag = TAG,
+            message = "view open: fileId=$fileId versionId=$versionId " +
+                "name=${item?.name ?: "<unknown>"} mime=${item?.mimeType ?: "<unknown>"}",
+        )
+
+        val plaintext = resolvePlaintext(fileId, versionId) ?: return null
+        logger.info(
+            tag = TAG,
+            message = "view open: decrypted ${plaintext.size} bytes for $fileId@$versionId",
+        )
+
+        // Per-version temp file keyed on the composite docId so a concurrent
+        // Edit of the current version doesn't share a path with a View of a
+        // past version. Lock is per-docId for the same reason — different
+        // docIds get different locks.
+        val docId = composeDocId(fileId, versionId)
+        return lockFor(docId).withLock {
+            val temp = editTempStore.tempFileFor(docId)
+            try {
+                withContext(dispatchers.io) {
+                    temp.parentFile?.mkdirs()
+                    temp.outputStream().use { it.write(plaintext) }
+                }
+                temp
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                logger.warn(
+                    tag = TAG,
+                    message = "view open: writing view temp failed for $fileId@$versionId",
+                    throwable = e,
+                )
+                editTempStore.wipe(temp)
+                null
+            }
+        }
+    }
+
+    // region SAF binder-thread blocking entry points
+    //
+    // The `*Blocking` variants below exist exclusively for
+    // [FoldioDocumentsProvider], whose `query*` / `openDocument` callbacks are
+    // synchronous by Android SAF contract (the OS expects a `Cursor` /
+    // `ParcelFileDescriptor` returned from the same call frame — there is no
+    // suspend SAF surface). They run on a SAF binder thread, never the main
+    // thread, and concentrate the unavoidable `runBlocking` into ONE deliberate
+    // API surface so the provider itself stays `runBlocking`-free. See
+    // `docs/deviations/005-saf-binder-thread-blocking.md` for the architectural
+    // justification.
+    //
+    // Each variant dispatches its suspend body onto `dispatchers.io` so any
+    // I/O (Room reads, network calls inside `freshItemForOpen`, decrypt) does
+    // not pin the binder thread on a main-thread-equivalent dispatcher — the
+    // binder thread blocks on the join, but the actual work runs on IO.
+    // Timeouts inside the coordinator (HTTP RTT, Room reads) bound the wait;
+    // an unbounded I/O stall is the architectural risk this deviation accepts.
+
+    /** SAF binder-thread entry point for [cachedItem]. */
+    @Suppress("BlockingMethodInNonBlockingContext")
+    fun cachedItemBlocking(docId: String): Item? =
+        runBlocking(dispatchers.io) { cachedItem(docId) }
+
+    /** SAF binder-thread entry point for [cachedVersion]. */
+    @Suppress("BlockingMethodInNonBlockingContext")
+    fun cachedVersionBlocking(fileId: String, versionId: String): Version? =
+        runBlocking(dispatchers.io) { cachedVersion(fileId, versionId) }
+
+    /** SAF binder-thread entry point for [decryptToTemp]. */
+    @Suppress("BlockingMethodInNonBlockingContext")
+    fun decryptToTempBlocking(docId: String): File? =
+        runBlocking(dispatchers.io) { decryptToTemp(docId) }
+
+    /** SAF binder-thread entry point for [decryptToTempForVersion]. */
+    @Suppress("BlockingMethodInNonBlockingContext")
+    fun decryptToTempForVersionBlocking(fileId: String, versionId: String): File? =
+        runBlocking(dispatchers.io) { decryptToTempForVersion(fileId, versionId) }
+    // endregion
 
     private companion object {
         const val TAG = "ExternalEdit"

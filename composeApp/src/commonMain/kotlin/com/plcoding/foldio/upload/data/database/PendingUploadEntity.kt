@@ -2,6 +2,7 @@ package com.plcoding.foldio.upload.data.database
 
 import com.plcoding.foldio.upload.domain.UploadTerminalEvent
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
@@ -79,4 +80,39 @@ data class PendingUploadEntity(
      * (per ADR-023).
      */
     val wrappedDek: String,
-)
+    /**
+     * Lifecycle state of this pending-upload row (ADR-025). Values:
+     *
+     *  - [STATUS_IN_FLIGHT] — the normal case. The row was just persisted by
+     *    `/uploads/initiate` and the Worker / BGTask is expected to drain it
+     *    chunk-by-chunk. Cold-start sweeps re-enqueue these rows; the
+     *    durable Sync feed classifies them as Queued / Uploading / Failed
+     *    per the existing ADR-017 rules.
+     *  - [STATUS_AWAITING_CONFLICT_RESOLUTION] — the row has been quarantined
+     *    pending a user-facing conflict-resolution decision. The temp
+     *    ciphertext blob is intact on disk; the Worker / BGTask MUST skip
+     *    these rows (early-exit with success on Android, filter out of the
+     *    batch loop on iOS) so the upload pipeline does not destroy the
+     *    user's encrypted plaintext while the user decides between Keep
+     *    Mine / Save As New / Discard. The only legitimate exits from this
+     *    state are user-driven via [ConflictRepository.keepMine],
+     *    [ConflictRepository.saveAsNew], or [ConflictRepository.discardLocal]
+     *    — never a transition back to `IN_FLIGHT`.
+     */
+    @ColumnInfo(name = "status", defaultValue = "'IN_FLIGHT'")
+    val status: String = STATUS_IN_FLIGHT,
+) {
+    companion object {
+        /** Normal in-progress upload — Worker / BGTask should drain it. */
+        const val STATUS_IN_FLIGHT: String = "IN_FLIGHT"
+
+        /**
+         * Quarantined pending user conflict resolution (D1 EditEdit at initiate /
+         * complete time, or D2 DeletedElsewhere). Worker / BGTask MUST skip;
+         * the temp ciphertext blob is preserved so Keep Mine / Save As New can
+         * re-upload it. Only [ConflictRepositoryImpl] is allowed to clear
+         * this status (by deleting the row + temp via cancelPendingUploadFor).
+         */
+        const val STATUS_AWAITING_CONFLICT_RESOLUTION: String = "AWAITING_CONFLICT_RESOLUTION"
+    }
+}

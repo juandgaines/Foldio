@@ -5,6 +5,9 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.logging.FoldioLogger
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Before
@@ -72,6 +75,15 @@ class ExternalEditCoordinatorRestoreRaceTest {
     private lateinit var coordinator: ExternalEditCoordinator
     private lateinit var fakeFiles: FakeFileRepository
 
+    /**
+     * ADR-026 Phase C — [ExternalEditCoordinator] grew an `applicationScope`
+     * dep (passed through to the warm-cache write-side launches + lazy
+     * refresh). The test owns the scope so it gets cancelled in `tearDown`
+     * and doesn't leak into sibling tests. SupervisorJob so a noop child
+     * failure doesn't cancel the test scope.
+     */
+    private lateinit var applicationScope: CoroutineScope
+
     @Before
     fun setUp() {
         if (KoinPlatformTools.defaultContext().getOrNull() != null) stopKoin()
@@ -87,14 +99,36 @@ class ExternalEditCoordinatorRestoreRaceTest {
         val dispatchers = TestDispatchers()
         val editTempStore = EditTempStore(context, silentLogger)
         fakeFiles = FakeFileRepository(mutableMapOf("doc-1" to preRestore))
+        applicationScope = CoroutineScope(SupervisorJob() + dispatchers.io)
         coordinator = ExternalEditCoordinator(
             fileRepository = fakeFiles,
+            versionRepository = FakeVersionRepository(),
             downloadCacheStore = cacheStore,
             downloadDao = downloadDao,
+            // ADR-026 Phase I — lazy refresh on Edit-open. The restore-race
+            // path doesn't drive this leg; the noop impl returns Success.
+            downloadRepository = NoopDownloadRepository(),
+            // ADR-026 Phase I — refresh short-circuits when offline. The
+            // existing test exercises the online happy path + the
+            // NOT_FOUND failure path; the always-connected fake matches
+            // the pre-Phase-I assumption.
+            networkObserver = FakeNetworkObserver(),
             fileDecryptor = decryptor,
             fileContentResolver = resolver,
             backgroundUploadScheduler = scheduler,
             editTempStore = editTempStore,
+            // ADR-026 Phase A/C — warm-cache wiring. The restore-race test
+            // doesn't touch the warm cache (it asserts on the persistent
+            // download cache cache-hit at v-3); noop impls keep that
+            // assertion shape intact.
+            editEnvelopeCacheStore = NoopEditEnvelopeCacheStore(),
+            editEnvelopeDao = NoopEditEnvelopeDao(),
+            editEnvelopeSweeper = noopEditEnvelopeSweeper(
+                applicationScope = applicationScope,
+                dispatchers = dispatchers,
+                logger = silentLogger,
+            ),
+            applicationScope = applicationScope,
             dispatchers = dispatchers,
             logger = silentLogger,
         )
@@ -119,6 +153,10 @@ class ExternalEditCoordinatorRestoreRaceTest {
 
     @After
     fun tearDown() {
+        // Cancel the test-owned applicationScope BEFORE stopKoin so any
+        // sweeper init-launched fire-and-forget jobs terminate cleanly
+        // (structured-concurrency boundary — no leaked Job across tests).
+        applicationScope.cancel()
         stopKoin()
     }
 

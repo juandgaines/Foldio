@@ -68,16 +68,15 @@ import org.jetbrains.compose.resources.stringResource
  * dispatch doesn't replay across recompositions.
  *
  * @param onNavigateBack Pop the back stack. Wired in the host NavGraph.
- * @param onOpenPreview Navigate to the read-only preview surface for the
- *   given `(fileId, versionId)`. The route does not yet exist as a
- *   composable destination — the NavGraph handles this as a no-op until
- *   the viewer feature lands. The presentation contract is complete.
+ *
+ * W5' preview pivot — the prior `onOpenPreview` callback was removed; View +
+ * Download now delegate directly to `ExternalEditor.view/download` inside the
+ * ViewModel (closes #165, #172).
  */
 @Composable
 internal fun FileVersionsScreenRoot(
     viewModel: FileVersionsViewModel,
     onNavigateBack: () -> Unit = {},
-    onOpenPreview: (fileId: String, versionId: String) -> Unit = { _, _ -> },
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -85,7 +84,6 @@ internal fun FileVersionsScreenRoot(
     ObserveAsEvents(viewModel.events) { event ->
         when (event) {
             FileVersionsEvent.NavigateBack -> onNavigateBack()
-            is FileVersionsEvent.OpenPreview -> onOpenPreview(event.fileId, event.versionId)
             is FileVersionsEvent.ShowSnackbar -> {
                 // Item Q ext-review fix: the previous bare-String
                 // `showSnackbar(message = ...)` overload constructed an

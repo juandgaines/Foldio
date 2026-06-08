@@ -42,8 +42,22 @@ sealed interface HomeEvent {
     data class ShowClipboardStagedSnackbar(val displayName: String) : HomeEvent
     /** Delete succeeded — same shape as FileBrowser's single-delete success. */
     data object ShowDeleteSuccessSnackbar : HomeEvent
-    /** Download queued — Sync feed surfaces the progress row (ADR-018). */
-    data class ShowDownloadStartedSnackbar(val displayName: String) : HomeEvent
+    /**
+     * "Available offline" pin queued — Sync feed surfaces the progress row
+     * (ADR-018). W5' preview pivot: this was previously named
+     * `ShowDownloadStartedSnackbar`; the snackbar text remained the same
+     * ("Downloading for offline access") but the trigger moved off the kebab
+     * Download row onto the new Available-offline row.
+     */
+    data class ShowAvailableOfflineStartedSnackbar(val displayName: String) : HomeEvent
+    /**
+     * W5' preview pivot — SAF kebab Download failed to launch the picker
+     * (`ExternalEditor.download` returned FAILED). Mirrors the
+     * `external_download_failed` snackbar from FileVersionsViewModel. The
+     * happy path (LAUNCHED / CANCELLED) is intentionally silent — picker
+     * cancellation is a non-failure.
+     */
+    data class ShowDownloadFailedSnackbar(val displayName: String) : HomeEvent
     /** Per-action failure (copy / delete / download) — short, error-tinted. */
     data class ShowError(val message: UiText) : HomeEvent
     /** Share row tap — surfaces the "future wave" info snackbar everywhere. */

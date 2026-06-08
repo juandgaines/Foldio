@@ -135,25 +135,17 @@ IN_PROGRESS | COMPLETED | FAILED
 
 > No `PENDING` value — async operations transition straight from creation into `IN_PROGRESS`.
 
-### SyncEventType (13 values)
+### SyncEventType (12 values)
 
 ```
 ITEM_CREATED                   ITEM_UPDATED                ITEM_DELETED
 ITEM_OPERATION_FAILED          UPLOAD_PROGRESS             OPERATION_PROGRESS
 OPERATION_COMPLETED            OPERATION_FAILED            FULL_SYNC_REQUIRED
 SESSION_REVOKED                FILE_VERSION_CONFLICT_DETECTED
-FILE_VERSION_CONFLICT_RESOLVED UPLOAD_CANCELLED
+UPLOAD_CANCELLED
 ```
 
-`ITEM_OPERATION_FAILED` was added by spec 010, `FILE_VERSION_CONFLICT_*` by spec 016, and `UPLOAD_CANCELLED` by the parent-deletion race fix. See [SSE Events](05-sse-events.md).
-
-### ConflictResolutionKind
-
-```
-KEEP_MINE | KEEP_THEIRS | KEEP_BOTH | RESTORE
-```
-
-Carried in resolution-success responses and on `FILE_VERSION_CONFLICT_RESOLVED` payloads. (`RESTORE` is reserved and never appears on a `ConflictResolvedPayload` — restore does not produce a conflict record.)
+`ITEM_OPERATION_FAILED` was added by spec 010, `FILE_VERSION_CONFLICT_DETECTED` by spec 016, and `UPLOAD_CANCELLED` by the parent-deletion race fix. See [SSE Events](05-sse-events.md).
 
 ## Common Response Types
 

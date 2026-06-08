@@ -10,6 +10,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FileCopy
+import androidx.compose.material.icons.filled.OfflinePin
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -26,6 +27,7 @@ import androidx.compose.ui.semantics.traversalIndex
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import foldio.composeapp.generated.resources.Res
+import foldio.composeapp.generated.resources.action_available_offline
 import foldio.composeapp.generated.resources.action_copy
 import foldio.composeapp.generated.resources.action_delete
 import foldio.composeapp.generated.resources.action_download
@@ -40,7 +42,7 @@ import org.jetbrains.compose.resources.stringResource
 //
 // Figma master `1150:2627`. Two variants:
 //   - Kind=File   (390×461) — actions: Rename · Move · Copy · Download ·
-//                              Share · Delete (destructive)
+//                              Available offline · Share · Delete (destructive)
 //   - Kind=Folder (390×357) — actions: Rename · Move · Copy · Delete
 //                              (no Download / Share — folders aren't a
 //                              downloadable artifact, and sharing a folder
@@ -111,7 +113,14 @@ sealed interface ItemActionsKind {
  * @param onRename Always shown.
  * @param onMove Always shown.
  * @param onCopy Always shown.
- * @param onDownload File-only — ignored for folders.
+ * @param onDownload File-only — ignored for folders. SAF export of the
+ *   plaintext to a user-chosen OS location (`ExternalEditor.download`). Distinct
+ *   from [onAvailableOffline] which pins to the internal encrypted cache.
+ * @param onAvailableOffline File-only — ignored for folders. Pins the file's
+ *   ciphertext to the internal `download_cipher_cache/` so it's accessible
+ *   offline (`DownloadRepository.queueDownload`). Visible from Settings →
+ *   Offline Files. W5' preview pivot — split out from the old "Download" row
+ *   which previously did this implicitly. Default no-op for back-compat.
  * @param onShare File-only — ignored for folders.
  * @param onShowVersions File-only — opens the per-file Version History screen
  *   (AC-005-003). Inserted between Share and Delete in the file variant per
@@ -138,6 +147,7 @@ fun FoldioItemActionsSheet(
     onDelete: () -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
+    onAvailableOffline: () -> Unit = {},
     onShowVersions: () -> Unit = {},
     footerText: String? = null,
     sheetState: SheetState = rememberModalBottomSheetState(),
@@ -148,6 +158,7 @@ fun FoldioItemActionsSheet(
         onMove = onMove,
         onCopy = onCopy,
         onDownload = onDownload,
+        onAvailableOffline = onAvailableOffline,
         onShare = onShare,
         onShowVersions = onShowVersions,
         onDelete = onDelete,
@@ -218,6 +229,7 @@ private fun actionsForKind(
     onMove: () -> Unit,
     onCopy: () -> Unit,
     onDownload: () -> Unit,
+    onAvailableOffline: () -> Unit,
     onShare: () -> Unit,
     onShowVersions: () -> Unit,
     onDelete: () -> Unit,
@@ -226,6 +238,7 @@ private fun actionsForKind(
     val moveLabel = stringResource(Res.string.action_move)
     val copyLabel = stringResource(Res.string.action_copy)
     val downloadLabel = stringResource(Res.string.action_download)
+    val availableOfflineLabel = stringResource(Res.string.action_available_offline)
     val shareLabel = stringResource(Res.string.action_share)
     val versionsLabel = stringResource(Res.string.versions_action_versions)
     val deleteLabel = stringResource(Res.string.action_delete)
@@ -246,6 +259,18 @@ private fun actionsForKind(
                     icon = Icons.Filled.Download,
                     label = downloadLabel,
                     onClick = onDownload,
+                ),
+            )
+            // W5' preview pivot — "Available offline" is the pin-to-cache
+            // affordance. Inserted between Download (SAF export) and Share so
+            // the two storage-side actions are visually grouped. Icon
+            // `OfflinePin` reads as "pinned to device" — matches the mental
+            // model of `download_cipher_cache/` being a per-device pin.
+            add(
+                BottomSheetAction(
+                    icon = Icons.Filled.OfflinePin,
+                    label = availableOfflineLabel,
+                    onClick = onAvailableOffline,
                 ),
             )
             add(BottomSheetAction(icon = Icons.Filled.Share, label = shareLabel, onClick = onShare))

@@ -122,11 +122,22 @@ sealed interface FileBrowserAction {
     // -----------------------------------------------------------------
 
     /**
-     * Download [item] for offline access (ADR-019). Filled by the Downloads
-     * feature → `DownloadRepository.queueDownload(item.id, item.currentVersionId)`.
-     * Progress surfaces in the Sync feed (ADR-018). No-op until W5b lands.
+     * W5' preview pivot — kebab Download is now SAF export via
+     * [com.plcoding.foldio.externaledit.domain.ExternalEditor.download]. The
+     * plaintext lands at the user-chosen OS location. Mirrors the past-version
+     * Download in `FileVersionsViewModel`. The internal-cache pin (the old
+     * semantic of this action) moves to [OnAvailableOfflineClick].
      */
     data class OnDownloadClick(val item: Item) : FileBrowserAction
+
+    /**
+     * W5' preview pivot — "Available offline" pins the file's ciphertext to
+     * the internal `download_cipher_cache/` via
+     * [com.plcoding.foldio.downloads.domain.DownloadRepository.queueDownload].
+     * Visible from Settings → Offline Files. Progress surfaces in the Sync
+     * feed (ADR-018).
+     */
+    data class OnAvailableOfflineClick(val item: Item) : FileBrowserAction
 
     /**
      * Edit [item] with an external app (ADR-020). Filled by the External-Edit

@@ -662,6 +662,56 @@ class FileBrowserViewModelTest {
         job.cancel()
     }
 
+    // --- AC-W5p-A-T-003: single-tap → externalEditor.view() (closes #179) ----
+    //
+    // Fix-loop 2 backfill — the W5' preview pivot routes a REGULAR file tap
+    // through `launchExternalView` (FileBrowserViewModel.kt:1066-1068), while
+    // a FOLDER tap continues to navigate into the browser. The behavior was
+    // implemented but never unit-tested; AC-W5p-A-T-003 failed acceptance
+    // until these two tests landed.
+
+    @Test
+    fun `OnItemClick on a regular file calls externalEditor view and does not navigate`() = runTest {
+        val item = sampleItems(1).first() // FileType.REGULAR
+        val editor = FakeExternalEditor()
+        val viewModel = createViewModel(externalEditor = editor)
+        runCurrent()
+        // Precondition: not in a folder yet — `currentFolder` is null so we can
+        // detect a (wrong) folder-style navigation if the regular-file branch
+        // misroutes.
+        assertNull(viewModel.state.value.currentFolder)
+
+        viewModel.onAction(FileBrowserAction.OnItemClick(item))
+        runCurrent()
+
+        assertEquals(1, editor.viewed.size, "regular-file tap must launch the external viewer")
+        val call = editor.viewed.single()
+        assertEquals(item.id, call.fileId)
+        assertEquals(item.currentVersionId, call.versionId)
+        assertEquals(item.name, call.displayName)
+        // No folder navigation should have happened.
+        assertNull(viewModel.state.value.currentFolder)
+    }
+
+    @Test
+    fun `OnItemClick on a folder navigates into it and does not call externalEditor view`() = runTest {
+        val folder = sampleItems(1).first().copy(
+            id = "folder-0",
+            name = "Folder 0",
+            type = FileType.FOLDER,
+            currentVersionId = null,
+        )
+        val editor = FakeExternalEditor()
+        val viewModel = createViewModel(externalEditor = editor)
+        runCurrent()
+
+        viewModel.onAction(FileBrowserAction.OnItemClick(folder))
+        runCurrent()
+
+        assertTrue(editor.viewed.isEmpty(), "folder tap must NOT launch the external viewer")
+        assertEquals(folder.id, viewModel.state.value.currentFolder?.id)
+    }
+
     // --- Issue #194: Copy clipboard + Paste here flow (Figma 1173:5025) ------
     //
     // Semantics change vs PR #190 / Issue #149: OnCopyClick no longer fires
@@ -1019,6 +1069,55 @@ class FileBrowserViewModelTest {
         }
 
         assertEquals(0, repository.copyFileCalls.size)
+    }
+
+    // --- W5' preview pivot: kebab Download vs Available offline --------------
+
+    @Test
+    fun `OnDownloadClick dispatches externalEditor download and does not queue offline pin`() = runTest {
+        // W5' preview pivot — kebab Download is SAF export (ExternalEditor.download).
+        // The internal-cache pin (the old behavior) moved to OnAvailableOfflineClick.
+        val item = sampleItems(1).first()
+        val downloads = FakeDownloadRepository()
+        val editor = FakeExternalEditor()
+        val viewModel = createViewModel(downloadRepository = downloads, externalEditor = editor)
+
+        viewModel.onAction(FileBrowserAction.OnDownloadClick(item))
+        runCurrent()
+
+        // SAF export fired with the right ids + name + mime + size.
+        assertEquals(1, editor.downloaded.size)
+        val call = editor.downloaded.single()
+        assertEquals(item.id, call.fileId)
+        assertEquals(item.currentVersionId, call.versionId)
+        assertEquals(item.name, call.displayName)
+        assertEquals(item.mimeType, call.mimeType)
+        assertEquals(item.sizeBytes, call.plaintextSize)
+
+        // The internal-cache pin path must NOT have been touched.
+        assertTrue(downloads.queued.isEmpty(), "kebab Download must not call queueDownload")
+    }
+
+    @Test
+    fun `OnAvailableOfflineClick dispatches queueDownload and does not invoke externalEditor`() = runTest {
+        // W5' preview pivot — Available offline preserves pre-pivot Download semantics.
+        val item = sampleItems(1).first()
+        val downloads = FakeDownloadRepository()
+        val editor = FakeExternalEditor()
+        val viewModel = createViewModel(downloadRepository = downloads, externalEditor = editor)
+
+        viewModel.onAction(FileBrowserAction.OnAvailableOfflineClick(item))
+        runCurrent()
+
+        // queueDownload fired with the right ids + name.
+        assertEquals(1, downloads.queued.size)
+        val (fileId, versionId, displayName) = downloads.queued.single()
+        assertEquals(item.id, fileId)
+        assertEquals(item.currentVersionId, versionId)
+        assertEquals(item.name, displayName)
+
+        // The SAF path must NOT have been touched.
+        assertTrue(editor.downloaded.isEmpty(), "Available offline must not call ExternalEditor.download")
     }
 
     // --- helpers --------------------------------------------------------------

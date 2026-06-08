@@ -81,6 +81,13 @@ class UploadRepositoryImplBatchTest {
         networkObserver = networkObserver,
         backgroundUploadScheduler = scheduler,
         deviceInfoProvider = BatchFakeDeviceInfoProvider(),
+        // D2 Path II is not exercised by uploadBatch tests; a no-op
+        // conflict repo + silent logger satisfy the new constructor.
+        conflictRepositoryProvider = { BatchNoOpConflictRepository },
+        applicationScope = kotlinx.coroutines.CoroutineScope(
+            kotlinx.coroutines.SupervisorJob() + dispatchers.io,
+        ),
+        logger = com.plcoding.foldio.sync.data.fakes.NoOpLogger,
         uuidFactory = { uuidIterator.next() },
     )
 
@@ -271,7 +278,13 @@ private class BatchFakePendingUploadDao : PendingUploadDao {
     private val rows = mutableMapOf<String, PendingUploadEntity>()
     override suspend fun upsert(entity: PendingUploadEntity) { rows[entity.uploadId] = entity }
     override suspend fun findById(uploadId: String): PendingUploadEntity? = rows[uploadId]
+    override suspend fun findByFileId(fileId: String): PendingUploadEntity? =
+        rows.values.filter { it.fileId == fileId }.maxByOrNull { it.createdAt }
     override suspend fun findAll(): List<PendingUploadEntity> = rows.values.sortedBy { it.createdAt }
+    override suspend fun findAllByStatus(status: String): List<PendingUploadEntity> =
+        rows.values.filter { it.status == status }.sortedBy { it.createdAt }
+    override suspend fun findAllWithBaseVersionId(): List<PendingUploadEntity> =
+        rows.values.filter { it.baseVersionId != null }
     override fun observeAll(): kotlinx.coroutines.flow.Flow<List<PendingUploadEntity>> =
         kotlinx.coroutines.flow.flowOf(rows.values.sortedBy { it.createdAt })
     override suspend fun setLastSuccessfulChunk(uploadId: String, index: Int) {
@@ -279,6 +292,9 @@ private class BatchFakePendingUploadDao : PendingUploadDao {
     }
     override suspend fun setLastErrorCode(uploadId: String, code: String?) {
         rows[uploadId] = rows[uploadId]!!.copy(lastErrorCode = code)
+    }
+    override suspend fun setStatus(uploadId: String, status: String) {
+        rows[uploadId]?.let { rows[uploadId] = it.copy(status = status) }
     }
     override suspend fun delete(uploadId: String) { rows.remove(uploadId) }
 }
@@ -361,4 +377,27 @@ private class BatchFakeUploadApiService : UploadApiService(io.ktor.client.HttpCl
 
     override suspend fun cancel(uploadId: String): com.plcoding.foldio.core.domain.util.EmptyResult<DataError.Remote> =
         Result.Success(Unit)
+}
+
+/** Quiet conflict-repo stand-in for batch tests — `uploadBatch` doesn't
+ *  trigger D2 Path II. Every member returns a benign success. */
+private object BatchNoOpConflictRepository : com.plcoding.foldio.conflicts.domain.ConflictRepository {
+    override suspend fun upsertConflict(conflict: com.plcoding.foldio.conflicts.domain.ConflictRecord) = Unit
+    override suspend fun deleteConflict(fileId: String) = Unit
+    override fun observeConflicts() =
+        kotlinx.coroutines.flow.flowOf(emptyList<com.plcoding.foldio.conflicts.domain.ConflictRecord>())
+    override suspend fun keepMine(fileId: String) = Result.Success(Unit)
+    override suspend fun discardLocal(fileId: String) = Result.Success(Unit)
+    override suspend fun saveAsNew(fileId: String) = Result.Success(Unit)
+    override suspend fun synthesizeDeletedElsewhere(fileId: String) =
+        Result.Success(com.plcoding.foldio.conflicts.domain.ConflictStatus.NO_CONFLICT)
+    override suspend fun recordEditEditConflict(
+        fileId: String,
+        theirsVersionId: String,
+        mineVersionId: String?,
+        mineDeviceName: String?,
+        theirsDeviceName: String?,
+        mineSizeBytes: Long?,
+        theirsSizeBytes: Long?,
+    ) = Result.Success(Unit)
 }

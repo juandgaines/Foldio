@@ -24,8 +24,11 @@ import com.plcoding.foldio.core.preferences.OnboardingPreferences
 import com.plcoding.foldio.core.preferences.OnboardingPreferencesImpl
 import com.plcoding.foldio.settings.data.IosCacheManager
 import com.plcoding.foldio.settings.domain.CacheManager
-import com.plcoding.foldio.downloads.data.DownloadCacheStore
 import com.plcoding.foldio.downloads.data.IosFileDownloadCacheStore
+import com.plcoding.foldio.downloads.domain.DownloadCacheStore
+import com.plcoding.foldio.externaledit.data.IosEditEnvelopeBGTaskScheduler
+import com.plcoding.foldio.externaledit.data.IosEditEnvelopeCacheStore
+import com.plcoding.foldio.externaledit.domain.EditEnvelopeCacheStore
 import com.plcoding.foldio.externaledit.domain.ExternalEditor
 import com.plcoding.foldio.externaledit.domain.IosExternalEditor
 import com.plcoding.foldio.upload.domain.BackgroundUploadScheduler
@@ -144,15 +147,39 @@ actual val platformModule: Module = module {
     single<TempCipherStore> { IosFileTempCipherStore(get()) }
 
     // Settings (Wave 6) — CacheManager iOS binding. Operates on the evictable
-    // decrypt-on-access cache under NSCachesDirectory. Bound here for symmetry
-    // with the Android binding and because it touches platform directories.
-    single<CacheManager> { IosCacheManager(get()) }
+    // decrypt-on-access cache under NSCachesDirectory + the ADR-026 warm
+    // cache. Bound here for symmetry with the Android binding and because
+    // it touches platform directories.
+    single<CacheManager> {
+        IosCacheManager(
+            // ADR-026 Phase F — Clear cache also drops the warm-cache so
+            // the Settings affordance gives a single knob for ALL transient
+            // caches.
+            editEnvelopeCacheStore = get(),
+            editEnvelopeDao = get(),
+            dispatchers = get(),
+        )
+    }
 
     // R5.4 (ADR-019) — DownloadCacheStore iOS binding. File-backed under
     // NSDocumentDirectory/download_cipher_cache (NOT caches/temp — an offline
     // file must survive storage-pressure reclamation). Same file:// handle
     // shape as Android so DownloadRepositoryImpl stays platform-agnostic.
     single<DownloadCacheStore> { IosFileDownloadCacheStore(get()) }
+
+    // ADR-026 — EditEnvelopeCacheStore iOS binding. File-backed under
+    // NSCachesDirectory/edit_envelope_cache (NOT NSDocumentDirectory —
+    // warm-cache bytes are re-derivable and SHOULD be OS-reclaimable).
+    single<EditEnvelopeCacheStore> { IosEditEnvelopeCacheStore(get()) }
+
+    // ADR-026 §7 — daily BGAppRefreshTask submission. createdAtStart so the
+    // BGAppRefreshTaskRequest is enqueued at app launch; the Swift side in
+    // iosApp/iosApp/iOSApp.swift registers the launch handler against
+    // `EditEnvelopeBGTaskHandler.TASK_IDENTIFIER` and delegates to its
+    // `handle(task:)` entry point.
+    single(createdAtStart = true) {
+        IosEditEnvelopeBGTaskScheduler(logger = get())
+    }
 
     // External-Edit (track D, ADR-020) — iOS no-op actual. Editing is
     // Android-only in v1; this binding exists so commonMain consumers can

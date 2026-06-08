@@ -63,4 +63,9 @@ fun UploadError.toUploadUiText(): UiText? = when (this) {
             UiText.Resource(Res.string.upload_error_network_no_internet)
         else -> UiText.Resource(Res.string.upload_error_network_generic)
     }
+    // ADR-025 — file deleted server-side while upload queued. The user is
+    // routed to the D2 conflict dialog (Save As New / Discard); the
+    // snackbar surfaces the version_conflict copy as a stand-in because
+    // "needs user decision" is the same UX shape.
+    UploadError.FileNotFound -> UiText.Resource(Res.string.upload_error_version_conflict)
 }

@@ -68,12 +68,22 @@ val syncModule = module {
         SyncEventDispatcher(
             syncRepository = get(),
             syncApiService = get(),
+            // D2 Path III reconcile probes per pending fileId via the narrow
+            // FileItemChecker domain contract (EXT-012). Bound in
+            // FileManagementModule; concrete `FilesApiService` is no longer
+            // crossed cross-feature from sync.data.
+            fileItemChecker = get(),
             syncPreferences = get(),
             fileRepository = get(),
             sessionManager = get(),
             conflictRepository = get(),
             downloadsAligner = get(),
+            // ADR-026 §7 — warm-cache item-lifecycle alignment (drop on
+            // ITEM_DELETED + on version advance). Sibling to
+            // downloadsAligner above.
+            editEnvelopeAligner = get(),
             versionRepository = get(),
+            pendingUploads = get(),
             applicationScope = get(qualifier = ApplicationScopeQualifier),
             dispatchers = get(),
             logger = get(),

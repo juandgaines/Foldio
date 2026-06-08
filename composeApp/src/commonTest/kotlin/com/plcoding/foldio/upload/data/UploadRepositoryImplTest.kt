@@ -76,12 +76,21 @@ class UploadRepositoryImplTest {
     private val networkObserver = FakeNetworkObserver(initial = true)
     private val scheduler = FakeBackgroundUploadScheduler()
     private val deviceInfoProvider = FakeDeviceInfoProvider(deviceName = "TestDevice")
+    private val conflictRepo = RecordingConflictRepository()
 
     private val sequentialUuids = mutableListOf("11111111-1111-1111-1111-111111111111", "22222222-2222-2222-2222-222222222222")
     private val uuidIterator = object {
         var index = 0
         fun next(): String = sequentialUuids[index++]
     }
+
+    // ADR-025 — `internalUpload` persists the conflict-awaiting row on this
+    // scope so a Worker cancel mid-persist can't leak the temp. In tests we
+    // share `dispatchers.io` so the persist still runs synchronously under
+    // runTest's StandardTestDispatcher.
+    private val applicationScope = kotlinx.coroutines.CoroutineScope(
+        kotlinx.coroutines.SupervisorJob() + dispatchers.io,
+    )
 
     private val repo = UploadRepositoryImpl(
         apiService = api,
@@ -93,6 +102,9 @@ class UploadRepositoryImplTest {
         networkObserver = networkObserver,
         backgroundUploadScheduler = scheduler,
         deviceInfoProvider = deviceInfoProvider,
+        conflictRepositoryProvider = { conflictRepo },
+        applicationScope = applicationScope,
+        logger = com.plcoding.foldio.sync.data.fakes.NoOpLogger,
         uuidFactory = { uuidIterator.next() },
     )
 
@@ -203,6 +215,9 @@ class UploadRepositoryImplTest {
             networkObserver = networkObserver,
             backgroundUploadScheduler = scheduler,
             deviceInfoProvider = provider,
+            conflictRepositoryProvider = { conflictRepo },
+            applicationScope = applicationScope,
+            logger = com.plcoding.foldio.sync.data.fakes.NoOpLogger,
             uuidFactory = { uuidIterator.next() },
         )
 
@@ -910,6 +925,161 @@ class UploadRepositoryImplTest {
         )
     }
 
+    // ---------- D2 Path II — initiate 404 synthesis ----------
+
+    @Test
+    fun `Path II — initiate 404 with baseVersionId triggers synthesizeDeletedElsewhere`() = runTest {
+        // UPDATE upload (baseVersionId != null), no keepBothToken. Server says
+        // 404 — the file was deleted while we were queued. Repo must:
+        //   1. Call conflictRepository.synthesizeDeletedElsewhere(fileId).
+        //   2. STILL propagate the upload Failure to the caller.
+        api.initiateResponse = Result.Failure(DataError.Remote.NOT_FOUND)
+
+        val payload = "hello".encodeToByteArray()
+        val result = repo.upload(
+            source = InMemorySourceFile(payload, displayName = "doc.txt"),
+            parentId = null,
+            baseVersionId = "v-base",
+            keepBothToken = null,
+        )
+
+        assertIs<Result.Failure<*>>(result)
+        // Synthesis was called with the client-generated fileId from initiate.
+        assertEquals(1, conflictRepo.synthesizeCalls.size, "synthesis must run once")
+        val initiateReq = api.initiateRequests.single()
+        assertEquals(initiateReq.fileId, conflictRepo.synthesizeCalls.single())
+    }
+
+    @Test
+    fun `Path II — initiate 404 with keepBothToken does NOT synthesize`() = runTest {
+        // Keep-Both re-upload: a 404 here is "token invalid / expired", not a
+        // D2 race. The synthesis filter explicitly excludes this case.
+        api.initiateResponse = Result.Failure(DataError.Remote.NOT_FOUND)
+
+        val payload = "hi".encodeToByteArray()
+        val result = repo.upload(
+            source = InMemorySourceFile(payload),
+            parentId = null,
+            baseVersionId = null,
+            keepBothToken = "kb-token",
+        )
+
+        assertIs<Result.Failure<*>>(result)
+        assertEquals(0, conflictRepo.synthesizeCalls.size)
+    }
+
+    @Test
+    fun `Path II — initiate 404 with NO baseVersionId — new-file upload — does NOT synthesize`() = runTest {
+        // New-file upload — there's no prior version to race against, so a
+        // 404 isn't a D2 condition. Surfaces as a regular upload error.
+        api.initiateResponse = Result.Failure(DataError.Remote.NOT_FOUND)
+
+        val payload = "hi".encodeToByteArray()
+        val result = repo.upload(
+            source = InMemorySourceFile(payload),
+            parentId = null,
+            baseVersionId = null,
+            keepBothToken = null,
+        )
+
+        assertIs<Result.Failure<*>>(result)
+        assertEquals(0, conflictRepo.synthesizeCalls.size)
+    }
+
+    @Test
+    fun `Path II — non-404 initiate failure does NOT synthesize`() = runTest {
+        // Network 503 etc. — the upload retries on the Worker. Not a D2 case.
+        api.initiateResponse = Result.Failure(DataError.Remote.SERVER_ERROR)
+
+        val payload = "hi".encodeToByteArray()
+        val result = repo.upload(
+            source = InMemorySourceFile(payload),
+            parentId = null,
+            baseVersionId = "v-base",
+            keepBothToken = null,
+        )
+
+        assertIs<Result.Failure<*>>(result)
+        assertEquals(0, conflictRepo.synthesizeCalls.size)
+    }
+
+    @Test
+    fun `Path II — synthesis throwing does NOT mask the upload error`() = runTest {
+        // Synthesis is fire-and-forget by contract — a synthesis failure
+        // must NOT replace the upload's terminal Failure (the user still
+        // needs the actionable error, even if no conflict row was minted).
+        api.initiateResponse = Result.Failure(DataError.Remote.NOT_FOUND)
+        conflictRepo.throwOnSynthesize = true
+
+        val payload = "hi".encodeToByteArray()
+        val result = repo.upload(
+            source = InMemorySourceFile(payload),
+            parentId = null,
+            baseVersionId = "v-base",
+            keepBothToken = null,
+        )
+
+        // Still a Failure — the upload error propagates.
+        assertIs<Result.Failure<*>>(result)
+        // Synthesis was attempted (then threw, then was swallowed).
+        assertEquals(1, conflictRepo.synthesizeCalls.size)
+    }
+
+    @Test
+    fun `Path II — synthesis returning Failure does NOT mask the upload error`() = runTest {
+        // Repository-level Failure (e.g. DB throw mapped to Unknown). Same
+        // contract: log + continue; upload error still propagates.
+        api.initiateResponse = Result.Failure(DataError.Remote.NOT_FOUND)
+        conflictRepo.nextSynthesizeResult = Result.Failure(
+            com.plcoding.foldio.conflicts.domain.ConflictResolutionError.Unknown("synthetic"),
+        )
+
+        val payload = "hi".encodeToByteArray()
+        val result = repo.upload(
+            source = InMemorySourceFile(payload),
+            parentId = null,
+            baseVersionId = "v-base",
+            keepBothToken = null,
+        )
+
+        assertIs<Result.Failure<*>>(result)
+        assertEquals(1, conflictRepo.synthesizeCalls.size)
+    }
+
+    @Test
+    fun `Path II — reinitiate 404 with baseVersionId also synthesizes`() = runTest {
+        // Seed a dead pending row (as if the Worker hit session-expiry).
+        val existing = PendingUploadEntity(
+            uploadId = "u-old",
+            fileId = "file-1",
+            versionId = "v-1",
+            plaintextSize = 5,
+            chunkSize = ChunkCipher.CHUNK_SIZE_BYTES,
+            chunkCount = 1,
+            lastSuccessfulChunk = -1,
+            temporaryCipherFilePath = "mem://tmp",
+            displayName = "doc.txt",
+            mimeType = "text/plain",
+            parentId = null,
+            baseVersionId = "v-base",
+            keepBothToken = null,
+            expectedCiphertextSha256 = "0".repeat(64),
+            expiresAt = "2026-12-31T00:00:00Z",
+            createdAt = 1L,
+            wrappedDek = "AA==",
+            lastErrorCode = null,
+        )
+        dao.upsert(existing)
+
+        api.initiateResponse = Result.Failure(DataError.Remote.NOT_FOUND)
+
+        val result = repo.reinitiate("u-old")
+
+        assertIs<Result.Failure<*>>(result)
+        assertEquals(listOf("file-1"), conflictRepo.synthesizeCalls,
+            "re-initiate 404 with baseVersionId must trigger D2 Path II")
+    }
+
     // ---------- Helpers ----------
 
     private fun completeStub(plaintextSize: Long, chunkCount: Int) = CompleteUploadDto(
@@ -930,11 +1100,17 @@ private class FakeMasterKeyVault : MasterKeyVault {
     override fun clear() { ref.value = null; unlocked.value = false }
 }
 
-private class FakePendingUploadDao : PendingUploadDao {
-    private val rows = mutableMapOf<String, PendingUploadEntity>()
+internal class FakePendingUploadDao : PendingUploadDao {
+    val rows = mutableMapOf<String, PendingUploadEntity>()
     override suspend fun upsert(entity: PendingUploadEntity) { rows[entity.uploadId] = entity }
     override suspend fun findById(uploadId: String): PendingUploadEntity? = rows[uploadId]
+    override suspend fun findByFileId(fileId: String): PendingUploadEntity? =
+        rows.values.filter { it.fileId == fileId }.maxByOrNull { it.createdAt }
     override suspend fun findAll(): List<PendingUploadEntity> = rows.values.sortedBy { it.createdAt }
+    override suspend fun findAllByStatus(status: String): List<PendingUploadEntity> =
+        rows.values.filter { it.status == status }.sortedBy { it.createdAt }
+    override suspend fun findAllWithBaseVersionId(): List<PendingUploadEntity> =
+        rows.values.filter { it.baseVersionId != null }
     override fun observeAll(): kotlinx.coroutines.flow.Flow<List<PendingUploadEntity>> =
         kotlinx.coroutines.flow.flowOf(rows.values.sortedBy { it.createdAt })
     override suspend fun setLastSuccessfulChunk(uploadId: String, index: Int) {
@@ -943,10 +1119,13 @@ private class FakePendingUploadDao : PendingUploadDao {
     override suspend fun setLastErrorCode(uploadId: String, code: String?) {
         rows[uploadId] = rows[uploadId]!!.copy(lastErrorCode = code)
     }
+    override suspend fun setStatus(uploadId: String, status: String) {
+        rows[uploadId]?.let { rows[uploadId] = it.copy(status = status) }
+    }
     override suspend fun delete(uploadId: String) { rows.remove(uploadId) }
 }
 
-private class FakeDeviceInfoProvider(
+internal class FakeDeviceInfoProvider(
     private val deviceName: String,
 ) : DeviceInfoProvider {
     override fun getDeviceInfo(): DeviceInfo =
@@ -957,7 +1136,7 @@ private class FakeDeviceInfoProvider(
         )
 }
 
-private class FakeBackgroundUploadScheduler : BackgroundUploadScheduler {
+internal class FakeBackgroundUploadScheduler : BackgroundUploadScheduler {
     val enqueueCalls = mutableListOf<String>()
     val cancelCalls = mutableListOf<String>()
     var cancelAllUploadsCallCount: Int = 0
@@ -984,7 +1163,7 @@ private class FakeBackgroundUploadScheduler : BackgroundUploadScheduler {
     ) = Unit
 }
 
-private class FakeUploadApiService : UploadApiService(io.ktor.client.HttpClient { }) {
+internal class FakeUploadApiService : UploadApiService(io.ktor.client.HttpClient { }) {
     var initiateResponse: Result<InitiateUploadResponse, DataError> = Result.Failure(DataError.Remote.UNKNOWN)
     var completeResponse: Result<CompleteUploadDto, DataError> = Result.Failure(DataError.Remote.UNKNOWN)
     var statusResponse: Result<UploadStatusDto, DataError.Remote> = Result.Failure(DataError.Remote.UNKNOWN)
@@ -1037,3 +1216,45 @@ private class FakeUploadApiService : UploadApiService(io.ktor.client.HttpClient 
     override suspend fun cancel(uploadId: String): com.plcoding.foldio.core.domain.util.EmptyResult<DataError.Remote> =
         Result.Success(Unit)
 }
+
+/**
+ * Recording [com.plcoding.foldio.conflicts.domain.ConflictRepository] used to
+ * verify D2 Path II call shape. Only `synthesizeDeletedElsewhere` is exercised
+ * by these tests; every other method is a no-op.
+ */
+internal class RecordingConflictRepository : com.plcoding.foldio.conflicts.domain.ConflictRepository {
+    val synthesizeCalls: MutableList<String> = mutableListOf()
+
+    /** Tunable behaviour for the synthesize entry point. */
+    var nextSynthesizeResult: Result<com.plcoding.foldio.conflicts.domain.ConflictStatus, com.plcoding.foldio.conflicts.domain.ConflictResolutionError> =
+        Result.Success(com.plcoding.foldio.conflicts.domain.ConflictStatus.CONFLICT)
+    var throwOnSynthesize: Boolean = false
+
+    override suspend fun upsertConflict(conflict: com.plcoding.foldio.conflicts.domain.ConflictRecord) = Unit
+    override suspend fun deleteConflict(fileId: String) = Unit
+    override fun observeConflicts() = kotlinx.coroutines.flow.flowOf(emptyList<com.plcoding.foldio.conflicts.domain.ConflictRecord>())
+    override suspend fun keepMine(fileId: String) = Result.Success(Unit)
+    override suspend fun discardLocal(fileId: String) = Result.Success(Unit)
+    override suspend fun saveAsNew(fileId: String) = Result.Success(Unit)
+    override suspend fun synthesizeDeletedElsewhere(fileId: String): Result<com.plcoding.foldio.conflicts.domain.ConflictStatus, com.plcoding.foldio.conflicts.domain.ConflictResolutionError> {
+        synthesizeCalls += fileId
+        if (throwOnSynthesize) error("simulated synthesize failure")
+        return nextSynthesizeResult
+    }
+
+    /** Records every D1 synthesis call so tests can assert the 409 path fires. */
+    val recordEditEditCalls: MutableList<String> = mutableListOf()
+    override suspend fun recordEditEditConflict(
+        fileId: String,
+        theirsVersionId: String,
+        mineVersionId: String?,
+        mineDeviceName: String?,
+        theirsDeviceName: String?,
+        mineSizeBytes: Long?,
+        theirsSizeBytes: Long?,
+    ): Result<Unit, com.plcoding.foldio.conflicts.domain.ConflictResolutionError> {
+        recordEditEditCalls += fileId
+        return Result.Success(Unit)
+    }
+}
+

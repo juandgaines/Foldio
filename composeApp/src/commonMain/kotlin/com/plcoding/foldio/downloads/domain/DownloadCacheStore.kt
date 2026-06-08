@@ -1,4 +1,4 @@
-package com.plcoding.foldio.downloads.data
+package com.plcoding.foldio.downloads.domain
 
 /**
  * Durable encrypted-at-rest store for downloaded ciphertext envelopes

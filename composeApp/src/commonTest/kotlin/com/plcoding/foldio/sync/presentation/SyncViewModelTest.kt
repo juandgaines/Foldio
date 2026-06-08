@@ -1337,6 +1337,7 @@ private class FakeUploadRepository : UploadRepository {
         baseVersionId: String?,
         keepBothToken: String?,
         existingFileId: String?,
+        overwrite: Boolean,
     ): Result<String, UploadError> = Result.Success("upload-id")
 
     override suspend fun uploadBatch(
@@ -1557,6 +1558,29 @@ private class FakeConflictRepository(
 
     override suspend fun upsertConflict(conflict: ConflictRecord) = Unit
     override suspend fun deleteConflict(fileId: String) = Unit
+
+    override suspend fun keepMine(fileId: String) =
+        com.plcoding.foldio.core.domain.util.Result.Success(Unit)
+
+    override suspend fun discardLocal(fileId: String) =
+        com.plcoding.foldio.core.domain.util.Result.Success(Unit)
+
+    override suspend fun saveAsNew(fileId: String) =
+        com.plcoding.foldio.core.domain.util.Result.Success(Unit)
+
+    override suspend fun synthesizeDeletedElsewhere(fileId: String) =
+        com.plcoding.foldio.core.domain.util.Result.Success(
+            com.plcoding.foldio.conflicts.domain.ConflictStatus.NO_CONFLICT,
+        )
+    override suspend fun recordEditEditConflict(
+        fileId: String,
+        theirsVersionId: String,
+        mineVersionId: String?,
+        mineDeviceName: String?,
+        theirsDeviceName: String?,
+        mineSizeBytes: Long?,
+        theirsSizeBytes: Long?,
+    ) = com.plcoding.foldio.core.domain.util.Result.Success(Unit)
 }
 
 /**
@@ -1570,7 +1594,7 @@ private fun conflictRecord(
 ): ConflictRecord = ConflictRecord(
     fileId = fileId,
     mineVersionId = "mine-$fileId",
-    theirsVersionId = "theirs-$fileId",
+    detection = ConflictRecord.Detection.EditEdit(theirsVersionId = "theirs-$fileId"),
     kind = null,
     status = status,
     detectedAt = "1970-01-01T00:00:00Z",

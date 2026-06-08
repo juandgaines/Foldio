@@ -82,6 +82,8 @@ import foldio.composeapp.generated.resources.sync_chip_all
 import foldio.composeapp.generated.resources.sync_conflict_row_a11y
 import foldio.composeapp.generated.resources.sync_conflict_supporting
 import foldio.composeapp.generated.resources.sync_conflict_unknown_file
+import foldio.composeapp.generated.resources.sync_conflicts_banner_plural
+import foldio.composeapp.generated.resources.sync_conflicts_banner_singular
 import foldio.composeapp.generated.resources.sync_conflicts_section
 import foldio.composeapp.generated.resources.sync_conflicts_section_count
 import foldio.composeapp.generated.resources.sync_status_conflict
@@ -268,11 +270,23 @@ fun SyncScreenContent(
         // WARN-2: retry-enqueue failures surface via SyncEvent.ShowError →
         // showSnackbar(FoldioSnackbarVisuals(kind = ERROR)). Route through the DS
         // FoldioSnackbar so the error chrome matches the rest of the app.
+        // AC-W5p-B-048: foreground conflict-detected snackbar carries an
+        // actionLabel ("Resolve"); wire it into the DS atom's SnackbarAction
+        // slot so the button renders. `performAction()` resumes the
+        // showSnackbar() call with SnackbarResult.ActionPerformed which the
+        // host (HomeNavGraph) translates into navigation.
         snackbarContent = { data ->
             val kind = (data.visuals as? FoldioSnackbarVisuals)?.kind ?: FoldioSnackbarKind.INFO
+            val actionLabel = data.visuals.actionLabel
             FoldioSnackbar(
                 message = data.visuals.message,
                 kind = kind,
+                action = actionLabel?.let { label ->
+                    com.plcoding.foldio.core.designsystem.components.SnackbarAction(
+                        label = label,
+                        onClick = { data.performAction() },
+                    )
+                },
             )
         },
         topBar = {
@@ -630,6 +644,26 @@ private fun LazyListScope.conflictsSection(
     onAction: (SyncAction) -> Unit,
 ) {
     if (conflicts.isEmpty()) return
+    // AC-W5p-B-047 / design cache §5: a Warning inline-card sits above the
+    // section header whenever at least one conflict is open. Same DS atom the
+    // PAUSED / OFFLINE connectivity banners use — kind=WARNING (amber), not
+    // ERROR (red), per the conflict-vs-failed colour contract documented in
+    // SyncConflictItem.
+    item(key = "conflicts-banner") {
+        val bannerText = if (conflicts.size == 1) {
+            stringResource(Res.string.sync_conflicts_banner_singular)
+        } else {
+            stringResource(Res.string.sync_conflicts_banner_plural, conflicts.size)
+        }
+        FoldioInlineCard(
+            text = bannerText,
+            kind = InlineCardKind.WARNING,
+            modifier = Modifier
+                .padding(horizontal = 16.dp)
+                .testTag("sync-conflicts-banner")
+                .semantics { contentDescription = bannerText },
+        )
+    }
     item(key = "conflicts-header") {
         SyncSectionHeader(
             label = stringResource(Res.string.sync_conflicts_section),

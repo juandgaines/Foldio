@@ -2,6 +2,7 @@ package com.plcoding.foldio.downloads.data
 
 import android.content.Context
 import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
+import com.plcoding.foldio.downloads.domain.DownloadCacheStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext

@@ -4,10 +4,12 @@ import com.plcoding.foldio.upload.domain.UploadProgressObserver
 
 import com.plcoding.foldio.core.database.FoldioDatabase
 import com.plcoding.foldio.core.presentation.batch.GlobalBatchUploadSheetViewModel
+import com.plcoding.foldio.filemanagement.data.FileItemCheckerImpl
 import com.plcoding.foldio.filemanagement.data.FileRepositoryImpl
 import com.plcoding.foldio.filemanagement.data.FilesApiService
 import com.plcoding.foldio.filemanagement.data.ItemPathResolverImpl
 import com.plcoding.foldio.filemanagement.data.RecentSearchesRepositoryImpl
+import com.plcoding.foldio.filemanagement.domain.FileItemChecker
 import com.plcoding.foldio.filemanagement.domain.FileRepository
 import com.plcoding.foldio.filemanagement.domain.ItemPathResolver
 import com.plcoding.foldio.filemanagement.domain.RecentSearchesRepository
@@ -27,6 +29,10 @@ import org.koin.dsl.module
 
 val fileManagementModule = module {
     singleOf(::FilesApiService)
+    // EXT-012 — narrow domain probe exposing `GET /files/{id}` to
+    // `sync.data.SyncEventDispatcher`'s D2 Path III reconcile without
+    // leaking the concrete `FilesApiService` cross-feature.
+    singleOf(::FileItemCheckerImpl) bind FileItemChecker::class
     // StorageApiService is bound in CoreModule (shared with Settings + Home —
     // Phase 6c, PR #125 cross-feature-coupling fix).
     singleOf(::FileRepositoryImpl) bind FileRepository::class

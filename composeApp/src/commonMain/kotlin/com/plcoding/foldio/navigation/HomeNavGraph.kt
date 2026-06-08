@@ -15,11 +15,16 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavController
 import androidx.navigation.NavGraphBuilder
 import androidx.navigation.compose.composable
+import androidx.navigation.compose.dialog
 import androidx.navigation.navigation
 import androidx.navigation.toRoute
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.material3.SnackbarResult
 import com.plcoding.foldio.core.presentation.util.ObserveAsEvents
 import foldio.composeapp.generated.resources.Res
+import foldio.composeapp.generated.resources.conflict_detected_foreground_snackbar
+import foldio.composeapp.generated.resources.conflict_detected_foreground_snackbar_generic
+import foldio.composeapp.generated.resources.conflict_resolve_action
 import foldio.composeapp.generated.resources.files_batch_delete_error_plural
 import foldio.composeapp.generated.resources.files_batch_delete_error_singular
 import foldio.composeapp.generated.resources.files_batch_delete_inflight_plural
@@ -34,7 +39,8 @@ import foldio.composeapp.generated.resources.files_batch_move_success
 import foldio.composeapp.generated.resources.file_copy_staged_snackbar
 import foldio.composeapp.generated.resources.file_copy_success
 import foldio.composeapp.generated.resources.file_paste_inflight_snackbar
-import foldio.composeapp.generated.resources.home_download_started
+import foldio.composeapp.generated.resources.external_download_failed
+import foldio.composeapp.generated.resources.snackbar_available_offline_started
 import foldio.composeapp.generated.resources.home_item_deleted
 import foldio.composeapp.generated.resources.home_open_in_files_for_edit
 import foldio.composeapp.generated.resources.home_open_in_files_for_move
@@ -163,11 +169,24 @@ fun NavGraphBuilder.homeNavGraph(navController: NavController) {
                             duration = SnackbarDuration.Short,
                         )
                     }
-                    is HomeEvent.ShowDownloadStartedSnackbar -> {
+                    is HomeEvent.ShowAvailableOfflineStartedSnackbar -> {
                         snackbarHostState.currentSnackbarData?.dismiss()
                         snackbarHostState.showSnackbar(
                             message = getString(
-                                Res.string.home_download_started,
+                                Res.string.snackbar_available_offline_started,
+                                event.displayName,
+                            ),
+                            duration = SnackbarDuration.Short,
+                        )
+                    }
+                    is HomeEvent.ShowDownloadFailedSnackbar -> {
+                        // W5' preview pivot — mirrors the
+                        // `external_download_failed` snackbar from
+                        // FileVersionsViewModel for the SAF Download path.
+                        snackbarHostState.currentSnackbarData?.dismiss()
+                        snackbarHostState.showSnackbar(
+                            message = getString(
+                                Res.string.external_download_failed,
                                 event.displayName,
                             ),
                             duration = SnackbarDuration.Short,
@@ -612,11 +631,21 @@ fun NavGraphBuilder.homeNavGraph(navController: NavController) {
                             duration = SnackbarDuration.Short,
                         )
                     }
-                    is RecentsEvent.ShowDownloadStartedSnackbar -> {
+                    is RecentsEvent.ShowAvailableOfflineStartedSnackbar -> {
                         snackbarHostState.currentSnackbarData?.dismiss()
                         snackbarHostState.showSnackbar(
                             message = getString(
-                                Res.string.home_download_started,
+                                Res.string.snackbar_available_offline_started,
+                                event.displayName,
+                            ),
+                            duration = SnackbarDuration.Short,
+                        )
+                    }
+                    is RecentsEvent.ShowDownloadFailedSnackbar -> {
+                        snackbarHostState.currentSnackbarData?.dismiss()
+                        snackbarHostState.showSnackbar(
+                            message = getString(
+                                Res.string.external_download_failed,
                                 event.displayName,
                             ),
                             duration = SnackbarDuration.Short,
@@ -824,8 +853,25 @@ fun NavGraphBuilder.homeNavGraph(navController: NavController) {
             // handles teardown/re-subscribe — no imperative onStart() call.
             val state by viewModel.state.collectAsStateWithLifecycle()
             val snackbarHostState = remember { SnackbarHostState() }
+            // W5' relay (see ConflictSnackbarRelay KDoc) — drains
+            // resolution-outcome snackbars produced by the modal dialog into
+            // the Sync tab's own SnackbarHost.
+            val conflictResolutionRelay =
+                koinInject<com.plcoding.foldio.conflicts.presentation.ConflictSnackbarRelay>()
+            ObserveAsEvents(conflictResolutionRelay.events) { event ->
+                snackbarHostState.currentSnackbarData?.dismiss()
+                snackbarHostState.showSnackbar(
+                    FoldioSnackbarVisuals(
+                        message = event.message.asStringAsync(),
+                        kind = event.kind,
+                    ),
+                )
+            }
 
             // W5a-3 (WARN-2): surface retry-enqueue failures as an error snackbar.
+            // W5'  (AC-W5p-B-001): conflict-row taps surface the W5' modal dialog.
+            // W5'  (AC-W5p-B-048): foreground SSE conflict-detected → WARNING
+            // snackbar with a "Resolve" action that opens the same modal dialog.
             ObserveAsEvents(viewModel.events) { event ->
                 when (event) {
                     is SyncEvent.ShowError -> {
@@ -837,6 +883,37 @@ fun NavGraphBuilder.homeNavGraph(navController: NavController) {
                             ),
                         )
                     }
+                    is SyncEvent.OpenConflictResolution -> {
+                        navController.navigate(ConflictResolutionRoute(fileId = event.fileId))
+                    }
+                    is SyncEvent.ShowConflictDetectedSnackbar -> {
+                        // Choose parameterised or generic copy depending on whether
+                        // the file name resolved by emit time (file_name_cache hit).
+                        val message = if (event.displayName.isNotBlank()) {
+                            getString(
+                                Res.string.conflict_detected_foreground_snackbar,
+                                event.displayName,
+                            )
+                        } else {
+                            getString(
+                                Res.string.conflict_detected_foreground_snackbar_generic,
+                            )
+                        }
+                        val resolveLabel = getString(Res.string.conflict_resolve_action)
+                        snackbarHostState.currentSnackbarData?.dismiss()
+                        val result = snackbarHostState.showSnackbar(
+                            FoldioSnackbarVisuals(
+                                message = message,
+                                kind = FoldioSnackbarKind.WARNING,
+                                actionLabel = resolveLabel,
+                            ),
+                        )
+                        if (result == SnackbarResult.ActionPerformed) {
+                            navController.navigate(
+                                ConflictResolutionRoute(fileId = event.fileId),
+                            )
+                        }
+                    }
                 }
             }
 
@@ -844,6 +921,49 @@ fun NavGraphBuilder.homeNavGraph(navController: NavController) {
                 state = state,
                 onAction = viewModel::onAction,
                 snackbarHostState = snackbarHostState,
+            )
+        }
+
+        // W5' conflict-resolution modal dialog. Modal route overlaid on top of
+        // the Sync tab — the dialog VM is scoped to this back-stack entry and
+        // re-created when a different fileId opens the dialog.
+        //
+        // Snackbar routing: the dialog has no SnackbarHost of its own. On a
+        // resolution outcome (success or error) the dialog host calls
+        // [com.plcoding.foldio.conflicts.presentation.ConflictResolutionEvent]
+        // callbacks; we re-route them through the global resolutionSnackbarRelay
+        // (a process-singleton Channel injected via Koin) which the SyncRoute
+        // collects into its existing snackbarHostState. Keeping the relay
+        // app-global avoids the back-stack-entry SavedStateHandle dance (and
+        // its UiText.Parcelable hurdle) and keeps the snackbar attached to the
+        // Sync tab where the user's attention is.
+        // REV-001 (P0 fix): the nav-level DialogProperties govern Compose
+        // Navigation's DialogNavigator back-press / scrim-tap handler, which
+        // runs BEFORE the inner BasicAlertDialog's reactive `isLoading` guard.
+        // Hard-coding both flags to `true` here used to bypass the inner
+        // guard and let users dismiss the dialog mid-API-call via system back
+        // (orphaning the in-flight resolution coroutine). Both flags are now
+        // `false` at the nav level so dismissal is owned entirely by the
+        // inner dialog — which already drives DialogProperties reactively from
+        // state.isLoading and only invokes onDismissRequest when safe.
+        dialog<ConflictResolutionRoute>(
+            dialogProperties = DialogProperties(
+                dismissOnBackPress = false,
+                dismissOnClickOutside = false,
+                usePlatformDefaultWidth = false,
+            ),
+        ) { backStackEntry ->
+            val route = backStackEntry.toRoute<ConflictResolutionRoute>()
+            val vm = koinViewModel<com.plcoding.foldio.conflicts.presentation.ConflictResolutionViewModel>(
+                parameters = { parametersOf(route.fileId) },
+            )
+            val relay = koinInject<com.plcoding.foldio.conflicts.presentation.ConflictSnackbarRelay>()
+            com.plcoding.foldio.conflicts.presentation.ConflictResolutionScreen(
+                viewModel = vm,
+                onDismiss = { navController.popBackStack() },
+                onShowSnackbar = { message, kind ->
+                    relay.send(message, kind)
+                },
             )
         }
 
@@ -911,10 +1031,11 @@ fun NavGraphBuilder.homeNavGraph(navController: NavController) {
 
         // Per-file Version History screen (AC-005). The route carries
         // (fileId, fileName); the VM receives them as primitives via
-        // `parametersOf(...)` per `feedback_presentation_patterns`. The
-        // preview-of-past-version surface (AC-005-010) is not yet a
-        // composable destination — the OpenPreview event is a no-op until
-        // the viewer feature lands; presentation contract is complete.
+        // `parametersOf(...)` per `feedback_presentation_patterns`.
+        //
+        // W5' preview pivot — past-version View + Download delegate to the
+        // platform handler via `ExternalEditor.view/download` inside the VM;
+        // no `onOpenPreview` callback is wired any more (closes #165, #172).
         composable<FileVersionsRoute> { backStackEntry ->
             val route = backStackEntry.toRoute<FileVersionsRoute>()
             val viewModel = koinViewModel<FileVersionsViewModel>(
@@ -923,13 +1044,6 @@ fun NavGraphBuilder.homeNavGraph(navController: NavController) {
             FileVersionsScreenRoot(
                 viewModel = viewModel,
                 onNavigateBack = { navController.popBackStack() },
-                onOpenPreview = { _, _ ->
-                    // TODO(file-versioning-preview): wire the past-version
-                    //  preview destination (decrypt-on-access viewer, R5.4 /
-                    //  ADR-019) once the viewer composable lands. For now the
-                    //  dispatch is intentional + observable but the
-                    //  destination route doesn't exist.
-                },
             )
         }
     }

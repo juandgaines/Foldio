@@ -30,7 +30,10 @@ import com.plcoding.foldio.core.preferences.OnboardingPreferencesImpl
 import com.plcoding.foldio.settings.data.AndroidCacheManager
 import com.plcoding.foldio.settings.domain.CacheManager
 import com.plcoding.foldio.downloads.data.AndroidFileDownloadCacheStore
-import com.plcoding.foldio.downloads.data.DownloadCacheStore
+import com.plcoding.foldio.downloads.domain.DownloadCacheStore
+import com.plcoding.foldio.externaledit.data.AndroidEditEnvelopeCacheStore
+import com.plcoding.foldio.externaledit.domain.EditEnvelopeCacheStore
+import com.plcoding.foldio.externaledit.data.EditEnvelopeSweeperScheduler
 import com.plcoding.foldio.externaledit.data.EditTempStore
 import com.plcoding.foldio.externaledit.data.EditTempSweeper
 import com.plcoding.foldio.externaledit.data.ExternalEditCoordinator
@@ -49,6 +52,7 @@ import okio.Path.Companion.toPath
 import org.koin.android.ext.koin.androidContext
 import org.koin.core.module.Module
 import org.koin.dsl.bind
+import org.koin.dsl.binds
 import org.koin.dsl.module
 
 // Onboarding flag (Preferences-backed). Separate file from the session
@@ -153,6 +157,16 @@ actual val platformModule: Module = module {
     // be OS-reclaimable). Stores the encrypted-at-rest download envelope.
     single<DownloadCacheStore> { AndroidFileDownloadCacheStore(androidContext(), get()) }
 
+    // ADR-026 — EditEnvelopeCacheStore Android binding. File-backed under
+    // cacheDir/edit_envelope_cache (NOT filesDir — warm-cache bytes are
+    // re-derivable from /download-url and SHOULD be OS-reclaimable under
+    // storage pressure). Sibling to DownloadCacheStore with deliberately
+    // transient semantics — populated as a side-effect of every successful
+    // ExternalEditCoordinator.resolvePlaintext network leg.
+    single<EditEnvelopeCacheStore> {
+        AndroidEditEnvelopeCacheStore(androidContext(), get())
+    }
+
     // R5.2c — Worker terminal-state observer. ViewModel collects this in
     // onStart() to fire the post-Worker terminal snackbars
     // (UploadCompleted / UploadFailed) per AC-R5-2c-037. The Android
@@ -165,7 +179,18 @@ actual val platformModule: Module = module {
     // Settings (Wave 6) — CacheManager Android binding. Bound here (not in
     // settingsModule) because the actual takes the Android Context to reach
     // `cacheDir`. Operates only on the evictable decrypt-on-access cache.
-    single<CacheManager> { AndroidCacheManager(androidContext(), get()) }
+    single<CacheManager> {
+        AndroidCacheManager(
+            context = androidContext(),
+            // ADR-026 Phase F — Clear cache also drops the warm-cache so
+            // the Settings affordance gives a single knob for ALL transient
+            // caches. Persistent downloads are still managed from Offline
+            // Files only.
+            editEnvelopeCacheStore = get(),
+            editEnvelopeDao = get(),
+            dispatchers = get(),
+        )
+    }
 
     // External-Edit (track D, ADR-020). The DocumentsProvider is OS-instantiated
     // and pulls these from the global Koin context; the ExternalEditor impl
@@ -175,17 +200,60 @@ actual val platformModule: Module = module {
     single {
         ExternalEditCoordinator(
             fileRepository = get(),
+            // VersionRepository drives the past-version View/Download path
+            // (W5' preview pivot — #165 / #172): docIds like
+            // "$fileId#$versionId" resolve plaintext for the requested
+            // historical version, not always currentVersionId.
+            versionRepository = get(),
             downloadCacheStore = get(),
             downloadDao = get(),
+            // ADR-026 Phase I — lazy refresh of pinned files on Edit-open
+            // (pinned + online + server ahead → refresh persistent cache).
+            downloadRepository = get(),
+            networkObserver = get(),
             fileDecryptor = get(),
             fileContentResolver = get(),
             backgroundUploadScheduler = get(),
             editTempStore = get(),
+            // ADR-026 Phase C — warm-cache leg between persistent cache
+            // and network. Side-effect write on every successful network
+            // fetch + opportunistic post-write sweep.
+            editEnvelopeCacheStore = get(),
+            editEnvelopeDao = get(),
+            editEnvelopeSweeper = get(),
+            applicationScope = get(qualifier = ApplicationScopeQualifier),
             dispatchers = get<DispatcherProvider>(),
             logger = get(),
         )
     }
-    single<ExternalEditor> { AndroidExternalEditor(androidContext(), get<BiometricActivityHolder>(), get()) }
+    // SAF save-as bridge for AndroidExternalEditor.download (W5' preview
+    // pivot, closes #172). Process-scoped because the picker launch is bound
+    // to a short-lived Activity, but the editor is a `single` — same
+    // indirection precedent as BiometricActivityHolder.
+    //
+    // Two domain contracts share the same concrete (Koin resolves to the same
+    // instance for both keys):
+    //  - `SaveAsPicker` (EXT-005) — the request surface AndroidExternalEditor
+    //    sees from `domain/`.
+    //  - `ActivitySaveAsBridge` (EXT-018) — the Activity-lifecycle surface
+    //    MainActivity binds onto. Split from `SaveAsPicker` by audience so
+    //    presentation depends on a domain contract, not the data-layer
+    //    concrete; the concrete itself is `internal` to data/.
+    single { com.plcoding.foldio.externaledit.data.SafSaveAsBridge(get()) } binds
+        arrayOf(
+            com.plcoding.foldio.externaledit.domain.SaveAsPicker::class,
+            com.plcoding.foldio.externaledit.domain.ActivitySaveAsBridge::class,
+        )
+    single<ExternalEditor> {
+        AndroidExternalEditor(
+            context = androidContext(),
+            activityHolder = get<BiometricActivityHolder>(),
+            saveAsPicker = get<com.plcoding.foldio.externaledit.domain.SaveAsPicker>(),
+            applicationScope = get(qualifier = ApplicationScopeQualifier),
+            dispatchers = get<DispatcherProvider>(),
+            logger = get(),
+        )
+    }
 
     // Orphan-temp sweep runs at boot: createdAtStart constructs the sweeper
     // during initKoin, whose init launches the directory walk off the main
@@ -197,5 +265,15 @@ actual val platformModule: Module = module {
             applicationScope = get(qualifier = ApplicationScopeQualifier),
             dispatchers = get<DispatcherProvider>(),
         )
+    }
+
+    // ADR-026 §7 — daily periodic Worker that runs the warm-cache sweep on a
+    // 24 h cadence. The scheduler enqueues a `PeriodicWorkRequest` with
+    // `ExistingPeriodicWorkPolicy.KEEP` so re-launches don't churn the
+    // schedule. Bound as `createdAtStart` so registration happens once at
+    // boot — keeps the Worker class `internal` to composeApp (same
+    // visibility discipline as UploadWorker / ExternalEditUploadWorker).
+    single(createdAtStart = true) {
+        EditEnvelopeSweeperScheduler(context = androidContext())
     }
 }

@@ -245,9 +245,17 @@ internal class WorkManagerUploadProgressSource(
                 }
                 .toMap()
 
-            entities.map { entity ->
-                entity.toUploadActivity(workInfoByUploadId[entity.uploadId])
-            }
+            // Rows quarantined for conflict resolution (fix-loop 1k) are owned by
+            // the Conflicts surface — not the Transferring / Failed feed. Filtering
+            // them out at the source prevents the same fileId appearing in BOTH
+            // SyncState.failed AND SyncState.conflicts (the row carries
+            // `lastErrorCode = "VERSION_CONFLICT_AT_INITIATE"` which would otherwise
+            // classify it as Failed via toUploadActivity's no-WorkInfo branch).
+            entities
+                .filter { it.status == PendingUploadEntity.STATUS_IN_FLIGHT }
+                .map { entity ->
+                    entity.toUploadActivity(workInfoByUploadId[entity.uploadId])
+                }
         }
 
     /**

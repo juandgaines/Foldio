@@ -27,6 +27,9 @@ import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import foldio.composeapp.generated.resources.Res
+import foldio.composeapp.generated.resources.external_view_failed
+import foldio.composeapp.generated.resources.external_view_no_app
 
 /**
  * W7 standalone Recents tab ViewModel.
@@ -71,6 +74,13 @@ class RecentsViewModel(
      * destination); the user navigates to Files to consume the clipboard.
      */
     private val copyClipboard: CopyClipboard,
+    /**
+     * W5' preview pivot (#179) — single-tap on a Recents row launches the
+     * platform handler via [com.plcoding.foldio.externaledit.domain.ExternalEditor.view].
+     * Folders are not surfaced in Recents in practice; if encountered the
+     * tap falls through to the legacy `NavigateToItem` event.
+     */
+    private val externalEditor: com.plcoding.foldio.externaledit.domain.ExternalEditor,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(RecentsState())
@@ -119,16 +129,7 @@ class RecentsViewModel(
 
     fun onAction(action: RecentsAction) {
         when (action) {
-            is RecentsAction.OnItemClick -> {
-                viewModelScope.launch {
-                    eventChannel.send(
-                        RecentsEvent.NavigateToItem(
-                            itemId = action.item.id,
-                            parentId = action.item.parentId,
-                        )
-                    )
-                }
-            }
+            is RecentsAction.OnItemClick -> launchExternalView(action.item)
             RecentsAction.Refresh -> {
                 // Emit a refresh tick; the screen's LaunchedEffect calls
                 // `items.refresh()` on receipt. Calling `items.refresh()`
@@ -144,6 +145,7 @@ class RecentsViewModel(
                 _state.update { it.copy(selectedItemForActions = null) }
             is RecentsAction.OnItemCopyClick -> onItemCopyClick(action.item)
             is RecentsAction.OnItemDownloadClick -> onItemDownloadClick(action.item)
+            is RecentsAction.OnItemAvailableOfflineClick -> onItemAvailableOfflineClick(action.item)
             is RecentsAction.OnItemDeleteClick -> onItemDeleteClick(action.item)
             is RecentsAction.OnItemShowVersionsClick -> onItemShowVersionsClick(action.item)
             is RecentsAction.OnItemRenameClick -> openInFilesFor(
@@ -180,6 +182,88 @@ class RecentsViewModel(
      * gets immediate confirmation that the clipboard armed — same event
      * across Files / Home / Recents.
      */
+    /**
+     * W5' single-tap pivot (#179) — tapping a Recents row routes a FILE to the
+     * platform handler via [com.plcoding.foldio.externaledit.domain.ExternalEditor.view].
+     * A FOLDER (rare in Recents) falls through to the legacy
+     * [RecentsEvent.NavigateToItem] event so the user still has a path forward.
+     *
+     * Per AC-W5p-A-008: `LAUNCHED` shows no UI; `NO_APP` / `FAILED` surface
+     * snackbar messages via [RecentsEvent.ShowError].
+     */
+    private fun launchExternalView(item: Item) {
+        if (item.type == FileType.FOLDER) {
+            viewModelScope.launch {
+                eventChannel.send(
+                    RecentsEvent.NavigateToItem(itemId = item.id, parentId = item.parentId),
+                )
+            }
+            return
+        }
+        // EXT-002: a file with no `currentVersionId` has nothing viewable —
+        // there is no version on disk OR on the server to open. Previously the
+        // call site coerced this to `""` and dispatched anyway; the SAF docId
+        // then carried an empty version suffix that misrouted as a past-version
+        // open and 404'd silently. Surface the same FAILED snackbar the editor
+        // would have raised, without ever entering the launch path.
+        val currentVersionId = item.currentVersionId
+        if (currentVersionId == null) {
+            viewModelScope.launch {
+                eventChannel.send(
+                    RecentsEvent.ShowError(
+                        com.plcoding.foldio.core.presentation.util.UiText.Resource(
+                            Res.string.external_view_failed,
+                            arrayOf(item.name),
+                        ),
+                    ),
+                )
+            }
+            return
+        }
+        viewModelScope.launch {
+            try {
+                when (
+                    externalEditor.view(
+                        fileId = item.id,
+                        versionId = currentVersionId,
+                        displayName = item.name,
+                        mimeType = item.mimeType ?: RECENTS_DEFAULT_VIEW_MIME_TYPE,
+                        plaintextSize = item.sizeBytes ?: 0L,
+                    )
+                ) {
+                    com.plcoding.foldio.externaledit.domain.ViewLaunchResult.LAUNCHED -> Unit
+                    com.plcoding.foldio.externaledit.domain.ViewLaunchResult.NO_APP ->
+                        eventChannel.send(
+                            RecentsEvent.ShowError(
+                                com.plcoding.foldio.core.presentation.util.UiText.Resource(
+                                    Res.string.external_view_no_app,
+                                ),
+                            ),
+                        )
+                    com.plcoding.foldio.externaledit.domain.ViewLaunchResult.FAILED ->
+                        eventChannel.send(
+                            RecentsEvent.ShowError(
+                                com.plcoding.foldio.core.presentation.util.UiText.Resource(
+                                    Res.string.external_view_failed,
+                                    arrayOf(item.name),
+                                ),
+                            ),
+                        )
+                }
+            } catch (e: Throwable) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                eventChannel.send(
+                    RecentsEvent.ShowError(
+                        com.plcoding.foldio.core.presentation.util.UiText.Resource(
+                            Res.string.external_view_failed,
+                            arrayOf(item.name),
+                        ),
+                    ),
+                )
+            }
+        }
+    }
+
     private fun onItemCopyClick(item: Item) {
         _state.update { it.copy(selectedItemForActions = null) }
         copyClipboard.stage(
@@ -196,16 +280,61 @@ class RecentsViewModel(
         }
     }
 
+    /**
+     * W5' preview pivot — kebab Download is now an SAF export via
+     * [com.plcoding.foldio.externaledit.domain.ExternalEditor.download], NOT a
+     * pin to the internal cache. Mirrors `launchExternalDownload` in
+     * `FileVersionsViewModel:359` — LAUNCHED / CANCELLED silent, FAILED
+     * surfaces the `external_download_failed` snackbar. The internal-cache pin
+     * is now [onItemAvailableOfflineClick].
+     */
     private fun onItemDownloadClick(item: Item) {
+        _state.update { it.copy(selectedItemForActions = null) }
+        if (item.type == FileType.FOLDER) return
+        val versionId = item.currentVersionId ?: return
+        val mimeType = item.mimeType ?: RECENTS_DEFAULT_VIEW_MIME_TYPE
+        val plaintextSize = item.sizeBytes ?: 0L
+        viewModelScope.launch {
+            try {
+                when (
+                    externalEditor.download(
+                        fileId = item.id,
+                        versionId = versionId,
+                        displayName = item.name,
+                        mimeType = mimeType,
+                        plaintextSize = plaintextSize,
+                    )
+                ) {
+                    com.plcoding.foldio.externaledit.domain.DownloadLaunchResult.LAUNCHED -> Unit
+                    com.plcoding.foldio.externaledit.domain.DownloadLaunchResult.CANCELLED -> Unit
+                    com.plcoding.foldio.externaledit.domain.DownloadLaunchResult.FAILED ->
+                        eventChannel.send(RecentsEvent.ShowDownloadFailedSnackbar(item.name))
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                eventChannel.send(RecentsEvent.ShowDownloadFailedSnackbar(item.name))
+            }
+        }
+    }
+
+    /**
+     * W5' preview pivot — "Available offline" pins the file to
+     * `files/download_cipher_cache/` via [DownloadRepository.queueDownload].
+     * The Sync feed (ADR-018) is the progress + failure surface; only the
+     * up-front "Downloading for offline access" snackbar fires here.
+     */
+    private fun onItemAvailableOfflineClick(item: Item) {
         _state.update { it.copy(selectedItemForActions = null) }
         if (item.type == FileType.FOLDER) return
         val versionId = item.currentVersionId ?: return
         viewModelScope.launch {
             try {
                 downloadRepository.queueDownload(item.id, versionId, item.name)
-                eventChannel.send(RecentsEvent.ShowDownloadStartedSnackbar(item.name))
-            } catch (e: Throwable) {
-                if (e is kotlinx.coroutines.CancellationException) throw e
+                eventChannel.send(RecentsEvent.ShowAvailableOfflineStartedSnackbar(item.name))
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Throwable) {
                 // Best-effort — the Sync feed surfaces a failed download row.
             }
         }
@@ -249,5 +378,15 @@ class RecentsViewModel(
     ) {
         _state.update { it.copy(selectedItemForActions = null) }
         viewModelScope.launch { eventChannel.send(eventFactory(item.id, item.parentId)) }
+    }
+
+    private companion object {
+        /**
+         * Fallback MIME type when an [Item.mimeType] is null — mirrors the
+         * FileBrowser external-edit fallback. `application/octet-stream` lets
+         * the Android picker fall back to a chooser of any installed app
+         * rather than NO_APP-ing immediately.
+         */
+        const val RECENTS_DEFAULT_VIEW_MIME_TYPE = "application/octet-stream"
     }
 }

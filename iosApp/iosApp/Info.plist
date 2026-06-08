@@ -20,6 +20,7 @@
 	<key>BGTaskSchedulerPermittedIdentifiers</key>
 	<array>
 		<string>com.plcoding.foldio.upload</string>
+		<string>com.plcoding.foldio.editEnvelopeSweep</string>
 	</array>
 	<key>UIBackgroundModes</key>
 	<array>

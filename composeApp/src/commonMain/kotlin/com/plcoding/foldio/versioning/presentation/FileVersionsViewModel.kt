@@ -12,10 +12,18 @@ import com.plcoding.foldio.core.presentation.util.UiText
 import com.plcoding.foldio.core.presentation.util.formatFileSize
 import com.plcoding.foldio.core.presentation.util.formatRelativeTime
 import com.plcoding.foldio.core.presentation.util.toUiText
+import com.plcoding.foldio.externaledit.domain.DownloadLaunchResult
+import com.plcoding.foldio.externaledit.domain.ExternalEditor
+import com.plcoding.foldio.externaledit.domain.ViewLaunchResult
+import com.plcoding.foldio.filemanagement.domain.FileRepository
 import com.plcoding.foldio.versioning.domain.Version
 import com.plcoding.foldio.versioning.domain.VersionError
 import com.plcoding.foldio.versioning.domain.VersionRepository
 import foldio.composeapp.generated.resources.Res
+import foldio.composeapp.generated.resources.external_download_failed
+import foldio.composeapp.generated.resources.external_view_failed
+import foldio.composeapp.generated.resources.external_view_no_app
+import foldio.composeapp.generated.resources.external_view_offline_unavailable
 import foldio.composeapp.generated.resources.versions_label
 import foldio.composeapp.generated.resources.versions_snackbar_cleanup_done
 import foldio.composeapp.generated.resources.versions_snackbar_cleanup_done_one
@@ -59,6 +67,8 @@ internal class FileVersionsViewModel(
     private val fileName: String,
     private val versionRepository: VersionRepository,
     private val networkObserver: NetworkObserver,
+    private val externalEditor: ExternalEditor,
+    private val fileRepository: FileRepository,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(
@@ -188,8 +198,8 @@ internal class FileVersionsViewModel(
 
     private fun onRowClick(version: Version) {
         // Tapping the current version row is a no-op (current bytes are
-        // accessible via the file browser viewer). Past versions go through
-        // the read-only preview surface per AC-005-010.
+        // accessible via the file browser viewer). Past versions delegate to
+        // an external viewer per W5' preview pivot (AC-W5p-A-008; closes #165).
         if (version.isCurrent) return
         if (_state.value.isOffline) {
             // OFF-003: preview is only available offline if bytes are cached.
@@ -197,13 +207,15 @@ internal class FileVersionsViewModel(
             // offline rationale conservatively until that lands.
             dispatch(
                 FileVersionsEvent.ShowSnackbar(
-                    UiText.Resource(Res.string.versions_snackbar_preview_offline),
+                    UiText.Resource(Res.string.external_view_offline_unavailable),
                     FoldioSnackbarKind.INFO,
                 ),
             )
             return
         }
-        dispatch(FileVersionsEvent.OpenPreview(fileId = fileId, versionId = version.id))
+        viewModelScope.launch {
+            launchExternalView(version)
+        }
     }
 
     private fun togglePin(version: Version) {
@@ -264,22 +276,131 @@ internal class FileVersionsViewModel(
     }
 
     private fun onDownloadVersion(version: Version) {
-        // Surfaced per design cache §5.2 row 2 — Figma includes the action,
-        // and the backend reuses the same /download-url endpoint as preview.
-        // The Downloads queue (W5b) consumes this; until that pipe is wired,
-        // route through the same preview event. The design-cache flag this
-        // as an open question (§11 row 3); we ship the dispatch path now.
+        // W5' preview pivot — Download routes through ExternalEditor.download
+        // (ACTION_CREATE_DOCUMENT save-as) per AC-W5p-A-010; closes #172.
         _state.update { it.copy(selectedVersion = null) }
         if (_state.value.isOffline) {
             dispatch(
                 FileVersionsEvent.ShowSnackbar(
-                    UiText.Resource(Res.string.versions_snackbar_preview_offline),
+                    UiText.Resource(Res.string.external_view_offline_unavailable),
                     FoldioSnackbarKind.INFO,
                 ),
             )
             return
         }
-        dispatch(FileVersionsEvent.OpenPreview(fileId = fileId, versionId = version.id))
+        viewModelScope.launch {
+            launchExternalDownload(version)
+        }
+    }
+
+    /**
+     * Launch the external viewer for [version]. Resolves the mimeType from the
+     * cached `Item` (the same value the file-browser viewer / edit flow reads),
+     * defaulting to an opaque binary type when the metadata is missing — the
+     * Android impl already falls back to the wildcard MIME type when the system
+     * can't match a specific viewer (mirrors `FileBrowserViewModel.editFile`).
+     *
+     * Per AC-W5p-A-008: `LAUNCHED` surfaces NO snackbar (the viewer takes
+     * foreground); `NO_APP` surfaces `external_view_no_app`; `FAILED` surfaces
+     * the generic `external_view_failed` template parameterised with the
+     * filename.
+     */
+    private suspend fun launchExternalView(version: Version) {
+        val item = fileRepository.getCachedItem(fileId)
+        val mimeType = item?.mimeType ?: DEFAULT_VIEW_MIME_TYPE
+        val displayName = item?.name ?: fileName
+        try {
+            when (
+                externalEditor.view(
+                    fileId = fileId,
+                    versionId = version.id,
+                    displayName = displayName,
+                    mimeType = mimeType,
+                    plaintextSize = version.plaintextSize,
+                )
+            ) {
+                ViewLaunchResult.LAUNCHED -> Unit
+                ViewLaunchResult.NO_APP -> dispatch(
+                    FileVersionsEvent.ShowSnackbar(
+                        UiText.Resource(Res.string.external_view_no_app),
+                        FoldioSnackbarKind.ERROR,
+                    ),
+                )
+                ViewLaunchResult.FAILED -> dispatch(
+                    FileVersionsEvent.ShowSnackbar(
+                        UiText.Resource(
+                            Res.string.external_view_failed,
+                            arrayOf(displayName),
+                        ),
+                        FoldioSnackbarKind.ERROR,
+                    ),
+                )
+            }
+        } catch (e: Throwable) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            dispatch(
+                FileVersionsEvent.ShowSnackbar(
+                    UiText.Resource(
+                        Res.string.external_view_failed,
+                        arrayOf(displayName),
+                    ),
+                    FoldioSnackbarKind.ERROR,
+                ),
+            )
+        }
+    }
+
+    /**
+     * Launch the SAF save-as flow for [version]. Same fallback pattern as
+     * [launchExternalView]; `LAUNCHED` and `CANCELLED` surface no snackbar
+     * (success and "user dismissed picker" are both non-failures), `FAILED`
+     * surfaces `external_download_failed` parameterised with the filename.
+     */
+    private suspend fun launchExternalDownload(version: Version) {
+        val item = fileRepository.getCachedItem(fileId)
+        val mimeType = item?.mimeType ?: DEFAULT_VIEW_MIME_TYPE
+        val originalName = item?.name ?: fileName
+        // Device-test 2.4: SAF save-as pre-fills the picker with this string.
+        // Suffix with the version number ("v1 = oldest, vN = current" per
+        // Version.versionNumber, monotonic per the spec) so users can keep
+        // multiple historical versions distinct in their Downloads folder.
+        // Applies to every download from the file-versions screen, including
+        // the current version, for naming consistency across the list.
+        val displayName = versionedDisplayName(originalName, version.versionNumber)
+        try {
+            when (
+                externalEditor.download(
+                    fileId = fileId,
+                    versionId = version.id,
+                    displayName = displayName,
+                    mimeType = mimeType,
+                    plaintextSize = version.plaintextSize,
+                )
+            ) {
+                DownloadLaunchResult.LAUNCHED -> Unit
+                DownloadLaunchResult.CANCELLED -> Unit
+                DownloadLaunchResult.FAILED -> dispatch(
+                    FileVersionsEvent.ShowSnackbar(
+                        UiText.Resource(
+                            Res.string.external_download_failed,
+                            arrayOf(displayName),
+                        ),
+                        FoldioSnackbarKind.ERROR,
+                    ),
+                )
+            }
+        } catch (e: Throwable) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            dispatch(
+                FileVersionsEvent.ShowSnackbar(
+                    UiText.Resource(
+                        Res.string.external_download_failed,
+                        arrayOf(displayName),
+                    ),
+                    FoldioSnackbarKind.ERROR,
+                ),
+            )
+        }
     }
 
     private fun onRestoreVersion(version: Version) {
@@ -445,6 +566,15 @@ internal class FileVersionsViewModel(
         private const val SUBSCRIPTION_TIMEOUT_MS = 5_000L
 
         /**
+         * Fallback MIME type when the cached `Item.mimeType` is null — mirrors
+         * the [com.plcoding.foldio.filemanagement.presentation.browser.FileBrowserViewModel]
+         * fallback used for the Edit path. `application/octet-stream` lets the
+         * Android picker fall back to a chooser of any installed app rather
+         * than NO_APP-ing immediately.
+         */
+        private const val DEFAULT_VIEW_MIME_TYPE = "application/octet-stream"
+
+        /**
          * Format [Version.versionNumber] into the localised `vN` [UiText].
          *
          * EXT-2 (Phase 6d fix-loop) — returns [UiText.Resource] rather than a
@@ -480,6 +610,36 @@ internal class FileVersionsViewModel(
 
     private fun dispatch(event: FileVersionsEvent) {
         viewModelScope.launch { eventChannel.send(event) }
+    }
+}
+
+/**
+ * Append `-v<N>` before the last `.` (or to the end when there's no extension)
+ * so SAF save-as pre-fills with a version-tagged filename.
+ *
+ * Device-test 2.4 — without this suffix, every past-version Download pre-filled
+ * the original `Markdown.md`, forcing users to rename in the picker to avoid
+ * clobbering each other in the Downloads folder. Applies to current and past
+ * versions alike for naming consistency across the file-versions screen (the
+ * user explicitly chose "always suffix").
+ *
+ * Conventions:
+ *  - `Markdown.md`     v1 → `Markdown-v1.md`
+ *  - `Makefile`        v1 → `Makefile-v1`           (no extension)
+ *  - `archive.tar.gz`  v1 → `archive.tar-v1.gz`     (last dot wins — Unix)
+ *  - `.bashrc`         v1 → `.bashrc-v1`            (leading-dot dotfile; the
+ *    `dot >= 1` guard treats it as a no-extension name, preserving the dot.)
+ *
+ * File-level `internal` so unit tests can target the pure function directly
+ * without standing up the whole VM.
+ */
+internal fun versionedDisplayName(originalName: String, versionNumber: Int): String {
+    val dot = originalName.lastIndexOf('.')
+    val suffix = "-v$versionNumber"
+    return if (dot in 1 until originalName.length - 1) {
+        originalName.substring(0, dot) + suffix + originalName.substring(dot)
+    } else {
+        originalName + suffix
     }
 }
 

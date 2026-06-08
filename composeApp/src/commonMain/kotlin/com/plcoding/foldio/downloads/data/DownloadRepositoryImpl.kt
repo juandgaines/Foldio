@@ -6,9 +6,12 @@ import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.Result
 import com.plcoding.foldio.downloads.data.database.DownloadDao
 import com.plcoding.foldio.downloads.data.database.DownloadEntity
+import com.plcoding.foldio.downloads.domain.DownloadCacheStore
 import com.plcoding.foldio.downloads.domain.DownloadRepository
 import com.plcoding.foldio.downloads.domain.DownloadState
 import com.plcoding.foldio.downloads.domain.DownloadStatus
+import com.plcoding.foldio.externaledit.data.database.EditEnvelopeDao
+import com.plcoding.foldio.externaledit.domain.EditEnvelopeCacheStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -48,6 +51,8 @@ internal class DownloadRepositoryImpl(
     private val apiService: DownloadApiService,
     private val downloadDao: DownloadDao,
     private val cacheStore: DownloadCacheStore,
+    private val editEnvelopeCacheStore: EditEnvelopeCacheStore,
+    private val editEnvelopeDao: EditEnvelopeDao,
     private val dispatchers: DispatcherProvider,
     private val clock: Clock = Clock.System,
 ) : DownloadRepository {
@@ -74,6 +79,38 @@ internal class DownloadRepositoryImpl(
 
         val now = clock.now().toEpochMilliseconds()
         val downloadId = existing?.downloadId ?: Uuid.random().toString()
+
+        // ADR-026 §1 + Phase E — pin elevation. If the warm cache already
+        // holds the exact (fileId, versionId) the user is pinning, promote
+        // those bytes into the persistent cache instead of re-fetching
+        // from the network. Saves a round-trip for files the user opened
+        // for Edit and then explicitly chose to Download.
+        //
+        // The warm entry's `wrappedDek` and `byteSize` carry over; we
+        // recompute `plaintextSize` from the envelope size to match
+        // [queueDownload]'s COMPLETED upsert below. After the persistent
+        // write commits, the warm row + file are deleted — they're now
+        // duplicated in the persistent cache and there's no value in
+        // keeping the parallel entry.
+        val warmRow = editEnvelopeDao.byFileVersion(fileId, versionId)
+        if (warmRow != null && warmRow.wrappedDek.isNotEmpty()) {
+            val warmBytes = editEnvelopeCacheStore.read(fileId, versionId)
+            if (warmBytes != null) {
+                val elevated = elevateWarmToPersistent(
+                    downloadId = downloadId,
+                    fileId = fileId,
+                    versionId = versionId,
+                    displayName = displayName,
+                    envelope = warmBytes,
+                    wrappedDek = warmRow.wrappedDek,
+                    createdAt = existing?.createdAt ?: now,
+                    lastAccessedAt = existing?.lastAccessedAt,
+                )
+                if (elevated) return Result.Success(Unit)
+                // else fall through to the regular fetch path — the
+                // helper logged + restored state before returning false.
+            }
+        }
 
         downloadDao.upsert(
             DownloadEntity(
@@ -149,6 +186,94 @@ internal class DownloadRepositoryImpl(
         return Result.Success(Unit)
     }
 
+    @OptIn(ExperimentalUuidApi::class)
+    override suspend fun refreshDownload(
+        fileId: String,
+        newVersionId: String,
+    ): Result<Unit, DataError> {
+        val existing = downloadDao.byFileId(fileId)
+        if (existing == null) {
+            // No pin to refresh — caller should use queueDownload instead.
+            // Returning Success keeps the call site simple (Phase I just
+            // calls and moves on); a missing pin means the user never
+            // explicitly downloaded the file, so the warm-cache leg of
+            // resolvePlaintext takes over.
+            return Result.Success(Unit)
+        }
+        if (existing.versionId == newVersionId &&
+            existing.state == DownloadState.COMPLETED.name
+        ) {
+            // Pin already at the requested version — no-op.
+            return Result.Success(Unit)
+        }
+
+        // Stash the previous versionId so we can drop its cached bytes
+        // after the new ones land (the persistent cache is keyed on
+        // (fileId, versionId), so the new write doesn't clobber the
+        // old file — eviction has to be explicit).
+        val previousVersionId = existing.versionId
+
+        val (envelope, wrappedDek) = when (val fetched = fetchWithUrlRefresh(fileId, newVersionId)) {
+            is Result.Success -> fetched.data.ciphertext to fetched.data.wrappedDek
+            is Result.Failure -> {
+                // Refresh failure — leave the existing pin alone (the user
+                // can still open the old version offline). Don't mark
+                // FAILED; that would imply the original download broke.
+                return Result.Failure(fetched.error)
+            }
+        }
+
+        val handle = try {
+            cacheStore.write(fileId, newVersionId, envelope)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            return Result.Failure(DataError.Local.DISK_FULL)
+        }
+        val plaintextSize = plaintextSizeFromEnvelope(envelope.size.toLong())
+
+        try {
+            downloadDao.upsert(
+                DownloadEntity(
+                    downloadId = existing.downloadId,
+                    fileId = fileId,
+                    versionId = newVersionId,
+                    displayName = existing.displayName,
+                    state = DownloadState.COMPLETED.name,
+                    bytesDownloaded = envelope.size.toLong(),
+                    totalBytes = envelope.size.toLong(),
+                    localCiphertextPath = handle,
+                    sizeBytes = plaintextSize,
+                    createdAt = existing.createdAt,
+                    lastAccessedAt = existing.lastAccessedAt,
+                    errorReason = null,
+                    wrappedDek = wrappedDek,
+                ),
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            return Result.Failure(DataError.Local.UNKNOWN)
+        }
+
+        // Best-effort cleanup of the superseded version's bytes — failure
+        // here just leaves an orphan file on disk (no row points at it
+        // now), which is fine for cleanup-by-uninstall and bounded by the
+        // platform store's own conventions. The previous row was REPLACED
+        // by the upsert above (same downloadId+fileId), so no Room delete
+        // is needed.
+        if (previousVersionId != newVersionId) {
+            try {
+                cacheStore.delete(fileId, previousVersionId)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                // ignore — orphan handled by next pin elevation or app uninstall
+            }
+        }
+        return Result.Success(Unit)
+    }
+
     override suspend fun pauseDownload(fileId: String): Result<Unit, DataError> {
         // v1 has no streaming/resumable transfer, so a "pause" just parks the
         // row in PAUSED; the next queueDownload re-fetches from scratch. The
@@ -172,6 +297,84 @@ internal class DownloadRepositoryImpl(
         val existing = downloadDao.byFileId(fileId) ?: return
         cacheStore.delete(fileId, existing.versionId)
         downloadDao.delete(fileId)
+    }
+
+    /**
+     * Promotes a warm-cache entry to the persistent cache (ADR-026 Phase E).
+     * Returns `true` if the persistent write + Row insert + warm cleanup
+     * all succeed — the caller can short-circuit. Returns `false` on any
+     * failure; the caller falls through to the regular network fetch path.
+     *
+     * Half-success states are intentionally lenient:
+     *  - If the warm cleanup fails after the persistent write commits, the
+     *    next sweeper pass cleans the orphan up. We don't roll back the
+     *    persistent write — it's authoritative now.
+     *  - If the persistent write or Row upsert fails, we fall through to
+     *    the network fetch path which exercises the same code paths and
+     *    will surface the same problem (or recover).
+     */
+    private suspend fun elevateWarmToPersistent(
+        downloadId: String,
+        fileId: String,
+        versionId: String,
+        displayName: String,
+        envelope: ByteArray,
+        wrappedDek: String,
+        createdAt: Long,
+        lastAccessedAt: Long?,
+    ): Boolean {
+        val handle = try {
+            cacheStore.write(fileId, versionId, envelope)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            return false
+        }
+        val plaintextSize = plaintextSizeFromEnvelope(envelope.size.toLong())
+        try {
+            downloadDao.upsert(
+                DownloadEntity(
+                    downloadId = downloadId,
+                    fileId = fileId,
+                    versionId = versionId,
+                    displayName = displayName,
+                    state = DownloadState.COMPLETED.name,
+                    bytesDownloaded = envelope.size.toLong(),
+                    totalBytes = envelope.size.toLong(),
+                    localCiphertextPath = handle,
+                    sizeBytes = plaintextSize,
+                    createdAt = createdAt,
+                    lastAccessedAt = lastAccessedAt,
+                    errorReason = null,
+                    wrappedDek = wrappedDek,
+                ),
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            // Persistent bytes are on disk but Row insert failed — the
+            // sweeper will leave the file (no Row pointing at it) and the
+            // next queueDownload retry will re-write it. Returning false
+            // makes the current call fall through to the network path,
+            // which will re-write the same bytes + Row.
+            return false
+        }
+        // Best-effort warm cleanup — orphan-tolerant.
+        try {
+            editEnvelopeDao.delete(fileId, versionId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            // ignore — sweeper will reap
+        }
+        try {
+            editEnvelopeCacheStore.delete(fileId, versionId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            // ignore — sweeper will reap
+        }
+        return true
     }
 
     private suspend fun markFailed(

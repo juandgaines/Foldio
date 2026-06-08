@@ -40,9 +40,12 @@ import com.plcoding.foldio.upload.domain.UploadRepository
 import com.plcoding.foldio.upload.presentation.toUploadUiText
 import foldio.composeapp.generated.resources.Res
 import foldio.composeapp.generated.resources.batch_upload_too_large_template
+import foldio.composeapp.generated.resources.external_download_failed
 import foldio.composeapp.generated.resources.external_edit_download_failed
 import foldio.composeapp.generated.resources.external_edit_failed
 import foldio.composeapp.generated.resources.external_edit_no_app
+import foldio.composeapp.generated.resources.external_view_failed
+import foldio.composeapp.generated.resources.external_view_no_app
 import foldio.composeapp.generated.resources.external_edit_offline_unavailable
 import foldio.composeapp.generated.resources.files_batch_failed
 import foldio.composeapp.generated.resources.files_batch_move_target_fallback
@@ -370,6 +373,7 @@ class FileBrowserViewModel(
             // W5b / ADR-018/019: queue the file for offline download. Progress
             // surfaces in the unified Sync feed (this VM does not track it).
             is FileBrowserAction.OnDownloadClick -> onDownloadClick(action.item)
+            is FileBrowserAction.OnAvailableOfflineClick -> onAvailableOfflineClick(action.item)
             // Track D (ADR-020): download-gated SAF external-edit round-trip.
             is FileBrowserAction.OnEditClick -> onEditClick(action.item)
             // AC-005-003: open the per-file Version History screen.
@@ -1063,10 +1067,84 @@ class FileBrowserViewModel(
         }
         when (item.type) {
             FileType.FOLDER -> navigateToFolder(item)
-            FileType.REGULAR -> {
-                viewModelScope.launch {
-                    eventChannel.send(FileBrowserEvent.NavigateToFileDetail(item.id))
+            FileType.REGULAR -> launchExternalView(item)
+        }
+    }
+
+    /**
+     * W5' single-tap pivot (#179) — tapping a FILE row routes to the platform
+     * handler via [ExternalEditor.view] (same flow as the Edit action minus
+     * the upload-on-close listener). Folders are unchanged — they still
+     * navigate into the browser via [onItemClick] above. The prior
+     * `FileBrowserEvent.NavigateToFileDetail` event was a no-op in the
+     * NavGraph (no detail screen exists), so this is the first live file-open
+     * surface on the Browser.
+     *
+     * Per AC-W5p-A-008: `LAUNCHED` shows no UI; `NO_APP` surfaces
+     * `external_view_no_app`; `FAILED` surfaces `external_view_failed`
+     * parameterised with the filename. Mirrors the structure of `editFile`.
+     */
+    private fun launchExternalView(item: Item) {
+        // EXT-002: a file with no `currentVersionId` has nothing viewable —
+        // there is no version on disk OR on the server to open. Previously the
+        // call site coerced this to `""` and dispatched anyway; the SAF docId
+        // then carried an empty version suffix that misrouted as a past-version
+        // open and 404'd silently. Surface the same FAILED snackbar the editor
+        // would have raised, without ever entering the launch path.
+        val currentVersionId = item.currentVersionId
+        if (currentVersionId == null) {
+            viewModelScope.launch {
+                eventChannel.send(
+                    FileBrowserEvent.ShowError(
+                        UiText.Resource(
+                            Res.string.external_view_failed,
+                            arrayOf(item.name),
+                        ),
+                    ),
+                )
+            }
+            return
+        }
+        viewModelScope.launch {
+            try {
+                when (
+                    externalEditor.view(
+                        fileId = item.id,
+                        versionId = currentVersionId,
+                        displayName = item.name,
+                        mimeType = item.mimeType ?: DEFAULT_EDIT_MIME_TYPE,
+                        plaintextSize = item.sizeBytes ?: 0L,
+                    )
+                ) {
+                    com.plcoding.foldio.externaledit.domain.ViewLaunchResult.LAUNCHED -> Unit
+                    com.plcoding.foldio.externaledit.domain.ViewLaunchResult.NO_APP ->
+                        eventChannel.send(
+                            FileBrowserEvent.ShowError(
+                                UiText.Resource(
+                                    Res.string.external_view_no_app,
+                                ),
+                            ),
+                        )
+                    com.plcoding.foldio.externaledit.domain.ViewLaunchResult.FAILED ->
+                        eventChannel.send(
+                            FileBrowserEvent.ShowError(
+                                UiText.Resource(
+                                    Res.string.external_view_failed,
+                                    arrayOf(item.name),
+                                ),
+                            ),
+                        )
                 }
+            } catch (e: Throwable) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                eventChannel.send(
+                    FileBrowserEvent.ShowError(
+                        UiText.Resource(
+                            Res.string.external_view_failed,
+                            arrayOf(item.name),
+                        ),
+                    ),
+                )
             }
         }
     }
@@ -1230,17 +1308,73 @@ class FileBrowserViewModel(
     }
 
     /**
-     * W5b / ADR-018/019: queue [item] for offline download (file-actions sheet →
-     * Download). Closes the context sheet first, then idempotently queues via
-     * [DownloadRepository.queueDownload]. Progress + failure surface in the unified
-     * Sync feed (ADR-018), not here — so a `Result.Failure` is swallowed rather
-     * than raised as a browser snackbar (the Sync feed shows the failed row with a
-     * Retry). A folder or an item with no current version (`currentVersionId ==
-     * null`) is not downloadable, so the call is skipped (the sheet still closes).
-     * `CancellationException` propagates so VM teardown cancels cleanly.
+     * W5' preview pivot — kebab Download is now an SAF export via
+     * [ExternalEditor.download], NOT a pin to the internal cache. The
+     * plaintext lands at the user-chosen OS location. Mirrors the past-version
+     * `launchExternalDownload` path in `FileVersionsViewModel:359` —
+     * LAUNCHED / CANCELLED are silent (picker cancellation is a non-failure),
+     * FAILED surfaces an `external_download_failed` error snackbar.
+     * `CancellationException` propagates so VM teardown cancels cleanly. The
+     * internal-cache pin (the OLD body of this method) is now triggered by
+     * [FileBrowserAction.OnAvailableOfflineClick] → [onAvailableOfflineClick].
      */
     private fun onDownloadClick(item: Item) {
         dismissDialogs()
+        if (item.type == FileType.FOLDER) return
+        val versionId = item.currentVersionId ?: return
+        val mimeType = item.mimeType ?: DEFAULT_EDIT_MIME_TYPE
+        val plaintextSize = item.sizeBytes ?: 0L
+        viewModelScope.launch {
+            try {
+                when (
+                    externalEditor.download(
+                        fileId = item.id,
+                        versionId = versionId,
+                        displayName = item.name,
+                        mimeType = mimeType,
+                        plaintextSize = plaintextSize,
+                    )
+                ) {
+                    com.plcoding.foldio.externaledit.domain.DownloadLaunchResult.LAUNCHED -> Unit
+                    com.plcoding.foldio.externaledit.domain.DownloadLaunchResult.CANCELLED -> Unit
+                    com.plcoding.foldio.externaledit.domain.DownloadLaunchResult.FAILED ->
+                        eventChannel.send(
+                            FileBrowserEvent.ShowError(
+                                UiText.Resource(
+                                    Res.string.external_download_failed,
+                                    arrayOf(item.name),
+                                ),
+                            ),
+                        )
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                eventChannel.send(
+                    FileBrowserEvent.ShowError(
+                        UiText.Resource(
+                            Res.string.external_download_failed,
+                            arrayOf(item.name),
+                        ),
+                    ),
+                )
+            }
+        }
+    }
+
+    /**
+     * W5' preview pivot — "Available offline" pins the file's ciphertext to
+     * `files/download_cipher_cache/` via [DownloadRepository.queueDownload].
+     * Same behavior as the pre-pivot Download: progress + failure surface in
+     * the unified Sync feed (ADR-018), so a `Result.Failure` is swallowed
+     * rather than raised as a browser snackbar (the Sync feed shows the failed
+     * row with a Retry). A folder or item with no `currentVersionId` is not
+     * pinnable, so the call is skipped (the sheet still closes).
+     * `CancellationException` propagates so VM teardown cancels cleanly.
+     */
+    private fun onAvailableOfflineClick(item: Item) {
+        dismissDialogs()
+        if (item.type == FileType.FOLDER) return
         val versionId = item.currentVersionId ?: return
         viewModelScope.launch {
             try {
@@ -1248,8 +1382,9 @@ class FileBrowserViewModel(
                 // the Item) so the downloads layer never reaches into the
                 // file-management data layer to resolve it.
                 downloadRepository.queueDownload(item.id, versionId, item.name)
-            } catch (e: Throwable) {
-                if (e is kotlinx.coroutines.CancellationException) throw e
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Throwable) {
                 // Best-effort — the Sync feed surfaces a failed download row.
             }
         }

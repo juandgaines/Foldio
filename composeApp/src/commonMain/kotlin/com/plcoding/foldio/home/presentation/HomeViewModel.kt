@@ -10,6 +10,7 @@ import com.plcoding.foldio.core.domain.util.onFailure
 import com.plcoding.foldio.core.domain.util.onSuccess
 import com.plcoding.foldio.core.presentation.util.toUiText
 import com.plcoding.foldio.downloads.domain.DownloadRepository
+import com.plcoding.foldio.externaledit.domain.DownloadLaunchResult
 import com.plcoding.foldio.filemanagement.domain.FileRepository
 import com.plcoding.foldio.filemanagement.domain.FileType
 import com.plcoding.foldio.filemanagement.domain.Item
@@ -32,6 +33,9 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import foldio.composeapp.generated.resources.Res
+import foldio.composeapp.generated.resources.external_view_failed
+import foldio.composeapp.generated.resources.external_view_no_app
 
 class HomeViewModel(
     private val homeRepository: HomeRepository,
@@ -53,6 +57,13 @@ class HomeViewModel(
      * navigates to Files to consume the clipboard.
      */
     private val copyClipboard: CopyClipboard,
+    /**
+     * W5' preview pivot (#179) — single-tap on a Recents file row delegates
+     * to the platform handler via [ExternalEditor.view]. Folders are not
+     * present on Home; if encountered the handler falls through to the
+     * legacy navigation behavior.
+     */
+    private val externalEditor: com.plcoding.foldio.externaledit.domain.ExternalEditor,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(HomeState())
@@ -113,12 +124,7 @@ class HomeViewModel(
             HomeAction.OnAccountClick -> dispatch(HomeEvent.NavigateToAccount)
             HomeAction.OnSearchClick -> dispatch(HomeEvent.NavigateToSearch)
             HomeAction.OnGoToOfflineFiles -> dispatch(HomeEvent.NavigateToOfflineFiles)
-            is HomeAction.OnFileClick -> dispatch(
-                HomeEvent.NavigateToFile(
-                    itemId = action.item.id,
-                    parentId = action.item.parentId,
-                )
-            )
+            is HomeAction.OnFileClick -> launchExternalView(action.item)
             // Issue #182 — item-actions sheet wiring.
             is HomeAction.OnItemLongPress ->
                 _state.update { it.copy(selectedItemForActions = action.item) }
@@ -128,6 +134,7 @@ class HomeViewModel(
                 _state.update { it.copy(selectedItemForActions = null) }
             is HomeAction.OnItemCopyClick -> onItemCopyClick(action.item)
             is HomeAction.OnItemDownloadClick -> onItemDownloadClick(action.item)
+            is HomeAction.OnItemAvailableOfflineClick -> onItemAvailableOfflineClick(action.item)
             is HomeAction.OnItemDeleteClick -> onItemDeleteClick(action.item)
             is HomeAction.OnItemShowVersionsClick -> onItemShowVersionsClick(action.item)
             is HomeAction.OnItemRenameClick -> openInFilesFor(
@@ -183,21 +190,67 @@ class HomeViewModel(
     }
 
     /**
-     * Same shape as `FileBrowserViewModel.onDownloadClick`: best-effort queue;
-     * the Sync feed (ADR-018) is the progress + failure surface so a
-     * Result.Failure does NOT raise a snackbar here — we only emit a single
-     * "Download queued" info snackbar on the happy path.
+     * W5' preview pivot — kebab Download is now an SAF export via
+     * [com.plcoding.foldio.externaledit.domain.ExternalEditor.download], NOT a
+     * pin to the internal cache. The plaintext lands at the user-picked OS
+     * location. Mirrors the `launchExternalDownload` path in
+     * `FileVersionsViewModel:359` — LAUNCHED / CANCELLED are silent (picker
+     * cancellation is a non-failure), FAILED surfaces a snackbar parameterised
+     * with the filename. `CancellationException` propagates so VM teardown
+     * cancels cleanly.
+     *
+     * The internal-cache pin (the OLD body of this method) is now triggered
+     * by [HomeAction.OnItemAvailableOfflineClick] → [onItemAvailableOfflineClick].
      */
     private fun onItemDownloadClick(item: Item) {
+        _state.update { it.copy(selectedItemForActions = null) }
+        if (item.type == FileType.FOLDER) return
+        val versionId = item.currentVersionId ?: return
+        val mimeType = item.mimeType ?: HOME_DEFAULT_VIEW_MIME_TYPE
+        val plaintextSize = item.sizeBytes ?: 0L
+        viewModelScope.launch {
+            try {
+                when (
+                    externalEditor.download(
+                        fileId = item.id,
+                        versionId = versionId,
+                        displayName = item.name,
+                        mimeType = mimeType,
+                        plaintextSize = plaintextSize,
+                    )
+                ) {
+                    DownloadLaunchResult.LAUNCHED -> Unit
+                    DownloadLaunchResult.CANCELLED -> Unit
+                    DownloadLaunchResult.FAILED ->
+                        dispatch(HomeEvent.ShowDownloadFailedSnackbar(item.name))
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                dispatch(HomeEvent.ShowDownloadFailedSnackbar(item.name))
+            }
+        }
+    }
+
+    /**
+     * W5' preview pivot — "Available offline" pins the file's ciphertext to
+     * `files/download_cipher_cache/` via [DownloadRepository.queueDownload].
+     * Same shape as `FileBrowserViewModel.onDownloadClick` (pre-pivot): the
+     * Sync feed (ADR-018) is the progress + failure surface so a
+     * `Result.Failure` does NOT raise a snackbar here — we only emit the
+     * up-front "Downloading for offline access" snackbar on the happy path.
+     */
+    private fun onItemAvailableOfflineClick(item: Item) {
         _state.update { it.copy(selectedItemForActions = null) }
         if (item.type == FileType.FOLDER) return
         val versionId = item.currentVersionId ?: return
         viewModelScope.launch {
             try {
                 downloadRepository.queueDownload(item.id, versionId, item.name)
-                dispatch(HomeEvent.ShowDownloadStartedSnackbar(item.name))
-            } catch (e: Throwable) {
-                if (e is kotlinx.coroutines.CancellationException) throw e
+                dispatch(HomeEvent.ShowAvailableOfflineStartedSnackbar(item.name))
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Throwable) {
                 // Best-effort — the Sync feed surfaces a failed download row.
             }
         }
@@ -256,6 +309,81 @@ class HomeViewModel(
 
     private fun dispatch(event: HomeEvent) {
         viewModelScope.launch { eventChannel.send(event) }
+    }
+
+    /**
+     * W5' single-tap pivot (#179) — tapping a Recents row routes the file to
+     * the platform handler via [ExternalEditor.view]. Folders never appear
+     * in Recents in practice; if one does, we fall back to the legacy
+     * navigation event so the user still has a path forward. Per
+     * AC-W5p-A-008: `LAUNCHED` shows no UI; `NO_APP` / `FAILED` surface
+     * snackbar messages identical to the FileBrowser path.
+     */
+    private fun launchExternalView(item: Item) {
+        if (item.type == FileType.FOLDER) {
+            dispatch(HomeEvent.NavigateToFile(itemId = item.id, parentId = item.parentId))
+            return
+        }
+        // EXT-002: a file with no `currentVersionId` has nothing viewable —
+        // there is no version on disk OR on the server to open. Previously the
+        // call site coerced this to `""` and dispatched anyway; the SAF docId
+        // then carried an empty version suffix that misrouted as a past-version
+        // open and 404'd silently. Surface the same FAILED snackbar the editor
+        // would have raised, without ever entering the launch path.
+        val currentVersionId = item.currentVersionId
+        if (currentVersionId == null) {
+            dispatch(
+                HomeEvent.ShowError(
+                    com.plcoding.foldio.core.presentation.util.UiText.Resource(
+                        Res.string.external_view_failed,
+                        arrayOf(item.name),
+                    ),
+                ),
+            )
+            return
+        }
+        viewModelScope.launch {
+            try {
+                when (
+                    externalEditor.view(
+                        fileId = item.id,
+                        versionId = currentVersionId,
+                        displayName = item.name,
+                        mimeType = item.mimeType ?: HOME_DEFAULT_VIEW_MIME_TYPE,
+                        plaintextSize = item.sizeBytes ?: 0L,
+                    )
+                ) {
+                    com.plcoding.foldio.externaledit.domain.ViewLaunchResult.LAUNCHED -> Unit
+                    com.plcoding.foldio.externaledit.domain.ViewLaunchResult.NO_APP ->
+                        dispatch(
+                            HomeEvent.ShowError(
+                                com.plcoding.foldio.core.presentation.util.UiText.Resource(
+                                    Res.string.external_view_no_app,
+                                ),
+                            ),
+                        )
+                    com.plcoding.foldio.externaledit.domain.ViewLaunchResult.FAILED ->
+                        dispatch(
+                            HomeEvent.ShowError(
+                                com.plcoding.foldio.core.presentation.util.UiText.Resource(
+                                    Res.string.external_view_failed,
+                                    arrayOf(item.name),
+                                ),
+                            ),
+                        )
+                }
+            } catch (e: Throwable) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                dispatch(
+                    HomeEvent.ShowError(
+                        com.plcoding.foldio.core.presentation.util.UiText.Resource(
+                            Res.string.external_view_failed,
+                            arrayOf(item.name),
+                        ),
+                    ),
+                )
+            }
+        }
     }
 
     private fun observeNetworkStatus() {
@@ -397,5 +525,13 @@ class HomeViewModel(
     private companion object {
         // Mirrors FileBrowserViewModel's grace window.
         const val SUBSCRIPTION_TIMEOUT_MS = 5_000L
+
+        /**
+         * Fallback MIME type when an [Item.mimeType] is null — mirrors the
+         * FileBrowser external-edit fallback. `application/octet-stream` lets
+         * the Android picker fall back to a chooser of any installed app
+         * rather than NO_APP-ing immediately.
+         */
+        const val HOME_DEFAULT_VIEW_MIME_TYPE = "application/octet-stream"
     }
 }

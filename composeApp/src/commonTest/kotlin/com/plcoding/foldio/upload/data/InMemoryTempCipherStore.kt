@@ -18,6 +18,13 @@ class InMemoryTempCipherStore : TempCipherStore {
 
     private val store = mutableMapOf<String, ByteArray>()
 
+    /**
+     * Test-only — true while a handle's blob is still allocated. ADR-025
+     * tests assert `present(handle)` after a recoverable initiate failure to
+     * prove the temp ciphertext is preserved (not wiped).
+     */
+    fun present(handle: String): Boolean = store.containsKey(handle)
+
     override suspend fun allocate(uploadId: String): String {
         val handle = "mem://$uploadId"
         store[handle] = ByteArray(0)

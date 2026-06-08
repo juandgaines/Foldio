@@ -473,6 +473,8 @@ class SyncEventDispatcherTest {
             ),
         versionRepository: com.plcoding.foldio.versioning.domain.VersionRepository =
             NoOpVersionRepository,
+        pendingUploads: com.plcoding.foldio.upload.domain.PendingUploadQuery =
+            NoOpPendingUploadQuery,
         scope: CoroutineScope,
     ): SyncEventDispatcher = SyncEventDispatcher(
         syncRepository = FakeSyncRepository(events),
@@ -483,12 +485,21 @@ class SyncEventDispatcherTest {
                 },
             ),
         ),
+        // D2 Path III reconcile probes per pending upload via the narrow
+        // FileItemChecker domain contract (EXT-012). The existing test
+        // scenarios don't exercise FULL_SYNC_REQUIRED, so we hand in a stub
+        // that always reports the item is gone — even if a reconcile
+        // accidentally fired, the empty NoOpPendingUploadQuery short-circuits
+        // before any probe runs.
+        fileItemChecker = newAlwaysGoneFileItemChecker(),
         syncPreferences = FakeSyncPreferences(),
         fileRepository = fileRepository,
         sessionManager = FakeSessionManager(loggedIn = true),
         conflictRepository = conflictRepository,
         downloadsAligner = downloadsAligner,
+        editEnvelopeAligner = com.plcoding.foldio.externaledit.data.noopEditEnvelopeAligner(NoOpLogger),
         versionRepository = versionRepository,
+        pendingUploads = pendingUploads,
         applicationScope = scope,
         dispatchers = TestDispatcherProvider(),
         logger = NoOpLogger,
@@ -514,7 +525,7 @@ private fun stubItem(
     updatedAt = kotlin.time.Instant.fromEpochSeconds(1_700_001_000L),
 )
 
-private object NoOpDownloadDao : com.plcoding.foldio.downloads.data.database.DownloadDao {
+internal object NoOpDownloadDao : com.plcoding.foldio.downloads.data.database.DownloadDao {
     override suspend fun upsert(entity: com.plcoding.foldio.downloads.data.database.DownloadEntity) = Unit
     override fun observeAll() = kotlinx.coroutines.flow.flowOf(emptyList<com.plcoding.foldio.downloads.data.database.DownloadEntity>())
     override suspend fun byFileId(fileId: String): com.plcoding.foldio.downloads.data.database.DownloadEntity? = null
@@ -523,8 +534,9 @@ private object NoOpDownloadDao : com.plcoding.foldio.downloads.data.database.Dow
     override suspend fun delete(fileId: String) = Unit
 }
 
-private object NoOpDownloadRepository : com.plcoding.foldio.downloads.domain.DownloadRepository {
+internal object NoOpDownloadRepository : com.plcoding.foldio.downloads.domain.DownloadRepository {
     override suspend fun queueDownload(fileId: String, versionId: String, displayName: String) = Result.Success(Unit)
+    override suspend fun refreshDownload(fileId: String, newVersionId: String) = Result.Success(Unit)
     override suspend fun pauseDownload(fileId: String) = Result.Success(Unit)
     override suspend fun cancelDownload(fileId: String) = Unit
     override suspend fun evictDownload(fileId: String) = Unit
@@ -536,7 +548,7 @@ private object NoOpDownloadRepository : com.plcoding.foldio.downloads.domain.Dow
  * `onItemUpdated` hook fires on ITEM_UPDATED. The other surface area isn't
  * exercised here (those tests belong in versioning/data/).
  */
-private object NoOpVersionRepository : com.plcoding.foldio.versioning.domain.VersionRepository {
+internal object NoOpVersionRepository : com.plcoding.foldio.versioning.domain.VersionRepository {
     override fun observeVersions(fileId: String) =
         kotlinx.coroutines.flow.flowOf(emptyList<com.plcoding.foldio.versioning.domain.Version>())
     override suspend fun getCachedVersions(fileId: String): List<com.plcoding.foldio.versioning.domain.Version> = emptyList()
@@ -600,6 +612,21 @@ private class FakeConflictRepository : ConflictRepository {
     }
 
     override fun observeConflicts(): Flow<List<ConflictRecord>> = flowOf(emptyList())
+
+    override suspend fun keepMine(fileId: String) = Result.Success(Unit)
+    override suspend fun discardLocal(fileId: String) = Result.Success(Unit)
+    override suspend fun saveAsNew(fileId: String) = Result.Success(Unit)
+    override suspend fun synthesizeDeletedElsewhere(fileId: String) =
+        Result.Success(com.plcoding.foldio.conflicts.domain.ConflictStatus.NO_CONFLICT)
+    override suspend fun recordEditEditConflict(
+        fileId: String,
+        theirsVersionId: String,
+        mineVersionId: String?,
+        mineDeviceName: String?,
+        theirsDeviceName: String?,
+        mineSizeBytes: Long?,
+        theirsSizeBytes: Long?,
+    ) = Result.Success(Unit)
 }
 
 private class FakeSyncRepository(
@@ -719,5 +746,40 @@ private class RecordingFileRepository : FileRepository {
         invalidateAllCallCount++
     }
 }
+
+/** No-op [com.plcoding.foldio.upload.domain.PendingUploadQuery] for tests
+ *  that don't care about the D2 synthesis path — every query returns null /
+ *  empty. */
+internal object NoOpPendingUploadQuery : com.plcoding.foldio.upload.domain.PendingUploadQuery {
+    override suspend fun findByFileId(fileId: String): com.plcoding.foldio.upload.domain.PendingUpload? = null
+    override suspend fun findAllWithBaseVersionId(): List<com.plcoding.foldio.upload.domain.PendingUpload> = emptyList()
+}
+
+/** Default test [com.plcoding.foldio.core.data.network.DeviceIdProvider] for
+ *  the dispatcher tests that don't care about platform-specific labels. */
+internal object FakeDeviceIdProvider : com.plcoding.foldio.core.data.network.DeviceIdProvider {
+    override val platform: com.plcoding.foldio.core.domain.DevicePlatform =
+        com.plcoding.foldio.core.domain.DevicePlatform.ANDROID
+    override fun deviceId(): String = "test-device-id"
+}
+
+/**
+ * Builds a [com.plcoding.foldio.filemanagement.domain.FileItemChecker] that
+ * always reports the item is gone (`Success(false)`) — used by dispatcher
+ * tests that don't drive the D2 Path III reconcile path. Even if a reconcile
+ * fired accidentally, the empty [NoOpPendingUploadQuery] short-circuits
+ * before this checker is touched.
+ *
+ * Post-EXT-012: the dispatcher consumes the narrow `FileItemChecker` domain
+ * interface, not the concrete `FilesApiService`. The earlier MockEngine-based
+ * helper is no longer needed because the checker is the only surface area
+ * the dispatcher actually calls.
+ */
+internal fun newAlwaysGoneFileItemChecker(): com.plcoding.foldio.filemanagement.domain.FileItemChecker =
+    object : com.plcoding.foldio.filemanagement.domain.FileItemChecker {
+        override suspend fun exists(fileId: String):
+            com.plcoding.foldio.core.domain.util.Result<Boolean, com.plcoding.foldio.core.domain.util.DataError.Remote> =
+            com.plcoding.foldio.core.domain.util.Result.Success(false)
+    }
 
 // endregion

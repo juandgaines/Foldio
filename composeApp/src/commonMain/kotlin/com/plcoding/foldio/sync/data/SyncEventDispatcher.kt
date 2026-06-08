@@ -5,10 +5,13 @@ import com.plcoding.foldio.conflicts.domain.ConflictKind
 import com.plcoding.foldio.conflicts.domain.ConflictRecord
 import com.plcoding.foldio.conflicts.domain.ConflictRepository
 import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
+import com.plcoding.foldio.core.domain.util.Result
 import com.plcoding.foldio.core.domain.util.onFailure
 import com.plcoding.foldio.core.domain.util.onSuccess
 import com.plcoding.foldio.core.logging.FoldioLogger
+import com.plcoding.foldio.filemanagement.domain.FileItemChecker
 import com.plcoding.foldio.filemanagement.domain.FileRepository
+import com.plcoding.foldio.upload.domain.PendingUploadQuery
 import com.plcoding.foldio.sync.domain.SyncDispatcher
 import com.plcoding.foldio.sync.domain.SyncDispatcherEvent
 import com.plcoding.foldio.sync.domain.SyncEvent
@@ -17,8 +20,11 @@ import com.plcoding.foldio.sync.domain.SyncRepository
 import com.plcoding.foldio.versioning.domain.VersionRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
@@ -58,12 +64,15 @@ import kotlinx.coroutines.withContext
 internal class SyncEventDispatcher(
     private val syncRepository: SyncRepository,
     private val syncApiService: SyncApiService,
+    private val fileItemChecker: FileItemChecker,
     private val syncPreferences: SyncPreferences,
     private val fileRepository: FileRepository,
     private val sessionManager: SessionManager,
     private val conflictRepository: ConflictRepository,
     private val downloadsAligner: com.plcoding.foldio.downloads.data.DownloadsAligner,
+    private val editEnvelopeAligner: com.plcoding.foldio.externaledit.data.EditEnvelopeAligner,
     private val versionRepository: VersionRepository,
+    private val pendingUploads: PendingUploadQuery,
     private val applicationScope: CoroutineScope,
     private val dispatchers: DispatcherProvider,
     private val logger: FoldioLogger,
@@ -169,6 +178,38 @@ internal class SyncEventDispatcher(
                 }
             }
             is SyncEvent.ItemDeleted -> {
+                // W5' D2 synthesis (Path X): if this client has a pending or
+                // failed UPDATE upload for the deleted file (i.e. baseVersionId
+                // != null on the pending row), surface a DeletedElsewhere
+                // conflict BEFORE invalidating the local cache. The conflict
+                // row carries the pending upload's metadata so the
+                // ConflictResolutionDialog can show "your version: $size
+                // $deviceName" without re-deriving anything.
+                //
+                // Only update-uploads (baseVersionId != null) qualify — a
+                // brand-new file upload (baseVersionId == null) wouldn't have
+                // surfaced as a conflict server-side either (no prior version
+                // to race against), and a FILE_DELETED on a fileId we never
+                // owned is just a normal cross-device delete.
+                //
+                // Helper lives on ConflictRepository so Paths II (initiate
+                // 404) and III (FULL_SYNC_REQUIRED reconcile) share the same
+                // upsert body; de-dup is implicit via the `conflicts` PK +
+                // @Upsert.
+                runCatching {
+                    conflictRepository.synthesizeDeletedElsewhere(event.itemId)
+                }.onSuccess { r ->
+                    if (r is Result.Failure) {
+                        logger.warn(
+                            TAG,
+                            "D2 Path X synthesis returned Failure for ${event.itemId}: ${r.error}",
+                        )
+                    }
+                }.onFailure {
+                    if (it is CancellationException) throw it
+                    logger.warn(TAG, "D2 Path X synthesis threw for ${event.itemId}", it)
+                }
+
                 invalidate(event.itemId)
                 runCatching {
                     withContext(dispatchers.io) {
@@ -177,6 +218,21 @@ internal class SyncEventDispatcher(
                 }.onFailure {
                     if (it is CancellationException) throw it
                     logger.warn(TAG, "downloads aligner onItemDeleted failed for ${event.itemId}", it)
+                }
+                // ADR-026 §7 — drop the warm cache for the deleted item
+                // (file + Room rows for every version). Sibling to the
+                // downloads aligner above.
+                runCatching {
+                    withContext(dispatchers.io) {
+                        editEnvelopeAligner.onItemDeleted(event.itemId)
+                    }
+                }.onFailure {
+                    if (it is CancellationException) throw it
+                    logger.warn(
+                        TAG,
+                        "edit-envelope aligner onItemDeleted failed for ${event.itemId}",
+                        it,
+                    )
                 }
             }
 
@@ -240,6 +296,22 @@ internal class SyncEventDispatcher(
                             if (it is CancellationException) throw it
                             logger.warn(TAG, "downloads aligner onItemUpserted failed for $itemId", it)
                         }
+                    // ADR-026 §7 — drop stale-version warm-cache entries
+                    // for this file. The current version's entry (if any)
+                    // survives; older versions are dead weight because the
+                    // editor always pins open-time `currentVersionId`.
+                    item.currentVersionId?.let { currentVersionId ->
+                        runCatching {
+                            editEnvelopeAligner.onItemVersionAdvanced(item.id, currentVersionId)
+                        }.onFailure {
+                            if (it is CancellationException) throw it
+                            logger.warn(
+                                TAG,
+                                "edit-envelope aligner onItemVersionAdvanced failed for $itemId",
+                                it,
+                            )
+                        }
+                    }
                 }.onFailure { error ->
                     logger.debug(TAG, "refreshItem failed for $itemId: $error")
                 }
@@ -271,6 +343,92 @@ internal class SyncEventDispatcher(
                     logger.debug(TAG, "Full-sync status fetch failed: $error")
                     _dispatcherEvents.trySend(SyncDispatcherEvent.FullSync(success = false))
                 }
+
+            // W5' D2 Path III — catch-up reconcile. After the >5min SSE replay
+            // window expires and we re-anchor on FULL_SYNC_REQUIRED, walk the
+            // (typically 0-3) pending update-uploads and check each fileId
+            // against the server. A 404 means another device deleted the file
+            // while we were offline — synthesize D2 proactively rather than
+            // waiting for the Worker's eventual /uploads/initiate to hit
+            // Path II. Best-effort: any per-fileId failure is logged + skipped
+            // so a transient hiccup on one row doesn't block the rest.
+            reconcileDeletedUploads()
+        }
+    }
+
+    /**
+     * W5' D2 Path III reconcile. Lists pending update-uploads
+     * (`baseVersionId != null`) and probes the server for each fileId. If the
+     * server returns 404, calls [ConflictRepository.synthesizeDeletedElsewhere]
+     * to mint a `DeletedElsewhere` conflict; 200 → no-op; other errors → log
+     * and skip the row (don't block siblings).
+     *
+     * Fan-out via `coroutineScope { async }` because N is small (typically
+     * 0-3) and the per-row GET is independent — sequential would add
+     * unnecessary latency on the reconnect path.
+     */
+    private suspend fun reconcileDeletedUploads() {
+        val pending = try {
+            pendingUploads.findAllWithBaseVersionId()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            logger.warn(TAG, "Path III: findAllWithBaseVersionId threw", e)
+            return
+        }
+        if (pending.isEmpty()) return
+
+        try {
+            coroutineScope {
+                pending.map { row ->
+                    async { checkAndSynthesizeIfDeleted(row.fileId) }
+                }.awaitAll()
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            // Defensive — per-row work is already wrapped in try/catch inside
+            // checkAndSynthesizeIfDeleted, but if a sibling's CancellationException
+            // tears down the scope, we still want to log instead of bubbling out
+            // and breaking the dispatcher loop.
+            logger.warn(TAG, "Path III: reconcile fan-out failed", e)
+        }
+    }
+
+    /**
+     * Per-fileId D2 Path III worker. `GET /files/{id}` → 404 calls into the
+     * shared synthesis helper; 200 is a no-op; any other failure is logged.
+     */
+    private suspend fun checkAndSynthesizeIfDeleted(fileId: String) {
+        try {
+            when (val r = fileItemChecker.exists(fileId)) {
+                is Result.Success -> if (!r.data) {
+                    // server says it's gone — the D2 condition.
+                    when (val s = conflictRepository.synthesizeDeletedElsewhere(fileId)) {
+                        is Result.Success -> logger.info(
+                            TAG,
+                            "D2 Path III synthesis for fileId=$fileId -> ${s.data}",
+                        )
+                        is Result.Failure -> logger.warn(
+                            TAG,
+                            "D2 Path III synthesis returned Failure for $fileId: ${s.error}",
+                        )
+                    }
+                } // else: still there — no D2 condition
+                is Result.Failure -> {
+                    // Transient error — log + skip so siblings still run.
+                    // NOT_FOUND is folded into `Success(false)` upstream, so any
+                    // Failure here is genuinely non-404.
+                    logger.debug(
+                        TAG,
+                        "Path III: exists($fileId) failed, skipping: ${r.error}",
+                    )
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            logger.warn(TAG, "Path III: checkAndSynthesizeIfDeleted threw for $fileId", e)
         }
     }
 
@@ -283,7 +441,7 @@ internal class SyncEventDispatcher(
                 ConflictRecord(
                     fileId = event.fileId,
                     mineVersionId = event.mineVersionId,
-                    theirsVersionId = event.theirsVersionId,
+                    detection = ConflictRecord.Detection.EditEdit(event.theirsVersionId),
                     kind = null,
                     status = ConflictRecord.STATUS_DETECTED,
                     detectedAt = event.mineModifiedAt

@@ -68,6 +68,16 @@ class DownloadRepositoryIntegrationTest {
         apiService = api,
         downloadDao = db.downloadDao(),
         cacheStore = cacheStore,
+        // ADR-026 Phase E — `queueDownload` now also reads/writes the
+        // warm-cache row to pin-elevate an already-warm envelope onto
+        // the persistent store. This integration test exercises only
+        // the "no warm row exists" path (the FakeDownloadApiService
+        // hits the network leg every time), so the noop fakes are
+        // sufficient: a `read()` returning null forces the API path,
+        // and the dao's `byFileVersion` returning null skips the
+        // pin-elevation branch entirely.
+        editEnvelopeCacheStore = com.plcoding.foldio.externaledit.data.NoopEditEnvelopeCacheStore(),
+        editEnvelopeDao = com.plcoding.foldio.externaledit.data.NoopEditEnvelopeDao(),
         dispatchers = TestDispatchers(),
     )
 

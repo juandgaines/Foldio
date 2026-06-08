@@ -6,8 +6,8 @@ import com.plcoding.foldio.core.domain.crypto.FileDecryptor
 import com.plcoding.foldio.downloads.data.DefaultFileContentResolver
 import com.plcoding.foldio.downloads.data.DownloadApiService
 import com.plcoding.foldio.downloads.data.DownloadRepositoryImpl
-import com.plcoding.foldio.downloads.data.FileContentResolver
 import com.plcoding.foldio.downloads.domain.DownloadRepository
+import com.plcoding.foldio.downloads.domain.FileContentResolver
 import com.plcoding.foldio.downloads.presentation.offline.OfflineFilesViewModel
 import org.koin.core.module.Module
 import org.koin.core.module.dsl.viewModelOf
@@ -56,6 +56,12 @@ val downloadsModule: Module = module {
             apiService = get(),
             downloadDao = get(),
             cacheStore = get(),
+            // ADR-026 Phase E — pin elevation: a queueDownload that finds
+            // the requested (fileId, versionId) already in the warm cache
+            // promotes those bytes to persistent storage instead of
+            // re-fetching from the server.
+            editEnvelopeCacheStore = get(),
+            editEnvelopeDao = get(),
             dispatchers = get(),
         )
     }

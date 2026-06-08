@@ -2,6 +2,7 @@ package com.plcoding.foldio.upload.data
 
 import com.plcoding.foldio.core.data.network.constructRoute
 import com.plcoding.foldio.core.data.network.deleteEmpty
+import com.plcoding.foldio.core.data.network.dto.ErrorResponseDto
 import com.plcoding.foldio.core.data.network.get
 import com.plcoding.foldio.core.data.network.platformSafeCall
 import com.plcoding.foldio.core.data.network.responseToResult
@@ -28,7 +29,11 @@ import io.ktor.http.ContentType
 import io.ktor.http.contentType
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.SerializationException
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
 
 /**
  * Ktor client for the `/uploads` endpoints per `docs/backend-api/04-upload-flow.md`.
@@ -287,7 +292,7 @@ internal open class UploadApiService(
         response: HttpResponse,
     ): Result.Failure<DataError> {
         return try {
-            val errorBody = response.body<com.plcoding.foldio.filemanagement.data.dto.ErrorResponseDto>()
+            val errorBody = response.body<ErrorResponseDto>()
             when (errorBody.code) {
                 "FILE_VERSION_CONFLICT" -> {
                     val currentVersionId = errorBody.details
@@ -296,7 +301,22 @@ internal open class UploadApiService(
                         ?.content
                         ?.takeIf { it.isNotBlank() }
                     if (currentVersionId != null) {
-                        Result.Failure(UploadErrorCode.VersionConflict(currentVersionId))
+                        // Spec-015+ servers include the structured
+                        // `conflictDetected` block alongside `currentVersionId`.
+                        // Parse it so the upload-layer can synthesize a local
+                        // ConflictRecord off the 409 immediately (no SSE wait).
+                        // Absent / malformed → null; the SSE-driven path still
+                        // surfaces the conflict on the next round-trip.
+                        val conflictDetected = errorBody.details
+                            ?.get("conflictDetected")
+                            ?.let { it as? JsonObject }
+                            ?.let(::parseVersionConflictDetected)
+                        Result.Failure(
+                            UploadErrorCode.VersionConflict(
+                                currentVersionId = currentVersionId,
+                                conflictDetected = conflictDetected,
+                            ),
+                        )
                     } else {
                         Result.Failure(DataError.Remote.CONFLICT)
                     }
@@ -312,6 +332,13 @@ internal open class UploadApiService(
                 "CHUNK_INDEX_OUT_OF_RANGE" -> Result.Failure(UploadErrorCode.WrongChunkIndex)
                 "SESSION_ALREADY_COMPLETED" -> Result.Failure(UploadErrorCode.SessionAlreadyCompleted)
                 "UPLOAD_SESSION_EXPIRED" -> Result.Failure(UploadErrorCode.SessionExpired)
+                // Schema-validation rejection from `/complete` (and
+                // potentially other steps). Terminal — retrying the same
+                // body never helps. Fix-loop 1r (device-test, 2026-06-04):
+                // Keep Mine was wedging here in an infinite Result.retry()
+                // loop because the default arm below collapsed this to a
+                // generic CONFLICT → Network classification.
+                "INVALID_COMPLETE_REQUEST" -> Result.Failure(UploadErrorCode.InvalidCompleteRequest)
                 else -> Result.Failure(DataError.Remote.CONFLICT)
             }
         } catch (e: CancellationException) {
@@ -345,7 +372,18 @@ internal open class UploadApiService(
  * domain.
  */
 internal sealed interface UploadErrorCode : com.plcoding.foldio.core.domain.util.DataError {
-    data class VersionConflict(val currentVersionId: String) : UploadErrorCode
+    /**
+     * 409 `FILE_VERSION_CONFLICT`. [conflictDetected] carries the structured
+     * payload from `errorBody.details.conflictDetected` (spec-015+ servers) so
+     * the upload-layer can synthesize a local `ConflictRecord` off the 409
+     * without waiting for the parallel SSE event. `null` when the field is
+     * absent (older server or malformed body) — in that case the Sync screen
+     * surfaces the conflict via SSE only.
+     */
+    data class VersionConflict(
+        val currentVersionId: String,
+        val conflictDetected: VersionConflictDetected? = null,
+    ) : UploadErrorCode
     data object ChecksumMismatch : UploadErrorCode
     data object KeepBothTokenInvalid : UploadErrorCode
     data object FileTooLarge : UploadErrorCode
@@ -355,4 +393,72 @@ internal sealed interface UploadErrorCode : com.plcoding.foldio.core.domain.util
     data object WrongChunkIndex : UploadErrorCode
     data object SessionAlreadyCompleted : UploadErrorCode
     data object SessionExpired : UploadErrorCode
+
+    /**
+     * `400 INVALID_COMPLETE_REQUEST` — the `/complete` body failed schema
+     * validation (e.g. missing `baseVersionId` on an existing-file update,
+     * malformed `fileChecksum` shape, totalChunks mismatch). Terminal —
+     * retrying the same body wouldn't help. Caller surfaces this as a
+     * FatalUploadProtocol so the Worker settles `Failed` instead of
+     * `Result.retry()`ing forever (fix-loop 1r device-test, 2026-06-04).
+     */
+    data object InvalidCompleteRequest : UploadErrorCode
 }
+
+/**
+ * Parse the `details.conflictDetected` JSON object from a 409 body into the
+ * structured wire-payload type. Returns null if the required fields are absent
+ * — the caller falls back to SSE-only conflict surfacing in that case.
+ *
+ * `mine` is optional per the spec (initiate-stage 409 has no mine versionId
+ * yet); `theirs.versionId` is the only field we hard-require since it's what
+ * the ConflictRecord's EditEdit discriminator hangs on.
+ */
+private fun parseVersionConflictDetected(payload: JsonObject): VersionConflictDetected? {
+    val fileId = payload.nonNullString("fileId") ?: return null
+    val theirs = payload["theirs"] as? JsonObject ?: return null
+    val theirsVersionId = theirs.nonNullString("versionId") ?: return null
+    val mine = payload["mine"] as? JsonObject
+    return VersionConflictDetected(
+        fileId = fileId,
+        mineVersionId = mine?.nonNullString("versionId"),
+        mineDeviceName = mine?.nonNullString("deviceName"),
+        mineSizeBytes = mine?.get("sizeBytes")?.jsonPrimitive?.longOrNull,
+        theirsVersionId = theirsVersionId,
+        theirsDeviceName = theirs.nonNullString("deviceName"),
+        theirsSizeBytes = theirs["sizeBytes"]?.jsonPrimitive?.longOrNull,
+    )
+}
+
+/**
+ * Extract a non-null, non-blank string from a JSON object field. Filters out
+ * JSON null primitives — without the `JsonNull` check, `JsonPrimitive.content`
+ * on a JSON `null` value returns the LITERAL string "null", which then leaks
+ * into the UI as a literal "null" device name (caught by device-test 3.5
+ * screenshot regression).
+ */
+private fun JsonObject.nonNullString(key: String): String? {
+    val element: JsonElement = this[key] ?: return null
+    if (element is JsonNull) return null
+    return element.jsonPrimitive.content.takeIf { it.isNotBlank() }
+}
+
+/**
+ * Spec-015+ structured payload from the 409 `FILE_VERSION_CONFLICT`
+ * response body's `details.conflictDetected` block. Byte-identical wire shape
+ * to the SSE `FILE_VERSION_CONFLICT_DETECTED` typedPayload, but kept distinct
+ * here so `upload.data` doesn't reach into `sync.data` for its DTOs.
+ *
+ * The `mine` side is often empty at the initiate-stage 409 (the client hadn't
+ * minted a version yet); the `theirs` side is always populated (the server's
+ * current version is what triggered the conflict).
+ */
+internal data class VersionConflictDetected(
+    val fileId: String,
+    val mineVersionId: String?,
+    val mineDeviceName: String?,
+    val mineSizeBytes: Long?,
+    val theirsVersionId: String,
+    val theirsDeviceName: String?,
+    val theirsSizeBytes: Long?,
+)

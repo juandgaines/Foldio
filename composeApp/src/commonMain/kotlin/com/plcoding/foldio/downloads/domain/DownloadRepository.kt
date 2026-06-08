@@ -40,6 +40,23 @@ interface DownloadRepository {
         displayName: String,
     ): Result<Unit, DataError>
 
+    /**
+     * Replace an existing persistent download entry with a fresh version
+     * pulled from the server (ADR-026 §5 / Phase I — lazy refresh on
+     * Edit-open). Used when a pinned file's `currentVersionId` has advanced
+     * and the user opens it for Edit while online. The new ciphertext +
+     * `wrappedDek` upsert in place; the row's `pin` intent survives
+     * (the user pinned this fileId — the persistent cache just got
+     * refreshed to a newer versionId).
+     *
+     * Idempotent: a refresh request matching the existing pinned versionId
+     * is a no-op success. Errors are surfaced like [queueDownload].
+     */
+    suspend fun refreshDownload(
+        fileId: String,
+        newVersionId: String,
+    ): Result<Unit, DataError>
+
     /** Pause an in-flight download; resumable later. */
     suspend fun pauseDownload(fileId: String): Result<Unit, DataError>
 

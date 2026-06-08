@@ -45,6 +45,16 @@ enum class FoldioSnackbarKind {
     INFO,
     MOVE,
     BULK_PARTIAL,
+
+    /**
+     * W5' addition (design cache §6) — amber-tinted warning glyph for the
+     * foreground conflict-detected snackbar (with a "Resolve" action button).
+     * Distinct from [BULK_PARTIAL] because that one carries the batch-partial
+     * semantic colour (also amber), whereas WARNING is purely a generic
+     * "needs-attention" surface; keeping them separate avoids the call site
+     * having to overload BULK_PARTIAL for non-batch flows.
+     */
+    WARNING,
 }
 
 data class SnackbarAction(
@@ -112,5 +122,10 @@ private fun kindIconAndTint(kind: FoldioSnackbarKind): Pair<ImageVector, Color> 
         FoldioSnackbarKind.INFO -> Icons.Default.Info to MaterialTheme.colorScheme.primary
         FoldioSnackbarKind.MOVE -> Icons.Default.DriveFileMove to MaterialTheme.colorScheme.primary
         FoldioSnackbarKind.BULK_PARTIAL -> Icons.Default.Warning to MaterialTheme.colorScheme.extended.warning
+        // W5' foreground conflict-detected surface — same amber tint as
+        // BULK_PARTIAL (both bind to `extended.warning`) but kept as a distinct
+        // enum value so call sites don't conflate "needs attention" with
+        // batch-partial semantics.
+        FoldioSnackbarKind.WARNING -> Icons.Default.Warning to MaterialTheme.colorScheme.extended.warning
     }
 }

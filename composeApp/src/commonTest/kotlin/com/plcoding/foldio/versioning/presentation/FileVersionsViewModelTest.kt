@@ -5,6 +5,7 @@ import com.plcoding.foldio.core.designsystem.components.FoldioSnackbarKind
 import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.Result
 import com.plcoding.foldio.downloads.domain.DownloadUrlInfo
+import com.plcoding.foldio.externaledit.fakes.FakeExternalEditor
 import com.plcoding.foldio.versioning.domain.Version
 import com.plcoding.foldio.versioning.domain.VersionError
 import com.plcoding.foldio.versioning.domain.VersionRepository
@@ -81,6 +82,8 @@ class FileVersionsViewModelTest {
             fileName = FILE_NAME,
             versionRepository = FakeVersionRepository(),
             networkObserver = FakeNetworkObserver(initial = true),
+            externalEditor = FakeExternalEditor(),
+            fileRepository = FakeFileVersionsFileRepository(),
         )
 
         // No subscriber yet -> initial value of the underlying flow.
@@ -108,6 +111,8 @@ class FileVersionsViewModelTest {
             fileName = FILE_NAME,
             versionRepository = repo,
             networkObserver = FakeNetworkObserver(initial = true),
+            externalEditor = FakeExternalEditor(),
+            fileRepository = FakeFileVersionsFileRepository(),
         )
 
         val first = subscribe(vm, this)
@@ -143,6 +148,8 @@ class FileVersionsViewModelTest {
             fileName = FILE_NAME,
             versionRepository = FakeVersionRepository(initialVersions = versions),
             networkObserver = FakeNetworkObserver(initial = true),
+            externalEditor = FakeExternalEditor(),
+            fileRepository = FakeFileVersionsFileRepository(),
         )
 
         val job = subscribe(vm, this)
@@ -167,6 +174,8 @@ class FileVersionsViewModelTest {
             fileName = FILE_NAME,
             versionRepository = repo,
             networkObserver = FakeNetworkObserver(initial = true),
+            externalEditor = FakeExternalEditor(),
+            fileRepository = FakeFileVersionsFileRepository(),
         )
 
         val job = subscribe(vm, this)
@@ -203,6 +212,8 @@ class FileVersionsViewModelTest {
             fileName = FILE_NAME,
             versionRepository = repo,
             networkObserver = FakeNetworkObserver(initial = true),
+            externalEditor = FakeExternalEditor(),
+            fileRepository = FakeFileVersionsFileRepository(),
         )
 
         val job = subscribe(vm, this)
@@ -233,6 +244,8 @@ class FileVersionsViewModelTest {
             fileName = FILE_NAME,
             versionRepository = repo,
             networkObserver = FakeNetworkObserver(initial = true),
+            externalEditor = FakeExternalEditor(),
+            fileRepository = FakeFileVersionsFileRepository(),
         )
 
         val job = subscribe(vm, this)
@@ -274,6 +287,8 @@ class FileVersionsViewModelTest {
             fileName = FILE_NAME,
             versionRepository = repo,
             networkObserver = FakeNetworkObserver(initial = true),
+            externalEditor = FakeExternalEditor(),
+            fileRepository = FakeFileVersionsFileRepository(),
         )
 
         val job = subscribe(vm, this)
@@ -314,6 +329,8 @@ class FileVersionsViewModelTest {
             fileName = FILE_NAME,
             versionRepository = repo,
             networkObserver = FakeNetworkObserver(initial = true),
+            externalEditor = FakeExternalEditor(),
+            fileRepository = FakeFileVersionsFileRepository(),
         )
 
         val job = subscribe(vm, this)
@@ -342,6 +359,8 @@ class FileVersionsViewModelTest {
             fileName = FILE_NAME,
             versionRepository = repo,
             networkObserver = FakeNetworkObserver(initial = true),
+            externalEditor = FakeExternalEditor(),
+            fileRepository = FakeFileVersionsFileRepository(),
         )
 
         val job = subscribe(vm, this)
@@ -372,6 +391,8 @@ class FileVersionsViewModelTest {
             fileName = FILE_NAME,
             versionRepository = repo,
             networkObserver = FakeNetworkObserver(initial = true),
+            externalEditor = FakeExternalEditor(),
+            fileRepository = FakeFileVersionsFileRepository(),
         )
 
         val job = subscribe(vm, this)
@@ -401,6 +422,8 @@ class FileVersionsViewModelTest {
             fileName = FILE_NAME,
             versionRepository = repo,
             networkObserver = FakeNetworkObserver(initial = true),
+            externalEditor = FakeExternalEditor(),
+            fileRepository = FakeFileVersionsFileRepository(),
         )
 
         val job = subscribe(vm, this)
@@ -428,6 +451,8 @@ class FileVersionsViewModelTest {
             fileName = FILE_NAME,
             versionRepository = repo,
             networkObserver = FakeNetworkObserver(initial = true),
+            externalEditor = FakeExternalEditor(),
+            fileRepository = FakeFileVersionsFileRepository(),
         )
 
         val job = subscribe(vm, this)
@@ -457,6 +482,8 @@ class FileVersionsViewModelTest {
             fileName = FILE_NAME,
             versionRepository = repo,
             networkObserver = FakeNetworkObserver(initial = true),
+            externalEditor = FakeExternalEditor(),
+            fileRepository = FakeFileVersionsFileRepository(),
         )
 
         val job = subscribe(vm, this)
@@ -489,6 +516,8 @@ class FileVersionsViewModelTest {
             fileName = FILE_NAME,
             versionRepository = repo,
             networkObserver = FakeNetworkObserver(initial = true),
+            externalEditor = FakeExternalEditor(),
+            fileRepository = FakeFileVersionsFileRepository(),
         )
 
         val job = subscribe(vm, this)
@@ -514,6 +543,8 @@ class FileVersionsViewModelTest {
             fileName = FILE_NAME,
             versionRepository = repo,
             networkObserver = FakeNetworkObserver(initial = true),
+            externalEditor = FakeExternalEditor(),
+            fileRepository = FakeFileVersionsFileRepository(),
         )
 
         val job = subscribe(vm, this)
@@ -545,6 +576,8 @@ class FileVersionsViewModelTest {
             fileName = FILE_NAME,
             versionRepository = repo,
             networkObserver = FakeNetworkObserver(initial = true),
+            externalEditor = FakeExternalEditor(),
+            fileRepository = FakeFileVersionsFileRepository(),
         )
 
         val job = subscribe(vm, this)
@@ -574,6 +607,8 @@ class FileVersionsViewModelTest {
             fileName = FILE_NAME,
             versionRepository = repo,
             networkObserver = FakeNetworkObserver(initial = true),
+            externalEditor = FakeExternalEditor(),
+            fileRepository = FakeFileVersionsFileRepository(),
         )
 
         val job = subscribe(vm, this)
@@ -608,6 +643,8 @@ class FileVersionsViewModelTest {
             fileName = FILE_NAME,
             versionRepository = repo,
             networkObserver = FakeNetworkObserver(initial = true),
+            externalEditor = FakeExternalEditor(),
+            fileRepository = FakeFileVersionsFileRepository(),
         )
 
         val job = subscribe(vm, this)
@@ -638,6 +675,8 @@ class FileVersionsViewModelTest {
             fileName = FILE_NAME,
             versionRepository = repo,
             networkObserver = networkObserver,
+            externalEditor = FakeExternalEditor(),
+            fileRepository = FakeFileVersionsFileRepository(),
         )
 
         val job = subscribe(vm, this)
@@ -663,70 +702,138 @@ class FileVersionsViewModelTest {
         job.cancel()
     }
 
-    // ----- preview routing ---------------------------------------------------
+    // ----- preview routing (W5' external editor) ---------------------------
 
     @Test
-    fun onRowClickPastVersionEmitsOpenPreview() = runTest {
+    fun onRowClickPastVersionInvokesExternalEditorView() = runTest {
+        // W5' preview pivot — past-version row click invokes ExternalEditor.view
+        // (no longer emits the deprecated OpenPreview event). Closes #165.
         val past = sampleVersion(id = "past", versionNumber = 2, isCurrent = false)
+        val fakeEditor = FakeExternalEditor()
         val vm = FileVersionsViewModel(
             fileId = FILE_ID,
             fileName = FILE_NAME,
             versionRepository = FakeVersionRepository(initialVersions = listOf(past)),
             networkObserver = FakeNetworkObserver(initial = true),
+            externalEditor = fakeEditor,
+            fileRepository = FakeFileVersionsFileRepository(),
         )
 
         val job = subscribe(vm, this)
         advanceUntilIdle()
-        val events = mutableListOf<FileVersionsEvent>()
-        val eventsJob = launch { vm.events.toList(events) }
 
         vm.onAction(FileVersionsAction.OnRowClick(past))
         advanceUntilIdle()
 
-        val openPreview = events.filterIsInstance<FileVersionsEvent.OpenPreview>().firstOrNull()
-        assertNotNull(openPreview)
-        assertEquals(FILE_ID, openPreview.fileId)
-        assertEquals(past.id, openPreview.versionId)
+        assertEquals(1, fakeEditor.viewed.size, "view() invoked exactly once")
+        val call = fakeEditor.viewed.first()
+        assertEquals(FILE_ID, call.fileId)
+        assertEquals(past.id, call.versionId)
+        // The deprecated OpenPreview event must NOT be emitted.
+        assertEquals(0, fakeEditor.edited.size, "edit() not invoked")
 
-        eventsJob.cancel()
         job.cancel()
+    }
+
+    @Test
+    fun onDownloadVersionInvokesExternalEditorDownload() = runTest {
+        // W5' preview pivot — download tap invokes ExternalEditor.download
+        // (SAF save-as flow). Closes #172.
+        val past = sampleVersion(id = "past", versionNumber = 2, isCurrent = false)
+        val fakeEditor = FakeExternalEditor()
+        val vm = FileVersionsViewModel(
+            fileId = FILE_ID,
+            fileName = FILE_NAME,
+            versionRepository = FakeVersionRepository(initialVersions = listOf(past)),
+            networkObserver = FakeNetworkObserver(initial = true),
+            externalEditor = fakeEditor,
+            fileRepository = FakeFileVersionsFileRepository(),
+        )
+
+        val job = subscribe(vm, this)
+        advanceUntilIdle()
+
+        vm.onAction(FileVersionsAction.OnDownloadVersion(past))
+        advanceUntilIdle()
+
+        assertEquals(1, fakeEditor.downloaded.size, "download() invoked exactly once")
+        val call = fakeEditor.downloaded.first()
+        assertEquals(FILE_ID, call.fileId)
+        assertEquals(past.id, call.versionId)
+        // Device-test 2.4 — SAF pre-fill is the original filename suffixed with
+        // `-v<N>` so multiple historical versions don't clobber each other in
+        // the user's Downloads folder. FILE_NAME = "Report.pdf"; past = v2.
+        assertEquals("Report-v2.pdf", call.displayName)
+
+        job.cancel()
+    }
+
+    @Test
+    fun versionedDisplayNameAppliesSuffixBeforeExtension() {
+        // Pure unit test of the file-level `versionedDisplayName` helper backing
+        // device-test 2.4. Independent of the VM lifecycle — covers the
+        // filename-shape edge cases the helper's KDoc enumerates.
+        assertEquals("Markdown-v1.md", versionedDisplayName("Markdown.md", 1))
+        assertEquals("Markdown-v3.md", versionedDisplayName("Markdown.md", 3))
+        assertEquals(
+            "Makefile-v1",
+            versionedDisplayName("Makefile", 1),
+            "no extension → suffix at end",
+        )
+        assertEquals(
+            "archive.tar-v1.gz",
+            versionedDisplayName("archive.tar.gz", 1),
+            "multi-dot → last dot wins (Unix convention)",
+        )
+        assertEquals(
+            ".bashrc-v1",
+            versionedDisplayName(".bashrc", 1),
+            "leading-dot dotfile → treated as no-extension (preserves dot)",
+        )
     }
 
     @Test
     fun onRowClickCurrentVersionIsNoop() = runTest {
         val current = sampleVersion(id = "cur", isCurrent = true)
+        val fakeEditor = FakeExternalEditor()
         val vm = FileVersionsViewModel(
             fileId = FILE_ID,
             fileName = FILE_NAME,
             versionRepository = FakeVersionRepository(initialVersions = listOf(current)),
             networkObserver = FakeNetworkObserver(initial = true),
+            externalEditor = fakeEditor,
+            fileRepository = FakeFileVersionsFileRepository(),
         )
 
         val job = subscribe(vm, this)
         advanceUntilIdle()
-        val events = mutableListOf<FileVersionsEvent>()
-        val eventsJob = launch { vm.events.toList(events) }
 
         vm.onAction(FileVersionsAction.OnRowClick(current))
         advanceUntilIdle()
 
-        assertTrue(
-            events.none { it is FileVersionsEvent.OpenPreview },
-            "tapping current row must not open preview (current bytes are in the file viewer)",
+        // Tapping the current row must NOT route to the external viewer
+        // (the current bytes are accessible via the file browser's own view
+        // path, not this screen).
+        assertEquals(
+            0,
+            fakeEditor.viewed.size,
+            "tapping current row must not invoke ExternalEditor.view",
         )
 
-        eventsJob.cancel()
         job.cancel()
     }
 
     @Test
     fun onRowClickWhileOfflineSurfacesCachedBytesRationale() = runTest {
         val past = sampleVersion(id = "past", versionNumber = 2, isCurrent = false)
+        val fakeEditor = FakeExternalEditor()
         val vm = FileVersionsViewModel(
             fileId = FILE_ID,
             fileName = FILE_NAME,
             versionRepository = FakeVersionRepository(initialVersions = listOf(past)),
             networkObserver = FakeNetworkObserver(initial = false),
+            externalEditor = fakeEditor,
+            fileRepository = FakeFileVersionsFileRepository(),
         )
 
         val job = subscribe(vm, this)
@@ -737,10 +844,10 @@ class FileVersionsViewModelTest {
         vm.onAction(FileVersionsAction.OnRowClick(past))
         advanceUntilIdle()
 
-        assertTrue(
-            events.none { it is FileVersionsEvent.OpenPreview },
-            "OFF-003: past-version preview suppressed while offline (cache-presence check is upstream)",
-        )
+        // OFF-003: past-version view suppressed while offline — the external
+        // editor is NOT invoked because the cache-presence check is upstream;
+        // a snackbar surfaces the offline rationale instead.
+        assertEquals(0, fakeEditor.viewed.size, "offline tap must not launch external viewer")
         assertTrue(events.any { it is FileVersionsEvent.ShowSnackbar })
 
         eventsJob.cancel()
@@ -764,6 +871,8 @@ class FileVersionsViewModelTest {
             fileName = FILE_NAME,
             versionRepository = repo,
             networkObserver = FakeNetworkObserver(initial = true),
+            externalEditor = FakeExternalEditor(),
+            fileRepository = FakeFileVersionsFileRepository(),
         )
 
         val job = subscribe(vm, this)
@@ -804,6 +913,8 @@ class FileVersionsViewModelTest {
             fileName = FILE_NAME,
             versionRepository = repo,
             networkObserver = FakeNetworkObserver(initial = true),
+            externalEditor = FakeExternalEditor(),
+            fileRepository = FakeFileVersionsFileRepository(),
         )
 
         val job = subscribe(vm, this)
@@ -841,6 +952,8 @@ class FileVersionsViewModelTest {
             fileName = FILE_NAME,
             versionRepository = repo,
             networkObserver = FakeNetworkObserver(initial = true),
+            externalEditor = FakeExternalEditor(),
+            fileRepository = FakeFileVersionsFileRepository(),
         )
 
         val job = subscribe(vm, this)
@@ -869,6 +982,8 @@ class FileVersionsViewModelTest {
             fileName = FILE_NAME,
             versionRepository = repo,
             networkObserver = FakeNetworkObserver(initial = true),
+            externalEditor = FakeExternalEditor(),
+            fileRepository = FakeFileVersionsFileRepository(),
         )
 
         val job = subscribe(vm, this)
@@ -898,6 +1013,8 @@ class FileVersionsViewModelTest {
             fileName = FILE_NAME,
             versionRepository = repo,
             networkObserver = FakeNetworkObserver(initial = true),
+            externalEditor = FakeExternalEditor(),
+            fileRepository = FakeFileVersionsFileRepository(),
         )
 
         val job = subscribe(vm, this)
@@ -926,6 +1043,8 @@ class FileVersionsViewModelTest {
             fileName = FILE_NAME,
             versionRepository = repo,
             networkObserver = FakeNetworkObserver(initial = false),
+            externalEditor = FakeExternalEditor(),
+            fileRepository = FakeFileVersionsFileRepository(),
         )
 
         val job = subscribe(vm, this)
@@ -952,6 +1071,8 @@ class FileVersionsViewModelTest {
             fileName = FILE_NAME,
             versionRepository = FakeVersionRepository(),
             networkObserver = FakeNetworkObserver(initial = true),
+            externalEditor = FakeExternalEditor(),
+            fileRepository = FakeFileVersionsFileRepository(),
         )
 
         val job = subscribe(vm, this)

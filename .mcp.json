@@ -3,6 +3,15 @@
     "figma": {
       "type": "url",
       "url": "https://mcp.figma.com/mcp"
+    },
+    "github": {
+      "type": "stdio",
+      "command": "bun",
+      "args": ["run", "tools/github-channel/index.ts"],
+      "env": {
+        "GITHUB_WEBHOOK_SECRET": "${GITHUB_WEBHOOK_SECRET}",
+        "GITHUB_CHANNEL_PORT": "8789"
+      }
     }
   }
 }

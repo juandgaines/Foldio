@@ -169,4 +169,4 @@ Delete all non-current, non-pinned versions for a file.
 
 **Per-version DEK (spec 019 / ADR-023) removes that limitation.** The spiritual successor to `/fork` is [`POST /files/{sourceFileId}/copy`](03-items.md#post-filessourcefileidcopy) — a single server-side byte-copy of ciphertext + `wrappedDek` into a brand-new file's first version, with no client re-encryption. See [Files & Folders](03-items.md) for the full endpoint shape (file → sync 200, folder → async 202).
 
-For the "save my **conflicting** version as a new file" use case specifically, **KEEP_BOTH** remains the correct flow — it's coordinated with the OCC conflict-resolution state machine, not just a copy. See [Conflict Resolution](10-conflict-resolution.md#keep_both-coordinated-re-upload).
+For the "save my **conflicting** version as a new file" use case, the resolution is purely client-local: re-encrypt the conflicting version under a fresh `(fileId, versionId)` and `POST /uploads/initiate` with a different `fileName`. See [Conflict Resolution → Resolving a conflict](10-conflict-resolution.md#resolving-a-conflict).

@@ -127,6 +127,20 @@ class SyncViewModel(
     private val resolvingFileIds = mutableSetOf<String>()
 
     /**
+     * fileIds we have already seen via the durable conflict feed. Used by
+     * [observeConflicts] to fire a foreground WARNING snackbar exactly once
+     * per NEW conflict arrival (AC-W5p-B-048) while staying silent for the
+     * cold-start backlog. The first emission seeds this set without firing
+     * any snackbar (mirrors the first-emission flush pattern documented in
+     * [[feedback_first_emission_flush_workinfos_flow]]). Same single-threaded
+     * Main confinement as the name caches.
+     */
+    private val snackbarFiredFileIds = mutableSetOf<String>()
+
+    /** Tracks whether [observeConflicts] has processed its first emission. */
+    private var hasSeededConflictSnackbarDedup = false
+
+    /**
      * Latest open-conflict snapshot from `observeConflicts()`, held so a folder/
      * file-name resolution that lands AFTER the feed tick can re-stamp the same
      * set without re-reading the feed. Only `STATUS_DETECTED` / `STATUS_RESOLVING`
@@ -181,9 +195,13 @@ class SyncViewModel(
             SyncAction.OnClearAllFailed ->
                 clearFailed(_state.value.failed.map { it.uploadId })
             is SyncAction.OnConflictClick -> {
-                // W5a-4 STUB no-op: the row looks tappable because it is a future
-                // deep-link to the W5' conflict-resolution screen. No navigation
-                // event is emitted until that screen lands (AC-W5a-4-009 / OOS-006).
+                // W5' wire-up (AC-W5p-B-001) — replaces the W5a-4 no-op stub.
+                // Emits a one-shot event the SyncRoute translates into a modal
+                // dialog nav action. The row stays in the Sync feed until SSE
+                // clears it post-resolution (ADR-017 — feed is the SoT).
+                viewModelScope.launch {
+                    eventChannel.send(SyncEvent.OpenConflictResolution(action.fileId))
+                }
             }
             is SyncAction.OnCancelDownload -> cancelDownload(action.fileId)
             is SyncAction.OnRetryDownload ->
@@ -539,6 +557,38 @@ class SyncViewModel(
                 latestConflicts = records.filter {
                     it.status == ConflictRecord.STATUS_DETECTED ||
                         it.status == ConflictRecord.STATUS_RESOLVING
+                }
+                // AC-W5p-B-048: fire a one-time WARNING snackbar for every conflict
+                // fileId we have NOT seen before. The first observation is the
+                // cold-start backlog — seed the dedup set silently and skip emission
+                // so the user does not get a snackbar storm for pre-existing
+                // unresolved conflicts (same pattern as the upload-terminal flush in
+                // [[feedback_first_emission_flush_workinfos_flow]]). Subsequent
+                // emissions surface a snackbar per new id, carrying the resolved
+                // display name when available (or a generic fallback otherwise; the
+                // route host swaps in the localised text).
+                val currentIds = latestConflicts.map { it.fileId }.toSet()
+                if (!hasSeededConflictSnackbarDedup) {
+                    snackbarFiredFileIds += currentIds
+                    hasSeededConflictSnackbarDedup = true
+                } else {
+                    val freshIds = currentIds - snackbarFiredFileIds
+                    if (freshIds.isNotEmpty()) {
+                        snackbarFiredFileIds += freshIds
+                        viewModelScope.launch {
+                            freshIds.forEach { fileId ->
+                                eventChannel.send(
+                                    SyncEvent.ShowConflictDetectedSnackbar(
+                                        fileId = fileId,
+                                        displayName = fileNameCache[fileId] ?: "",
+                                    ),
+                                )
+                            }
+                        }
+                    }
+                    // Prune ids that have disappeared from the feed so a re-detect
+                    // of the same file LATER (post resolution) fires again.
+                    snackbarFiredFileIds.retainAll(currentIds)
                 }
                 republishConflicts()
                 // Fire-and-forget resolution for any fileId we haven't resolved yet.

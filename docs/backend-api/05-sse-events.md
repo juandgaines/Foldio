@@ -126,13 +126,16 @@ A file or folder was renamed, moved, or got a new current version.
 
 A file or folder was deleted.
 
-- `itemId` — the deleted item.
-- `payload` — `null`.
+- `itemId` — the deleted item (the `fileId`).
+- `timestamp` — the deletion time (deletedAt).
+- `payload` — `null`. There is no `deletedByDeviceId`; the originating device id is never put on the wire (it stays in server logs). Fanned out to **all** of the user's sessions, including the device that issued the delete.
 
 **Triggered by:**
 
 - `DELETE /files/{id}`.
 - `POST /files/batch-delete`, `POST /files/batch-delete-async` (one per success).
+
+> **"Deleted Elsewhere" (D2):** join `ITEM_DELETED` for a `fileId` with a local pending upload for that same `fileId` to surface the delete-vs-pending-upload race. If the event was missed (offline past the replay window), the queued upload's `/uploads/initiate` returns `404 FILE_NOT_FOUND` as a secondary trigger. See [Conflict Resolution → Deleted Elsewhere](10-conflict-resolution.md#deleted-elsewhere-d2).
 
 ### ITEM_OPERATION_FAILED *(spec 010)*
 
@@ -316,29 +319,6 @@ The server cancelled an in-flight upload session because its destination folder 
 
 **Client action:** clear the local upload UI for `uploadId`, surface a "destination removed" error, and (optionally) prompt the user to retarget the upload to a different folder via a fresh `/uploads/initiate`.
 
-### FILE_VERSION_CONFLICT_RESOLVED *(spec 016)*
-
-A conflict-resolution endpoint succeeded. Cross-device fan-out so other devices clear their conflict UI.
-
-- `itemId` — the file.
-- `typedPayload` — `ConflictResolvedPayload`:
-
-```json
-{
-  "_type": "ConflictResolved",
-  "fileId": "uuid",
-  "kind": "KEEP_MINE",
-  "keepBothState": null,
-  "newFileId": null
-}
-```
-
-For `kind = KEEP_BOTH`:
-- `keepBothState = "PENDING"` immediately after `POST /resolve/keep-both`.
-- `keepBothState = "FINALIZED"`, `newFileId = "<uuid>"` once the orchestrated re-upload completes.
-
-`kind = RESTORE` never appears here — the existing `restoreVersion` flow does not emit conflict events.
-
 ---
 
 ## GET `/sync/status`
@@ -386,12 +366,7 @@ Both `latestEventTimestamp` and `latestEventId` are `null` if there are no event
 | `POST /files/batch-move-async` | same with `ITEM_UPDATED` per success |
 | `POST /files/{id}/copy` (FILE source, sync 200) | `ITEM_CREATED` for the new file |
 | `POST /files/{id}/copy` (FOLDER source, async 202) | `OPERATION_PROGRESS`, `ITEM_CREATED` per successfully copied file, `ITEM_OPERATION_FAILED` per failure (`operationType: "COPY"`), terminal `OPERATION_COMPLETED` or `OPERATION_FAILED` |
-| `POST /resolve/keep-mine` (success) | `FILE_VERSION_CONFLICT_RESOLVED` (`kind=KEEP_MINE`) |
-| `POST /resolve/keep-mine` (stale base) | `FILE_VERSION_CONFLICT_DETECTED` (and 409) |
-| `POST /resolve/keep-theirs` (success) | `FILE_VERSION_CONFLICT_RESOLVED` (`kind=KEEP_THEIRS`) |
-| `POST /resolve/keep-theirs` (stale base) | `FILE_VERSION_CONFLICT_DETECTED` (and 409) |
-| `POST /resolve/keep-both` | `FILE_VERSION_CONFLICT_RESOLVED` (`kind=KEEP_BOTH, keepBothState=PENDING`) |
-| KEEP_BOTH orchestrated re-upload completes | `FILE_VERSION_CONFLICT_RESOLVED` (`kind=KEEP_BOTH, keepBothState=FINALIZED, newFileId=<uuid>`) |
+| `POST /uploads/initiate` with `overwrite: true` (completes) | `ITEM_UPDATED` (no conflict-resolved event — the resolution is local to the client) |
 | Restore version | `ITEM_UPDATED` |
 | Logout / password-change confirm | `SESSION_REVOKED` + connection closed |
 

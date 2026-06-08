@@ -71,12 +71,15 @@ class RecentsViewModelTest {
         downloadRepository: FakeDownloadRepositoryForRecents = FakeDownloadRepositoryForRecents(),
         copyClipboard: com.plcoding.foldio.filemanagement.domain.clipboard.CopyClipboard =
             com.plcoding.foldio.filemanagement.domain.clipboard.InMemoryCopyClipboard(),
+        externalEditor: com.plcoding.foldio.externaledit.fakes.FakeExternalEditor =
+            com.plcoding.foldio.externaledit.fakes.FakeExternalEditor(),
     ): Triple<RecentsViewModel, RecordingFileRepository, FakeDownloadRepositoryForRecents> {
         val vm = RecentsViewModel(
             fileRepository = repository,
             networkObserver = networkObserver,
             downloadRepository = downloadRepository,
             copyClipboard = copyClipboard,
+            externalEditor = externalEditor,
         )
         return Triple(vm, repository, downloadRepository)
     }
@@ -105,36 +108,59 @@ class RecentsViewModelTest {
     }
 
     @Test
-    fun `OnItemClick emits NavigateToItem with the item parent`() = runTest(dispatcher) {
-        val (vm, _, _) = viewModel()
+    fun `OnItemClick on a file invokes ExternalEditor view`() = runTest(dispatcher) {
+        // W5' single-tap pivot (#179) — file taps route to ExternalEditor.view
+        // rather than emitting NavigateToItem. Folders still navigate (covered
+        // by `OnItemClick on a folder still emits NavigateToItem`).
+        val fakeEditor = com.plcoding.foldio.externaledit.fakes.FakeExternalEditor()
+        val repo = RecordingFileRepository()
+        val vm = RecentsViewModel(
+            fileRepository = repo,
+            networkObserver = FakeNetworkObserver(initial = true),
+            downloadRepository = FakeDownloadRepositoryForRecents(),
+            copyClipboard = com.plcoding.foldio.filemanagement.domain.clipboard.InMemoryCopyClipboard(),
+            externalEditor = fakeEditor,
+        )
         val item = sampleItem(id = "id-1", parentId = "folder-abc")
-
-        val eventDeferred = launch {
-            val event = vm.events.first()
-            assertTrue(event is RecentsEvent.NavigateToItem)
-            assertEquals("id-1", event.itemId)
-            assertEquals("folder-abc", event.parentId)
-        }
 
         vm.onAction(RecentsAction.OnItemClick(item))
         dispatcher.scheduler.advanceUntilIdle()
-        eventDeferred.join()
+
+        assertEquals(1, fakeEditor.viewed.size, "view() invoked exactly once")
+        val call = fakeEditor.viewed.first()
+        assertEquals("id-1", call.fileId)
     }
 
     @Test
-    fun `OnItemClick on a root-level item emits NavigateToItem with null parentId`() = runTest(dispatcher) {
-        val (vm, _, _) = viewModel()
-        val rootItem = sampleItem(id = "id-2", parentId = null)
+    fun `OnItemClick on a folder still emits NavigateToItem`() = runTest(dispatcher) {
+        // W5' carry-over — folder taps in Recents (rare in practice) still
+        // route to the legacy NavigateToItem event so the user has a path
+        // forward. ExternalEditor.view is NOT invoked for folders.
+        val fakeEditor = com.plcoding.foldio.externaledit.fakes.FakeExternalEditor()
+        val vm = RecentsViewModel(
+            fileRepository = RecordingFileRepository(),
+            networkObserver = FakeNetworkObserver(initial = true),
+            downloadRepository = FakeDownloadRepositoryForRecents(),
+            copyClipboard = com.plcoding.foldio.filemanagement.domain.clipboard.InMemoryCopyClipboard(),
+            externalEditor = fakeEditor,
+        )
+        val folder = sampleItem(
+            id = "folder-1",
+            parentId = null,
+            type = com.plcoding.foldio.filemanagement.domain.FileType.FOLDER,
+        )
 
         val eventDeferred = launch {
             val event = vm.events.first()
             assertTrue(event is RecentsEvent.NavigateToItem)
-            assertEquals(null, event.parentId)
+            assertEquals("folder-1", event.itemId)
         }
 
-        vm.onAction(RecentsAction.OnItemClick(rootItem))
+        vm.onAction(RecentsAction.OnItemClick(folder))
         dispatcher.scheduler.advanceUntilIdle()
         eventDeferred.join()
+
+        assertEquals(0, fakeEditor.viewed.size, "folder taps must not invoke ExternalEditor.view")
     }
 
     @Test
@@ -258,22 +284,50 @@ class RecentsViewModelTest {
     }
 
     @Test
-    fun `OnItemDownloadClick queues download and emits ShowDownloadStartedSnackbar`() = runTest(dispatcher) {
+    fun `OnItemDownloadClick dispatches externalEditor download and does not queue offline pin`() = runTest(dispatcher) {
+        // W5' preview pivot — kebab Download is SAF export now.
         val item = sampleItem(id = "i1", parentId = "p1")
         val downloadRepo = FakeDownloadRepositoryForRecents()
-        val (vm, _, _) = viewModel(downloadRepository = downloadRepo)
+        val externalEditor = com.plcoding.foldio.externaledit.fakes.FakeExternalEditor()
+        val (vm, _, _) = viewModel(downloadRepository = downloadRepo, externalEditor = externalEditor)
+
+        vm.onAction(RecentsAction.OnItemDownloadClick(item))
+        dispatcher.scheduler.advanceUntilIdle()
+
+        // SAF export fired with the right ids + name + mime + size.
+        assertEquals(1, externalEditor.downloaded.size)
+        val call = externalEditor.downloaded.single()
+        assertEquals(item.id, call.fileId)
+        assertEquals("v1", call.versionId)
+        assertEquals(item.name, call.displayName)
+        assertEquals("application/pdf", call.mimeType)
+        assertEquals(1_000L, call.plaintextSize)
+
+        // The internal-cache pin path must NOT have been touched.
+        assertEquals(0, downloadRepo.queueCallCount)
+    }
+
+    @Test
+    fun `OnItemAvailableOfflineClick dispatches queueDownload and emits ShowAvailableOfflineStartedSnackbar`() = runTest(dispatcher) {
+        // W5' preview pivot — Available offline preserves pre-pivot Download semantics.
+        val item = sampleItem(id = "i1", parentId = "p1")
+        val downloadRepo = FakeDownloadRepositoryForRecents()
+        val externalEditor = com.plcoding.foldio.externaledit.fakes.FakeExternalEditor()
+        val (vm, _, _) = viewModel(downloadRepository = downloadRepo, externalEditor = externalEditor)
 
         val eventDeferred = launch {
             val event = vm.events.first()
-            assertTrue(event is RecentsEvent.ShowDownloadStartedSnackbar)
+            assertTrue(event is RecentsEvent.ShowAvailableOfflineStartedSnackbar)
             assertEquals(item.name, event.displayName)
         }
-        vm.onAction(RecentsAction.OnItemDownloadClick(item))
+        vm.onAction(RecentsAction.OnItemAvailableOfflineClick(item))
         dispatcher.scheduler.advanceUntilIdle()
         eventDeferred.join()
 
         assertEquals(1, downloadRepo.queueCallCount)
         assertEquals(item.id, downloadRepo.lastQueuedFileId)
+        // SAF path must NOT fire.
+        assertEquals(0, externalEditor.downloaded.size)
     }
 
     @Test
@@ -344,10 +398,12 @@ class RecentsViewModelTest {
 private fun sampleItem(
     id: String,
     parentId: String?,
+    type: com.plcoding.foldio.filemanagement.domain.FileType =
+        com.plcoding.foldio.filemanagement.domain.FileType.REGULAR,
 ): Item = Item(
     id = id,
     name = "$id.pdf",
-    type = com.plcoding.foldio.filemanagement.domain.FileType.REGULAR,
+    type = type,
     parentId = parentId,
     mimeType = "application/pdf",
     sizeBytes = 1_000L,
@@ -484,6 +540,10 @@ internal class FakeDownloadRepositoryForRecents(
         return queueResult
     }
 
+    override suspend fun refreshDownload(
+        fileId: String,
+        newVersionId: String,
+    ): Result<Unit, DataError> = Result.Success(Unit)
     override suspend fun pauseDownload(fileId: String): Result<Unit, DataError> = Result.Success(Unit)
     override suspend fun cancelDownload(fileId: String) = Unit
     override suspend fun evictDownload(fileId: String) = Unit
