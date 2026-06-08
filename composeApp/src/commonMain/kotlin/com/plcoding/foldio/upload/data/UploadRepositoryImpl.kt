@@ -3,6 +3,13 @@ package com.plcoding.foldio.upload.data
 import com.plcoding.foldio.upload.domain.BackgroundUploadScheduler
 
 import com.plcoding.foldio.conflicts.domain.ConflictRepository
+import com.plcoding.foldio.downloads.data.database.DownloadDao
+import com.plcoding.foldio.downloads.data.database.DownloadEntity
+import com.plcoding.foldio.downloads.domain.DownloadCacheStore
+import com.plcoding.foldio.downloads.domain.DownloadState
+import com.plcoding.foldio.externaledit.data.database.EditEnvelopeDao
+import com.plcoding.foldio.externaledit.data.database.EditEnvelopeEntity
+import com.plcoding.foldio.externaledit.domain.EditEnvelopeCacheStore
 import com.plcoding.foldio.core.data.network.NetworkObserver
 import com.plcoding.foldio.deviceinfo.domain.DeviceInfoProvider
 import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
@@ -110,6 +117,17 @@ internal class UploadRepositoryImpl(
     private val masterKeyVault: MasterKeyVault,
     private val pendingUploadDao: PendingUploadDao,
     private val tempCipherStore: TempCipherStore,
+    // Phase E / Gap E (ADR-026 save-back promotion): the four cache leaves
+    // below let `finalize` promote the just-uploaded temp ciphertext into the
+    // persistent (pinned) or warm (unpinned) cache instead of wiping it. They
+    // are acyclic leaves (DAOs + platform stores with no back-reference to
+    // UploadRepository), injected directly rather than via a DownloadRepository
+    // facade — mirrors how DownloadRepositoryImpl already reaches the
+    // EditEnvelope DAO/store.
+    private val downloadDao: DownloadDao,
+    private val downloadCacheStore: DownloadCacheStore,
+    private val editEnvelopeDao: EditEnvelopeDao,
+    private val editEnvelopeCacheStore: EditEnvelopeCacheStore,
     private val dispatchers: DispatcherProvider,
     private val networkObserver: NetworkObserver,
     private val backgroundUploadScheduler: BackgroundUploadScheduler,
@@ -677,10 +695,15 @@ internal class UploadRepositoryImpl(
 
         return finalize(
             uploadId = uploadId,
+            fileId = record.fileId,
             chunkCount = record.chunkCount,
             ciphertextSha256 = record.expectedCiphertextSha256,
             baseVersionId = record.baseVersionId,
             tempHandle = record.temporaryCipherFilePath,
+            // Phase E — the V_new wrap that sealed the temp blob's chunks.
+            // Promotion MUST carry this (not the existing download row's
+            // V_old wrap) or the cached envelope is undecryptable.
+            wrappedDek = record.wrappedDek,
         )
     }
 
@@ -879,12 +902,131 @@ internal class UploadRepositoryImpl(
         }
     }
 
+    /**
+     * Phase E / Gap E (ADR-026 save-back promotion). On a successful
+     * `/complete`, the temp ciphertext blob at [tempHandle] IS the new
+     * version's exact envelope — its chunks were sealed under the fresh
+     * per-version DEK whose wrap is [wrappedDek] (ADR-023). Instead of
+     * deleting it outright (which strands the just-saved version uncached and
+     * breaks single-device offline-edit-after-save), copy it into the right
+     * cache keyed at the server-authoritative [currentVersionId], carrying
+     * [wrappedDek] so the decrypt-on-access path can unwrap it later.
+     *
+     * Why this is decryptable later: the decrypt path reads `wrappedDek` from
+     * Room by `(fileId, versionId)` and unwraps under the masterKey with
+     * `EMPTY_AAD`; per-chunk open authenticates *position only*
+     * (`chunkAadPosition`). Neither `fileId` nor `versionId` enters any AEAD
+     * computation, so the `<fileId>_<versionId>.bin` cache name is a pure
+     * storage coordinate (see `DefaultFileDecryptor` / `DekEnvelope`). The
+     * promoted bytes are therefore byte-for-byte indistinguishable from a
+     * normal download of the new version.
+     *
+     * Routing is intent-driven (ADR-026): a pinned file (a `downloads` row
+     * exists at any version) promotes to the PERSISTENT cache and advances the
+     * pin in place; an unpinned file promotes to the WARM cache as a
+     * best-effort convenience (OS / sweeper may reclaim it).
+     *
+     * Best-effort by contract: the server already holds the new version, so
+     * ANY failure here degrades to the pre-Phase-E behaviour (temp wiped, next
+     * offline open falls through to the network) — never a data-loss
+     * regression. Runs under [NonCancellable] so a Worker cancellation racing
+     * `/complete 200` cannot tear the promotion half-way; a
+     * [CancellationException] is still rethrown to preserve structured
+     * concurrency. Ordering is load-bearing: the `.bin` write + Room upsert
+     * happen here, BEFORE the caller deletes the temp — a crash in between
+     * leaves a benign orphan `.bin` (no row → `resolvePlaintext` skips it),
+     * never an undecryptable handle with no recovery source.
+     */
+    private suspend fun promoteTempToCache(
+        fileId: String,
+        currentVersionId: String,
+        wrappedDek: String,
+        plaintextSize: Long,
+        tempHandle: String,
+    ) {
+        try {
+            withContext(NonCancellable) {
+                val size = tempCipherStore.size(tempHandle)
+                val bytes = tempCipherStore.read(tempHandle, offset = 0L, length = size.toInt())
+
+                val existing = downloadDao.byFileId(fileId)
+                if (existing != null) {
+                    // PINNED → persistent cache. Reuse the existing downloadId
+                    // so the upsert REPLACES the row in place (PK = downloadId)
+                    // and the Offline Files pin advances to the new version
+                    // with no duplicate row — exactly the `refreshDownload`
+                    // post-state.
+                    val handle = downloadCacheStore.write(fileId, currentVersionId, bytes)
+                    downloadDao.upsert(
+                        DownloadEntity(
+                            downloadId = existing.downloadId,
+                            fileId = fileId,
+                            versionId = currentVersionId,
+                            displayName = existing.displayName,
+                            state = DownloadState.COMPLETED.name,
+                            bytesDownloaded = bytes.size.toLong(),
+                            totalBytes = bytes.size.toLong(),
+                            localCiphertextPath = handle,
+                            sizeBytes = plaintextSize,
+                            createdAt = existing.createdAt,
+                            lastAccessedAt = existing.lastAccessedAt,
+                            errorReason = null,
+                            wrappedDek = wrappedDek,
+                        ),
+                    )
+                    // Best-effort drop of the superseded version's bytes — the
+                    // persistent cache is keyed on (fileId, versionId), so the
+                    // new write doesn't clobber the old `.bin`; eviction is
+                    // explicit. A failure here just leaves an orphan file (no
+                    // row points at it), reaped on uninstall / next elevation.
+                    if (currentVersionId != existing.versionId) {
+                        downloadCacheStore.delete(fileId, existing.versionId)
+                    }
+                } else {
+                    // UNPINNED → warm cache. Best-effort convenience copy; the
+                    // OS / EditEnvelopeSweeper may reclaim it. Other-version
+                    // warm rows are pruned by
+                    // EditEnvelopeAligner.onItemVersionAdvanced on the user's
+                    // own ITEM_VERSION_CREATED SSE (which preserves
+                    // currentVersionId), so don't touch them here.
+                    editEnvelopeCacheStore.write(fileId, currentVersionId, bytes)
+                    val now = Clock.System.now().toEpochMilliseconds()
+                    editEnvelopeDao.upsert(
+                        EditEnvelopeEntity(
+                            fileId = fileId,
+                            versionId = currentVersionId,
+                            wrappedDek = wrappedDek,
+                            byteSize = bytes.size.toLong(),
+                            lastAccessedAt = now,
+                            createdAt = now,
+                        ),
+                    )
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            // Catch Throwable (incl. OOM-class from the full-blob read) so the
+            // caller still wipes the temp + emits DONE. The server already has
+            // the new version; the only cost of a failed promote is a network
+            // hit on the next open — same as the pre-Phase-E behaviour.
+            logger.warn(
+                tag = TAG,
+                message = "Phase E promote failed for fileId=$fileId version=$currentVersionId; " +
+                    "degrading to temp-wipe (server already holds the version)",
+                throwable = e,
+            )
+        }
+    }
+
     private suspend fun finalize(
         uploadId: String,
+        fileId: String,
         chunkCount: Int,
         ciphertextSha256: String,
         baseVersionId: String?,
         tempHandle: String,
+        wrappedDek: String,
     ): Result<Item, UploadError> {
         emitProgress(
             UploadProgress(
@@ -911,6 +1053,19 @@ internal class UploadRepositoryImpl(
 
         return when (val r = apiService.complete(uploadId, completeRequest)) {
             is Result.Success -> {
+                // Phase E — promote the temp ciphertext into the persistent
+                // (pinned) or warm (unpinned) cache BEFORE wiping it. Key on
+                // the server-authoritative currentVersionId (NOT the
+                // client-generated record.versionId, which can diverge on the
+                // overwrite / Keep-Mine path per ADR-025). Read the DTO fields
+                // before toDomain(). Best-effort: never fails the upload.
+                promoteTempToCache(
+                    fileId = fileId,
+                    currentVersionId = r.data.currentVersionId,
+                    wrappedDek = wrappedDek,
+                    plaintextSize = r.data.plaintextSize,
+                    tempHandle = tempHandle,
+                )
                 pendingUploadDao.delete(uploadId)
                 tempCipherStore.delete(tempHandle)
                 emitProgress(
