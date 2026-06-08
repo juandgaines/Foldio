@@ -1,6 +1,6 @@
 # ADR-012: Stacked-PR workflow with surgical commit split
 
-**Status:** Accepted (established 2026-05-19 from W6/W7/R5.1 stack)
+**Status:** Accepted (established 2026-05-19 from W6/W7/R5.1 stack). Split *timing* superseded by [ADR-027](./027-slice-first-stacked-pipeline.md) — the stack is now authored at Phase 2.5 **before** code, not carved from a finished diff after Phase 3. The merge/cascade recipe and Room-migration-collision handling in this ADR remain in force.
 **Date:** 2026-05-19
 **Context PRs:** #97 (W6), #98 (W7), #99 (R5.1)
 
