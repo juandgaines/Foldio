@@ -65,7 +65,36 @@ MANDATORY: Load the \`figma:figma-use\` skill BEFORE calling any \`mcp__figma__u
 
 ---
 
+## Phase 2.5 — SLICE (team lead, no agent — decide the stack before code)
+
+Carve the unit of work into stacked slices (target ≤400, hard max 500 production LOC each) and pre-create
+the branches. The team lead does this directly (optionally dispatch `spec-analyzer` to map ACs → slices
+first). See the SLICE section in `SKILL.md` and `git-flow.md` §6.
+
+**Step 1 — author the manifest** at `docs/slice-manifests/<unit>.md` from `docs/templates/slice-manifest.md`.
+Validate: every AC in exactly one slice, each slice ≤400 est LOC (≤500 hard) and compiles standalone,
+`depends-on` is a valid linear stack.
+
+**Step 2 — pre-create the stacked branches** (empty refs, in dependency order):
+
+```bash
+git checkout main && git pull origin main
+git branch feature/<unit>-s1-<name> main
+git branch feature/<unit>-s2-<name> feature/<unit>-s1-<name>
+git branch feature/<unit>-s3-<name> feature/<unit>-s2-<name>
+```
+
+Phase 3 then runs **once per slice, in order** — checkout the slice branch, dispatch the team (below),
+build + size-gate (Phase 4), open the PR, then move to the next slice.
+
+---
+
 ## Phase 3 — CODE (parallel team, MANDATORY TeamCreate first)
+
+> **Slice-first:** before this, `git checkout feature/<unit>-sN-<name>` for the slice you're on. The
+> team's commits land on that branch. Run the team below per slice, in dependency order — not once for
+> the whole feature. After the team finishes a slice, go to Phase 4 (build + `pr-size-check.sh`) and open
+> that slice's PR (`--base` = the parent slice), then return here for the next slice.
 
 **Step 1:** Create the team.
 
@@ -207,13 +236,24 @@ After your changes, run \`./gradlew :composeApp:compileKotlinIosSimulatorArm64\`
 
 ---
 
-## Phase 4 — BUILD (team lead runs this, no agent)
+## Phase 4 — BUILD + SIZE GATE (team lead runs this, no agent)
 
 ```
 Bash("./gradlew :androidApp:assembleDebug :composeApp:compileKotlinIosSimulatorArm64 2>&1 | tail -15")
 ```
 
 If either target fails, SendMessage the relevant dev agent(s) with the error output. Do NOT proceed to Phase 5 until both are green.
+
+**Then size-gate the slice (Rule 15) before opening its PR:**
+
+```
+Bash("./scripts/pr-size-check.sh <parent-slice-or-main>...feature/<unit>-sN-<name>")
+```
+
+Three-tier: **≤400 PASS, 401–500 WARN (allowed — open the PR but prefer slicing smaller next time), >500
+BLOCKED**. On BLOCKED (exit 1), **re-slice** the manifest row and re-dispatch the smaller piece — do not
+open an oversized PR. The script excludes tests/generated/docs/binaries, so a fat test file never masks
+an over-budget slice. On PASS/WARN, open the slice PR with `gh pr create --base <parent-slice>`.
 
 ---
 

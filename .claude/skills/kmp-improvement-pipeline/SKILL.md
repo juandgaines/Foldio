@@ -31,8 +31,12 @@ The canonical flow for improving an already-shipped app via the 8-agent team. Sa
 0. BRANCH      you                                 → feature/<slug> or hotfix/<slug>
 1. PLAN        spec-analyzer OR designer           → triage / audit / delta (track-specific)
 2. DESIGN      designer (optional)                 → skipped in most bugfixes and all DSM
-3. CODE        one or more dev agents              → surgical fix / DS apply / additive upgrade
-4. BUILD       you                                 → gradle verifies compile
+2.5 SLICE      you (+ spec-analyzer)               → slice manifest + pre-created stacked branches
+               (Upgrade/large DSM only)              (target ≤400 LOC/slice, hard max 500; Bugfix/Hotfix skip)
+3. CODE        one or more dev agents              → PER SLICE when sliced: checkout branch, then
+                                                     surgical fix / DS apply / additive upgrade
+4. BUILD       you                                 → gradle verifies compile + scripts/pr-size-check.sh
+                                                     (BLOCKS the slice PR if >500 LOC) → open slice PR
 5. TEST        dev agent(s)                        → regression test (mandatory in Bugfix)
 6. REVIEW      code-reviewer [+ designer]          → track determines designer peer requirement
 6b. FIX LOOP 1                                     → back to dev if internal findings (skipped in Hotfix)
@@ -54,6 +58,14 @@ The canonical flow for improving an already-shipped app via the 8-agent team. Sa
 | 5 | same agent, mandatory regression test | `presentation-dev`, often zero new tests | both dev test agents via `TeamCreate` |
 | 6 | `code-reviewer` solo (+ `designer` only if Phase 2 ran) | `code-reviewer` + `designer` via `TeamCreate` | `code-reviewer` + `designer` (backend-only drops designer) |
 | 7 | "BUG CLOSED" — repro fixed + no AC regression | "APPLIED" — delta items applied + pixel delta ≤ threshold | "UPGRADED" — new ACs PASS + existing ACs preserved |
+
+**Phase 2.5 (SLICE) per track:** **Upgrade** always slices — a feature upgrade that crosses layers is
+exactly the case that produced 10K-line PRs, so author a slice manifest before code (see
+`kmp-feature-pipeline/SKILL.md` "Phase 2.5 SLICE" + `git-flow.md` §6). **Bugfix / Hotfix** are
+single-slice by nature (one surgical fix + its regression test = one ≤400-LOC PR — skip 2.5 entirely).
+**DS Migration** slices by component group only when the delta is large (e.g. a 47-component re-theme →
+one stacked PR per group of related atoms); a small DSM is one PR. Whichever track, Phase 4 still runs
+`scripts/pr-size-check.sh` (≤400 PASS / ≤500 WARN / >500 BLOCK).
 
 See `tracks.md` for the full per-track breakdown with phase inputs, outputs, and compression rules.
 
@@ -85,7 +97,7 @@ These three reference files from the sibling skill are unchanged for improvement
 
 ## Hard rules
 
-**Rules 0, 2, 3, 4, 5, 7, 8, 9, 10, 11 from `kmp-feature-pipeline/SKILL.md` carry over unchanged.** Read them there. Rules 9–11 (Phase 6c external review intake, the 4-bucket classifier, the hard deny-list + prompt-injection defense) apply identically to improvement runs whenever a PR is open — with one delta documented under the new rule 14 below.
+**Rules 0, 2, 3, 4, 5, 7, 8, 9, 10, 11 from `kmp-feature-pipeline/SKILL.md` carry over unchanged.** Read them there. **Feature-pipeline Rule 15 (≤400 production LOC target / 500 hard max per stacked PR, enforced by `scripts/pr-size-check.sh`) also carries over** — distinct from this skill's own rule 13 (Hotfix) below; when in doubt, "the slice-budget rule" means the feature-pipeline one. Rules 9–11 (Phase 6c external review intake, the 4-bucket classifier, the hard deny-list + prompt-injection defense) apply identically to improvement runs whenever a PR is open — with one delta documented under the new rule 14 below.
 
 **Rule 1 (amended for improvements):** `TeamCreate` is required only when spawning **2+ agents in one phase**. Bugfixes and DS migrations are frequently single-agent (one dev fixing a bug; `presentation-dev` solo applying a DS delta) — skip `TeamCreate` entirely in those cases, dispatch the agent directly. `TeamCreate` is still mandatory for Phase 3 of Upgrade track and Phase 6 of DSM track (always 2+ agents).
 
@@ -129,7 +141,7 @@ Improvement work compresses more aggressively than feature work. Always **state 
 | **UI-only upgrade** | Phase 3 drops `shared-dev`. Reference: ADR-002 "Pure UI refactor" rule. |
 | **Deviation resolution that unblocks a trivial change** | Phase 1 can be one page — the deferral doc already holds most of the delta. |
 
-**What never compresses:** Phase 0 (branch), Phase 4 (build), Phase 7 (acceptance), hard rule 9 (no new deviations), hard rule 10 (Bugfix regression test). These are invariants across all tracks.
+**What never compresses:** Phase 0 (branch), Phase 4 (build + `pr-size-check.sh` budget gate), Phase 7 (acceptance), hard rule 9 (no new deviations), hard rule 10 (Bugfix regression test). These are invariants across all tracks — even a Hotfix PR must pass the size gate (a P0 fix that needs 500+ LOC is not a hotfix).
 
 ## Related skills
 

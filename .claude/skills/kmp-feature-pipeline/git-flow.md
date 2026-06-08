@@ -225,7 +225,12 @@ If a future harness version adds new directories under `.claude/`, decide tracke
 
 ## 6. Stacked PRs — splitting large steps for human review
 
-**Hard rule: no PR exceeds ~400 lines of production code.** Human reviewers (staff peers) review every PR. A 400-line PR is reviewable in one sitting; an 800-line PR gets rubber-stamped. When a step projects >400 lines, split it into stacked PRs *before writing code*.
+**Hard rule (Rule 15): target ≤400 lines of production code per PR, 500 hard max.** Human reviewers
+(staff peers) review every PR. A 400-line PR is reviewable in one sitting; an 800-line PR gets
+rubber-stamped. When a unit of work projects >400 lines, it is split into stacked PRs **at Phase 2.5
+(SLICE), before a single line of code is written** — never by carving a finished diff after Phase 3 (that
+split never happens, so monoliths ship). `scripts/pr-size-check.sh` enforces it per slice at Phase 4:
+**≤400 PASS, 401–500 WARN (allowed), >500 BLOCKED.** See ADR-027.
 
 ### When to stack
 
@@ -324,15 +329,64 @@ git push --force-with-lease origin feature/wave-2-file-persistence
 
 Use `--force-with-lease` (not `--force`) to prevent overwriting someone else's push.
 
-### Integration with the pipeline
+### Integration with the pipeline — the stack is built BEFORE the code, not carved after it
 
-Stacked PRs are a **Phase 3 (CODE) concern** — they structure how code gets reviewed by humans. The agent pipeline phases still work the same:
+The split is a **Phase 2.5 (SLICE) decision**, not a Phase 3 cleanup. By the time agents write code, the
+stacked branches already exist and each slice's team commits only onto its own branch. **No 10K-line diff
+is ever assembled in one tree, so there is nothing to carve.** The phases map like this:
 
-- **Phase 3 (CODE):** agents write code. The team lead splits the output into stacked branches/PRs.
-- **Phase 4 (BUILD):** verify each PR compiles independently: `git checkout feature/wave-2-file-domain && ./gradlew :composeApp:assembleDebug`, then same for each child branch.
-- **Phase 5 (TEST):** tests run on the full stack (checkout the topmost branch which includes all changes).
-- **Phase 6 (REVIEW):** agent review runs on the full codebase. Human peer review runs per-PR (~400 lines each).
-- **Phase 7 (ACCEPTANCE):** runs after all stacked PRs for the step are merged.
+- **Phase 2.5 (SLICE):** author `docs/slice-manifests/<unit>.md` (template: `docs/templates/slice-manifest.md`)
+  — N slices, each ≤400 production LOC (500 hard max), each with a branch name, a base, a scope, and the
+  ACs it covers, in dependency order. Then pre-create the branches (recipe below).
+- **Phase 3 (CODE):** for each slice **in dependency order**, `git checkout` its branch and dispatch the
+  slice's dev team via `TeamCreate` **direct into the working tree**. Their commits land on that slice's
+  branch. Move to the next slice only once the current one builds + size-passes.
+- **Phase 4 (BUILD + SIZE GATE):** per slice, `git checkout <slice-branch> && ./gradlew :composeApp:assembleDebug`,
+  then `scripts/pr-size-check.sh <base>...<slice-branch>`. The script is three-tier — **≤400 PASS, 401–500
+  WARN (allowed), >500 BLOCKED (exit 1)**. On BLOCKED, re-slice before opening the PR. Then
+  `gh pr create --base <parent-slice>`.
+- **Phase 5 (TEST):** tests for a slice land on that slice's branch (same direct-to-tree dispatch).
+- **Phase 6 (REVIEW):** agent review can run on the topmost branch (full picture); human peer review runs
+  per-PR (~400 lines each — the whole point).
+- **Phase 7 (ACCEPTANCE):** runs once the stack's behavior is complete, then merge bottom-up (cascade below).
+
+#### Pre-creating the stacked branches (and why NOT to use `isolation:worktree` here)
+
+`isolation:worktree` agents branch from `main`, not from a parent branch (see §1, and the
+`feedback_worktree_from_main` + `feedback_agent_worktree_isolation_not_reliable` memories) — so an
+auto-worktree **cannot** produce a branch stacked on the previous slice, and in practice the isolation
+often doesn't even fire. The reliable mechanism is the §1 **direct-to-tree default**: pre-create each
+slice branch from its base, then check it out and dispatch the team onto the shared working tree.
+
+```bash
+# After the manifest is approved — create all slice branches as empty refs, in dep order:
+git checkout main && git pull origin main
+git branch feature/<unit>-s1-<name> main
+git branch feature/<unit>-s2-<name> feature/<unit>-s1-<name>
+git branch feature/<unit>-s3-<name> feature/<unit>-s2-<name>
+#   ... each slice branched from the one it depends on ...
+
+# Then, slice by slice in dep order:
+git checkout feature/<unit>-s1-<name>
+#   TeamCreate + dispatch the slice's dev team (direct-to-tree) → commits land here
+./gradlew :composeApp:assembleDebug
+./scripts/pr-size-check.sh main...feature/<unit>-s1-<name>          # ≤400 PASS / ≤500 WARN / >500 BLOCK
+git push -u origin feature/<unit>-s1-<name>
+gh pr create --base main --title "feat(<scope>): <slice 1 title>" --body "..."
+
+git checkout feature/<unit>-s2-<name>
+#   dispatch slice-2's team → commits land here (it already sees slice-1's code as its base)
+./gradlew :composeApp:assembleDebug
+./scripts/pr-size-check.sh feature/<unit>-s1-<name>...feature/<unit>-s2-<name>
+git push -u origin feature/<unit>-s2-<name>
+gh pr create --base feature/<unit>-s1-<name> --title "feat(<scope>): <slice 2 title>" --body "..."
+#   ... repeat for each slice ...
+```
+
+`isolation:worktree` remains the **escalation** case from §1 (untrusted mass refactor / parallel
+exploration) — and only for a slice whose base is `main`. **Parallelism:** sibling slices that share the
+same base *and* touch non-overlapping files may run concurrently; stacked slices are inherently
+sequential. Default to sequential for reliability and call out any parallel dispatch explicitly.
 
 ### PR body template for stacked PRs
 

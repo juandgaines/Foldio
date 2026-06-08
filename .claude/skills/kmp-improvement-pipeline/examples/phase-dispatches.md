@@ -402,7 +402,29 @@ Do NOT propose a fix. Do NOT modify source code. Do NOT create new DEV-NNN entri
 
 If the upgrade has UI surface, dispatch the designer in audit-then-create mode. Backend-only upgrades skip this phase. Template mirrors `kmp-feature-pipeline/examples/phase-dispatches.md` § Phase 2.
 
+## Upgrade Phase 2.5 — SLICE (team lead, no agent — Upgrade track only)
+
+A cross-layer upgrade is exactly the case that produced 10K-line PRs — slice it before code. Author
+`docs/slice-manifests/UPG-<NNN>-<slug>.md` from `docs/templates/slice-manifest.md`, validate it (every AC
+in one slice, each ≤400 est LOC / ≤500 hard and compiles standalone, valid linear stack), then
+pre-create the branches:
+
+```bash
+git checkout main && git pull origin main
+git branch feature/upg-<NNN>-s1-<name> main
+git branch feature/upg-<NNN>-s2-<name> feature/upg-<NNN>-s1-<name>
+# ... one branch per slice, each based on the one it depends on ...
+```
+
+Then run Phase 3 below **once per slice, in dependency order** — checkout the slice branch, dispatch the
+team, build + size-gate (`scripts/pr-size-check.sh`), open the slice PR (`--base` = parent slice), next slice.
+Full mechanism + the `isolation:worktree`-branches-from-`main` caveat: `kmp-feature-pipeline/git-flow.md` §6.
+(Bugfix/Hotfix tracks skip this phase — they're single-slice by nature.)
+
 ## Upgrade Phase 3 — CODE (full team, MANDATORY TeamCreate)
+
+> **Slice-first:** `git checkout feature/upg-<NNN>-sN-<name>` before dispatching; the team's commits land
+> on that branch. Run this team per slice, not once for the whole upgrade.
 
 **Step 1:** Create the team.
 
@@ -475,6 +497,17 @@ After changes, run \`./gradlew :androidApp:assembleDebug :composeApp:allTests\`.
 ```
 
 Add `android-dev` and `ios-dev` calls in the same message if the upgrade touches platform actuals.
+
+## Upgrade Phase 4 — BUILD + SIZE GATE (team lead, no agent)
+
+```
+Bash("./gradlew :androidApp:assembleDebug :composeApp:compileKotlinIosSimulatorArm64 2>&1 | tail -15")
+Bash("./scripts/pr-size-check.sh <parent-slice-or-main>...feature/upg-<NNN>-sN-<name>")
+```
+
+Build must be green AND the size check must not BLOCK before opening the slice PR (≤400 PASS / 401–500
+WARN, both open the PR; >500 BLOCKED → re-slice that manifest row before continuing). (Bugfix/Hotfix:
+build only — single-slice, but the size check still applies; a fix that needs 500+ LOC isn't a hotfix.)
 
 ## Upgrade Phase 5 — TEST (test team, MANDATORY TeamCreate)
 
