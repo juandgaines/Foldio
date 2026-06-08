@@ -80,6 +80,38 @@ kotlin {
         }
     }
 
+    // Clibsodium is vendored as a STATIC-LIBRARY XCFramework (libsodium.a, not a
+    // dynamic .framework). The kotlin-cocoapods cinterop hard-codes
+    // `linkerOpts = -framework Clibsodium`, which Xcode resolves for the app
+    // build but the standalone Kotlin/Native test-binary link cannot — there is
+    // no `Clibsodium.framework`, so `linkDebugTest*` failed with
+    // `ld: framework 'Clibsodium' not found`, blocking the ENTIRE commonTest
+    // suite (iOS is the only commonTest runner in this module).
+    //
+    // Fix: stage a minimal `Clibsodium.framework` whose binary IS the static
+    // libsodium.a for that slice, and add its parent dir to the test binary's
+    // `-F` search path so `-framework Clibsodium` resolves at link time. Only
+    // the binary matters at link time; headers/modulemap were already consumed
+    // by cinterop (compile time).
+    val clibsodiumXcframework = project.file(
+        "../iosApp/Frameworks/Clibsodium/Clibsodium.xcframework",
+    )
+    listOf(
+        iosArm64() to "ios-arm64_arm64e",
+        iosSimulatorArm64() to "ios-arm64_arm64e_x86_64-simulator",
+    ).forEach { (iosTarget, slice) ->
+        val cap = iosTarget.name.replaceFirstChar { it.uppercase() }
+        val frameworkParent = layout.buildDirectory.dir("clibsodiumTestFramework/${iosTarget.name}")
+        val stageTask = tasks.register<Copy>("stageClibsodiumTestFramework$cap") {
+            from(clibsodiumXcframework.resolve("$slice/libsodium.a"))
+            into(frameworkParent.map { it.dir("Clibsodium.framework") })
+            rename { "Clibsodium" } // framework binary must match `-framework Clibsodium`
+        }
+        val testBinary = iosTarget.binaries.getTest("DEBUG")
+        testBinary.linkerOpts("-F${frameworkParent.get().asFile.absolutePath}")
+        testBinary.linkTaskProvider.configure { dependsOn(stageTask) }
+    }
+
     sourceSets {
         androidMain.dependencies {
             implementation(libs.compose.uiToolingPreview)
