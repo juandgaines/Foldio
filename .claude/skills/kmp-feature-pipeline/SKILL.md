@@ -28,9 +28,12 @@ The canonical end-to-end flow for shipping a unit of work through the 8-agent te
 ```
 1. PLAN        spec-analyzer                       → acceptance criteria
 2. DESIGN      designer                            → pixel delta + design cache
-3. CODE        shared-dev + presentation-dev       → PARALLEL TEAM via TeamCreate
-               + android-dev + ios-dev
-4. BUILD       you                                 → gradle verifies compile
+2.5 SLICE      you (+ spec-analyzer)               → slice manifest + pre-created stacked branches
+               (decide the stack BEFORE any code)    (target ≤400 prod LOC/slice, hard max 500)
+3. CODE        shared-dev + presentation-dev       → PER SLICE, in dep order: checkout slice branch,
+               + android-dev + ios-dev               PARALLEL TEAM via TeamCreate, commits land on it
+4. BUILD       you                                 → gradle verifies compile + scripts/pr-size-check.sh
+                                                     (BLOCKS the slice PR if >500 LOC) → open slice PR
 5. TEST        shared-dev-tests + presentation-    → PARALLEL TEAM via TeamCreate
                dev-tests                             (only once build is green)
 6. REVIEW      code-reviewer + designer(audit)     → PARALLEL TEAM via TeamCreate
@@ -46,6 +49,29 @@ The canonical end-to-end flow for shipping a unit of work through the 8-agent te
 
 Phases 3, 5, 6 MUST use `TeamCreate` before spawning agents. Phase 7 can be solo since it's a single agent.
 
+### Phase 2.5 SLICE — decide the stack before the code exists
+
+**Owner:** the team lead (you), optionally with `spec-analyzer`. **Input:** the Phase-1 acceptance
+checklist + the Phase-2 design cache. **Output:** a slice manifest at `docs/slice-manifests/<unit>.md`
+(template: `docs/templates/slice-manifest.md`) **plus the pre-created stacked branches**.
+
+This phase exists because the old flow split the stack *after* Phase 3 wrote everything to one branch —
+which meant carving a 10K-line diff into compilable slices by hand, which never happened, so monoliths
+shipped. Authoring the stack here, before any code, makes the split mechanical instead of archaeological.
+
+Cut the unit of work into N slices, **hybrid / budget-driven**: layer seams (domain → data → UI → DI)
+for infrastructure, behavior seams (read path → write path → polish) for features. The seam is judgment;
+**≤400 production LOC per slice is the target, 500 the hard ceiling** (Rule 15). Validate before coding:
+
+- every acceptance criterion maps to **exactly one** slice (no AC orphaned, none double-counted);
+- each slice is **independently compilable** — it may add an interface without its impl, but must never
+  reference a class introduced by a *later* slice (no forward references up the stack);
+- the `depends-on` column forms a valid linear stack (`slice-N` bases on `slice-(N-1)` or earlier).
+
+Then pre-create the branches as empty refs in dependency order and proceed to Phase 3 **one slice at a
+time**. See `git-flow.md` §6 for the branch-creation recipe and the `isolation:worktree`-branches-from-
+`main` caveat that makes "direct-to-tree per slice" the reliable mechanism (not auto-worktrees).
+
 ## Routing
 
 Load only what you need for the phase you're in:
@@ -55,6 +81,7 @@ Load only what you need for the phase you're in:
 | Agent scope table + "who owns what" boundaries (critical — mis-allocation caused a real incident) | `scope-boundaries.md` |
 | TeamCreate + SendMessage + shutdown protocol + idle-teammate handling | `team-protocol.md` |
 | Git flow, commit atomicity, merge/rebase/cherry-pick/squash decisions, worktree cleanup | `git-flow.md` |
+| Slice-manifest format for Phase 2.5 (how to carve the unit of work into ≤400-LOC stacked PRs) | `docs/templates/slice-manifest.md` |
 | Copy-pasteable Agent dispatch templates for every phase (incl. Phase 6c external review intake) | `examples/phase-dispatches.md` |
 | How to handle reviewer + acceptance findings (fix loops, incl. Pattern C for external reviews) | `examples/fix-loops.md` |
 | Manual device-test protocol for strict-scope PRs (crypto / Worker / upload / on-disk state / OCC / SSE) — load BEFORE `gh pr create` | `kmp-pr-manual-test-protocol` (sibling skill) |
@@ -81,6 +108,16 @@ Always load `scope-boundaries.md` and `team-protocol.md` before Phase 3. They ar
 
 14. **Strict-scope merge gate.** When the manual-test protocol is in the PR body, do NOT `gh pr merge` until the maintainer explicitly confirms ("all tests checked we can merge", "device verified, merge it", or equivalent unambiguous wording). Phase 6c + Phase 7 + external CI green are NECESSARY but NOT SUFFICIENT for these PRs. Per memory `feedback_pipeline_verdict_is_not_merge_authorization`.
 
+15. **≤400 production LOC per stacked PR (target), 500 hard max, enforced by `scripts/pr-size-check.sh`
+   at Phase 4.** The stack is decided at Phase 2.5 (SLICE) *before* code is written — never carve a
+   finished diff into PRs. Each slice gets its own branch (stacked on the previous) and its own PR; build
+   verifies *and* size-gates each slice independently. The gate is three-tier: **≤400 PASS, 401–500 WARN
+   (allowed, flagged), >500 BLOCKED**. A blocked slice is **re-sliced, not waved through** — split it,
+   don't rationalize the overage. The script counts added lines in production source (`.kt/.kts/.java/
+   .swift`), excluding tests, generated code, docs, and binaries (so a big test file never masks a thin
+   slice, and never inflates one). This is the rule that keeps "one run → a stack of small PRs" true
+   instead of "one run → one 10K-line monolith." See `git-flow.md` §6 and ADR-027.
+
 ## Common mistakes (learned the hard way)
 
 | Mistake | Why it hurts |
@@ -93,6 +130,7 @@ Always load `scope-boundaries.md` and `team-protocol.md` before Phase 3. They ar
 | Letting dev agents reply to their own reviewer findings | Fix loop must be the dev team re-dispatched, not the reviewer. Keep roles separate. |
 | Designer audit without Figma screenshots | Design cache describes intent, not implementation. Wave 2 shipped with a double bottom bar that code review and acceptance verification both missed. Only a screenshot comparison caught it. |
 | Declaring UI feature done without running on emulator | Code can compile perfectly and still look completely wrong. Visual verification is not optional. |
+| Skipping Phase 2.5 and "splitting the PR later" | The split never happens — Phase 3 dumps the whole feature on one branch and a 10K-line PR ships. Decide the stack BEFORE code (Rule 15). |
 
 ## Pipeline compression (when NOT to use the full flow)
 
@@ -106,6 +144,11 @@ Not every unit of work needs all 7 phases. Skip or collapse when the scope genui
 | Debug-only change (logging, BuildConfig flag) | Skip everything — just do the change |
 | Version bump / dependency upgrade | Skip to Phase 4 (build) + Phase 5 (tests) — no plan/design needed |
 | Bugfix triggered by user report | Diagnose first; if the fix touches multiple layers, run Phases 3-7; if it's isolated, just fix it |
+
+**Phase 2.5 (SLICE) collapses to a single slice** when the whole unit of work is already ≤400 production
+LOC — there's nothing to stack, so it's one branch and one PR (no manifest needed; still size-gate at
+Phase 4). Slice only when the unit genuinely exceeds the budget. Don't over-split a small feature into a
+stack of trivial PRs — stacking has rebase/cascade overhead (see `git-flow.md` §6 "What NOT to stack").
 
 **When compressing**, always explicitly state which phases you're skipping and why. Don't silently bypass the pipeline.
 
