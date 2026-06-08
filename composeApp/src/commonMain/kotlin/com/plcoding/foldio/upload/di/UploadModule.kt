@@ -51,6 +51,15 @@ val uploadModule = module {
             masterKeyVault = get(),
             pendingUploadDao = get(),
             tempCipherStore = get(),
+            // Phase E / Gap E (ADR-026) save-back promotion deps. All four are
+            // existing singletons — DownloadDao + EditEnvelopeDao from the
+            // shared FoldioDatabase (downloadsModule / externalEditModule), and
+            // the two cache stores from the platform module. Acyclic leaves, no
+            // new bindings, no Koin cycle.
+            downloadDao = get(),
+            downloadCacheStore = get(),
+            editEnvelopeDao = get(),
+            editEnvelopeCacheStore = get(),
             dispatchers = get(),
             networkObserver = get(),
             backgroundUploadScheduler = get(),
