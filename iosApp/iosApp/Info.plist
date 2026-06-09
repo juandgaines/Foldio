@@ -21,6 +21,7 @@
 	<array>
 		<string>com.plcoding.foldio.upload</string>
 		<string>com.plcoding.foldio.editEnvelopeSweep</string>
+		<string>com.plcoding.foldio.downloadFetch</string>
 	</array>
 	<key>UIBackgroundModes</key>
 	<array>

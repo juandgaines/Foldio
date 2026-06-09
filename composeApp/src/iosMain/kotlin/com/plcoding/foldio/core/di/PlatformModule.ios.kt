@@ -1,7 +1,5 @@
 package com.plcoding.foldio.core.di
 
-import com.plcoding.foldio.upload.domain.UploadRunningProgress
-
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
@@ -26,10 +24,10 @@ import com.plcoding.foldio.settings.data.IosCacheManager
 import com.plcoding.foldio.settings.domain.CacheManager
 import com.plcoding.foldio.core.data.IosDiskSpaceProbe
 import com.plcoding.foldio.core.domain.DiskSpaceProbe
+import com.plcoding.foldio.downloads.data.IosBackgroundDownloadScheduler
 import com.plcoding.foldio.downloads.data.IosFileDownloadCacheStore
 import com.plcoding.foldio.downloads.domain.BackgroundDownloadScheduler
 import com.plcoding.foldio.downloads.domain.DownloadCacheStore
-import com.plcoding.foldio.downloads.domain.NoOpBackgroundDownloadScheduler
 import com.plcoding.foldio.externaledit.data.IosEditEnvelopeBGTaskScheduler
 import com.plcoding.foldio.externaledit.data.IosEditEnvelopeCacheStore
 import com.plcoding.foldio.externaledit.domain.EditEnvelopeCacheStore
@@ -174,10 +172,18 @@ actual val platformModule: Module = module {
     // W5b — free-disk probe for the resumable-download pre-flight space check.
     single<DiskSpaceProbe> { IosDiskSpaceProbe(get()) }
 
-    // W5b PR2 — BackgroundDownloadScheduler placeholder. PR4 EDITS this line to
-    // the real IosBackgroundDownloadScheduler (BGProcessingTask). Platform-only
-    // binding (no commonMain default — same convention as BackgroundUploadScheduler).
-    single<BackgroundDownloadScheduler> { NoOpBackgroundDownloadScheduler }
+    // W5b PR4 — silent BGProcessingTask-backed download scheduler. The launch
+    // handler is registered on the Swift side in `iosApp/iosApp/iOSApp.swift`
+    // against `IosBackgroundDownloadScheduler.TASK_IDENTIFIER` and calls back
+    // into Kotlin via `IosDownloadBGTaskHandlerKt.handleDownloadBackgroundTask`.
+    // Platform-only binding (no commonMain default — same convention as
+    // BackgroundUploadScheduler).
+    single<BackgroundDownloadScheduler> {
+        IosBackgroundDownloadScheduler(
+            dispatchers = get(),
+            logger = get(),
+        )
+    }
 
     // ADR-026 — EditEnvelopeCacheStore iOS binding. File-backed under
     // NSCachesDirectory/edit_envelope_cache (NOT NSDocumentDirectory —

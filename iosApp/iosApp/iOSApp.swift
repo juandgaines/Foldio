@@ -47,6 +47,23 @@ struct iOSApp: App {
             }
             EditEnvelopeBGTaskHandler.shared.handle(task: refreshTask)
         }
+
+        // W5b PR4 — silent offline-download drain BGProcessingTask. Like the
+        // editEnvelope sweep above (and unlike the upload task), this is a
+        // silent BGProcessingTask — no Control Center surface — because
+        // "Available offline" is a fire-and-forget pre-fetch. Identifiers MUST
+        // match Info.plist's `BGTaskSchedulerPermittedIdentifiers` and the
+        // Kotlin-side `IosBackgroundDownloadScheduler.TASK_IDENTIFIER`.
+        BGTaskScheduler.shared.register(
+            forTaskWithIdentifier: "com.plcoding.foldio.downloadFetch",
+            using: nil
+        ) { task in
+            guard let processingTask = task as? BGProcessingTask else {
+                task.setTaskCompleted(success: false)
+                return
+            }
+            IosDownloadBGTaskHandlerKt.handleDownloadBackgroundTask(task: processingTask)
+        }
     }
 
     var body: some Scene {
