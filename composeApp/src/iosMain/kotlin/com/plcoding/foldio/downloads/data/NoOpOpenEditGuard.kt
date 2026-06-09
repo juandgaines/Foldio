@@ -10,7 +10,7 @@ import com.plcoding.foldio.downloads.domain.OpenEditGuard
  * If an iOS external-edit surface is added later, replace this with a guard
  * backed by whatever pin/open-session tracking that surface introduces.
  */
-class NoOpOpenEditGuard : OpenEditGuard {
+internal class NoOpOpenEditGuard : OpenEditGuard {
 
     override fun isOpenForEdit(fileId: String): Boolean = false
 }
