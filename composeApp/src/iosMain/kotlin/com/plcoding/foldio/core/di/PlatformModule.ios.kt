@@ -25,8 +25,10 @@ import com.plcoding.foldio.settings.domain.CacheManager
 import com.plcoding.foldio.core.data.IosDiskSpaceProbe
 import com.plcoding.foldio.core.domain.DiskSpaceProbe
 import com.plcoding.foldio.downloads.data.IosBackgroundDownloadScheduler
+import com.plcoding.foldio.downloads.data.NoOpOpenEditGuard
 import com.plcoding.foldio.downloads.data.IosFileDownloadCacheStore
 import com.plcoding.foldio.downloads.domain.BackgroundDownloadScheduler
+import com.plcoding.foldio.downloads.domain.OpenEditGuard
 import com.plcoding.foldio.downloads.domain.DownloadCacheStore
 import com.plcoding.foldio.externaledit.data.IosEditEnvelopeBGTaskScheduler
 import com.plcoding.foldio.externaledit.data.IosEditEnvelopeCacheStore
@@ -184,6 +186,11 @@ actual val platformModule: Module = module {
             logger = get(),
         )
     }
+
+    // Phase J (issue #199) — OpenEditGuard iOS binding. No-op: iOS has no SAF
+    // external-edit surface today (IosExternalEditor is a no-op), so there is
+    // never an open editing session for a proactive refresh to race.
+    single<OpenEditGuard> { NoOpOpenEditGuard() }
 
     // ADR-026 — EditEnvelopeCacheStore iOS binding. File-backed under
     // NSCachesDirectory/edit_envelope_cache (NOT NSDocumentDirectory —

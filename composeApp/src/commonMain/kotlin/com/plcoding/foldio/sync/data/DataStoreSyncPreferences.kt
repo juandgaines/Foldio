@@ -34,6 +34,13 @@ internal class DataStoreSyncPreferences(
     override val syncWifiOnly: Flow<Boolean> =
         dataStore.data.map { prefs -> prefs[WIFI_ONLY_KEY] == true }
 
+    // Default ON (Phase J): an ABSENT key reads as `true` so "Available offline"
+    // tracks the server's current version out of the box. `!= false` (rather
+    // than `== true`) maps null → true and only an explicit user opt-out to
+    // false.
+    override val autoRefreshOffline: Flow<Boolean> =
+        dataStore.data.map { prefs -> prefs[AUTO_REFRESH_OFFLINE_KEY] != false }
+
     override suspend fun setLastEventId(eventId: String) {
         dataStore.edit { prefs -> prefs[LAST_EVENT_ID_KEY] = eventId }
     }
@@ -46,8 +53,13 @@ internal class DataStoreSyncPreferences(
         dataStore.edit { prefs -> prefs[WIFI_ONLY_KEY] = enabled }
     }
 
+    override suspend fun setAutoRefreshOffline(enabled: Boolean) {
+        dataStore.edit { prefs -> prefs[AUTO_REFRESH_OFFLINE_KEY] = enabled }
+    }
+
     private companion object {
         val LAST_EVENT_ID_KEY = stringPreferencesKey("sync_last_event_id")
         val WIFI_ONLY_KEY = booleanPreferencesKey("sync_wifi_only")
+        val AUTO_REFRESH_OFFLINE_KEY = booleanPreferencesKey("auto_refresh_offline")
     }
 }

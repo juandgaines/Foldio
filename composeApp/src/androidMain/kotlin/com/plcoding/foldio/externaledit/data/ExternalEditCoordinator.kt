@@ -82,6 +82,16 @@ internal class ExternalEditCoordinator(
     // version. Negligible footprint.
     private val pinnedVersionIds = ConcurrentHashMap<String, String>()
 
+    /**
+     * `true` while [docId] has a live open-edit pin (Phase J / issue #199).
+     * Reads the same process-heap [pinnedVersionIds] map the OCC `baseVersionId`
+     * flow maintains, so the proactive background refresh
+     * ([com.plcoding.foldio.downloads.domain.OpenEditGuard]) can skip a file the
+     * user currently has open in an external editor — preventing a refresh from
+     * swapping the persistent cache out from under the session.
+     */
+    fun isPinned(docId: String): Boolean = pinnedVersionIds.containsKey(docId)
+
     private fun lockFor(docId: String): Mutex =
         docLocks.getOrPut(docId) { Mutex() }
 

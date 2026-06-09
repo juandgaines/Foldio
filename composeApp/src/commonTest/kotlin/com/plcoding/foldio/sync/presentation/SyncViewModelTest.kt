@@ -1528,6 +1528,8 @@ private class FakeSyncPreferences(
 
     override val lastEventId: Flow<String?> = emptyFlow()
 
+    override val autoRefreshOffline: Flow<Boolean> = MutableStateFlow(true)
+
     fun emitWifiOnly(enabled: Boolean) {
         _syncWifiOnly.value = enabled
     }
@@ -1535,6 +1537,7 @@ private class FakeSyncPreferences(
     override suspend fun setLastEventId(eventId: String) = Unit
     override suspend fun clearLastEventId() = Unit
     override suspend fun setSyncWifiOnly(enabled: Boolean) = Unit
+    override suspend fun setAutoRefreshOffline(enabled: Boolean) = Unit
 }
 
 /**

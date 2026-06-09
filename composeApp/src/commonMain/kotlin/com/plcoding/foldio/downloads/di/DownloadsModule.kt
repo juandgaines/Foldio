@@ -54,6 +54,14 @@ val downloadsModule: Module = module {
     // W5b — DownloadDao surfaced from the shared FoldioDatabase (Room v6).
     single { get<FoldioDatabase>().downloadDao() }
 
+    // Phase J (issue #199) — RefreshBudgetDao surfaced from the shared
+    // FoldioDatabase (Room v15). Backs the proactive-refresh queue the Slice 2
+    // gate writes and the platform runners (Slices 3/4) drain. OpenEditGuard is
+    // bound platform-side (AndroidOpenEditGuard / NoOpOpenEditGuard) since the
+    // Android actual delegates to the androidMain-only ExternalEditCoordinator —
+    // same convention as DownloadCacheStore / BackgroundDownloadScheduler.
+    single { get<FoldioDatabase>().refreshBudgetDao() }
+
     // W5b — foreground offline-download repository. DownloadCacheStore is bound
     // platform-side (AndroidFileDownloadCacheStore / IosFileDownloadCacheStore)
     // since the actuals need Context / NSDocumentDirectory.

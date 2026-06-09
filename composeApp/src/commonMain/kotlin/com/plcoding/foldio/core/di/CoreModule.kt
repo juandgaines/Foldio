@@ -10,6 +10,7 @@ import com.plcoding.foldio.core.database.migrations.MIGRATION_10_11
 import com.plcoding.foldio.core.database.migrations.MIGRATION_11_12
 import com.plcoding.foldio.core.database.migrations.MIGRATION_12_13
 import com.plcoding.foldio.core.database.migrations.MIGRATION_13_14
+import com.plcoding.foldio.core.database.migrations.MIGRATION_14_15
 import com.plcoding.foldio.core.database.migrations.MIGRATION_9_10
 import com.plcoding.foldio.filemanagement.data.database.MIGRATION_2_3
 import com.plcoding.foldio.upload.data.database.MIGRATION_3_4
@@ -105,6 +106,7 @@ val coreModule = module {
                 MIGRATION_11_12,
                 MIGRATION_12_13,
                 MIGRATION_13_14,
+                MIGRATION_14_15,
             )
             // NB: do NOT add `.fallbackToDestructiveMigration(...)` here. With
             // `items` and `conflicts` populated post-Wave 2/3, `recent_searches`

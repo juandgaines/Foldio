@@ -32,8 +32,10 @@ import com.plcoding.foldio.settings.domain.CacheManager
 import com.plcoding.foldio.core.data.AndroidDiskSpaceProbe
 import com.plcoding.foldio.core.domain.DiskSpaceProbe
 import com.plcoding.foldio.downloads.data.AndroidBackgroundDownloadScheduler
+import com.plcoding.foldio.downloads.data.AndroidOpenEditGuard
 import com.plcoding.foldio.downloads.data.AndroidFileDownloadCacheStore
 import com.plcoding.foldio.downloads.domain.BackgroundDownloadScheduler
+import com.plcoding.foldio.downloads.domain.OpenEditGuard
 import com.plcoding.foldio.downloads.domain.DownloadCacheStore
 import com.plcoding.foldio.externaledit.data.AndroidEditEnvelopeCacheStore
 import com.plcoding.foldio.externaledit.domain.EditEnvelopeCacheStore
@@ -169,6 +171,13 @@ actual val platformModule: Module = module {
     // because the actual takes the Android Context — same convention as
     // BackgroundUploadScheduler.
     single<BackgroundDownloadScheduler> { AndroidBackgroundDownloadScheduler(androidContext(), get()) }
+
+    // Phase J (issue #199) — OpenEditGuard Android binding. Delegates to the
+    // process-heap pin map in ExternalEditCoordinator so a proactive background
+    // refresh skips a file the user has open in a SAF external editor. Bound
+    // platform-side because the Android actual depends on the androidMain-only
+    // ExternalEditCoordinator.
+    single<OpenEditGuard> { AndroidOpenEditGuard(coordinator = get()) }
 
     // ADR-026 — EditEnvelopeCacheStore Android binding. File-backed under
     // cacheDir/edit_envelope_cache (NOT filesDir — warm-cache bytes are
