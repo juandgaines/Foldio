@@ -470,6 +470,13 @@ class SyncEventDispatcherTest {
             com.plcoding.foldio.downloads.data.DownloadsAligner(
                 downloadDao = NoOpDownloadDao,
                 downloadRepository = NoOpDownloadRepository,
+                refreshBudgetDao = NoOpRefreshBudgetDao,
+                openEditGuard = NoOpOpenEditGuard,
+                syncPreferences = com.plcoding.foldio.sync.data.fakes.FakeSyncPreferences(),
+                scheduler = NoOpBackgroundRefreshScheduler,
+                bandwidthStore = noOpRefreshBandwidthStore(),
+                fileRepository = RecordingFileRepository(),
+                logger = com.plcoding.foldio.sync.data.fakes.NoOpLogger,
             ),
         versionRepository: com.plcoding.foldio.versioning.domain.VersionRepository =
             NoOpVersionRepository,
@@ -543,6 +550,34 @@ internal object NoOpDownloadRepository : com.plcoding.foldio.downloads.domain.Do
     override suspend fun evictDownload(fileId: String) = Unit
     override fun observeDownloads() = kotlinx.coroutines.flow.flowOf(emptyList<com.plcoding.foldio.downloads.domain.DownloadStatus>())
 }
+
+// Phase J (issue #199) — no-op collaborators for the DownloadsAligner refresh
+// gate. These SyncEventDispatcher tests never pin a file (NoOpDownloadDao.byFileId
+// returns null), so the gate returns at step 1 and these are never actually
+// invoked — they only need to be resolvable.
+internal object NoOpRefreshBudgetDao : com.plcoding.foldio.downloads.data.database.RefreshBudgetDao {
+    override suspend fun upsert(entity: com.plcoding.foldio.downloads.data.database.RefreshBudgetEntity) = Unit
+    override suspend fun pending(): List<com.plcoding.foldio.downloads.data.database.RefreshBudgetEntity> = emptyList()
+    override fun observePending() = kotlinx.coroutines.flow.flowOf(emptyList<com.plcoding.foldio.downloads.data.database.RefreshBudgetEntity>())
+    override suspend fun byFileId(fileId: String): com.plcoding.foldio.downloads.data.database.RefreshBudgetEntity? = null
+    override suspend fun markDone(fileId: String, lastRefreshAt: Long) = Unit
+    override suspend fun delete(fileId: String) = Unit
+}
+
+internal object NoOpOpenEditGuard : com.plcoding.foldio.downloads.domain.OpenEditGuard {
+    override fun isOpenForEdit(fileId: String): Boolean = false
+}
+
+internal object NoOpBackgroundRefreshScheduler : com.plcoding.foldio.downloads.domain.BackgroundRefreshScheduler {
+    override suspend fun enqueueRefresh(fileId: String) = Unit
+    override suspend fun cancelAll() = Unit
+}
+
+/** In-memory RefreshBandwidthStore for the aligner ctor (never exercised here). */
+internal fun noOpRefreshBandwidthStore(): com.plcoding.foldio.downloads.data.RefreshBandwidthStore =
+    com.plcoding.foldio.downloads.data.RefreshBandwidthStore(
+        com.plcoding.foldio.settings.data.FakePreferencesDataStore(),
+    )
 
 /**
  * Default-noop VersionRepository for SyncEventDispatcher tests — only the
@@ -646,7 +681,7 @@ private class FakeSyncRepository(
  * failures into file-cache invalidation (which would be wrong — it's a separate
  * concern from the cross-device file events).
  */
-private class RecordingFileRepository : FileRepository {
+internal class RecordingFileRepository : FileRepository {
     val invalidateItemCalls = mutableListOf<String>()
     val refreshItemCalls = mutableListOf<String>()
     /** When non-null, used as the canonical Item returned by [refreshItem]. */
