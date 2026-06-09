@@ -166,6 +166,13 @@ class SyncEventDispatcherD2Test {
         downloadsAligner = com.plcoding.foldio.downloads.data.DownloadsAligner(
             downloadDao = NoOpDownloadDao,
             downloadRepository = NoOpDownloadRepository,
+            refreshBudgetDao = NoOpRefreshBudgetDao,
+            openEditGuard = NoOpOpenEditGuard,
+            syncPreferences = FakeSyncPreferences(),
+            scheduler = NoOpBackgroundRefreshScheduler,
+            bandwidthStore = noOpRefreshBandwidthStore(),
+            fileRepository = RecordingFileRepository(),
+            logger = NoOpLogger,
         ),
         editEnvelopeAligner = com.plcoding.foldio.externaledit.data.noopEditEnvelopeAligner(NoOpLogger),
         versionRepository = NoOpVersionRepository,
