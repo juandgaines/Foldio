@@ -6,8 +6,10 @@ import com.plcoding.foldio.core.database.FoldioDatabase
 import com.plcoding.foldio.core.domain.crypto.ChunkCipher
 import com.plcoding.foldio.core.domain.crypto.defaultChunkCipher
 import com.plcoding.foldio.upload.data.PendingUploadQueryImpl
+import com.plcoding.foldio.auth.di.ApplicationScopeQualifier
 import com.plcoding.foldio.upload.data.UploadApiService
 import com.plcoding.foldio.upload.data.UploadRepositoryImpl
+import com.plcoding.foldio.upload.data.UploadTempCipherSweeper
 import com.plcoding.foldio.upload.data.WorkerMasterKeyProvider
 import com.plcoding.foldio.upload.data.PreservedTempDecryptor
 import com.plcoding.foldio.upload.domain.PendingUploadQuery
@@ -94,4 +96,19 @@ val uploadModule = module {
     // contract (interface lives in upload.domain so feature consumers
     // never import upload.data classes).
     singleOf(::PreservedTempDecryptor) bind PreservedTempDecoder::class
+    // Gap C — cold-start orphan sweep for upload_temp_cipher (mirrors the
+    // EditEnvelopeSweeper trigger). createdAtStart so the init-block sweep
+    // fires once at boot on both platforms. ConflictRepository (conflictsModule)
+    // is injected directly — no cycle, since UploadRepository takes its own
+    // ConflictRepository as a `{ get() }` provider.
+    single(createdAtStart = true) {
+        UploadTempCipherSweeper(
+            pendingUploadDao = get(),
+            conflictRepository = get(),
+            tempCipherStore = get(),
+            applicationScope = get(qualifier = ApplicationScopeQualifier),
+            dispatchers = get(),
+            logger = get(),
+        )
+    }
 }

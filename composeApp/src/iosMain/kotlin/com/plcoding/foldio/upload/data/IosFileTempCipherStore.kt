@@ -4,15 +4,16 @@ import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.convert
-import kotlinx.cinterop.memScoped
-import kotlinx.cinterop.refTo
 import kotlinx.cinterop.usePinned
 import kotlinx.coroutines.withContext
+import platform.Foundation.NSDate
 import platform.Foundation.NSFileManager
+import platform.Foundation.NSFileModificationDate
 import platform.Foundation.NSURL
 import platform.Foundation.NSUserDomainMask
 import platform.Foundation.NSDocumentDirectory
 import platform.Foundation.NSSearchPathDirectory
+import platform.Foundation.timeIntervalSince1970
 import platform.posix.SEEK_END
 import platform.posix.SEEK_SET
 import platform.posix.fclose
@@ -136,6 +137,25 @@ internal class IosFileTempCipherStore(
         // Idempotent — POSIX remove returns -1 if missing, which we ignore.
         remove(path)
         Unit
+    }
+
+    override suspend fun listHandles(): List<String> = withContext(dispatchers.io) {
+        val docs = directoryPath(NSDocumentDirectory)
+        val dir = "$docs/$DIR_NAME"
+        val manager = NSFileManager.defaultManager
+        if (!manager.fileExistsAtPath(dir)) return@withContext emptyList()
+        val names = manager.contentsOfDirectoryAtPath(dir, error = null) ?: return@withContext emptyList()
+        names.mapNotNull { entry ->
+            (entry as? String)?.takeIf { it.endsWith(".bin") }?.let { "$SCHEME$dir/$it" }
+        }
+    }
+
+    override suspend fun lastModifiedEpochMs(handle: String): Long? = withContext(dispatchers.io) {
+        val path = runCatching { handleToPath(handle) }.getOrNull() ?: return@withContext null
+        val attrs = NSFileManager.defaultManager.attributesOfItemAtPath(path, error = null)
+            ?: return@withContext null
+        val date = attrs[NSFileModificationDate] as? NSDate ?: return@withContext null
+        (date.timeIntervalSince1970 * 1000.0).toLong()
     }
 
     private fun ensureDir(): String {

@@ -46,4 +46,20 @@ interface TempCipherStore {
 
     /** Deletes the slot. Idempotent. */
     suspend fun delete(handle: String)
+
+    /**
+     * Lists handles for every temp blob currently on disk (same `file://…`
+     * shape as [allocate] returns). Empty if the directory is absent. Used by
+     * the cold-start orphan sweep (Gap C) to find blobs whose
+     * `pending_uploads` row has vanished.
+     */
+    suspend fun listHandles(): List<String>
+
+    /**
+     * Last-modified time of the blob at [handle] in epoch millis, or null if
+     * the blob is gone / unreadable. The sweep uses this for a safety-floor so
+     * a blob written between [allocate] and the `pending_uploads` upsert (no
+     * row yet) is not mistaken for an orphan.
+     */
+    suspend fun lastModifiedEpochMs(handle: String): Long?
 }

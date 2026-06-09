@@ -50,5 +50,19 @@ class InMemoryTempCipherStore : TempCipherStore {
 
     override suspend fun delete(handle: String) {
         store.remove(handle)
+        lastModifiedByHandle.remove(handle)
     }
+
+    /**
+     * Test-controllable last-modified times keyed by handle. Tests set this to
+     * exercise the orphan-sweep safety-floor (fresh vs old blobs). A present
+     * handle with no override reports epoch 0 (i.e. ancient); an absent handle
+     * reports null.
+     */
+    val lastModifiedByHandle: MutableMap<String, Long> = mutableMapOf()
+
+    override suspend fun listHandles(): List<String> = store.keys.toList()
+
+    override suspend fun lastModifiedEpochMs(handle: String): Long? =
+        lastModifiedByHandle[handle] ?: store[handle]?.let { 0L }
 }
