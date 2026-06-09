@@ -82,6 +82,23 @@ internal class ExternalEditCoordinator(
     // version. Negligible footprint.
     private val pinnedVersionIds = ConcurrentHashMap<String, String>()
 
+    // ── Multi-fd SAF session state (issue #220 — Markup/Photos/QuickEdit open
+    // the SAME document with several OVERLAPPING `openDocument` descriptors per
+    // editing session, NOT the clean sequential read→close→write→close the
+    // original design assumed). Deciding capture-vs-discard on EACH fd close let
+    // a read-fd's discard wipe the temp the write-fd's upload Worker still needed
+    // (ENOENT) and let a re-open re-decrypt the ORIGINAL over the user's edit
+    // (silent "unchanged version"). We now ref-count live descriptors and decide
+    // ONCE, at the LAST close, via [onFdClose]. All compound reads/writes of
+    // these two maps are guarded by [sessionMonitor]; they are plain HashMaps
+    // (not Concurrent) precisely so increment-and-test stays atomic under that
+    // monitor. Both reset on process death — a leaked count (editor crash after
+    // open, before close) self-heals on restart; [EditTempStore.sweepOrphans]
+    // reclaims any leaked plaintext temp.
+    private val sessionMonitor = Any()
+    private val openFdCounts = HashMap<String, Int>()
+    private val sawCleanWrite = HashMap<String, Boolean>()
+
     /**
      * `true` while [docId] has a live open-edit pin (Phase J / issue #199).
      * Reads the same process-heap [pinnedVersionIds] map the OCC `baseVersionId`
@@ -94,6 +111,15 @@ internal class ExternalEditCoordinator(
 
     private fun lockFor(docId: String): Mutex =
         docLocks.getOrPut(docId) { Mutex() }
+
+    // Short one-way content fingerprint for the write-back diagnostic (issue
+    // #220). Truncated SHA-256 — enough to tell "same bytes" from "different
+    // bytes" in logcat without ever logging plaintext.
+    private fun sha12(bytes: ByteArray): String =
+        java.security.MessageDigest.getInstance("SHA-256")
+            .digest(bytes)
+            .joinToString("") { "%02x".format(it) }
+            .take(12)
 
     /**
      * Metadata lookup for the provider's `query*` methods. Cache-first, with
@@ -210,6 +236,31 @@ internal class ExternalEditCoordinator(
      *   failed — no version is written).
      */
     suspend fun decryptToTemp(docId: String): File? {
+        // ── Overlapping-fd reuse guard (issue #220). If another descriptor for
+        // this doc is ALREADY open, the temp may already hold the bytes the
+        // editor wrote back through that earlier fd. Re-decrypting the ORIGINAL
+        // over it would silently revert the user's edit. Reuse the live temp
+        // instead — but only if it still exists on disk (a prior read-fd close
+        // may have legitimately wiped it in the strict sequential case, in which
+        // case we DO want a fresh decrypt). `freshItemForOpen`/OCC-pin work runs
+        // only on the FIRST open of a session; re-running it on a re-open could
+        // advance the pin and mask a conflict.
+        run {
+            val alreadyOpen = synchronized(sessionMonitor) { (openFdCounts[docId] ?: 0) > 0 }
+            if (alreadyOpen) {
+                val existing = editTempStore.tempFileFor(docId)
+                if (existing.exists()) {
+                    synchronized(sessionMonitor) {
+                        openFdCounts[docId] = (openFdCounts[docId] ?: 0) + 1
+                    }
+                    logger.info(
+                        tag = TAG,
+                        message = "edit open: reusing in-session temp for $docId (overlapping SAF fd)",
+                    )
+                    return existing
+                }
+            }
+        }
         // Route through `freshItemForOpen(...)` so the open-time
         // `currentVersionId` is server-confirmed, not whatever Room (or the
         // VM's pagedItems snapshot) happens to hold at click time. This
@@ -284,10 +335,13 @@ internal class ExternalEditCoordinator(
 
         val plaintext = resolvePlaintext(docId, versionId) ?: return null
         // Diagnostic: the decrypted plaintext size (derived from the envelope).
-        // We log the SIZE only — never the plaintext bytes (SEC).
+        // We log the SIZE + a short content fingerprint (NOT the bytes) so a
+        // write-back can be confirmed: if the temp's fingerprint at capture
+        // equals this ORIGINAL fingerprint, the editor never wrote an edit
+        // (issue #220 investigation). SEC: a truncated SHA-256 is one-way.
         logger.info(
             tag = TAG,
-            message = "edit open: decrypted ${plaintext.size} bytes for $docId",
+            message = "edit open: decrypted ${plaintext.size} bytes (sha=${sha12(plaintext)}) for $docId",
         )
 
         // Only the write + pin step holds the lock — that's the true
@@ -325,6 +379,13 @@ internal class ExternalEditCoordinator(
             // [discard] (both `remove(docId)`) before the next session's
             // first call can take effect.
             pinnedVersionIds.putIfAbsent(docId, versionId)
+            // Register this descriptor with the session ref-count (issue #220).
+            // Paired 1:1 with the [onFdClose] decrement the provider fires from
+            // the SAF close-listener. Only the success return increments — null
+            // returns above never produce an fd, so they never produce a close.
+            synchronized(sessionMonitor) {
+                openFdCounts[docId] = (openFdCounts[docId] ?: 0) + 1
+            }
             temp
         }
     }
@@ -575,6 +636,17 @@ internal class ExternalEditCoordinator(
                 logger.warn(tag = TAG, message = "edit close: temp gone for $docId, no version written")
                 return@withLock
             }
+            // Diagnostic (issue #220): fingerprint the bytes we are about to
+            // upload. Compare against the "edit open: decrypted … sha=…" line —
+            // an EQUAL sha proves the external editor wrote NOTHING back (the
+            // temp still holds the original), so the "new version" is a no-op
+            // duplicate. A DIFFERENT sha proves the user's edit is captured.
+            runCatching { temp.readBytes() }.getOrNull()?.let { bytes ->
+                logger.info(
+                    tag = TAG,
+                    message = "edit close: uploading ${bytes.size} bytes (sha=${sha12(bytes)}) for $docId",
+                )
+            }
             val item = fileRepository.getCachedItem(docId)
             if (item?.currentVersionId == null) {
                 logger.warn(tag = TAG, message = "edit close: item $docId vanished, discarding edit")
@@ -675,6 +747,76 @@ internal class ExternalEditCoordinator(
      */
     fun discard(docId: String) {
         editTempStore.wipe(editTempStore.tempFileFor(docId))
+    }
+
+    /**
+     * Single SAF close-listener entry point (issue #220 — Markup / Google Photos
+     * multi-descriptor race). REPLACES the provider's old per-fd "write →
+     * [captureNewVersion], else → [discard]" routing.
+     *
+     * SAF editors open the document with MULTIPLE overlapping descriptors per
+     * editing session (display fd, write fd, thumbnail fd, …), and they close in
+     * no guaranteed order. The old per-fd routing then:
+     *  - let a read-fd's [discard] wipe the temp WHILE the write-fd's
+     *    [ExternalEditUploadWorker] was still reading it → `FileNotFoundException`
+     *    / `ENOENT`, save-back FAILURE; and
+     *  - paired with a re-opening fd re-running [decryptToTemp], let the ORIGINAL
+     *    plaintext be written back over the user's just-saved edit → a new
+     *    version that is byte-identical to the base ("edit didn't upload").
+     *
+     * Now we ref-count live descriptors and act EXACTLY ONCE — when the LAST
+     * descriptor closes — capturing a new version iff ANY clean writable close
+     * happened during the whole session, else discarding. Intermediate closes do
+     * nothing, so no discard can race a pending capture and no re-open clobbers
+     * an in-progress edit (see the reuse guard in [decryptToTemp]).
+     *
+     * `synchronized(sessionMonitor)` makes decrement-and-decide atomic against a
+     * concurrent open's increment. The [captureNewVersion] launch and [discard]
+     * run OUTSIDE the monitor (they take the per-doc [Mutex] / touch disk).
+     *
+     * @return `true` if this close kicked off a new-version capture, so the
+     *   provider can fire its SAF `notifyChange`. Read-only / discarded sessions
+     *   and non-final closes return `false`.
+     */
+    fun onFdClose(
+        docId: String,
+        writable: Boolean,
+        hadError: Boolean,
+        isPastVersion: Boolean,
+    ): Boolean {
+        if (hadError) {
+            logger.warn(tag = TAG, message = "openDocument close-with-error for $docId")
+        }
+        // A past-version (View/Download) docId is immutable and read-only — it
+        // can never capture, even if the editor mode somehow carried 'w'.
+        val cleanWrite = writable && !hadError && !isPastVersion
+        val lastClose: Boolean
+        val shouldCapture: Boolean
+        synchronized(sessionMonitor) {
+            if (cleanWrite) sawCleanWrite[docId] = true
+            // `?: 1` defends the past-version path (its opens don't increment the
+            // counter): a lone close then resolves to 0 → treated as last close →
+            // discard, preserving the original read-only-close semantics.
+            val remaining = ((openFdCounts[docId] ?: 1) - 1).coerceAtLeast(0)
+            if (remaining == 0) {
+                openFdCounts.remove(docId)
+                shouldCapture = sawCleanWrite.remove(docId) == true
+                lastClose = true
+            } else {
+                openFdCounts[docId] = remaining
+                shouldCapture = false
+                lastClose = false
+            }
+        }
+        if (!lastClose) return false
+        if (shouldCapture) {
+            // Fire-and-forget on the app scope (IO) so the binder/close thread is
+            // released immediately rather than pinned for the upload pipeline.
+            applicationScope.launch(dispatchers.io) { captureNewVersion(docId) }
+            return true
+        }
+        discard(docId)
+        return false
     }
 
     /**

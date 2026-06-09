@@ -10,12 +10,8 @@ import android.provider.DocumentsContract.Document
 import android.provider.DocumentsContract.Root
 import android.provider.DocumentsProvider
 import android.webkit.MimeTypeMap
-import com.plcoding.foldio.auth.di.ApplicationScopeQualifier
-import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
 import com.plcoding.foldio.core.logging.FoldioLogger
 import com.plcoding.foldio.externaledit.domain.parseDocId
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.launch
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
 
@@ -49,14 +45,6 @@ internal class FoldioDocumentsProvider : DocumentsProvider(), KoinComponent {
 
     private val coordinator: ExternalEditCoordinator by inject()
     private val logger: FoldioLogger by inject()
-    private val dispatchers: DispatcherProvider by inject()
-    // App-lifetime scope (same one AuthRepositoryImpl, SessionManagerImpl, the
-    // sync dispatcher, and EditTempSweeper use). The CLOSE-listener's
-    // version-mint is fire-and-forget — launched here so it does NOT block the
-    // callbackHandler thread for the duration of the chunked-upload pipeline
-    // and never tears down with a caller scope. (Phase 6c review finding on
-    // PR #127 — FoldioDocumentsProvider.kt:109.)
-    private val applicationScope: CoroutineScope by inject(qualifier = ApplicationScopeQualifier)
 
     // Dedicated thread for the close-listener so the version-mint dispatch
     // never runs on a binder thread holding the editor's file descriptor.
@@ -154,31 +142,23 @@ internal class FoldioDocumentsProvider : DocumentsProvider(), KoinComponent {
         val pfdMode = ParcelFileDescriptor.parseMode(mode)
 
         return ParcelFileDescriptor.open(temp, pfdMode, callbackHandler) { error ->
-            // CLOSE listener. Past-version opens NEVER mint a new version,
-            // even if the editor mode somehow contained 'w': the past
-            // version is immutable, so we always run the discard branch.
-            // Read-only opens and close-with-error writes on the
-            // current-version path likewise mint nothing — only a clean
-            // write-mode close on a current-version docId reaches
-            // captureNewVersion.
-            val isPastVersion = versionId != null
-            if (isPastVersion || !writable || error != null) {
-                if (error != null) {
-                    logger.warn(tag = TAG, message = "openDocument close-with-error for $documentId — no version")
-                }
-                coordinator.discard(documentId)
-            } else {
-                // Fire-and-forget: launch on the application scope (IO
-                // dispatcher) so the callbackHandler thread is released
-                // immediately rather than pinned for the upload pipeline's
-                // duration. Cancellation is owned by the app scope — never the
-                // SAF callback. notifyChange runs after the launch returns
-                // (it just signals observers; the actual mint is in flight).
-                // Pass the bare fileId — captureNewVersion is current-version
-                // semantics only (no past-version branch ever reaches here).
-                applicationScope.launch(dispatchers.io) {
-                    coordinator.captureNewVersion(fileId)
-                }
+            // CLOSE listener. SAF editors (Markup, Google Photos, QuickEdit, …)
+            // open the document with MULTIPLE overlapping descriptors per
+            // session, closing them in no guaranteed order. Routing the
+            // capture-vs-discard decision per-fd (the old model) let a read-fd's
+            // discard wipe the temp a write-fd's upload Worker still needed, and
+            // let a re-open re-decrypt the original over the user's edit. The
+            // coordinator now ref-counts live descriptors and decides ONCE, at
+            // the last close (issue #220). We just report each fd's mode/error
+            // and let it own the lifecycle. `notifyChange` fires only when this
+            // close actually started a new-version capture.
+            val captured = coordinator.onFdClose(
+                docId = documentId,
+                writable = writable,
+                hadError = error != null,
+                isPastVersion = versionId != null,
+            )
+            if (captured) {
                 runCatching {
                     context?.contentResolver?.notifyChange(buildDocumentUri(documentId), null)
                 }
