@@ -89,7 +89,17 @@ internal class DownloadRepositoryImpl(
             // dedups — a live Worker is kept, a missing one is recreated — so this
             // self-heals a QUEUED/DOWNLOADING row that has no live work behind it
             // (otherwise a re-tap would be a silent no-op and the row stays stuck).
-            scheduler.enqueueDownload(fileId, versionId)
+            //
+            // Key on the EXISTING row's version, NOT the call parameter: the
+            // Worker runs resumeDownload(fileId), which streams into the
+            // `(fileId, existing.versionId).part`. If the param version differs
+            // (SSE advanced the server version while this row is in-flight and
+            // the user re-taps), keying on the param would spawn a SECOND Worker
+            // under a different unique key — KEEP can't dedup mismatched keys —
+            // and both would stream into the same .part, corrupting chunk
+            // alignment (AEAD failure at decrypt). Migrating a pin to a newer
+            // version is refreshDownload's job, not this self-heal branch.
+            scheduler.enqueueDownload(fileId, existing.versionId)
             return Result.Success(Unit)
         }
 
