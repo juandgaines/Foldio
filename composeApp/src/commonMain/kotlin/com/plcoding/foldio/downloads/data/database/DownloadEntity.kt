@@ -57,6 +57,13 @@ import androidx.room.PrimaryKey
  *    pre-migration row surfaces as `MALFORMED_ENVELOPE` at decrypt time and the
  *    user evicts + re-downloads — there should be no pre-migration rows in
  *    practice (backend is pre-production).
+ *  - `partialPath` — opaque [com.plcoding.foldio.downloads.domain.DownloadCacheStore]
+ *    handle (`file://…`) to the in-progress `.bin.part` partial download (W5b /
+ *    ADR-027). Set while a resumable Worker download is accumulating ranged
+ *    slices so the cursor survives app-kill / reboot; null for QUEUED /
+ *    COMPLETED / FAILED rows and any pre-v14 row (the v13→v14 migration adds the
+ *    column nullable, no default). The partial bytes themselves live on disk via
+ *    `DownloadCacheStore.appendPartial`; this column only records where.
  *
  * The whole `FoldioDatabase` is SQLCipher-encrypted at rest (see
  * `DatabaseFactory.android.kt` / `.ios.kt`), so these file names / structure
@@ -81,4 +88,5 @@ data class DownloadEntity(
     val lastAccessedAt: Long?,
     val errorReason: String?,
     val wrappedDek: String,
+    val partialPath: String? = null,
 )

@@ -9,6 +9,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.RandomAccessFile
 
 /**
  * Android file-backed [DownloadCacheStore] (R5.4 / ADR-019). Mirrors
@@ -76,10 +77,66 @@ internal class AndroidFileDownloadCacheStore(
             Unit
         }
 
+    // --- W5b PR1 — resumable-download partial primitives ----------------
+    // A `.part` sibling of the final `.bin` accumulates ciphertext as the
+    // download streams in. It survives process death (filesDir, like the
+    // `.bin`), so a resumed download appends from the last persisted offset
+    // rather than re-fetching from zero. [promotePartial] atomically renames
+    // the completed `.part` onto the final `.bin`; [deletePartial] discards
+    // an abandoned/superseded partial.
+
+    override suspend fun appendPartial(
+        fileId: String,
+        versionId: String,
+        bytes: ByteArray,
+    ): Unit = withContext(dispatchers.io) {
+        currentCoroutineContext().ensureActive()
+        val file = partialFileFor(fileId, versionId)
+        // Append-mode seek-to-end, mirroring AndroidFileTempCipherStore.append.
+        // RandomAccessFile("rw") creates the file if absent; seek to current
+        // length so a resumed download continues from the persisted offset.
+        RandomAccessFile(file, "rw").use { raf ->
+            raf.seek(raf.length())
+            raf.write(bytes)
+        }
+    }
+
+    override suspend fun partialSize(fileId: String, versionId: String): Long =
+        withContext(dispatchers.io) {
+            val file = partialFileFor(fileId, versionId)
+            if (!file.exists()) 0L else file.length()
+        }
+
+    override suspend fun promotePartial(fileId: String, versionId: String): String =
+        withContext(dispatchers.io) {
+            currentCoroutineContext().ensureActive()
+            val part = partialFileFor(fileId, versionId)
+            val file = fileFor(fileId, versionId)
+            // Atomic finalize: delete any stale complete file, then rename the
+            // `.part` onto the final `.bin`. Same idiom as [write]'s tmp→final
+            // rename — a crash here can never leave a truncated `.bin`.
+            if (file.exists()) file.delete()
+            require(part.renameTo(file)) {
+                "could not promote partial download cache file: ${part.absolutePath}"
+            }
+            "$SCHEME${file.absolutePath}"
+        }
+
+    override suspend fun deletePartial(fileId: String, versionId: String): Unit =
+        withContext(dispatchers.io + NonCancellable) {
+            partialFileFor(fileId, versionId).delete()
+            Unit
+        }
+
     private fun fileFor(fileId: String, versionId: String): File {
         val dir = File(context.filesDir, DIR_NAME)
         if (!dir.exists()) dir.mkdirs()
         return File(dir, cacheFileName(fileId, versionId))
+    }
+
+    private fun partialFileFor(fileId: String, versionId: String): File {
+        val bin = fileFor(fileId, versionId)
+        return File(bin.parentFile, "${bin.name}.part")
     }
 
     private companion object {

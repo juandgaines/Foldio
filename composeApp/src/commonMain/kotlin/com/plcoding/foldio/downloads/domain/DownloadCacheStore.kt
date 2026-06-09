@@ -49,4 +49,47 @@ interface DownloadCacheStore {
 
     /** Deletes the cached envelope for `(fileId, versionId)`. Idempotent. */
     suspend fun delete(fileId: String, versionId: String)
+
+    /**
+     * Appends [bytes] to the in-progress partial download for
+     * `(fileId, versionId)` — the `.bin.part` sibling of the final `.bin`
+     * (W5b / ADR-027). Creates the `.part` on first append. Used by the
+     * resumable Worker download loop to accumulate ranged slices across
+     * app-kill / reboot.
+     *
+     * The caller guarantees alignment: it only ever appends bytes that continue
+     * the existing partial from its current [partialSize] (a chunk-aligned
+     * cursor). Appending a misaligned or overlapping slice would corrupt the
+     * envelope's chunk boundaries and surface as an AEAD tag failure at
+     * decrypt-on-access — the store does not validate this.
+     */
+    suspend fun appendPartial(fileId: String, versionId: String, bytes: ByteArray)
+
+    /**
+     * Current size in bytes of the partial `.bin.part` for `(fileId, versionId)`,
+     * or `0` if no partial exists yet (never started, or already promoted /
+     * deleted). The resume loop divides this by the per-record envelope stride
+     * to derive the chunk-aligned Range cursor for the next fetch.
+     */
+    suspend fun partialSize(fileId: String, versionId: String): Long
+
+    /**
+     * Atomically promotes the completed partial to the final cached envelope:
+     * renames `<fileId>_<versionId>.bin.part` → `<fileId>_<versionId>.bin`
+     * (W5b / ADR-027). Returns the opaque `file://…` handle to the promoted
+     * `.bin`, the same shape [write] returns, for persisting in
+     * `downloads.localCiphertextPath` on the COMPLETED transition.
+     *
+     * The rename is atomic so a crash mid-promote can never leave a truncated
+     * `.bin` that the UI would treat as a complete, openable file.
+     */
+    suspend fun promotePartial(fileId: String, versionId: String): String
+
+    /**
+     * Deletes the partial `.bin.part` for `(fileId, versionId)`, leaving any
+     * promoted `.bin` untouched. Idempotent (a no-op when no partial exists).
+     * Called on cancel, and by the resume loop to truncate a torn trailing
+     * record back to an aligned offset before re-requesting.
+     */
+    suspend fun deletePartial(fileId: String, versionId: String)
 }
