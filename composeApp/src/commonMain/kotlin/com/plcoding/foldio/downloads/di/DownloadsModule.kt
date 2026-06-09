@@ -37,6 +37,12 @@ val downloadsModule: Module = module {
         )
     }
     single { DownloadApiService(httpClient = get()) }
+
+    // W5b PR2 — BackgroundDownloadScheduler is a platform-only binding, bound in
+    // PlatformModule.android/ios (same convention as BackgroundUploadScheduler /
+    // DiskSpaceProbe — no commonMain default, which would collide with the
+    // platform binding under Koin's allowOverride=false). PR2 binds the no-op
+    // placeholder on both platforms; PR3/PR4 EDIT that line to the real scheduler.
     single<FileContentResolver> {
         DefaultFileContentResolver(
             apiService = get(),
@@ -62,6 +68,8 @@ val downloadsModule: Module = module {
             // re-fetching from the server.
             editEnvelopeCacheStore = get(),
             editEnvelopeDao = get(),
+            scheduler = get(),
+            diskSpaceProbe = get(),
             dispatchers = get(),
         )
     }

@@ -73,6 +73,8 @@ class FakeDownloadRepository(
         return refreshResult
     }
 
+    override suspend fun resumeDownload(fileId: String): Result<Unit, DataError> = Result.Success(Unit)
+
     override suspend fun pauseDownload(fileId: String): Result<Unit, DataError> {
         paused += fileId
         return pauseResult

@@ -24,8 +24,12 @@ import com.plcoding.foldio.core.preferences.OnboardingPreferences
 import com.plcoding.foldio.core.preferences.OnboardingPreferencesImpl
 import com.plcoding.foldio.settings.data.IosCacheManager
 import com.plcoding.foldio.settings.domain.CacheManager
+import com.plcoding.foldio.core.data.IosDiskSpaceProbe
+import com.plcoding.foldio.core.domain.DiskSpaceProbe
 import com.plcoding.foldio.downloads.data.IosFileDownloadCacheStore
+import com.plcoding.foldio.downloads.domain.BackgroundDownloadScheduler
 import com.plcoding.foldio.downloads.domain.DownloadCacheStore
+import com.plcoding.foldio.downloads.domain.NoOpBackgroundDownloadScheduler
 import com.plcoding.foldio.externaledit.data.IosEditEnvelopeBGTaskScheduler
 import com.plcoding.foldio.externaledit.data.IosEditEnvelopeCacheStore
 import com.plcoding.foldio.externaledit.domain.EditEnvelopeCacheStore
@@ -166,6 +170,14 @@ actual val platformModule: Module = module {
     // file must survive storage-pressure reclamation). Same file:// handle
     // shape as Android so DownloadRepositoryImpl stays platform-agnostic.
     single<DownloadCacheStore> { IosFileDownloadCacheStore(get()) }
+
+    // W5b — free-disk probe for the resumable-download pre-flight space check.
+    single<DiskSpaceProbe> { IosDiskSpaceProbe(get()) }
+
+    // W5b PR2 — BackgroundDownloadScheduler placeholder. PR4 EDITS this line to
+    // the real IosBackgroundDownloadScheduler (BGProcessingTask). Platform-only
+    // binding (no commonMain default — same convention as BackgroundUploadScheduler).
+    single<BackgroundDownloadScheduler> { NoOpBackgroundDownloadScheduler }
 
     // ADR-026 — EditEnvelopeCacheStore iOS binding. File-backed under
     // NSCachesDirectory/edit_envelope_cache (NOT NSDocumentDirectory —

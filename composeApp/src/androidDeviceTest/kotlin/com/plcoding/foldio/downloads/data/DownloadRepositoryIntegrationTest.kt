@@ -78,57 +78,61 @@ class DownloadRepositoryIntegrationTest {
         // pin-elevation branch entirely.
         editEnvelopeCacheStore = com.plcoding.foldio.externaledit.data.NoopEditEnvelopeCacheStore(),
         editEnvelopeDao = com.plcoding.foldio.externaledit.data.NoopEditEnvelopeDao(),
+        scheduler = FakeBackgroundDownloadScheduler(),
+        diskSpaceProbe = UnlimitedDiskSpaceProbe(),
         dispatchers = TestDispatchers(),
     )
 
     @Test
-    fun queueDownload_writes_completed_row_and_caches_ciphertext_on_disk() = runTest {
+    fun queue_then_resume_streams_ciphertext_to_disk_and_completes() = runTest {
         val envelope = "the-encrypted-envelope".encodeToByteArray()
-        val api = FakeDownloadApiService(envelope = envelope)
-        val repo = repository(api)
+        val repo = repository(FakeDownloadApiService(envelope = envelope))
 
-        val result = repo.queueDownload("file-1", "v-1", "report.pdf")
+        // queueDownload now enqueues a QUEUED row (fire-and-forget).
+        assertTrue(repo.queueDownload("file-1", "v-1", "report.pdf") is Result.Success)
+        assertEquals(DownloadState.QUEUED.name, db.downloadDao().byFileId("file-1")?.state)
 
-        assertTrue(result is Result.Success, "queueDownload should succeed: $result")
+        // resumeDownload (the Worker entry) streams the envelope onto the real
+        // .part, promotes it, and settles COMPLETED.
+        assertTrue(repo.resumeDownload("file-1") is Result.Success)
 
-        // The Room row really persisted and is COMPLETED.
         val row = db.downloadDao().byFileId("file-1")
-        assertNotNull(row, "a downloads row must exist after queue")
+        assertNotNull(row, "a downloads row must exist")
         assertEquals(DownloadState.COMPLETED.name, row.state)
         assertEquals("report.pdf", row.displayName)
-        assertEquals("v-1", row.versionId)
         assertNotNull(row.localCiphertextPath, "completed row must carry a cache handle")
 
-        // The ciphertext bytes really hit disk, byte-for-byte.
+        // The ciphertext really hit disk via appendPartial → promotePartial.
         assertTrue(cacheStore.exists("file-1", "v-1"), "envelope must be on disk")
         assertEquals(
             envelope.toList(),
             cacheStore.read("file-1", "v-1")?.toList(),
-            "cached bytes must match the fetched envelope",
+            "promoted .bin must match the streamed envelope",
         )
-        // One URL request + one fetch — no spurious re-request on the happy path.
-        assertEquals(1, api.getUrlCount)
-        assertEquals(1, api.fetchCount)
     }
 
     @Test
-    fun observeDownloads_emits_completed_status_after_queue() = runTest {
-        val repo = repository(FakeDownloadApiService())
+    fun resume_resumes_from_a_real_partial_on_disk() = runTest {
+        val envelope = ByteArray(200) { it.toByte() }
+        val repo = repository(FakeDownloadApiService(envelope = envelope))
+        repo.queueDownload("file-2", "v-2", "big.bin")
+        // A prior interrupted run left half on the .part (real file IO).
+        cacheStore.appendPartial("file-2", "v-2", envelope.copyOf(100))
 
-        repo.queueDownload("file-2", "v-9", "photo.jpg")
+        assertTrue(repo.resumeDownload("file-2") is Result.Success)
 
-        val statuses = repo.observeDownloads().first()
-        val status = statuses.single { it.fileId == "file-2" }
-        assertEquals(DownloadState.COMPLETED, status.state)
-        assertEquals("photo.jpg", status.displayName)
-        assertEquals("v-9", status.versionId)
+        assertEquals(
+            envelope.toList(),
+            cacheStore.read("file-2", "v-2")?.toList(),
+            "partial + streamed remainder = full envelope on disk",
+        )
     }
 
     @Test
     fun evictDownload_removes_row_and_deletes_cache_file() = runTest {
         val repo = repository(FakeDownloadApiService())
         repo.queueDownload("file-3", "v-3", "doc.txt")
-        // Precondition: present in both Room and on disk.
+        repo.resumeDownload("file-3")
         assertNotNull(db.downloadDao().byFileId("file-3"))
         assertTrue(cacheStore.exists("file-3", "v-3"))
 
@@ -139,33 +143,35 @@ class DownloadRepositoryIntegrationTest {
     }
 
     @Test
-    fun queueDownload_failure_persists_failed_row_and_no_cache_file() = runTest {
+    fun resume_transient_failure_keeps_row_DOWNLOADING_for_retry() = runTest {
         val api = FakeDownloadApiService(fetchFailure = DataError.Remote.SERVER_ERROR)
         val repo = repository(api)
+        repo.queueDownload("file-4", "v-4", "broken.bin")
 
-        val result = repo.queueDownload("file-4", "v-4", "broken.bin")
+        val result = repo.resumeDownload("file-4")
 
-        assertTrue(result is Result.Failure, "fetch failure must surface as Failure")
+        assertTrue(result is Result.Failure, "transient failure surfaces as Failure")
         val row = db.downloadDao().byFileId("file-4")
-        assertNotNull(row, "a FAILED row must be retained so the feed shows the failure")
-        assertEquals(DownloadState.FAILED.name, row.state)
-        assertNotNull(row.errorReason, "failed row must record a reason for post-restart display")
-        assertTrue(!cacheStore.exists("file-4", "v-4"), "no cache file on a failed fetch")
+        assertNotNull(row)
+        assertEquals(
+            DownloadState.DOWNLOADING.name,
+            row.state,
+            "transient failure stays DOWNLOADING so the Worker retries (not terminal FAILED)",
+        )
+        assertTrue(!cacheStore.exists("file-4", "v-4"), "no promoted .bin on a failed fetch")
     }
 
     @Test
     fun queueDownload_is_idempotent_for_an_already_completed_file() = runTest {
         val api = FakeDownloadApiService()
         val repo = repository(api)
-
         repo.queueDownload("file-5", "v-5", "once.pdf")
+        repo.resumeDownload("file-5")
         val fetchesAfterFirst = api.fetchCount
 
-        // Second queue for the same already-COMPLETED file is a no-op success:
-        // no second network fetch, no row churn.
-        val second = repo.queueDownload("file-5", "v-5", "once.pdf")
+        // Second queue for the already-COMPLETED file is a no-op success.
+        assertTrue(repo.queueDownload("file-5", "v-5", "once.pdf") is Result.Success)
 
-        assertTrue(second is Result.Success)
         assertEquals(fetchesAfterFirst, api.fetchCount, "completed file must not refetch")
         assertEquals(DownloadState.COMPLETED.name, db.downloadDao().byFileId("file-5")?.state)
     }

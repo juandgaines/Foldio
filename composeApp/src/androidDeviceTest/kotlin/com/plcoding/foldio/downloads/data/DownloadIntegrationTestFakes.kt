@@ -1,12 +1,17 @@
 package com.plcoding.foldio.downloads.data
 
+import com.plcoding.foldio.core.data.paging.DataErrorException
+import com.plcoding.foldio.core.domain.DiskSpaceProbe
 import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
 import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.Result
+import com.plcoding.foldio.downloads.domain.BackgroundDownloadScheduler
 import com.plcoding.foldio.downloads.domain.DownloadCacheStore
 import com.plcoding.foldio.downloads.domain.DownloadUrlInfo
 import io.ktor.client.HttpClient
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
 import java.io.File
 import kotlin.time.Instant
 
@@ -67,6 +72,40 @@ internal class FakeDownloadApiService(
         fetchFailure?.let { return Result.Failure(it) }
         return Result.Success(envelope ?: ByteArray(0))
     }
+
+    override fun fetchCiphertextRangeStreaming(
+        url: String,
+        startByte: Long,
+    ): Flow<RangeEvent> {
+        val env = envelope ?: ByteArray(0)
+        val start = startByte.toInt().coerceIn(0, env.size)
+        val slice = env.copyOfRange(start, env.size)
+        return flow {
+            fetchCount++
+            // HTTP errors surface as a thrown DataErrorException (mirrors prod).
+            fetchFailure?.let { throw DataErrorException(it) }
+            emit(
+                RangeEvent.Header(
+                    isFullRestart = false,
+                    totalLength = env.size.toLong(),
+                    alreadyComplete = slice.isEmpty(),
+                ),
+            )
+            if (slice.isNotEmpty()) emit(RangeEvent.Chunk(slice))
+        }
+    }
+}
+
+/** No-op scheduler — the integration test drives resumeDownload directly. */
+internal class FakeBackgroundDownloadScheduler : BackgroundDownloadScheduler {
+    override suspend fun enqueueDownload(fileId: String, versionId: String) = Unit
+    override suspend fun cancelDownload(fileId: String, versionId: String) = Unit
+    override suspend fun cancelAllDownloads() = Unit
+}
+
+/** Always-ample free space — disk-full paths are covered in commonTest. */
+internal class UnlimitedDiskSpaceProbe : DiskSpaceProbe {
+    override suspend fun availableBytes(): Long = Long.MAX_VALUE
 }
 
 /**

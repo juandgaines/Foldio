@@ -57,6 +57,19 @@ interface DownloadRepository {
         newVersionId: String,
     ): Result<Unit, DataError>
 
+    /**
+     * Worker / BGTask entry point (W5b / Gap B): resume the queued download of
+     * [fileId] from wherever its `.part` left off — a `Range: bytes=partialSize-`
+     * fetch streamed onto the partial, then an atomic promote to the final `.bin`
+     * + COMPLETED upsert. Survives app-kill: the `.part` + the durable
+     * QUEUED/DOWNLOADING row are all the next run needs.
+     *
+     * No master key needed — downloads store ciphertext at rest; decryption is
+     * on-access (ADR-019). Transient failures leave the `.part` + row in place so
+     * the Worker's own retry resumes; terminal failures mark the row FAILED.
+     */
+    suspend fun resumeDownload(fileId: String): Result<Unit, DataError>
+
     /** Pause an in-flight download; resumable later. */
     suspend fun pauseDownload(fileId: String): Result<Unit, DataError>
 

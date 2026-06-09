@@ -594,6 +594,7 @@ internal class NoopDownloadRepository : DownloadRepository {
         newVersionId: String,
     ): Result<Unit, DataError> = Result.Success(Unit)
 
+    override suspend fun resumeDownload(fileId: String): Result<Unit, DataError> = Result.Success(Unit)
     override suspend fun pauseDownload(fileId: String): Result<Unit, DataError> = Result.Success(Unit)
     override suspend fun cancelDownload(fileId: String) = Unit
     override suspend fun evictDownload(fileId: String) = Unit

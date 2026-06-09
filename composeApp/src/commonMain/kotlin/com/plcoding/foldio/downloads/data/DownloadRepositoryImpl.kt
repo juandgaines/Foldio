@@ -1,11 +1,14 @@
 package com.plcoding.foldio.downloads.data
 
+import com.plcoding.foldio.core.data.paging.DataErrorException
+import com.plcoding.foldio.core.domain.DiskSpaceProbe
 import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
 import com.plcoding.foldio.core.domain.crypto.ChunkCipher
 import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.Result
 import com.plcoding.foldio.downloads.data.database.DownloadDao
 import com.plcoding.foldio.downloads.data.database.DownloadEntity
+import com.plcoding.foldio.downloads.domain.BackgroundDownloadScheduler
 import com.plcoding.foldio.downloads.domain.DownloadCacheStore
 import com.plcoding.foldio.downloads.domain.DownloadRepository
 import com.plcoding.foldio.downloads.domain.DownloadState
@@ -14,6 +17,7 @@ import com.plcoding.foldio.externaledit.data.database.EditEnvelopeDao
 import com.plcoding.foldio.externaledit.domain.EditEnvelopeCacheStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.map
 import kotlin.time.Clock
 import kotlin.uuid.ExperimentalUuidApi
@@ -53,6 +57,8 @@ internal class DownloadRepositoryImpl(
     private val cacheStore: DownloadCacheStore,
     private val editEnvelopeCacheStore: EditEnvelopeCacheStore,
     private val editEnvelopeDao: EditEnvelopeDao,
+    private val scheduler: BackgroundDownloadScheduler,
+    private val diskSpaceProbe: DiskSpaceProbe,
     private val dispatchers: DispatcherProvider,
     private val clock: Clock = Clock.System,
 ) : DownloadRepository {
@@ -68,13 +74,30 @@ internal class DownloadRepositoryImpl(
     ): Result<Unit, DataError> {
         val existing = downloadDao.byFileId(fileId)
         val existingState = existing?.state?.toStateOrNull()
-        if (existingState == DownloadState.COMPLETED ||
-            existingState == DownloadState.DOWNLOADING ||
-            existingState == DownloadState.QUEUED ||
-            existingState == DownloadState.PAUSED
-        ) {
-            // Idempotent: already cached or in-flight (incl. queued/paused).
+        if (existingState == DownloadState.COMPLETED) {
+            // Already cached at rest — nothing to do.
             return Result.Success(Unit)
+        }
+        if (existing != null &&
+            (existingState == DownloadState.DOWNLOADING ||
+                existingState == DownloadState.QUEUED ||
+                existingState == DownloadState.PAUSED)
+        ) {
+            // In-flight — OR a zombie row left behind by a Worker that died (or a
+            // no-op scheduler in a partial rollout). Don't recreate the row; just
+            // (re)ensure a background Worker is scheduled. enqueueUniqueWork(KEEP)
+            // dedups — a live Worker is kept, a missing one is recreated — so this
+            // self-heals a QUEUED/DOWNLOADING row that has no live work behind it
+            // (otherwise a re-tap would be a silent no-op and the row stays stuck).
+            scheduler.enqueueDownload(fileId, versionId)
+            return Result.Success(Unit)
+        }
+
+        // Coarse disk-full guard for instant feedback at tap time; the precise
+        // size-aware check runs in resumeDownload once getDownloadUrl discloses
+        // the envelope size.
+        if (diskSpaceProbe.availableBytes() < DISK_HEADROOM_BYTES) {
+            return Result.Failure(DataError.Local.DISK_FULL)
         }
 
         val now = clock.now().toEpochMilliseconds()
@@ -112,78 +135,199 @@ internal class DownloadRepositoryImpl(
             }
         }
 
-        downloadDao.upsert(
-            DownloadEntity(
-                downloadId = downloadId,
-                fileId = fileId,
-                versionId = versionId,
-                displayName = displayName,
-                state = DownloadState.DOWNLOADING.name,
-                bytesDownloaded = 0L,
-                totalBytes = null,
-                localCiphertextPath = null,
-                sizeBytes = null,
-                createdAt = existing?.createdAt ?: now,
-                lastAccessedAt = existing?.lastAccessedAt,
-                errorReason = null,
-                wrappedDek = "",
-            )
+        // W5b — enqueue-and-return. Persist a durable QUEUED row, then hand off
+        // to the background runner; the ranged fetch + cache write happen in the
+        // Worker / BGTask via [resumeDownload]. The row starts QUEUED (the Worker
+        // flips it to DOWNLOADING); the idempotency guard above already treats
+        // QUEUED as in-flight, so a double-tap is a no-op.
+        val queued = DownloadEntity(
+            downloadId = downloadId,
+            fileId = fileId,
+            versionId = versionId,
+            displayName = displayName,
+            state = DownloadState.QUEUED.name,
+            bytesDownloaded = 0L,
+            totalBytes = null,
+            localCiphertextPath = null,
+            sizeBytes = null,
+            createdAt = existing?.createdAt ?: now,
+            lastAccessedAt = existing?.lastAccessedAt,
+            errorReason = null,
+            wrappedDek = "",
         )
+        if (existing != null) {
+            // Re-queueing a FAILED row (the only non-skip state left) — replace it
+            // in place (same downloadId); any `.part` is kept for resume.
+            downloadDao.upsert(queued)
+        } else if (!downloadDao.queueIfAbsent(queued)) {
+            // Lost the double-tap race — a concurrent queueDownload already
+            // inserted the row + enqueued. No-op (queueIfAbsent is @Transaction).
+            return Result.Success(Unit)
+        }
+        scheduler.enqueueDownload(fileId, versionId)
+        return Result.Success(Unit)
+    }
 
-        val (envelope, wrappedDek) = when (val fetched = fetchWithUrlRefresh(fileId, versionId)) {
-            is Result.Success -> fetched.data.ciphertext to fetched.data.wrappedDek
+    override suspend fun resumeDownload(fileId: String): Result<Unit, DataError> {
+        val existing = downloadDao.byFileId(fileId) ?: return Result.Success(Unit)
+        val versionId = existing.versionId
+        if (existing.state.toStateOrNull() == DownloadState.COMPLETED &&
+            existing.localCiphertextPath != null
+        ) {
+            // Idempotent re-run (e.g. a duplicate Worker) — already done.
+            return Result.Success(Unit)
+        }
+        downloadDao.upsert(existing.copy(state = DownloadState.DOWNLOADING.name, errorReason = null))
+
+        var urlInfo = when (val r = apiService.getDownloadUrl(fileId, versionId)) {
+            is Result.Success -> r.data
+            // Leave the row DOWNLOADING — a transient failure is retried by the
+            // Worker; the `.part` (if any) is untouched.
+            is Result.Failure -> return Result.Failure(r.error)
+        }
+
+        // Size-aware disk precondition. Upper bound = (chunkSize + overhead) *
+        // chunkCount; the final chunk is smaller, so this slightly over-reserves
+        // (the safe direction). Subtract what the `.part` already holds.
+        val expectedEnvelope =
+            (urlInfo.chunkSize.toLong() + ChunkCipher.OVERHEAD_BYTES) * urlInfo.chunkCount
+        val remaining =
+            (expectedEnvelope - cacheStore.partialSize(fileId, versionId)).coerceAtLeast(0L)
+        if (diskSpaceProbe.availableBytes() < remaining + DISK_HEADROOM_BYTES) {
+            markFailed(
+                existing.downloadId, fileId, versionId, existing.displayName,
+                existing.createdAt, DataError.Local.DISK_FULL,
+            )
+            return Result.Failure(DataError.Local.DISK_FULL)
+        }
+        // Surface the total in the row while it downloads.
+        downloadDao.upsert(existing.copy(state = DownloadState.DOWNLOADING.name, totalBytes = expectedEnvelope))
+
+        // One open-ended `Range: bytes=partialSize-` returns the whole remainder
+        // in a single streamed 206 (or 200=restart / 416=already-complete). A
+        // mid-stream drop throws → Failure, but the bytes already streamed are on
+        // the `.part` for the next resume. Refresh the presigned URL once on a
+        // 403/404 expiry.
+        when (val first = streamFromPartial(existing, versionId, urlInfo.url, expectedEnvelope)) {
+            is Result.Success -> Unit
             is Result.Failure -> {
-                markFailed(downloadId, fileId, versionId, displayName, now, fetched.error)
-                return Result.Failure(fetched.error)
+                if (first.error == DataError.Remote.FORBIDDEN ||
+                    first.error == DataError.Remote.NOT_FOUND
+                ) {
+                    urlInfo = when (val u = apiService.getDownloadUrl(fileId, versionId)) {
+                        is Result.Success -> u.data
+                        is Result.Failure -> return Result.Failure(u.error)
+                    }
+                    when (val retry = streamFromPartial(existing, versionId, urlInfo.url, expectedEnvelope)) {
+                        is Result.Success -> Unit
+                        is Result.Failure -> return Result.Failure(retry.error)
+                    }
+                } else {
+                    return Result.Failure(first.error)
+                }
             }
         }
 
-        // Mirror the fetchWithUrlRefresh error path: route any non-cancellation
-        // throwable from the cipher-store write (Android: `tmp.renameTo(file)`
-        // failure, iOS: short fwrite, plus any IOException) and the subsequent
-        // COMPLETED upsert through markFailed. Otherwise the row stays in
-        // DOWNLOADING forever and the idempotency guard at the top of this
-        // method silently returns Success on every retry, making the stuck row
-        // unretryable except via cancelDownload. (Phase 6c review finding on
-        // PR #126 — DownloadRepositoryImpl.kt:103.)
+        // The `.part` now holds the full envelope — promote it atomically and
+        // settle the row COMPLETED with the per-version wrappedDek (decrypt-on-
+        // access reads it later).
+        val envelopeSize = cacheStore.partialSize(fileId, versionId)
         val handle = try {
-            cacheStore.write(fileId, versionId, envelope)
+            cacheStore.promotePartial(fileId, versionId)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
-            markFailed(downloadId, fileId, versionId, displayName, now, DataError.Local.DISK_FULL)
+            markFailed(
+                existing.downloadId, fileId, versionId, existing.displayName,
+                existing.createdAt, DataError.Local.DISK_FULL,
+            )
             return Result.Failure(DataError.Local.DISK_FULL)
         }
-        val plaintextSize = plaintextSizeFromEnvelope(envelope.size.toLong())
-
         try {
             downloadDao.upsert(
-                DownloadEntity(
-                    downloadId = downloadId,
-                    fileId = fileId,
-                    versionId = versionId,
-                    displayName = displayName,
+                existing.copy(
                     state = DownloadState.COMPLETED.name,
-                    bytesDownloaded = envelope.size.toLong(),
-                    totalBytes = envelope.size.toLong(),
+                    bytesDownloaded = envelopeSize,
+                    totalBytes = envelopeSize,
                     localCiphertextPath = handle,
-                    sizeBytes = plaintextSize,
-                    createdAt = existing?.createdAt ?: now,
-                    lastAccessedAt = existing?.lastAccessedAt,
+                    sizeBytes = plaintextSizeFromEnvelope(envelopeSize),
                     errorReason = null,
-                    wrappedDek = wrappedDek,
-                )
+                    wrappedDek = urlInfo.wrappedDek,
+                    partialPath = null,
+                ),
             )
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
-            // The bytes landed on disk but the DAO upsert failed — keep the
-            // file orphan-collectable rather than leaving the row stuck in
-            // DOWNLOADING. (Same Phase 6c finding.)
-            markFailed(downloadId, fileId, versionId, displayName, now, DataError.Local.UNKNOWN)
+            markFailed(
+                existing.downloadId, fileId, versionId, existing.displayName,
+                existing.createdAt, DataError.Local.UNKNOWN,
+            )
             return Result.Failure(DataError.Local.UNKNOWN)
         }
         return Result.Success(Unit)
+    }
+
+    /**
+     * Streams `Range: bytes=partialSize-` straight onto the `.part` by collecting
+     * the [RangeEvent] flow: a `200`-restart [RangeEvent.Header] truncates the
+     * `.part` (deletePartial) before the first [RangeEvent.Chunk] appends, so the
+     * bytes always land from the right offset. HTTP errors arrive as
+     * [DataErrorException]; a mid-stream socket drop arrives as a generic
+     * exception — either way the bytes already appended survive on the `.part`.
+     *
+     * As chunks land it updates the durable row's `bytesDownloaded` (throttled to
+     * every [PROGRESS_UPDATE_BYTES]) so [observeDownloads]'s `progressFraction`
+     * advances live — the Sync feed shows a real progress bar and the Worker's
+     * foreground notification can mirror it (W5b progress, ADR-018).
+     */
+    private suspend fun streamFromPartial(
+        existing: DownloadEntity,
+        versionId: String,
+        url: String,
+        expectedEnvelope: Long,
+    ): Result<Unit, DataError> {
+        val fileId = existing.fileId
+        var written = cacheStore.partialSize(fileId, versionId)
+        var lastReported = written
+        return try {
+            apiService.fetchCiphertextRangeStreaming(url = url, startByte = written).collect { event ->
+                when (event) {
+                    is RangeEvent.Header ->
+                        if (event.isFullRestart) {
+                            cacheStore.deletePartial(fileId, versionId)
+                            written = 0L
+                            lastReported = 0L
+                        }
+                    is RangeEvent.Chunk -> {
+                        cacheStore.appendPartial(fileId, versionId, event.bytes)
+                        written += event.bytes.size
+                        if (written - lastReported >= PROGRESS_UPDATE_BYTES) {
+                            lastReported = written
+                            downloadDao.upsert(
+                                existing.copy(
+                                    state = DownloadState.DOWNLOADING.name,
+                                    bytesDownloaded = written.coerceAtMost(expectedEnvelope),
+                                    totalBytes = expectedEnvelope,
+                                ),
+                            )
+                        }
+                    }
+                }
+            }
+            Result.Success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: DataErrorException) {
+            // Mapped HTTP status (403/404 URL expiry → caller refreshes; others
+            // are retryable transients).
+            Result.Failure(e.dataError)
+        } catch (e: Exception) {
+            // Mid-stream transport drop (socket timeout / connection reset). The
+            // bytes already appended survive on the .part; map to a transient code
+            // so the Worker retries and resumes from the cursor (not a dead end).
+            Result.Failure(DataError.Remote.REQUEST_TIMEOUT)
+        }
     }
 
     @OptIn(ExperimentalUuidApi::class)
@@ -275,12 +419,14 @@ internal class DownloadRepositoryImpl(
     }
 
     override suspend fun pauseDownload(fileId: String): Result<Unit, DataError> {
-        // v1 has no streaming/resumable transfer, so a "pause" just parks the
-        // row in PAUSED; the next queueDownload re-fetches from scratch. The
-        // method exists so the UI can wire the control now (background phase
-        // will make it a true mid-stream pause).
+        // W5b — a real mid-stream pause now: cancel the Worker and KEEP the
+        // `.part`, so resuming continues from where it stopped. (No user-facing
+        // Pause control ships in v1, but the partial-retention also benefits the
+        // cold-start resume path.)
         val existing = downloadDao.byFileId(fileId) ?: return Result.Success(Unit)
-        if (existing.state.toStateOrNull() == DownloadState.DOWNLOADING) {
+        val state = existing.state.toStateOrNull()
+        if (state == DownloadState.DOWNLOADING || state == DownloadState.QUEUED) {
+            scheduler.cancelDownload(fileId, existing.versionId)
             downloadDao.upsert(existing.copy(state = DownloadState.PAUSED.name))
         }
         return Result.Success(Unit)
@@ -288,8 +434,10 @@ internal class DownloadRepositoryImpl(
 
     override suspend fun cancelDownload(fileId: String) {
         val existing = downloadDao.byFileId(fileId) ?: return
-        // Drop any partially-written cache bytes and the tracking row.
+        scheduler.cancelDownload(fileId, existing.versionId)
+        // Drop any completed bytes AND any in-flight partial, then the row.
         cacheStore.delete(fileId, existing.versionId)
+        cacheStore.deletePartial(fileId, existing.versionId)
         downloadDao.delete(fileId)
     }
 
@@ -471,6 +619,17 @@ internal class DownloadRepositoryImpl(
     }
 
     private companion object {
+        /** Free-space headroom required beyond the download's own size (W5b). */
+        const val DISK_HEADROOM_BYTES = 50L * 1024 * 1024
+
+        /**
+         * Throttle for live `bytesDownloaded` row updates while streaming — one
+         * DB write per ~4 MiB of ciphertext (not per 64 KiB stream window, which
+         * would be ~1300 writes for an 80 MB file). Keeps `progressFraction`
+         * moving smoothly for the Sync feed + notification without DB churn.
+         */
+        const val PROGRESS_UPDATE_BYTES = 4L * 1024 * 1024
+
         /**
          * Recovers the original plaintext byte count from the encrypted
          * envelope size. Per [ChunkCipher], `E = P + chunkCount * OVERHEAD`

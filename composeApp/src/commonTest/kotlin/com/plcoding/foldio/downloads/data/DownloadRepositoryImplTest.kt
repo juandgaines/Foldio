@@ -1,10 +1,12 @@
 package com.plcoding.foldio.downloads.data
 
+import com.plcoding.foldio.core.domain.DiskSpaceProbe
 import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.Result
 import com.plcoding.foldio.core.test.TestDispatcherProvider
 import com.plcoding.foldio.downloads.data.database.DownloadDao
 import com.plcoding.foldio.downloads.data.database.DownloadEntity
+import com.plcoding.foldio.downloads.domain.BackgroundDownloadScheduler
 import com.plcoding.foldio.downloads.domain.DownloadCacheStore
 import com.plcoding.foldio.downloads.domain.DownloadState
 import com.plcoding.foldio.downloads.domain.DownloadUrlInfo
@@ -16,10 +18,12 @@ import io.ktor.client.engine.mock.respond
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
+import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertNull
@@ -27,12 +31,12 @@ import kotlin.test.assertTrue
 import kotlin.time.Instant
 
 /**
- * Repository-level tests for [DownloadRepositoryImpl] using a fake
- * [DownloadApiService] (open class), an in-memory [DownloadDao], and an
- * in-memory [DownloadCacheStore].
- *
- * Covers: queue → observe COMPLETED with cached ciphertext; idempotent re-queue;
- * evict → row + cache gone; fetch failure → FAILED row.
+ * Repository-level tests for [DownloadRepositoryImpl] (W5b — Worker-based
+ * resumable download). queueDownload now ENQUEUES (fire-and-forget) and the
+ * ranged streaming fetch + promote runs in resumeDownload (the Worker entry).
+ * Covers: queue → QUEUED row + scheduler enqueued; resume → COMPLETED with
+ * cached ciphertext + wrappedDek; resume from a partial; disk-full guards;
+ * transient-failure retains the row; idempotency; refreshDownload (unchanged).
  */
 class DownloadRepositoryImplTest {
 
@@ -41,6 +45,8 @@ class DownloadRepositoryImplTest {
     private val cache = FakeDownloadCacheStore()
     private val warmCache = NoopEditEnvelopeCacheStore()
     private val warmDao = NoopEditEnvelopeDao()
+    private val scheduler = FakeBackgroundDownloadScheduler()
+    private val diskProbe = FakeDiskSpaceProbe()
 
     private val fileId = "11111111-1111-1111-1111-111111111111"
     private val versionId = "22222222-2222-2222-2222-222222222222"
@@ -52,113 +58,145 @@ class DownloadRepositoryImplTest {
         cacheStore = cache,
         editEnvelopeCacheStore = warmCache,
         editEnvelopeDao = warmDao,
+        scheduler = scheduler,
+        diskSpaceProbe = diskProbe,
         dispatchers = dispatchers,
     )
 
+    // region queueDownload — enqueue-and-return
+
     @Test
-    fun `queueDownload caches ciphertext and observes COMPLETED`() = runTest {
-        val envelope = ByteArray(100) { it.toByte() }
-        val repo = repo(FakeDownloadApiService(envelope = envelope))
+    fun `queueDownload persists a QUEUED row and schedules the worker`() = runTest {
+        val repo = repo(FakeDownloadApiService(envelope = ByteArray(50)))
 
         val result = repo.queueDownload(fileId, versionId, displayName)
 
         assertIs<Result.Success<Unit>>(result)
-        val statuses = repo.observeDownloads().first()
-        assertEquals(1, statuses.size)
-        assertEquals(DownloadState.COMPLETED, statuses[0].state)
-        assertEquals(fileId, statuses[0].fileId)
-        // The caller-supplied display name is persisted on the row.
-        assertEquals(displayName, statuses[0].displayName)
-        // Ciphertext is cached at rest.
-        assertContentEquals(envelope, cache.read(fileId, versionId)!!)
+        val row = dao.byFileId(fileId)!!
+        assertEquals(DownloadState.QUEUED.name, row.state, "row starts QUEUED; the Worker flips to DOWNLOADING")
+        assertEquals(displayName, row.displayName)
+        assertContains(scheduler.enqueued, fileId to versionId)
     }
 
     @Test
-    fun `queueDownload persists wrappedDek on the row so cache-hit decrypt works offline`() = runTest {
-        // Issue #188 / ADR-023: the per-version DEK envelope from the
-        // /download-url response MUST be persisted on the `downloads` row so
-        // External-Edit's cache-hit decrypt path can unwrap the DEK offline
-        // without a fresh /download-url round-trip on every open.
-        val envelope = ByteArray(40)
-        val api = FakeDownloadApiService(envelope = envelope, wrappedDek = "QkVFRkRFQUQ=")
-        val repo = repo(api)
+    fun `queueDownload fails fast when disk is full and does not enqueue`() = runTest {
+        diskProbe.available = 1L
+        val repo = repo(FakeDownloadApiService(envelope = ByteArray(50)))
 
         val result = repo.queueDownload(fileId, versionId, displayName)
 
-        assertIs<Result.Success<Unit>>(result)
-        val row = dao.byFileId(fileId)
-        assertEquals(
-            "QkVFRkRFQUQ=",
-            row?.wrappedDek,
-            "wrappedDek from /download-url MUST be persisted on the COMPLETED row",
-        )
-    }
-
-    @Test
-    fun `queueDownload marks FAILED with empty wrappedDek so no half-state row leaks`() = runTest {
-        // The DOWNLOADING row and the FAILED terminal row both carry
-        // wrappedDek = "" — the COMPLETED transition is the ONLY writer of a
-        // real wrap. Pin this invariant so a future refactor doesn't
-        // accidentally bleed a partial wrap onto a FAILED row.
-        val api = FakeDownloadApiService(
-            urlResult = Result.Failure(DataError.Remote.SERVER_ERROR),
-        )
-        val repo = repo(api)
-
-        repo.queueDownload(fileId, versionId, displayName)
-
-        val row = dao.byFileId(fileId)
-        assertEquals(DownloadState.FAILED.name, row?.state)
-        assertEquals("", row?.wrappedDek, "FAILED rows must carry an empty wrap")
+        assertIs<Result.Failure<DataError>>(result)
+        assertEquals(DataError.Local.DISK_FULL, result.error)
+        assertNull(dao.byFileId(fileId), "no row on a fail-fast disk check")
+        assertTrue(scheduler.enqueued.isEmpty())
     }
 
     @Test
     fun `queueDownload is idempotent when already completed`() = runTest {
-        val api = FakeDownloadApiService(envelope = ByteArray(50))
-        val repo = repo(api)
+        seedCompleted()
+        val repo = repo(FakeDownloadApiService(envelope = ByteArray(50)))
 
-        repo.queueDownload(fileId, versionId, displayName)
-        val callsAfterFirst = api.getUrlCalls
-        repo.queueDownload(fileId, versionId, displayName)
+        val result = repo.queueDownload(fileId, versionId, displayName)
 
-        assertEquals(callsAfterFirst, api.getUrlCalls, "second queue must not re-fetch")
-        assertEquals(1, dao.observeAll().first().size)
+        assertIs<Result.Success<Unit>>(result)
+        assertTrue(scheduler.enqueued.isEmpty(), "a completed file must not re-enqueue")
     }
 
     @Test
-    fun `queueDownload is idempotent when already queued`() = runTest {
-        // Seed a QUEUED row directly (a state v1's foreground path never sets,
-        // but the interface contract treats as in-flight per WARN-002).
-        dao.upsert(
-            DownloadEntity(
-                downloadId = "seed",
-                fileId = fileId,
-                versionId = versionId,
-                displayName = displayName,
-                state = DownloadState.QUEUED.name,
-                bytesDownloaded = 0L,
-                totalBytes = null,
-                localCiphertextPath = null,
-                sizeBytes = null,
-                createdAt = 0L,
-                lastAccessedAt = null,
-                errorReason = null,
-                wrappedDek = "",
-            )
-        )
+    fun `queueDownload re-enqueues an already-queued row to self-heal a dead Worker`() = runTest {
+        // A QUEUED row may have no live Worker behind it (the Worker died, or a
+        // no-op scheduler ran during a partial rollout). queueDownload must NOT
+        // dead-end on it — it re-calls enqueueDownload (WorkManager KEEP dedups a
+        // live Worker, recreates a missing one) so a re-tap heals the zombie
+        // instead of being a silent no-op. It must NOT create a duplicate row or
+        // fetch directly (the Worker owns the fetch).
+        dao.upsert(queuedRow("seed"))
         val api = FakeDownloadApiService(envelope = ByteArray(10))
         val repo = repo(api)
 
         val result = repo.queueDownload(fileId, versionId, displayName)
 
         assertIs<Result.Success<Unit>>(result)
-        assertEquals(0, api.getUrlCalls, "a queued row must not trigger a fetch")
+        assertEquals(1, dao.observeAll().first().size, "must not create a duplicate row")
+        assertEquals(0, api.getUrlCalls, "the Worker owns the fetch; queue must not fetch directly")
+        assertTrue(
+            scheduler.enqueued.contains(fileId to versionId),
+            "a queued row with no live Worker must be re-enqueued (self-heal)",
+        )
     }
+
+    // endregion
+
+    // region resumeDownload — streaming fetch + promote
+
+    @Test
+    fun `resumeDownload streams ciphertext to cache and completes with wrappedDek`() = runTest {
+        val envelope = ByteArray(100) { it.toByte() }
+        val api = FakeDownloadApiService(envelope = envelope, wrappedDek = "QkVFRkRFQUQ=")
+        val repo = repo(api)
+        repo.queueDownload(fileId, versionId, displayName)
+
+        val result = repo.resumeDownload(fileId)
+
+        assertIs<Result.Success<Unit>>(result)
+        val row = dao.byFileId(fileId)!!
+        assertEquals(DownloadState.COMPLETED.name, row.state)
+        assertEquals("QkVFRkRFQUQ=", row.wrappedDek, "wrappedDek from /download-url persisted for offline decrypt")
+        assertContentEquals(envelope, cache.read(fileId, versionId)!!, "full envelope promoted to the .bin")
+    }
+
+    @Test
+    fun `resumeDownload resumes from an existing partial`() = runTest {
+        val envelope = ByteArray(100) { it.toByte() }
+        val api = FakeDownloadApiService(envelope = envelope)
+        val repo = repo(api)
+        repo.queueDownload(fileId, versionId, displayName)
+        // Pre-seed half the envelope on the .part (a prior interrupted run).
+        cache.appendPartial(fileId, versionId, envelope.copyOf(50))
+
+        val result = repo.resumeDownload(fileId)
+
+        assertIs<Result.Success<Unit>>(result)
+        assertEquals(50L, api.lastStreamStart, "must resume from partialSize, not byte 0")
+        assertContentEquals(envelope, cache.read(fileId, versionId)!!, "partial + remainder = full envelope")
+    }
+
+    @Test
+    fun `resumeDownload marks FAILED when disk is insufficient`() = runTest {
+        val repo = repo(FakeDownloadApiService(envelope = ByteArray(100)))
+        repo.queueDownload(fileId, versionId, displayName)
+        diskProbe.available = 1L
+
+        val result = repo.resumeDownload(fileId)
+
+        assertIs<Result.Failure<DataError>>(result)
+        assertEquals(DataError.Local.DISK_FULL, result.error)
+        assertEquals(DownloadState.FAILED.name, dao.byFileId(fileId)!!.state)
+    }
+
+    @Test
+    fun `resumeDownload leaves the row DOWNLOADING on a transient url failure for worker retry`() = runTest {
+        val api = FakeDownloadApiService(urlResult = Result.Failure(DataError.Remote.SERVER_ERROR))
+        val repo = repo(api)
+        repo.queueDownload(fileId, versionId, displayName)
+
+        val result = repo.resumeDownload(fileId)
+
+        assertIs<Result.Failure<DataError>>(result)
+        assertEquals(
+            DownloadState.DOWNLOADING.name,
+            dao.byFileId(fileId)!!.state,
+            "transient failure stays DOWNLOADING so the Worker retries (NOT terminal FAILED)",
+        )
+    }
+
+    // endregion
 
     @Test
     fun `evictDownload removes cache and row`() = runTest {
         val repo = repo(FakeDownloadApiService(envelope = ByteArray(40)))
         repo.queueDownload(fileId, versionId, displayName)
+        repo.resumeDownload(fileId)
 
         repo.evictDownload(fileId)
 
@@ -167,57 +205,22 @@ class DownloadRepositoryImplTest {
     }
 
     @Test
-    fun `queueDownload marks FAILED when fetch fails`() = runTest {
-        val api = FakeDownloadApiService(
-            urlResult = Result.Failure(DataError.Remote.SERVER_ERROR),
-        )
-        val repo = repo(api)
+    fun `cancelDownload drops the partial and the row`() = runTest {
+        val repo = repo(FakeDownloadApiService(envelope = ByteArray(40)))
+        repo.queueDownload(fileId, versionId, displayName)
+        cache.appendPartial(fileId, versionId, ByteArray(10))
 
-        val result = repo.queueDownload(fileId, versionId, displayName)
+        repo.cancelDownload(fileId)
 
-        assertIs<Result.Failure<DataError>>(result)
-        val statuses = repo.observeDownloads().first()
-        assertEquals(DownloadState.FAILED, statuses.single().state)
-        assertNull(cache.read(fileId, versionId))
+        assertNull(dao.byFileId(fileId))
+        assertEquals(0L, cache.partialSize(fileId, versionId), "partial dropped on cancel")
+        assertContains(scheduler.cancelled, fileId to versionId)
     }
 
-    @Test
-    fun `queueDownload marks FAILED when cache write throws so no stuck DOWNLOADING`() = runTest {
-        // Phase 6c review finding on PR #126 (DownloadRepositoryImpl.kt:103):
-        // before the fix, cacheStore.write throwing left the row in DOWNLOADING
-        // forever; the idempotency guard at the top of queueDownload then
-        // returned Success on every retry. After the fix, any throwable from
-        // write routes through markFailed.
-        cache.writeError = IllegalStateException("rename failed (disk full)")
-        val api = FakeDownloadApiService(envelope = ByteArray(40))
-        val repo = repo(api)
-
-        val first = repo.queueDownload(fileId, versionId, displayName)
-
-        assertIs<Result.Failure<DataError>>(first, "first attempt must surface the failure")
-        val after = repo.observeDownloads().first()
-        assertEquals(
-            DownloadState.FAILED,
-            after.single().state,
-            "row must NOT be stuck in DOWNLOADING — it must transition to FAILED so retry can proceed",
-        )
-
-        // Now clear the injected error and prove the row is unstuck: a fresh
-        // queueDownload (e.g. user tapping Retry) is no longer short-circuited
-        // by the idempotency guard.
-        cache.writeError = null
-        val second = repo.queueDownload(fileId, versionId, displayName)
-        assertIs<Result.Success<Unit>>(second, "retry must proceed after the row transitioned to FAILED")
-        assertEquals(DownloadState.COMPLETED, repo.observeDownloads().first().single().state)
-    }
-
-    // region Phase I — refreshDownload (ADR-026 §5)
+    // region Phase I — refreshDownload (ADR-026 §5; unchanged by W5b)
 
     @Test
     fun `refreshDownload is a no-op success when no pin exists`() = runTest {
-        // No row in DAO — caller would normally use queueDownload instead.
-        // The refresh API is forgiving so Edit-open call sites don't need
-        // to pre-check existence (the warm cache leg takes over anyway).
         val api = FakeDownloadApiService(envelope = ByteArray(10))
         val repo = repo(api)
 
@@ -230,38 +233,25 @@ class DownloadRepositoryImplTest {
 
     @Test
     fun `refreshDownload is a no-op success when pin already at target version`() = runTest {
+        seedCompleted()
         val api = FakeDownloadApiService(envelope = ByteArray(40))
         val repo = repo(api)
-        // Seed a COMPLETED row at the requested version.
-        repo.queueDownload(fileId, versionId, displayName)
-        val callsAfterQueue = api.getUrlCalls
 
         val result = repo.refreshDownload(fileId, versionId)
 
         assertIs<Result.Success<Unit>>(result)
-        assertEquals(callsAfterQueue, api.getUrlCalls, "matching version → no fetch")
+        assertEquals(0, api.getUrlCalls, "matching version → no fetch")
     }
 
     @Test
     fun `refreshDownload replaces the row with new version + drops the old cache file`() = runTest {
-        val initial = ByteArray(20) { 1 }
-        val api = FakeDownloadApiService(envelope = initial, wrappedDek = "V1")
-        val repo = repo(api)
-        repo.queueDownload(fileId, versionId, displayName)
+        seedCompleted(wrappedDek = "V1")
+        cache.write(fileId, versionId, ByteArray(20) { 1 })
 
-        // Switch to a new "version" — emit different envelope bytes + wrap.
         val newVersion = "33333333-3333-3333-3333-333333333333"
         val fresh = ByteArray(30) { 2 }
         val api2 = FakeDownloadApiService(envelope = fresh, wrappedDek = "V2")
-        val repo2 = DownloadRepositoryImpl(
-            apiService = api2,
-            downloadDao = dao,
-            cacheStore = cache,
-            editEnvelopeCacheStore = warmCache,
-            editEnvelopeDao = warmDao,
-            dispatchers = dispatchers,
-        )
-        val result = repo2.refreshDownload(fileId, newVersion)
+        val result = repo(api2).refreshDownload(fileId, newVersion)
 
         assertIs<Result.Success<Unit>>(result)
         val row = dao.byFileId(fileId)!!
@@ -273,23 +263,10 @@ class DownloadRepositoryImplTest {
 
     @Test
     fun `refreshDownload returns Failure on fetch error and leaves the existing pin intact`() = runTest {
-        val api = FakeDownloadApiService(envelope = ByteArray(15))
-        val repo = repo(api)
-        repo.queueDownload(fileId, versionId, displayName)
+        seedCompleted()
+        val api2 = FakeDownloadApiService(urlResult = Result.Failure(DataError.Remote.SERVER_ERROR))
 
-        // New fetch fails — must not corrupt the existing pin.
-        val api2 = FakeDownloadApiService(
-            urlResult = Result.Failure(DataError.Remote.SERVER_ERROR),
-        )
-        val repo2 = DownloadRepositoryImpl(
-            apiService = api2,
-            downloadDao = dao,
-            cacheStore = cache,
-            editEnvelopeCacheStore = warmCache,
-            editEnvelopeDao = warmDao,
-            dispatchers = dispatchers,
-        )
-        val result = repo2.refreshDownload(fileId, "version-new")
+        val result = repo(api2).refreshDownload(fileId, "version-new")
 
         assertIs<Result.Failure<DataError>>(result)
         val row = dao.byFileId(fileId)!!
@@ -298,6 +275,35 @@ class DownloadRepositoryImplTest {
     }
 
     // endregion
+
+    private suspend fun seedCompleted(wrappedDek: String = "QUJDRA==") {
+        dao.upsert(
+            queuedRow("seed").copy(
+                state = DownloadState.COMPLETED.name,
+                localCiphertextPath = "file://test/seed",
+                wrappedDek = wrappedDek,
+                bytesDownloaded = 1L,
+                totalBytes = 1L,
+                sizeBytes = 1L,
+            ),
+        )
+    }
+
+    private fun queuedRow(downloadId: String) = DownloadEntity(
+        downloadId = downloadId,
+        fileId = fileId,
+        versionId = versionId,
+        displayName = displayName,
+        state = DownloadState.QUEUED.name,
+        bytesDownloaded = 0L,
+        totalBytes = null,
+        localCiphertextPath = null,
+        sizeBytes = null,
+        createdAt = 0L,
+        lastAccessedAt = null,
+        errorReason = null,
+        wrappedDek = "",
+    )
 }
 
 private class FakeDownloadApiService(
@@ -307,6 +313,8 @@ private class FakeDownloadApiService(
 ) : DownloadApiService(httpClient = NoopHttpClient) {
 
     var getUrlCalls = 0
+        private set
+    var lastStreamStart: Long = -1
         private set
 
     override suspend fun getDownloadUrl(
@@ -327,17 +335,48 @@ private class FakeDownloadApiService(
 
     override suspend fun fetchCiphertext(url: String): Result<ByteArray, DataError> =
         Result.Success(envelope)
+
+    override fun fetchCiphertextRangeStreaming(
+        url: String,
+        startByte: Long,
+    ): Flow<RangeEvent> {
+        lastStreamStart = startByte
+        val start = startByte.toInt().coerceIn(0, envelope.size)
+        val slice = envelope.copyOfRange(start, envelope.size)
+        return flow {
+            emit(
+                RangeEvent.Header(
+                    isFullRestart = false,
+                    totalLength = envelope.size.toLong(),
+                    alreadyComplete = slice.isEmpty(),
+                ),
+            )
+            if (slice.isNotEmpty()) emit(RangeEvent.Chunk(slice))
+        }
+    }
 }
 
 /** A throwaway HttpClient; the fake overrides every method that would use it. */
 private val NoopHttpClient = HttpClient(MockEngine { respond("") })
 
+private class FakeBackgroundDownloadScheduler : BackgroundDownloadScheduler {
+    val enqueued = mutableListOf<Pair<String, String>>()
+    val cancelled = mutableListOf<Pair<String, String>>()
+    override suspend fun enqueueDownload(fileId: String, versionId: String) { enqueued += fileId to versionId }
+    override suspend fun cancelDownload(fileId: String, versionId: String) { cancelled += fileId to versionId }
+    override suspend fun cancelAllDownloads() = Unit
+}
+
+private class FakeDiskSpaceProbe : DiskSpaceProbe {
+    var available: Long = Long.MAX_VALUE
+    override suspend fun availableBytes(): Long = available
+}
+
 private class FakeDownloadCacheStore : DownloadCacheStore {
     private val store = mutableMapOf<String, ByteArray>()
+    private val partials = mutableMapOf<String, ByteArray>()
     private fun key(fileId: String, versionId: String) = "$fileId|$versionId"
 
-    /** When set, the next [write] throws this — used to drive the Phase 6c
-     *  "row must transition to FAILED on cache-write failure" test. */
     var writeError: Throwable? = null
 
     override suspend fun write(fileId: String, versionId: String, envelope: ByteArray): String {
@@ -355,8 +394,6 @@ private class FakeDownloadCacheStore : DownloadCacheStore {
     override suspend fun delete(fileId: String, versionId: String) {
         store.remove(key(fileId, versionId))
     }
-
-    private val partials = mutableMapOf<String, ByteArray>()
 
     override suspend fun appendPartial(fileId: String, versionId: String, bytes: ByteArray) {
         val k = key(fileId, versionId)
@@ -407,9 +444,3 @@ private class FakeDownloadDao : DownloadDao {
         rows.update { current -> current.filterNot { it.fileId == fileId } }
     }
 }
-
-// Warm-cache no-ops live in
-// composeApp/src/commonTest/.../externaledit/data/WarmCacheTestFakes.kt
-// — Phase E pin-elevation is exercised by dedicated tests; the queue /
-// refresh tests in this file don't pre-seed the warm cache, so
-// byFileVersion always returns null and the elevation branch is skipped.
