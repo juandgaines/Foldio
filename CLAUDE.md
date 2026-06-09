@@ -10,13 +10,16 @@ Foldio is a Kotlin Multiplatform (KMP) file management app targeting Android and
 
 ```bash
 # Android
-./gradlew :composeApp:assembleDebug          # Build shared library
-./gradlew :androidApp:installDebug           # Install on connected device/emulator
+./gradlew :composeApp:compileDebugKotlinAndroid  # Compile-check the shared lib (androidMain)
+./gradlew :androidApp:assembleDebug          # Build the installable app APK (device build)
+./gradlew :androidApp:installDebug           # Build + install on connected device/emulator
 ./gradlew :androidApp:assembleRelease        # Release build
+# NOTE: ':composeApp' is a KMP *library* module — it has NO assembleDebug/testDebugUnitTest
+# task. The installable app is ':androidApp'. Use :composeApp:compile*/allTests for the lib.
 
 # Tests
-./gradlew :composeApp:allTests               # Run all tests (common + platform)
-./gradlew :composeApp:testDebugUnitTest      # Android unit tests only
+./gradlew :composeApp:allTests               # Run all tests (commonTest runs iOS-only — see below)
+./gradlew :composeApp:iosSimulatorArm64Test  # commonTest actually executes here (no JVM host-test task)
 
 # Checks
 ./gradlew :composeApp:lint                   # Lint check
@@ -26,7 +29,7 @@ Foldio is a Kotlin Multiplatform (KMP) file management app targeting Android and
 # Open iosApp/iosApp.xcodeproj in Xcode, then build/run
 ```
 
-**After implementing a feature:** Always run `./gradlew :composeApp:assembleDebug` to verify compilation. If tests exist for the feature, run them before considering the task complete.
+**After implementing a feature:** Always run `./gradlew :composeApp:compileAndroidMain :composeApp:compileTestKotlinIosSimulatorArm64` to verify compilation on both platforms (or `:androidApp:assembleDebug` for a full app build). If tests exist for the feature, run them before considering the task complete.
 
 ## Module Structure
 
