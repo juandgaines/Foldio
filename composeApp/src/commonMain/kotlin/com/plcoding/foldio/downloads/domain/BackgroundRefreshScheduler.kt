@@ -1,7 +1,5 @@
 package com.plcoding.foldio.downloads.domain
 
-import com.plcoding.foldio.core.logging.FoldioLogger
-
 /**
  * Schedules the platform background runner that drains the durable
  * `refresh_budget` queue and proactively refreshes a pinned (offline) file to
@@ -44,23 +42,7 @@ interface BackgroundRefreshScheduler {
  * Until then a queued refresh persists its `refresh_budget` row but nothing
  * drains it — intentional (the trigger + gate is the only thing Slice 2 ships).
  */
-class NoOpBackgroundRefreshScheduler(
-    private val logger: FoldioLogger,
-) : BackgroundRefreshScheduler {
-
-    override suspend fun enqueueRefresh(fileId: String) {
-        logger.debug(
-            TAG,
-            "enqueueRefresh(fileId=${fileId.take(8)}) — no-op placeholder, row persisted; " +
-                "platform runner lands in Slice 3/4",
-        )
-    }
-
-    override suspend fun cancelAll() {
-        logger.debug(TAG, "cancelAll() — no-op placeholder")
-    }
-
-    private companion object {
-        const val TAG = "BackgroundRefreshScheduler"
-    }
+internal object NoOpBackgroundRefreshScheduler : BackgroundRefreshScheduler {
+    override suspend fun enqueueRefresh(fileId: String) = Unit
+    override suspend fun cancelAll() = Unit
 }
