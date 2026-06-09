@@ -6,6 +6,9 @@ import com.plcoding.foldio.core.domain.crypto.FileDecryptor
 import com.plcoding.foldio.downloads.data.DefaultFileContentResolver
 import com.plcoding.foldio.downloads.data.DownloadApiService
 import com.plcoding.foldio.downloads.data.DownloadRepositoryImpl
+import com.plcoding.foldio.downloads.data.RefreshBandwidthStore
+import com.plcoding.foldio.downloads.domain.BackgroundRefreshScheduler
+import com.plcoding.foldio.downloads.domain.NoOpBackgroundRefreshScheduler
 import com.plcoding.foldio.downloads.domain.DownloadRepository
 import com.plcoding.foldio.downloads.domain.FileContentResolver
 import com.plcoding.foldio.downloads.presentation.offline.OfflineFilesViewModel
@@ -87,12 +90,38 @@ val downloadsModule: Module = module {
     // reach it (the route carries no args).
     viewModelOf(::OfflineFilesViewModel)
 
+    // Phase J (issue #199) — proactive offline-refresh budget plumbing.
+    //
+    // BackgroundRefreshScheduler is bound to the NO-OP placeholder HERE
+    // (commonMain) for Slice 2 so DownloadsAligner resolves while the stack
+    // rolls out; Slices 3/4 REPLACE this binding with the real platform actual
+    // (Android WorkManager / iOS BGProcessingTask) in PlatformModule.* — same
+    // forward-ref-avoidance pattern W5b used for BackgroundDownloadScheduler.
+    // Until then a queued refresh persists its refresh_budget row but nothing
+    // drains it.
+    single<BackgroundRefreshScheduler> { NoOpBackgroundRefreshScheduler(logger = get()) }
+
+    // Durable daily bandwidth counter (500 MB/day cap) backing the refresh
+    // budget gate. Reuses the shared session DataStore<Preferences> (same one
+    // DataStoreSyncPreferences uses) and the codebase-default Clock.System.
+    single { RefreshBandwidthStore(dataStore = get()) }
+
     // Phase 6c device triage (issue #150) — keeps the `downloads` table aligned
-    // with item-lifecycle SSE events. Injected into SyncEventDispatcher.
+    // with item-lifecycle SSE events. Injected into SyncEventDispatcher. Phase J
+    // (issue #199) extends it into the proactive offline-refresh trigger: it
+    // runs the budget gate and enqueues PENDING refresh_budget rows but NEVER
+    // mutates the live downloads row (the Slice 3/4 runner does that).
     single {
         com.plcoding.foldio.downloads.data.DownloadsAligner(
             downloadDao = get(),
             downloadRepository = get(),
+            refreshBudgetDao = get(),
+            openEditGuard = get(),
+            syncPreferences = get(),
+            scheduler = get(),
+            bandwidthStore = get(),
+            fileRepository = get(),
+            logger = get(),
         )
     }
 }

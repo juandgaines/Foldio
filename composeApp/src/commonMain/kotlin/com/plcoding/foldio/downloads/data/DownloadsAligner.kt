@@ -1,8 +1,25 @@
 package com.plcoding.foldio.downloads.data
 
+import com.plcoding.foldio.core.logging.FoldioLogger
 import com.plcoding.foldio.downloads.data.database.DownloadDao
+import com.plcoding.foldio.downloads.data.database.RefreshBudgetDao
+import com.plcoding.foldio.downloads.data.database.RefreshBudgetEntity
+import com.plcoding.foldio.downloads.data.database.RefreshBudgetStatus
+import com.plcoding.foldio.downloads.domain.BackgroundRefreshScheduler
 import com.plcoding.foldio.downloads.domain.DownloadRepository
+import com.plcoding.foldio.downloads.domain.DownloadState
+import com.plcoding.foldio.downloads.domain.OpenEditGuard
+import com.plcoding.foldio.filemanagement.domain.FileRepository
 import com.plcoding.foldio.filemanagement.domain.Item
+import com.plcoding.foldio.sync.domain.SyncPreferences
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.supervisorScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import com.plcoding.foldio.core.domain.util.Result
+import kotlin.time.Clock
 
 /**
  * Bridges item-lifecycle changes (SSE-driven or local-action-driven) onto
@@ -20,10 +37,28 @@ import com.plcoding.foldio.filemanagement.domain.Item
  * invalidated its own state. Each method is a no-op when the file isn't in
  * the user's downloads — keeping it idempotent across the (most common)
  * not-downloaded case.
+ *
+ * **Phase J (issue #199):** also the trigger for proactive background refresh
+ * of pinned (offline) files. [onItemUpdated] (live, SSE-driven) and
+ * [reconcileAll] (app-start catch-up) both run the SAME budget [maybeEnqueueRefresh]
+ * gate, which — when every check passes — upserts a `refresh_budget` PENDING
+ * row and asks the [scheduler] to drain it. **This class NEVER mutates the live
+ * `downloads` row or calls `refreshDownload` directly** — that is exclusively
+ * the Slice 3/4 runner's job, preserving the no-break-offline invariant
+ * (ADR-026 §5): `refreshDownload` is the only writer of the row's
+ * `(versionId, wrappedDek, localCiphertextPath)` triple and swaps it atomically.
  */
 internal class DownloadsAligner(
     private val downloadDao: DownloadDao,
     private val downloadRepository: DownloadRepository,
+    private val refreshBudgetDao: RefreshBudgetDao,
+    private val openEditGuard: OpenEditGuard,
+    private val syncPreferences: SyncPreferences,
+    private val scheduler: BackgroundRefreshScheduler,
+    private val bandwidthStore: RefreshBandwidthStore,
+    private val fileRepository: FileRepository,
+    private val logger: FoldioLogger,
+    private val clock: Clock = Clock.System,
 ) {
 
     /**
@@ -45,5 +80,124 @@ internal class DownloadsAligner(
      */
     suspend fun onItemDeleted(itemId: String) {
         downloadRepository.evictDownload(itemId)
+    }
+
+    /**
+     * Phase J live trigger (issue #199). Wired from `SyncEventDispatcher.refreshItem`
+     * right after [onItemUpserted] — when the server advances a pinned file's
+     * version (SSE `ITEM_UPDATED`), run the budget gate and (if it passes)
+     * enqueue a proactive background refresh. A no-op for the common case where
+     * the file isn't pinned / hasn't advanced (the gate's first two checks).
+     */
+    suspend fun onItemUpdated(item: Item) {
+        maybeEnqueueRefresh(item)
+    }
+
+    /**
+     * Phase J app-start catch-up reconcile (issue #199). Covers `ITEM_UPDATED`
+     * events missed while the app was killed beyond the SSE `Last-Event-ID`
+     * replay window. Walks every COMPLETED `downloads` row, fetches the fresh
+     * canonical [Item] from the server, and runs the SAME [maybeEnqueueRefresh]
+     * gate — so only stale pins (server version != cached version) get enqueued.
+     *
+     * Fan-out is `Semaphore(4)`-bounded inside a `supervisorScope` so a transient
+     * failure on one pin can't tear down the rest (kmp-coroutines). Per-item
+     * failures are caught + logged (CancellationException rethrown — NO
+     * runCatching).
+     */
+    suspend fun reconcileAll() {
+        val completed = try {
+            downloadDao.observeAll().first()
+                .filter { it.state == DownloadState.COMPLETED.name }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            logger.warn(TAG, "reconcileAll: failed to read completed downloads", e)
+            return
+        }
+        if (completed.isEmpty()) return
+
+        val gate = Semaphore(RECONCILE_CONCURRENCY)
+        supervisorScope {
+            completed.forEach { row ->
+                launch {
+                    gate.withPermit {
+                        try {
+                            when (val r = fileRepository.refreshItem(row.fileId)) {
+                                is Result.Success -> maybeEnqueueRefresh(r.data)
+                                is Result.Failure -> logger.debug(
+                                    TAG,
+                                    "reconcileAll: refreshItem(${row.fileId.take(8)}) failed: ${r.error}",
+                                )
+                            }
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            logger.warn(
+                                TAG,
+                                "reconcileAll: per-item refresh threw for ${row.fileId.take(8)}",
+                                e,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * The Phase J gate, shared by the live ([onItemUpdated]) and reconcile
+     * ([reconcileAll]) paths. Runs the checks in order and returns (skips) on
+     * the first that fails; only when ALL pass does it upsert a `refresh_budget`
+     * PENDING row (coalescing an SSE storm to ONE row at the latest target) and
+     * ask the scheduler to drain it. Never touches the live `downloads` row.
+     */
+    private suspend fun maybeEnqueueRefresh(item: Item) {
+        // 1. Must be a pinned (offline), fully-cached file.
+        val row = downloadDao.byFileId(item.id)
+        if (row == null || row.state != DownloadState.COMPLETED.name) return
+
+        // 2. Server must have actually advanced past the cached version.
+        val target = item.currentVersionId
+        if (target == null || target == row.versionId) return
+
+        // 3. User toggle (default ON). Off → Phase I lazy refresh-on-Edit still runs.
+        if (!syncPreferences.autoRefreshOffline.first()) return
+
+        // 4. Mid-edit guard — never swap bytes under an open external-edit session.
+        if (openEditGuard.isOpenForEdit(item.id)) return
+
+        val now = clock.now().toEpochMilliseconds()
+
+        // 5. Per-file rate limit — at most one refresh per 5 minutes.
+        val budget = refreshBudgetDao.byFileId(item.id)
+        val lastRefreshAt = budget?.lastRefreshAt ?: 0L
+        if (now - lastRefreshAt < RATE_LIMIT_MS) return
+
+        // 6. Daily bandwidth cap (estimate from cached size; null → 0 so it
+        //    can't over-block).
+        val estimate = row.sizeBytes ?: 0L
+        if (bandwidthStore.usedToday() + estimate > DAILY_BANDWIDTH_CAP_BYTES) return
+
+        // 7. Enqueue. Carries forward the existing lastRefreshAt so the rate
+        //    limit survives the PENDING re-write; the runner stamps a fresh one
+        //    via markDone on success.
+        refreshBudgetDao.upsert(
+            RefreshBudgetEntity(
+                fileId = item.id,
+                targetVersionId = target,
+                status = RefreshBudgetStatus.PENDING.name,
+                lastRefreshAt = lastRefreshAt.takeIf { it > 0L },
+                createdAt = now,
+            ),
+        )
+        scheduler.enqueueRefresh(item.id)
+    }
+
+    private companion object {
+        const val TAG = "DownloadsAligner"
+        const val RECONCILE_CONCURRENCY = 4
+        const val RATE_LIMIT_MS = 5L * 60L * 1000L // 5 minutes
+        const val DAILY_BANDWIDTH_CAP_BYTES = 500L * 1024L * 1024L // 500 MB
     }
 }

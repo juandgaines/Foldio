@@ -296,6 +296,16 @@ internal class SyncEventDispatcher(
                             if (it is CancellationException) throw it
                             logger.warn(TAG, "downloads aligner onItemUpserted failed for $itemId", it)
                         }
+                    // Phase J (issue #199) — proactive background refresh trigger.
+                    // `item.currentVersionId` is already populated here (used by
+                    // editEnvelopeAligner below), so no extra fetch. The aligner's
+                    // budget gate decides whether to enqueue; it NEVER mutates the
+                    // live downloads row (Slice 3/4 runner does that).
+                    runCatching { downloadsAligner.onItemUpdated(item) }
+                        .onFailure {
+                            if (it is CancellationException) throw it
+                            logger.warn(TAG, "downloads aligner onItemUpdated failed for $itemId", it)
+                        }
                     // ADR-026 §7 — drop stale-version warm-cache entries
                     // for this file. The current version's entry (if any)
                     // survives; older versions are dead weight because the
