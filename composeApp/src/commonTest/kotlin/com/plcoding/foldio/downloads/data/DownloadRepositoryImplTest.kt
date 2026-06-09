@@ -110,18 +110,29 @@ class DownloadRepositoryImplTest {
         // live Worker, recreates a missing one) so a re-tap heals the zombie
         // instead of being a silent no-op. It must NOT create a duplicate row or
         // fetch directly (the Worker owns the fetch).
-        dao.upsert(queuedRow("seed"))
+        // Seed a row at an OLD version, then re-tap with a NEWER version param
+        // (as if SSE advanced the server version mid-flight). The self-heal must
+        // key the Worker on the ROW's version — that's what resumeDownload streams
+        // into — not the param, or KEEP can't dedup and two Workers corrupt the
+        // same .part (AEAD failure). Migrating to a new version is refreshDownload.
+        val oldVersionId = "00000000-0000-0000-0000-0000000000aa"
+        val newVersionId = "00000000-0000-0000-0000-0000000000bb"
+        dao.upsert(queuedRow("seed").copy(versionId = oldVersionId))
         val api = FakeDownloadApiService(envelope = ByteArray(10))
         val repo = repo(api)
 
-        val result = repo.queueDownload(fileId, versionId, displayName)
+        val result = repo.queueDownload(fileId, newVersionId, displayName)
 
         assertIs<Result.Success<Unit>>(result)
         assertEquals(1, dao.observeAll().first().size, "must not create a duplicate row")
         assertEquals(0, api.getUrlCalls, "the Worker owns the fetch; queue must not fetch directly")
         assertTrue(
-            scheduler.enqueued.contains(fileId to versionId),
-            "a queued row with no live Worker must be re-enqueued (self-heal)",
+            scheduler.enqueued.contains(fileId to oldVersionId),
+            "self-heal must re-enqueue keyed on the ROW's version, not the call param",
+        )
+        assertTrue(
+            scheduler.enqueued.none { it == fileId to newVersionId },
+            "keying on the param version would spawn a second un-deduped Worker",
         )
     }
 
