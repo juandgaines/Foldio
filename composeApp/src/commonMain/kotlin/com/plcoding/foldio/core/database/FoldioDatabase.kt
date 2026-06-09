@@ -33,7 +33,7 @@ import com.plcoding.foldio.versioning.data.database.VersionEntity
         VersionEntity::class,
         EditEnvelopeEntity::class,
     ],
-    version = 13
+    version = 14
 )
 @ConstructedBy(FoldioDatabaseConstructor::class)
 abstract class FoldioDatabase : RoomDatabase() {

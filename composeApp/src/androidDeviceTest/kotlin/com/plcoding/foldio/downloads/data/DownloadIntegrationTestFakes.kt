@@ -98,6 +98,28 @@ internal class TempDirDownloadCacheStore(private val root: File) : DownloadCache
         fileFor(fileId, versionId).delete()
     }
 
+    private fun partFileFor(fileId: String, versionId: String) =
+        File(root, "${fileId}_$versionId.bin.part")
+
+    override suspend fun appendPartial(fileId: String, versionId: String, bytes: ByteArray) {
+        root.mkdirs()
+        partFileFor(fileId, versionId).appendBytes(bytes)
+    }
+
+    override suspend fun partialSize(fileId: String, versionId: String): Long =
+        partFileFor(fileId, versionId).takeIf { it.exists() }?.length() ?: 0L
+
+    override suspend fun promotePartial(fileId: String, versionId: String): String {
+        val part = partFileFor(fileId, versionId)
+        val target = fileFor(fileId, versionId)
+        part.renameTo(target)
+        return "file://${target.absolutePath}"
+    }
+
+    override suspend fun deletePartial(fileId: String, versionId: String) {
+        partFileFor(fileId, versionId).delete()
+    }
+
     fun exists(fileId: String, versionId: String): Boolean =
         fileFor(fileId, versionId).exists()
 }

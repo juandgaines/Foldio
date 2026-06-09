@@ -193,6 +193,26 @@ internal class FakeDownloadCacheStore(
     override suspend fun delete(fileId: String, versionId: String) {
         seeded.remove(key(fileId, versionId))
     }
+
+    private val partials = mutableMapOf<String, ByteArray>()
+
+    override suspend fun appendPartial(fileId: String, versionId: String, bytes: ByteArray) {
+        val k = key(fileId, versionId)
+        partials[k] = (partials[k] ?: ByteArray(0)) + bytes
+    }
+
+    override suspend fun partialSize(fileId: String, versionId: String): Long =
+        partials[key(fileId, versionId)]?.size?.toLong() ?: 0L
+
+    override suspend fun promotePartial(fileId: String, versionId: String): String {
+        val k = key(fileId, versionId)
+        partials.remove(k)?.let { seeded[k] = it }
+        return "file://fake/$k"
+    }
+
+    override suspend fun deletePartial(fileId: String, versionId: String) {
+        partials.remove(key(fileId, versionId))
+    }
 }
 
 /**

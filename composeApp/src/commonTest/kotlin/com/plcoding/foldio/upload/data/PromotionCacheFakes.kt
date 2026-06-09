@@ -53,6 +53,29 @@ internal class FakeDownloadCacheStore : DownloadCacheStore {
         bytesByKey.remove(key)
         deletes += key
     }
+
+    private val partials = mutableMapOf<EnvelopeKey, ByteArray>()
+
+    override suspend fun appendPartial(fileId: String, versionId: String, bytes: ByteArray) {
+        val key = EnvelopeKey(fileId, versionId)
+        partials[key] = (partials[key] ?: ByteArray(0)) + bytes
+    }
+
+    override suspend fun partialSize(fileId: String, versionId: String): Long =
+        partials[EnvelopeKey(fileId, versionId)]?.size?.toLong() ?: 0L
+
+    override suspend fun promotePartial(fileId: String, versionId: String): String {
+        val key = EnvelopeKey(fileId, versionId)
+        partials.remove(key)?.let {
+            bytesByKey[key] = it
+            writes += key
+        }
+        return "file://download/$fileId/$versionId.bin"
+    }
+
+    override suspend fun deletePartial(fileId: String, versionId: String) {
+        partials.remove(EnvelopeKey(fileId, versionId))
+    }
 }
 
 internal class FakeEditEnvelopeCacheStore : EditEnvelopeCacheStore {

@@ -2,6 +2,7 @@ package com.plcoding.foldio.downloads.data.database
 
 import androidx.room.Dao
 import androidx.room.Query
+import androidx.room.Transaction
 import androidx.room.Upsert
 import kotlinx.coroutines.flow.Flow
 
@@ -10,6 +11,25 @@ interface DownloadDao {
 
     @Upsert
     suspend fun upsert(entity: DownloadEntity)
+
+    /**
+     * Idempotent, race-free enqueue (W5b / ADR-027). Inside a single
+     * transaction: if no row exists for [entity]'s `fileId`, upserts [entity]
+     * and returns `true`; otherwise leaves the existing row untouched and
+     * returns `false`.
+     *
+     * Wrapping the `byFileId` check + `upsert` in one [Transaction] closes the
+     * double-tap race where two near-simultaneous "Available offline" taps both
+     * read `null`, then both insert — producing two rows / two Workers / two
+     * downloaded envelopes for one file. The caller uses the boolean to decide
+     * whether to schedule a Worker (only the winner does).
+     */
+    @Transaction
+    suspend fun queueIfAbsent(entity: DownloadEntity): Boolean {
+        if (byFileId(entity.fileId) != null) return false
+        upsert(entity)
+        return true
+    }
 
     /**
      * Reactive view of every tracked download, oldest first. Backs both

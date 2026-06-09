@@ -161,6 +161,95 @@ internal class IosFileDownloadCacheStore(
             Unit
         }
 
+    // ─── W5b — resumable range-download partials ──────────────────────────
+    // A `.part` sibling of the final `.bin` accumulates fetched ranges across
+    // attempts so an interrupted download resumes from `partialSize` instead
+    // of re-fetching from zero. POSIX append (`fopen("ab")` + `fwrite`) mirrors
+    // IosFileTempCipherStore.append. On completion the `.part` is atomically
+    // promoted to the final `.bin` handle.
+
+    override suspend fun appendPartial(
+        fileId: String,
+        versionId: String,
+        bytes: ByteArray,
+    ): Unit = withContext(dispatchers.io) {
+        val partPath = partPathFor(fileId, versionId)
+        // First allocate: ensure the directory exists and the partial is
+        // excluded from iCloud backup before any bytes land. A mid-download
+        // partial must not sync (ADR-028) — same call `write` makes on the
+        // final `.bin`. fopen("ab") creates the file on first append.
+        val firstAllocate = !NSFileManager.defaultManager.fileExistsAtPath(partPath)
+        if (firstAllocate) {
+            ensureDir()
+        }
+        val file = fopen(partPath, "ab")
+            ?: error("Could not open partial for append: $partPath")
+        if (firstAllocate) {
+            // fopen("ab") just created the `.part` — mark it backup-excluded
+            // NOW, before any bytes, so a short-write-then-retry can't leave a
+            // backup-eligible partial on disk (ADR-028; the retry would see
+            // fileExistsAtPath == true and skip this otherwise).
+            NSURL.fileURLWithPath(partPath)
+                .setResourceValue(true, forKey = "NSURLIsExcludedFromBackupKey", error = null)
+        }
+        try {
+            if (bytes.isNotEmpty()) {
+                bytes.usePinned { pinned ->
+                    val written = fwrite(
+                        pinned.addressOf(0),
+                        1.convert<size_t>(),
+                        bytes.size.convert<size_t>(),
+                        file,
+                    )
+                    require(written.toInt() == bytes.size) {
+                        "short write to $partPath: wrote $written of ${bytes.size}"
+                    }
+                }
+            }
+        } finally {
+            fclose(file)
+        }
+    }
+
+    override suspend fun partialSize(fileId: String, versionId: String): Long =
+        withContext(dispatchers.io) {
+            val partPath = partPathFor(fileId, versionId)
+            if (!NSFileManager.defaultManager.fileExistsAtPath(partPath)) {
+                return@withContext 0L
+            }
+            val file = fopen(partPath, "rb") ?: return@withContext 0L
+            try {
+                fseek(file, 0L.convert(), SEEK_END)
+                ftell(file)
+            } finally {
+                fclose(file)
+            }
+        }
+
+    override suspend fun promotePartial(fileId: String, versionId: String): String =
+        withContext(dispatchers.io) {
+            val partPath = partPathFor(fileId, versionId)
+            val binPath = pathFor(fileId, versionId)
+            // Atomic publish: POSIX rename overwrites any existing `.bin` on the
+            // same filesystem, so a re-download replaces the prior cache without
+            // a transient missing-file window.
+            require(rename(partPath, binPath) == 0) {
+                "atomic rename failed: $partPath → $binPath"
+            }
+            "$SCHEME$binPath"
+        }
+
+    override suspend fun deletePartial(fileId: String, versionId: String): Unit =
+        // NonCancellable so partial cleanup completes even if the caller is
+        // cancelled mid-evict — mirrors `delete`.
+        withContext(dispatchers.io + NonCancellable) {
+            remove(partPathFor(fileId, versionId))
+            Unit
+        }
+
+    private fun partPathFor(fileId: String, versionId: String): String =
+        "${pathFor(fileId, versionId)}.part"
+
     private fun pathFor(fileId: String, versionId: String): String {
         val dir = ensureDir()
         return "$dir/${fileId}_$versionId.bin"
