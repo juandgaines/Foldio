@@ -28,6 +28,18 @@ interface SyncPreferences {
      */
     val syncWifiOnly: Flow<Boolean>
 
+    /**
+     * User preference: when `true` (the default), pinned (offline) files are
+     * proactively refreshed in the background as the server advances their
+     * version — live via SSE plus an app-start reconcile (Phase J / issue #199).
+     * Defaults ON so "Available offline" tracks the server's current version out
+     * of the box, matching Drive / Dropbox / OneDrive. When `false`, only the
+     * Phase I lazy refresh (refresh-on-Edit-tap) runs. Reactive so a Settings
+     * toggle takes effect without an app restart; the visible toggle ships with
+     * a future sync-settings screen (Slice 5, deferred).
+     */
+    val autoRefreshOffline: Flow<Boolean>
+
     /** Writes [eventId] atomically; called after every processed SSE event. */
     suspend fun setLastEventId(eventId: String)
 
@@ -36,4 +48,7 @@ interface SyncPreferences {
 
     /** Sets the Wi-Fi-only preference (Settings screen — Wave 6). */
     suspend fun setSyncWifiOnly(enabled: Boolean)
+
+    /** Sets the proactive-offline-refresh preference (Settings screen — Slice 5, deferred). */
+    suspend fun setAutoRefreshOffline(enabled: Boolean)
 }

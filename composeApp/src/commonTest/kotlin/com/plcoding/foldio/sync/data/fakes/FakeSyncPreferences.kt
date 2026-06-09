@@ -11,7 +11,9 @@ import kotlinx.coroutines.flow.flowOf
 internal class FakeSyncPreferences : SyncPreferences {
     override val lastEventId = flowOf<String?>(null)
     override val syncWifiOnly = flowOf(false)
+    override val autoRefreshOffline = flowOf(true)
     override suspend fun setLastEventId(eventId: String) = Unit
     override suspend fun clearLastEventId() = Unit
     override suspend fun setSyncWifiOnly(enabled: Boolean) = Unit
+    override suspend fun setAutoRefreshOffline(enabled: Boolean) = Unit
 }

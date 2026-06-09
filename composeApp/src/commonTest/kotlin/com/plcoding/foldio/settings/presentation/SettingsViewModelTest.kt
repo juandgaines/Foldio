@@ -302,9 +302,11 @@ class SettingsViewModelTest {
         val wifiOnly = MutableStateFlow(false)
         override val lastEventId: Flow<String?> = MutableStateFlow(null)
         override val syncWifiOnly: Flow<Boolean> = wifiOnly
+        override val autoRefreshOffline: Flow<Boolean> = MutableStateFlow(true)
         override suspend fun setLastEventId(eventId: String) = Unit
         override suspend fun clearLastEventId() = Unit
         override suspend fun setSyncWifiOnly(enabled: Boolean) { wifiOnly.value = enabled }
+        override suspend fun setAutoRefreshOffline(enabled: Boolean) = Unit
     }
 
     private class FakeMasterKeyStore(
