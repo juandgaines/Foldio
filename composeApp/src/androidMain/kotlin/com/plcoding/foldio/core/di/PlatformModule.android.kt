@@ -31,10 +31,10 @@ import com.plcoding.foldio.settings.data.AndroidCacheManager
 import com.plcoding.foldio.settings.domain.CacheManager
 import com.plcoding.foldio.core.data.AndroidDiskSpaceProbe
 import com.plcoding.foldio.core.domain.DiskSpaceProbe
+import com.plcoding.foldio.downloads.data.AndroidBackgroundDownloadScheduler
 import com.plcoding.foldio.downloads.data.AndroidFileDownloadCacheStore
 import com.plcoding.foldio.downloads.domain.BackgroundDownloadScheduler
 import com.plcoding.foldio.downloads.domain.DownloadCacheStore
-import com.plcoding.foldio.downloads.domain.NoOpBackgroundDownloadScheduler
 import com.plcoding.foldio.externaledit.data.AndroidEditEnvelopeCacheStore
 import com.plcoding.foldio.externaledit.domain.EditEnvelopeCacheStore
 import com.plcoding.foldio.externaledit.data.EditEnvelopeSweeperScheduler
@@ -164,10 +164,11 @@ actual val platformModule: Module = module {
     // W5b — free-disk probe for the resumable-download pre-flight space check.
     single<DiskSpaceProbe> { AndroidDiskSpaceProbe(androidContext(), get()) }
 
-    // W5b PR2 — BackgroundDownloadScheduler placeholder. PR3 EDITS this line to
-    // the real AndroidBackgroundDownloadScheduler (WorkManager). Platform-only
-    // binding (no commonMain default — same convention as BackgroundUploadScheduler).
-    single<BackgroundDownloadScheduler> { NoOpBackgroundDownloadScheduler }
+    // W5b PR3 — BackgroundDownloadScheduler Android binding (WorkManager).
+    // Replaced the PR2 NoOp placeholder. Bound here (not in downloadsModule)
+    // because the actual takes the Android Context — same convention as
+    // BackgroundUploadScheduler.
+    single<BackgroundDownloadScheduler> { AndroidBackgroundDownloadScheduler(androidContext(), get()) }
 
     // ADR-026 — EditEnvelopeCacheStore Android binding. File-backed under
     // cacheDir/edit_envelope_cache (NOT filesDir — warm-cache bytes are
