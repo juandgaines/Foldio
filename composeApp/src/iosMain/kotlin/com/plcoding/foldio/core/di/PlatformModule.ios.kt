@@ -27,7 +27,7 @@ import com.plcoding.foldio.core.domain.DiskSpaceProbe
 import com.plcoding.foldio.downloads.data.IosBackgroundDownloadScheduler
 import com.plcoding.foldio.auth.di.ApplicationScopeQualifier
 import com.plcoding.foldio.downloads.data.IosBackgroundRefreshScheduler
-import com.plcoding.foldio.downloads.data.IosDownloadRefreshReconciler
+import com.plcoding.foldio.downloads.data.DownloadRefreshReconciler
 import com.plcoding.foldio.downloads.data.NoOpOpenEditGuard
 import com.plcoding.foldio.downloads.data.IosFileDownloadCacheStore
 import com.plcoding.foldio.downloads.domain.BackgroundDownloadScheduler
@@ -206,8 +206,8 @@ actual val platformModule: Module = module {
         )
     }
 
-    // Phase J (issue #199) — app-start catch-up reconcile (iOS counterpart of
-    // androidMain DownloadRefreshReconciler). createdAtStart constructs this
+    // Phase J (issue #199) — app-start catch-up reconcile (shared commonMain
+    // DownloadRefreshReconciler, bound per-platform). createdAtStart constructs this
     // during initKoin; its init launches a SINGLE DownloadsAligner.reconcileAll()
     // pass on the process-lifetime application scope (structured, not a floating
     // scope). Covers versions advanced while the app was killed beyond SSE
@@ -216,7 +216,7 @@ actual val platformModule: Module = module {
     // reconcile in IosDownloadRefreshBGTaskHandler — that one runs in background,
     // this on foreground launch; the gate's 5-min rate limit dedups any overlap.
     single(createdAtStart = true) {
-        IosDownloadRefreshReconciler(
+        DownloadRefreshReconciler(
             aligner = get(),
             applicationScope = get(qualifier = ApplicationScopeQualifier),
             dispatchers = get(),
