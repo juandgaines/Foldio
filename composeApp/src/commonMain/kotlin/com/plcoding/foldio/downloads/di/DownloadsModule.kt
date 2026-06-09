@@ -99,7 +99,7 @@ val downloadsModule: Module = module {
     // forward-ref-avoidance pattern W5b used for BackgroundDownloadScheduler.
     // Until then a queued refresh persists its refresh_budget row but nothing
     // drains it.
-    single<BackgroundRefreshScheduler> { NoOpBackgroundRefreshScheduler(logger = get()) }
+    single<BackgroundRefreshScheduler> { NoOpBackgroundRefreshScheduler }
 
     // Durable daily bandwidth counter (500 MB/day cap) backing the refresh
     // budget gate. Reuses the shared session DataStore<Preferences> (same one
