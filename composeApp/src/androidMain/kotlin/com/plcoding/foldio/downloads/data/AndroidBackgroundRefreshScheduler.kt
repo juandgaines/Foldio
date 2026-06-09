@@ -1,0 +1,82 @@
+package com.plcoding.foldio.downloads.data
+
+import android.content.Context
+import androidx.work.BackoffPolicy
+import androidx.work.Constraints
+import androidx.work.ExistingWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkManager
+import androidx.work.workDataOf
+import com.plcoding.foldio.core.logging.FoldioLogger
+import com.plcoding.foldio.downloads.domain.BackgroundRefreshScheduler
+import java.util.concurrent.TimeUnit
+
+/**
+ * WorkManager-backed Android implementation of [BackgroundRefreshScheduler]
+ * (Phase J / issue #199). Replaces the commonMain
+ * [com.plcoding.foldio.downloads.domain.NoOpBackgroundRefreshScheduler]
+ * placeholder. Mirrors [AndroidBackgroundDownloadScheduler] in shape, but is
+ * deliberately distinct along two axes that protect the just-shipped W5b
+ * download path:
+ *
+ *  1. **Unique-work key `refresh-$fileId`** — NEVER the W5b
+ *     `download-$fileId-$versionId` key. Sharing the key would let a refresh
+ *     enqueue cancel/dedup a live user-initiated download (and vice versa).
+ *     The refresh key is also versionless: a storm of `ITEM_UPDATED` events for
+ *     the same pinned file coalesces to one Worker via [ExistingWorkPolicy.KEEP],
+ *     and the durable `refresh_budget` row (latest `targetVersionId` wins) is the
+ *     canonical target — the Worker reads it, not the input data.
+ *  2. **Distinct tag [DownloadRefreshWorker.TAG]** so [cancelAll] drops only
+ *     refresh Workers, leaving in-flight W5b downloads alone.
+ *
+ * Battery gate ([Constraints.Builder.setRequiresBatteryNotLow]) mirrors
+ * [com.plcoding.foldio.externaledit.data.EditEnvelopeSweeperWorker]: proactive
+ * refresh is a background nicety, so it must never run the battery down.
+ */
+internal class AndroidBackgroundRefreshScheduler(
+    private val context: Context,
+    private val logger: FoldioLogger,
+) : BackgroundRefreshScheduler {
+
+    private val workManager: WorkManager
+        get() = WorkManager.getInstance(context)
+
+    override suspend fun enqueueRefresh(fileId: String) {
+        val constraints = Constraints.Builder()
+            .setRequiredNetworkType(NetworkType.CONNECTED)
+            .setRequiresBatteryNotLow(true)
+            .setRequiresStorageNotLow(true)
+            .build()
+
+        val request = OneTimeWorkRequestBuilder<DownloadRefreshWorker>()
+            .setInputData(workDataOf(DownloadRefreshWorker.KEY_FILE_ID to fileId))
+            .addTag(DownloadRefreshWorker.TAG)
+            .setConstraints(constraints)
+            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, BACKOFF_INITIAL_SECONDS, TimeUnit.SECONDS)
+            .build()
+
+        workManager.enqueueUniqueWork(
+            uniqueName(fileId),
+            ExistingWorkPolicy.KEEP,
+            request,
+        ).result.get()
+        logger.debug(TAG, "enqueueRefresh(fileId=${fileId.take(8)}) -> ${uniqueName(fileId)}")
+    }
+
+    override suspend fun cancelAll() {
+        workManager.cancelAllWorkByTag(DownloadRefreshWorker.TAG).result.get()
+        logger.debug(TAG, "cancelAll() -> cancelled all '${DownloadRefreshWorker.TAG}' work")
+    }
+
+    /**
+     * Versionless unique key prefixed `refresh-` so it can NEVER collide with the
+     * W5b `download-$fileId-$versionId` key.
+     */
+    private fun uniqueName(fileId: String): String = "refresh-$fileId"
+
+    private companion object {
+        const val TAG = "BackgroundRefreshScheduler"
+        const val BACKOFF_INITIAL_SECONDS = 30L
+    }
+}
