@@ -32,9 +32,12 @@ import com.plcoding.foldio.settings.domain.CacheManager
 import com.plcoding.foldio.core.data.AndroidDiskSpaceProbe
 import com.plcoding.foldio.core.domain.DiskSpaceProbe
 import com.plcoding.foldio.downloads.data.AndroidBackgroundDownloadScheduler
+import com.plcoding.foldio.downloads.data.AndroidBackgroundRefreshScheduler
+import com.plcoding.foldio.downloads.data.DownloadRefreshReconciler
 import com.plcoding.foldio.downloads.data.AndroidOpenEditGuard
 import com.plcoding.foldio.downloads.data.AndroidFileDownloadCacheStore
 import com.plcoding.foldio.downloads.domain.BackgroundDownloadScheduler
+import com.plcoding.foldio.downloads.domain.BackgroundRefreshScheduler
 import com.plcoding.foldio.downloads.domain.OpenEditGuard
 import com.plcoding.foldio.downloads.domain.DownloadCacheStore
 import com.plcoding.foldio.externaledit.data.AndroidEditEnvelopeCacheStore
@@ -172,6 +175,15 @@ actual val platformModule: Module = module {
     // BackgroundUploadScheduler.
     single<BackgroundDownloadScheduler> { AndroidBackgroundDownloadScheduler(androidContext(), get()) }
 
+    // Phase J (issue #199) — BackgroundRefreshScheduler Android binding
+    // (WorkManager). Replaces the commonMain NoOpBackgroundRefreshScheduler
+    // placeholder (left bound until the iOS actual lands as the coordinated
+    // final step). Bound here (not in downloadsModule) because the actual takes
+    // the Android Context — same convention as BackgroundDownloadScheduler. The
+    // unique-work key is `refresh-$fileId` (versionless), which can NEVER collide
+    // with the W5b `download-$fileId-$versionId` key.
+    single<BackgroundRefreshScheduler> { AndroidBackgroundRefreshScheduler(androidContext(), get()) }
+
     // Phase J (issue #199) — OpenEditGuard Android binding. Delegates to the
     // process-heap pin map in ExternalEditCoordinator so a proactive background
     // refresh skips a file the user has open in a SAF external editor. Bound
@@ -297,5 +309,22 @@ actual val platformModule: Module = module {
     // visibility discipline as UploadWorker / ExternalEditUploadWorker).
     single(createdAtStart = true) {
         EditEnvelopeSweeperScheduler(context = androidContext())
+    }
+
+    // Phase J (issue #199) — app-start catch-up reconcile. createdAtStart
+    // constructs this during initKoin; its init launches a SINGLE
+    // DownloadsAligner.reconcileAll() pass on the process-lifetime application
+    // scope (structured, not a floating scope — same discipline as
+    // EditTempSweeper). reconcileAll iterates COMPLETED pins, compares the
+    // freshly-synced currentVersionId, and funnels stale ones through the SAME
+    // budget gate as the live SSE path — covering events missed while the app
+    // was killed beyond SSE Last-Event-ID replay. Fire-and-forget: the aligner
+    // absorbs its own failures and never blocks boot. Fires once per launch.
+    single(createdAtStart = true) {
+        DownloadRefreshReconciler(
+            aligner = get(),
+            applicationScope = get(qualifier = ApplicationScopeQualifier),
+            dispatchers = get(),
+        )
     }
 }

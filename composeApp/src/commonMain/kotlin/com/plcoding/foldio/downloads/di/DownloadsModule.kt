@@ -7,8 +7,6 @@ import com.plcoding.foldio.downloads.data.DefaultFileContentResolver
 import com.plcoding.foldio.downloads.data.DownloadApiService
 import com.plcoding.foldio.downloads.data.DownloadRepositoryImpl
 import com.plcoding.foldio.downloads.data.RefreshBandwidthStore
-import com.plcoding.foldio.downloads.domain.BackgroundRefreshScheduler
-import com.plcoding.foldio.downloads.domain.NoOpBackgroundRefreshScheduler
 import com.plcoding.foldio.downloads.domain.DownloadRepository
 import com.plcoding.foldio.downloads.domain.FileContentResolver
 import com.plcoding.foldio.downloads.presentation.offline.OfflineFilesViewModel
@@ -90,16 +88,17 @@ val downloadsModule: Module = module {
     // reach it (the route carries no args).
     viewModelOf(::OfflineFilesViewModel)
 
-    // Phase J (issue #199) — proactive offline-refresh budget plumbing.
-    //
-    // BackgroundRefreshScheduler is bound to the NO-OP placeholder HERE
-    // (commonMain) for Slice 2 so DownloadsAligner resolves while the stack
-    // rolls out; Slices 3/4 REPLACE this binding with the real platform actual
-    // (Android WorkManager / iOS BGProcessingTask) in PlatformModule.* — same
-    // forward-ref-avoidance pattern W5b used for BackgroundDownloadScheduler.
-    // Until then a queued refresh persists its refresh_budget row but nothing
-    // drains it.
-    single<BackgroundRefreshScheduler> { NoOpBackgroundRefreshScheduler }
+    // Phase J (issue #199) — BackgroundRefreshScheduler is a PLATFORM-ONLY
+    // binding, bound in PlatformModule.android/ios (Android WorkManager
+    // AndroidBackgroundRefreshScheduler / iOS BGProcessingTask
+    // IosBackgroundRefreshScheduler) — same convention as
+    // BackgroundDownloadScheduler (see the comment at the FileContentResolver
+    // binding above). No commonMain default is bound: a commonMain
+    // single + a platform single would collide under Koin's allowOverride=false.
+    // Slices 1-2 bound the NoOpBackgroundRefreshScheduler object here as a
+    // placeholder; Slices 3/4 land both real actuals, so it is no longer bound
+    // in production DI (the object stays in the domain package, mirroring the
+    // W5b NoOpBackgroundDownloadScheduler sibling).
 
     // Durable daily bandwidth counter (500 MB/day cap) backing the refresh
     // budget gate. Reuses the shared session DataStore<Preferences> (same one

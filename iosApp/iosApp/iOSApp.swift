@@ -64,6 +64,26 @@ struct iOSApp: App {
             }
             IosDownloadBGTaskHandlerKt.handleDownloadBackgroundTask(task: processingTask)
         }
+
+        // Phase J (issue #199) — silent proactive offline-refresh drain
+        // BGProcessingTask. Like the downloadFetch drain above, this is a
+        // silent BGProcessingTask (no Control Center surface) because
+        // refreshing pinned offline files to the server's current version is
+        // fire-and-forget housekeeping the user never asked for. Identifiers
+        // MUST match Info.plist's `BGTaskSchedulerPermittedIdentifiers` and the
+        // Kotlin-side `IosBackgroundRefreshScheduler.TASK_IDENTIFIER`. Distinct
+        // from the downloadFetch identifier so a refresh can never collide with
+        // a live W5b download.
+        BGTaskScheduler.shared.register(
+            forTaskWithIdentifier: "com.plcoding.foldio.downloadRefresh",
+            using: nil
+        ) { task in
+            guard let processingTask = task as? BGProcessingTask else {
+                task.setTaskCompleted(success: false)
+                return
+            }
+            IosDownloadRefreshBGTaskHandlerKt.handleDownloadRefreshBackgroundTask(task: processingTask)
+        }
     }
 
     var body: some Scene {

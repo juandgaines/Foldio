@@ -25,6 +25,14 @@ internal class FakeDownloadRepository : DownloadRepository {
     var resumeCallCount: Int = 0
         private set
 
+    // Phase J — refresh runner doubles. The refresh Worker calls refreshDownload;
+    // these record the (fileId, newVersionId) pair + return a caller-set result.
+    var refreshResult: DomainResult<Unit, DataError> = DomainResult.Success(Unit)
+    var lastRefreshedFileId: String? = null
+    var lastRefreshedVersionId: String? = null
+    var refreshCallCount: Int = 0
+        private set
+
     override fun observeDownloads(): Flow<List<DownloadStatus>> = emptyFlow()
 
     override suspend fun queueDownload(
@@ -36,7 +44,12 @@ internal class FakeDownloadRepository : DownloadRepository {
     override suspend fun refreshDownload(
         fileId: String,
         newVersionId: String,
-    ): DomainResult<Unit, DataError> = DomainResult.Success(Unit)
+    ): DomainResult<Unit, DataError> {
+        lastRefreshedFileId = fileId
+        lastRefreshedVersionId = newVersionId
+        refreshCallCount++
+        return refreshResult
+    }
 
     override suspend fun resumeDownload(fileId: String): DomainResult<Unit, DataError> {
         lastResumedFileId = fileId
@@ -50,4 +63,75 @@ internal class FakeDownloadRepository : DownloadRepository {
     override suspend fun cancelDownload(fileId: String) = Unit
 
     override suspend fun evictDownload(fileId: String) = Unit
+}
+
+/**
+ * In-memory [RefreshBudgetDao] for [DownloadRefreshWorkerInstrumentedTest]. Backs
+ * the durable queue the refresh Worker drains; records `markDone` so the test can
+ * assert a drained row was stamped DONE.
+ */
+internal class FakeRefreshBudgetDao : com.plcoding.foldio.downloads.data.database.RefreshBudgetDao {
+    private val rows = mutableMapOf<String, com.plcoding.foldio.downloads.data.database.RefreshBudgetEntity>()
+    var markDoneCallCount: Int = 0
+        private set
+    var lastMarkedDoneFileId: String? = null
+
+    override suspend fun upsert(entity: com.plcoding.foldio.downloads.data.database.RefreshBudgetEntity) {
+        rows[entity.fileId] = entity
+    }
+
+    override suspend fun pending(): List<com.plcoding.foldio.downloads.data.database.RefreshBudgetEntity> =
+        rows.values.filter { it.status == com.plcoding.foldio.downloads.data.database.RefreshBudgetStatus.PENDING.name }
+
+    override fun observePending() = kotlinx.coroutines.flow.flowOf(
+        rows.values.filter { it.status == com.plcoding.foldio.downloads.data.database.RefreshBudgetStatus.PENDING.name }
+    )
+
+    override suspend fun byFileId(fileId: String): com.plcoding.foldio.downloads.data.database.RefreshBudgetEntity? =
+        rows[fileId]
+
+    override suspend fun markDone(fileId: String, lastRefreshAt: Long) {
+        markDoneCallCount++
+        lastMarkedDoneFileId = fileId
+        rows[fileId]?.let {
+            rows[fileId] = it.copy(
+                status = com.plcoding.foldio.downloads.data.database.RefreshBudgetStatus.DONE.name,
+                lastRefreshAt = lastRefreshAt,
+            )
+        }
+    }
+
+    override suspend fun delete(fileId: String) {
+        rows.remove(fileId)
+    }
+}
+
+/**
+ * In-memory [DownloadDao] for [DownloadRefreshWorkerInstrumentedTest]. The refresh
+ * Worker reads `byFileId(...).sizeBytes` AFTER a successful refresh for the
+ * bandwidth tally; every other op is a no-op.
+ */
+internal class FakeDownloadDao : com.plcoding.foldio.downloads.data.database.DownloadDao {
+    private val rows = mutableMapOf<String, com.plcoding.foldio.downloads.data.database.DownloadEntity>()
+
+    fun seed(entity: com.plcoding.foldio.downloads.data.database.DownloadEntity) {
+        rows[entity.fileId] = entity
+    }
+
+    override suspend fun upsert(entity: com.plcoding.foldio.downloads.data.database.DownloadEntity) {
+        rows[entity.fileId] = entity
+    }
+
+    override fun observeAll() = kotlinx.coroutines.flow.flowOf(rows.values.toList())
+
+    override suspend fun byFileId(fileId: String): com.plcoding.foldio.downloads.data.database.DownloadEntity? =
+        rows[fileId]
+
+    override suspend fun touchLastAccessed(fileId: String, timestamp: Long) = Unit
+
+    override suspend fun updateDisplayNameIfPresent(fileId: String, displayName: String) = Unit
+
+    override suspend fun delete(fileId: String) {
+        rows.remove(fileId)
+    }
 }
