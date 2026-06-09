@@ -1,0 +1,268 @@
+package com.plcoding.foldio.downloads.data
+
+import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
+import com.plcoding.foldio.core.domain.util.DataError
+import com.plcoding.foldio.core.domain.util.Result as DomainResult
+import com.plcoding.foldio.core.logging.FoldioLogger
+import com.plcoding.foldio.downloads.data.database.DownloadDao
+import com.plcoding.foldio.downloads.data.database.RefreshBudgetDao
+import com.plcoding.foldio.downloads.domain.BackgroundRefreshScheduler
+import com.plcoding.foldio.downloads.domain.DownloadRepository
+import kotlinx.cinterop.BetaInteropApi
+import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.cinterop.ObjCObjectVar
+import kotlinx.cinterop.alloc
+import kotlinx.cinterop.memScoped
+import kotlinx.cinterop.ptr
+import kotlinx.cinterop.value
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.koin.core.component.KoinComponent
+import org.koin.core.component.inject
+import platform.BackgroundTasks.BGProcessingTaskRequest
+import platform.BackgroundTasks.BGTaskScheduler
+import platform.Foundation.NSError
+import kotlin.time.Clock
+
+/**
+ * iOS [BackgroundRefreshScheduler] backed by `BGTaskScheduler` using a silent
+ * [BGProcessingTaskRequest] — the parity sibling of Android's WorkManager
+ * [AndroidBackgroundRefreshScheduler] (Phase J Slice 3) and the iOS counterpart
+ * shape of [IosBackgroundDownloadScheduler] (W5b PR4).
+ *
+ * ## Why `BGProcessingTask` (silent)
+ *
+ * Proactive refresh of pinned (offline) files is fire-and-forget housekeeping the
+ * user never asked for and does not actively watch, so — like the silent W5b
+ * offline-download drain — a [BGProcessingTaskRequest] is correct (NOT the
+ * `BGContinuedProcessingTask` the upload side uses for a Control Center pill):
+ *
+ *  - `requiresNetworkConnectivity = true` — the refresh re-fetches the new
+ *    encrypted envelope; the OS defers us until connectivity is available.
+ *  - `requiresExternalPower = false` — a small envelope re-fetch does not warrant
+ *    gating on the charger; the budget/rate-limit/bandwidth gate in
+ *    [DownloadsAligner] already protects the device before anything is enqueued.
+ *  - No Control Center / Live Activity surface — silent.
+ *
+ * ## Distinct identifier — never the W5b download key
+ *
+ * Uses a NEW identifier [TASK_IDENTIFIER] (`com.plcoding.foldio.downloadRefresh`),
+ * distinct from [IosBackgroundDownloadScheduler.TASK_IDENTIFIER]
+ * (`com.plcoding.foldio.downloadFetch`), so a refresh submission can NEVER
+ * cancel/dedup a live W5b download (the iOS analog of Android's `refresh-$fileId`
+ * vs `download-$fileId-$versionId` unique-work-key separation). This identifier
+ * MUST also be declared in `iosApp/iosApp/Info.plist`'s
+ * `BGTaskSchedulerPermittedIdentifiers` AND registered in `iOSApp.swift`, or
+ * `submitTaskRequest` fails silently.
+ *
+ * ## Single shared identifier per task type
+ *
+ * As with the download scheduler, `BGTaskScheduler` permits only the handful of
+ * identifiers declared in `Info.plist`; the durable `refresh_budget` Room table is
+ * the canonical per-file queue and the BGTask is just a "wake me when there's
+ * work" signal. [enqueueRefresh]'s `fileId` is meaningful only in the foreground
+ * fallback drain — the granted-BG handler reads the table itself.
+ */
+@OptIn(ExperimentalForeignApi::class, BetaInteropApi::class)
+internal class IosBackgroundRefreshScheduler(
+    private val dispatchers: DispatcherProvider,
+    private val logger: FoldioLogger,
+) : BackgroundRefreshScheduler, KoinComponent {
+
+    // Lazy-injected to avoid any Scheduler ⇄ Repository/aligner constructor cycle.
+    private val downloadRepository: DownloadRepository by inject()
+    private val refreshBudgetDao: RefreshBudgetDao by inject()
+    private val downloadDao: DownloadDao by inject()
+    private val bandwidthStore: RefreshBandwidthStore by inject()
+
+    // Process-wide scope for the foreground-fallback drain. Survives ViewModel
+    // clears. SupervisorJob so one failed refresh doesn't tear down siblings.
+    private val fallbackScope = CoroutineScope(SupervisorJob() + dispatchers.io)
+
+    override suspend fun enqueueRefresh(fileId: String) = withContext(dispatchers.io) {
+        val submitted = submitRequest()
+        if (!submitted) {
+            // BGTaskScheduler rejected the submission (typical on the iOS
+            // simulator where BGProcessingTask is unsupported, or on a device
+            // with Background App Refresh disabled). Without this fallback the
+            // PENDING refresh_budget row never drains. Mirrors the download
+            // scheduler's foreground fallback.
+            launchForegroundDrain()
+        }
+    }
+
+    override suspend fun cancelAll() = withContext(dispatchers.io) {
+        cancelRequest()
+    }
+
+    /**
+     * Returns `true` when the BGTask request was scheduled, `false` when iOS
+     * rejected the submission (caller falls back to a foreground drain).
+     */
+    private fun submitRequest(): Boolean {
+        val request = BGProcessingTaskRequest(identifier = TASK_IDENTIFIER)
+        request.requiresNetworkConnectivity = true
+        request.requiresExternalPower = false
+        return memScoped {
+            val errPtr = alloc<ObjCObjectVar<NSError?>>()
+            val ok = BGTaskScheduler.sharedScheduler.submitTaskRequest(request, errPtr.ptr)
+            if (!ok) {
+                val err = errPtr.value
+                logger.warn(
+                    tag = TAG,
+                    message = "submitTaskRequest rejected (code=${err?.code ?: -1}): " +
+                        (err?.localizedDescription ?: "unknown") +
+                        " — falling back to foreground drain",
+                )
+            }
+            ok
+        }
+    }
+
+    /**
+     * Foreground fallback when BGTask is unavailable. Drains EVERY PENDING
+     * `refresh_budget` row in-process via the shared [drainRefreshRow] (which
+     * delegates to the EXISTING [DownloadRepository.refreshDownload] — no master
+     * key, ciphertext at rest, ADR-019/ADR-026 §5). Best-effort, silent — a
+     * transient row stays PENDING for the next pass, a terminal row is marked
+     * DONE so it can't wedge the queue.
+     */
+    private fun launchForegroundDrain() {
+        fallbackScope.launch {
+            val pending = try {
+                refreshBudgetDao.pending()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                logger.warn(tag = TAG, message = "foreground fallback snapshot failed", throwable = e)
+                return@launch
+            }
+            for (row in pending) {
+                try {
+                    drainRefreshRow(
+                        fileId = row.fileId,
+                        targetVersionId = row.targetVersionId,
+                        downloadRepository = downloadRepository,
+                        refreshBudgetDao = refreshBudgetDao,
+                        downloadDao = downloadDao,
+                        bandwidthStore = bandwidthStore,
+                        logger = logger,
+                    )
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Throwable) {
+                    logger.warn(
+                        tag = TAG,
+                        message = "foreground fallback drain threw — row stays PENDING for next launch",
+                        throwable = e,
+                    )
+                }
+            }
+        }
+    }
+
+    private fun cancelRequest() {
+        // Synchronous ObjC call — no suspension point, so it cannot throw
+        // CancellationException; only guard against a defensive ObjC throw.
+        try {
+            BGTaskScheduler.sharedScheduler.cancelTaskRequestWithIdentifier(TASK_IDENTIFIER)
+        } catch (e: Throwable) {
+            logger.warn(tag = TAG, message = "cancelTaskRequest threw", throwable = e)
+        }
+    }
+
+    companion object {
+        /**
+         * Must match the entry in `iosApp/iosApp/Info.plist` under
+         * `BGTaskSchedulerPermittedIdentifiers` and the `forTaskWithIdentifier`
+         * passed to `BGTaskScheduler.shared.register` in `iOSApp.swift`. Distinct
+         * from [IosBackgroundDownloadScheduler.TASK_IDENTIFIER] so a refresh can
+         * never collide with a live W5b download.
+         */
+        const val TASK_IDENTIFIER: String = "com.plcoding.foldio.downloadRefresh"
+
+        const val TAG = "IosBGRefresh"
+    }
+}
+
+/**
+ * Outcome of a single proactive-refresh drain — mirrors the Android Worker's
+ * success / transient / terminal tri-state. The granted-BG handler uses
+ * [TRANSIENT] to know a row stays PENDING (so it may need a reschedule).
+ */
+internal enum class RefreshDrainOutcome { SUCCESS, TRANSIENT, TERMINAL }
+
+/**
+ * Shared single-row proactive-refresh drain used by BOTH the
+ * [IosBackgroundRefreshScheduler] foreground fallback and the granted-BG
+ * [IosDownloadRefreshBGTaskHandler], so the success / transient / terminal row
+ * disposition is defined exactly once and matches the Android
+ * [DownloadRefreshWorker]:
+ *
+ *  - success → [RefreshBudgetDao.markDone] + tally the POST-swap cached size
+ *    (`downloads.sizeBytes`, the same source the Android Worker reads) against
+ *    the daily budget;
+ *  - transient transport error → leave the row PENDING for the next pass
+ *    ([RefreshDrainOutcome.TRANSIENT]);
+ *  - terminal error → mark the row DONE so a permanently-failing target can't
+ *    wedge the queue (a later SSE/reconcile re-upserts PENDING if still stale).
+ *
+ * Delegates entirely to the EXISTING [DownloadRepository.refreshDownload] — the
+ * only writer of the live `downloads` `(versionId, wrappedDek, localCiphertextPath)`
+ * triple, which it swaps atomically (no-break-offline invariant). No master key.
+ */
+internal suspend fun drainRefreshRow(
+    fileId: String,
+    targetVersionId: String,
+    downloadRepository: DownloadRepository,
+    refreshBudgetDao: RefreshBudgetDao,
+    downloadDao: DownloadDao,
+    bandwidthStore: RefreshBandwidthStore,
+    logger: FoldioLogger,
+): RefreshDrainOutcome {
+    val tag = IosBackgroundRefreshScheduler.TAG
+    return when (val r = downloadRepository.refreshDownload(fileId, targetVersionId)) {
+        is DomainResult.Success -> {
+            val now = Clock.System.now().toEpochMilliseconds()
+            refreshBudgetDao.markDone(fileId, lastRefreshAt = now)
+            val refreshedBytes = downloadDao.byFileId(fileId)?.sizeBytes ?: 0L
+            bandwidthStore.add(refreshedBytes)
+            logger.debug(
+                tag,
+                "refresh done fileId=${fileId.take(8)} -> v${targetVersionId.take(8)} (${refreshedBytes}B)",
+            )
+            RefreshDrainOutcome.SUCCESS
+        }
+
+        is DomainResult.Failure ->
+            if (r.error.isRefreshTransient()) {
+                logger.debug(tag, "refresh transient fileId=${fileId.take(8)} (${r.error}) -> stays PENDING")
+                RefreshDrainOutcome.TRANSIENT
+            } else {
+                val now = Clock.System.now().toEpochMilliseconds()
+                refreshBudgetDao.markDone(fileId, lastRefreshAt = now)
+                logger.warn(tag, "refresh terminal fileId=${fileId.take(8)} (${r.error})")
+                RefreshDrainOutcome.TERMINAL
+            }
+    }
+}
+
+/**
+ * Same transient-classification the Android [DownloadRefreshWorker] uses:
+ * retry-worthy transport errors stay PENDING; everything else (auth, not-found,
+ * disk-full, malformed) is terminal.
+ */
+internal fun DataError.isRefreshTransient(): Boolean = when (this) {
+    DataError.Remote.NO_INTERNET,
+    DataError.Remote.REQUEST_TIMEOUT,
+    DataError.Remote.SERVER_ERROR,
+    DataError.Remote.SERVICE_UNAVAILABLE,
+    DataError.Remote.TOO_MANY_REQUESTS,
+    DataError.Connection.NOT_CONNECTED,
+    -> true
+
+    else -> false
+}

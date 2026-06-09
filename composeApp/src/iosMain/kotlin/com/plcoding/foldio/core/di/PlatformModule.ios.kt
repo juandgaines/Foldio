@@ -25,9 +25,13 @@ import com.plcoding.foldio.settings.domain.CacheManager
 import com.plcoding.foldio.core.data.IosDiskSpaceProbe
 import com.plcoding.foldio.core.domain.DiskSpaceProbe
 import com.plcoding.foldio.downloads.data.IosBackgroundDownloadScheduler
+import com.plcoding.foldio.auth.di.ApplicationScopeQualifier
+import com.plcoding.foldio.downloads.data.IosBackgroundRefreshScheduler
+import com.plcoding.foldio.downloads.data.IosDownloadRefreshReconciler
 import com.plcoding.foldio.downloads.data.NoOpOpenEditGuard
 import com.plcoding.foldio.downloads.data.IosFileDownloadCacheStore
 import com.plcoding.foldio.downloads.domain.BackgroundDownloadScheduler
+import com.plcoding.foldio.downloads.domain.BackgroundRefreshScheduler
 import com.plcoding.foldio.downloads.domain.OpenEditGuard
 import com.plcoding.foldio.downloads.domain.DownloadCacheStore
 import com.plcoding.foldio.externaledit.data.IosEditEnvelopeBGTaskScheduler
@@ -184,6 +188,38 @@ actual val platformModule: Module = module {
         IosBackgroundDownloadScheduler(
             dispatchers = get(),
             logger = get(),
+        )
+    }
+
+    // Phase J (issue #199) — BackgroundRefreshScheduler iOS binding
+    // (BGProcessingTask, identifier `com.plcoding.foldio.downloadRefresh`).
+    // Platform-only binding — the commonMain NoOp placeholder is removed in the
+    // same Slice 4 change so each platform has exactly ONE binding (its actual),
+    // matching the BackgroundDownloadScheduler convention. The launch handler is
+    // registered Swift-side in `iosApp/iosApp/iOSApp.swift` against
+    // `IosBackgroundRefreshScheduler.TASK_IDENTIFIER` and calls back via
+    // `IosDownloadRefreshBGTaskHandlerKt.handleDownloadRefreshBackgroundTask`.
+    single<BackgroundRefreshScheduler> {
+        IosBackgroundRefreshScheduler(
+            dispatchers = get(),
+            logger = get(),
+        )
+    }
+
+    // Phase J (issue #199) — app-start catch-up reconcile (iOS counterpart of
+    // androidMain DownloadRefreshReconciler). createdAtStart constructs this
+    // during initKoin; its init launches a SINGLE DownloadsAligner.reconcileAll()
+    // pass on the process-lifetime application scope (structured, not a floating
+    // scope). Covers versions advanced while the app was killed beyond SSE
+    // Last-Event-ID replay — funnelled through the SAME budget gate as the live
+    // SSE path. Complements (does not double-fire with) the granted-BG-window
+    // reconcile in IosDownloadRefreshBGTaskHandler — that one runs in background,
+    // this on foreground launch; the gate's 5-min rate limit dedups any overlap.
+    single(createdAtStart = true) {
+        IosDownloadRefreshReconciler(
+            aligner = get(),
+            applicationScope = get(qualifier = ApplicationScopeQualifier),
+            dispatchers = get(),
         )
     }
 
