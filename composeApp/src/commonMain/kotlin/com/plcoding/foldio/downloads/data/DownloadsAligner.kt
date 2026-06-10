@@ -161,11 +161,22 @@ internal class DownloadsAligner(
         val target = item.currentVersionId
         if (target == null || target == row.versionId) return
 
+        // From here the file is a pinned, fully-cached pin whose server version
+        // advanced — so a skip below is "interesting" and gets logged (the #1/#2
+        // returns above fire for nearly every event and are intentionally silent).
+        val short = item.id.take(8)
+
         // 3. User toggle (default ON). Off → Phase I lazy refresh-on-Edit still runs.
-        if (!syncPreferences.autoRefreshOffline.first()) return
+        if (!syncPreferences.autoRefreshOffline.first()) {
+            logger.info(TAG, "refresh SKIP (autoRefresh off) fileId=$short")
+            return
+        }
 
         // 4. Mid-edit guard — never swap bytes under an open external-edit session.
-        if (openEditGuard.isOpenForEdit(item.id)) return
+        if (openEditGuard.isOpenForEdit(item.id)) {
+            logger.info(TAG, "refresh SKIP (open for edit) fileId=$short")
+            return
+        }
 
         val now = clock.now().toEpochMilliseconds()
 
@@ -177,7 +188,10 @@ internal class DownloadsAligner(
         //    The bandwidth cap is the only remaining backstop. See ADR-026
         //    addendum (2026-06-10).
         val estimate = row.sizeBytes ?: 0L
-        if (bandwidthStore.usedToday() + estimate > DAILY_BANDWIDTH_CAP_BYTES) return
+        if (bandwidthStore.usedToday() + estimate > DAILY_BANDWIDTH_CAP_BYTES) {
+            logger.info(TAG, "refresh SKIP (daily bandwidth cap) fileId=$short")
+            return
+        }
 
         // 6. Enqueue at the latest target. `lastRefreshAt` is preserved purely
         //    as informational metadata now (the runner re-stamps it on success);
@@ -192,6 +206,7 @@ internal class DownloadsAligner(
                 createdAt = now,
             ),
         )
+        logger.info(TAG, "refresh ENQUEUE fileId=$short ${row.versionId.take(8)} -> ${target.take(8)}")
         scheduler.enqueueRefresh(item.id)
     }
 
