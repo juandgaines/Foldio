@@ -2,6 +2,8 @@ package com.plcoding.foldio.auth.presentation.register
 
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
@@ -11,6 +13,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.plcoding.foldio.auth.presentation.PassphraseSavedDialog
@@ -87,6 +93,7 @@ fun RegisterScreen(
     onAction: (RegisterAction) -> Unit
 ) {
     val spacing = FoldioTheme.spacing
+    val focusManager = LocalFocusManager.current
     val signInLabel = stringResource(Res.string.auth_tab_sign_in)
     val createAccountLabel = stringResource(Res.string.auth_tab_create_account)
 
@@ -121,6 +128,13 @@ fun RegisterScreen(
                 label = stringResource(Res.string.email_label),
                 placeholder = stringResource(Res.string.auth_email_placeholder),
                 error = state.emailError?.asString(),
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Email,
+                    imeAction = ImeAction.Next,
+                ),
+                keyboardActions = KeyboardActions(
+                    onNext = { focusManager.moveFocus(FocusDirection.Down) },
+                ),
                 modifier = Modifier.fillMaxWidth(),
             )
 
@@ -136,6 +150,15 @@ fun RegisterScreen(
                     onAction(RegisterAction.OnTogglePasswordVisibility)
                 },
                 error = state.passwordError?.asString(),
+                imeAction = ImeAction.Done,
+                keyboardActions = KeyboardActions(
+                    onDone = {
+                        focusManager.clearFocus()
+                        if (state.isFormValid) {
+                            onAction(RegisterAction.OnRegisterClick)
+                        }
+                    },
+                ),
                 modifier = Modifier.fillMaxWidth(),
             )
 
