@@ -26,9 +26,11 @@ import com.plcoding.foldio.filemanagement.domain.Item
 import com.plcoding.foldio.filemanagement.domain.PaginatedItems
 import com.plcoding.foldio.filemanagement.domain.SortBy
 import com.plcoding.foldio.filemanagement.domain.SortOrder
+import com.plcoding.foldio.core.test.TestDispatcherProvider
 import com.plcoding.foldio.settings.data.FakePreferencesDataStore
 import com.plcoding.foldio.sync.domain.SyncPreferences
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -226,6 +228,22 @@ class DownloadsAlignerRefreshTest {
         assertEquals(0L, bandwidthStore.usedToday())
     }
 
+    @Test
+    fun `reconciler registers periodic cadence on construction`() = runTest {
+        // No COMPLETED downloads → reconcileAll early-returns; assert the
+        // recurring catch-up (Phase J+) is registered exactly once at cold start.
+        DownloadRefreshReconciler(
+            aligner = aligner(),
+            scheduler = scheduler,
+            applicationScope = backgroundScope,
+            dispatchers = TestDispatcherProvider(),
+        )
+        advanceUntilIdle()
+
+        assertEquals(1, scheduler.periodicCount)
+        assertTrue(scheduler.enqueued.isEmpty())
+    }
+
     private companion object {
         const val FILE = "file-1"
         const val NOW = 1_000_000_000_000L
@@ -308,7 +326,9 @@ private class RefreshTestBudgetDao : RefreshBudgetDao {
 
 private class RefreshTestScheduler : BackgroundRefreshScheduler {
     val enqueued = mutableListOf<String>()
+    var periodicCount = 0
     override suspend fun enqueueRefresh(fileId: String) { enqueued += fileId }
+    override suspend fun schedulePeriodic() { periodicCount++ }
     override suspend fun cancelAll() = Unit
 }
 

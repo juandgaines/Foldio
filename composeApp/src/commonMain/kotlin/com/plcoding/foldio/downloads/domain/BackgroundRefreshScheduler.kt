@@ -29,6 +29,25 @@ interface BackgroundRefreshScheduler {
      */
     suspend fun enqueueRefresh(fileId: String)
 
+    /**
+     * Register the recurring catch-up that re-checks EVERY pinned (offline)
+     * file against the server's current version on a fixed cadence (15 min),
+     * funnelling stale pins through the SAME [DownloadsAligner.reconcileAll]
+     * gate as the live SSE / cold-start paths. This bounds worst-case staleness
+     * — covering `ITEM_UPDATED` events missed while the app was backgrounded
+     * past the 5-min SSE replay window on a process that was never killed (so
+     * the cold-start reconcile never re-ran).
+     *
+     * Idempotent — safe to call on every cold start. Android binds it to a
+     * unique `PeriodicWorkRequest` (`ExistingPeriodicWorkPolicy.KEEP`, so a
+     * re-launch never churns the schedule). iOS submits a `BGProcessingTask`
+     * with `earliestBeginDate = now + interval` — a FLOOR, not a guarantee: iOS
+     * runs background tasks opportunistically, so on iOS the cold-start
+     * reconcile + live SSE remain the primary freshness mechanisms and this is
+     * best-effort. Suspends only for the scheduling call; never awaits a run.
+     */
+    suspend fun schedulePeriodic()
+
     /** Cancel every in-flight refresh Worker / BGTask. Best-effort. */
     suspend fun cancelAll()
 }
@@ -44,5 +63,6 @@ interface BackgroundRefreshScheduler {
  */
 internal object NoOpBackgroundRefreshScheduler : BackgroundRefreshScheduler {
     override suspend fun enqueueRefresh(fileId: String) = Unit
+    override suspend fun schedulePeriodic() = Unit
     override suspend fun cancelAll() = Unit
 }

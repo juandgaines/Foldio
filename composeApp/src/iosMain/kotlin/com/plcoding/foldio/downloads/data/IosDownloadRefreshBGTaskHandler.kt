@@ -55,9 +55,12 @@ import platform.darwin.dispatch_get_main_queue
  *    master key, ciphertext at rest, ADR-019/ADR-026 §5).
  * 5. Call `setTaskCompletedWithSuccess(_)` exactly once on the main queue
  *    (skipping it penalises future BGTask launches).
- * 6. If PENDING rows remain after the budget expires (transient failures /
- *    new work landed), re-submit a fresh request via
- *    [BackgroundRefreshScheduler.enqueueRefresh] — iOS does NOT auto-reschedule.
+ * 6. ALWAYS re-arm the 15-min periodic cadence via
+ *    [BackgroundRefreshScheduler.schedulePeriodic] (iOS does NOT auto-repeat
+ *    BGTasks; this self-reschedule keeps the recurring catch-up alive — Phase J+).
+ *    AND, if PENDING rows remain after the budget expires (transient failures /
+ *    new work landed), also submit an ASAP request via
+ *    [BackgroundRefreshScheduler.enqueueRefresh].
  *
  * ## Fresh-scope reschedule (W5b PR #210 memory)
  *
@@ -187,6 +190,26 @@ object IosDownloadRefreshBGTaskHandler {
                 task.setTaskCompletedWithSuccess(success)
                 rescheduleScope.launch {
                     try {
+                        // ALWAYS re-arm the 15-min periodic cadence (Phase J+) — iOS
+                        // does not auto-repeat BGTasks, so this self-reschedule is
+                        // what keeps the recurring catch-up alive across background
+                        // wakes (mirrors IosEditEnvelopeBGTask). earliestBeginDate is
+                        // a floor; iOS still runs it opportunistically.
+                        try {
+                            scheduler.schedulePeriodic()
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Throwable) {
+                            logger.warn(
+                                tag = TAG,
+                                message = "periodic reschedule failed — cadence pauses until next cold start",
+                                throwable = e,
+                            )
+                        }
+
+                        // If PENDING rows remain after the budget expired (transient
+                        // failures / new work landed), ALSO submit an ASAP request so
+                        // iOS can drain them before the next periodic floor elapses.
                         val remaining = try {
                             refreshBudgetDao.pending()
                         } catch (e: CancellationException) {

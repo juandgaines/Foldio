@@ -3,9 +3,11 @@ package com.plcoding.foldio.downloads.data
 import android.content.Context
 import androidx.work.BackoffPolicy
 import androidx.work.Constraints
+import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.workDataOf
 import com.plcoding.foldio.core.logging.FoldioLogger
@@ -62,6 +64,35 @@ internal class AndroidBackgroundRefreshScheduler(
             request,
         ).result.get()
         logger.debug(TAG, "enqueueRefresh(fileId=${fileId.take(8)}) -> ${uniqueName(fileId)}")
+    }
+
+    override suspend fun schedulePeriodic() {
+        val constraints = Constraints.Builder()
+            .setRequiredNetworkType(NetworkType.CONNECTED)
+            .setRequiresBatteryNotLow(true)
+            .build()
+
+        val request = PeriodicWorkRequestBuilder<DownloadRefreshReconcileWorker>(
+            DownloadRefreshReconcileWorker.INTERVAL_MINUTES,
+            TimeUnit.MINUTES,
+        )
+            .addTag(DownloadRefreshReconcileWorker.TAG)
+            .setConstraints(constraints)
+            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, BACKOFF_INITIAL_SECONDS, TimeUnit.SECONDS)
+            .build()
+
+        // KEEP: a re-launch leaves any existing schedule untouched rather than
+        // resetting the 15-min interval on every cold start.
+        workManager.enqueueUniquePeriodicWork(
+            DownloadRefreshReconcileWorker.WORK_NAME,
+            ExistingPeriodicWorkPolicy.KEEP,
+            request,
+        ).result.get()
+        logger.debug(
+            TAG,
+            "schedulePeriodic() -> ${DownloadRefreshReconcileWorker.WORK_NAME} " +
+                "every ${DownloadRefreshReconcileWorker.INTERVAL_MINUTES}m",
+        )
     }
 
     override suspend fun cancelAll() {

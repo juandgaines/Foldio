@@ -331,6 +331,7 @@ actual val platformModule: Module = module {
     single(createdAtStart = true) {
         DownloadRefreshReconciler(
             aligner = get(),
+            scheduler = get(),
             applicationScope = get(qualifier = ApplicationScopeQualifier),
             dispatchers = get(),
         )
