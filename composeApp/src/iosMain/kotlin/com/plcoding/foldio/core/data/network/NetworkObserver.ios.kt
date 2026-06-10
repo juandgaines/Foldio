@@ -2,10 +2,8 @@
 
 package com.plcoding.foldio.core.data.network
 
-import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -36,11 +34,11 @@ import kotlin.time.Duration.Companion.seconds
  * banner — while coming back online is surfaced immediately.
  */
 class NetworkObserverImpl(
-    dispatchers: DispatcherProvider,
+    // Process-lifetime application scope (SupervisorJob + Dispatchers.Default), injected so the
+    // debounce pipeline shares the same never-cancelled scope as the rest of the app's
+    // fire-and-forget work rather than spinning up its own.
+    private val scope: CoroutineScope,
 ) : NetworkObserver {
-    // Process-lifetime scope: NetworkObserver is a singleton bound for the whole app, so this
-    // scope is never cancelled. SupervisorJob keeps the debounce pipeline alive across errors.
-    private val scope = CoroutineScope(SupervisorJob() + dispatchers.default)
 
     // Seeds `true`: the K/N nw_path bindings expose no synchronous path-check API (unlike Swift's
     // NWPathMonitor.currentPath), so the monitor fires its first update asynchronously. We

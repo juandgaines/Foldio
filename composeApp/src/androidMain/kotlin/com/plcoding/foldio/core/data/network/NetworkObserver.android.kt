@@ -6,9 +6,7 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import androidx.core.content.getSystemService
-import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -35,13 +33,12 @@ import kotlin.time.Duration.Companion.seconds
  */
 class NetworkObserverImpl(
     context: Context,
-    dispatchers: DispatcherProvider,
+    // Process-lifetime application scope (SupervisorJob + Dispatchers.Default), injected so the
+    // debounce pipeline shares the same never-cancelled scope as the rest of the app's
+    // fire-and-forget work rather than spinning up its own.
+    private val scope: CoroutineScope,
 ) : NetworkObserver {
     private val connectivityManager = context.getSystemService<ConnectivityManager>()
-
-    // Process-lifetime scope: NetworkObserver is a singleton bound for the whole app, so this
-    // scope is never cancelled. SupervisorJob keeps the debounce pipeline alive across errors.
-    private val scope = CoroutineScope(SupervisorJob() + dispatchers.default)
 
     private val _rawConnected = MutableStateFlow(getCurrentConnectivity())
     override val isConnected: StateFlow<Boolean> = _rawConnected
