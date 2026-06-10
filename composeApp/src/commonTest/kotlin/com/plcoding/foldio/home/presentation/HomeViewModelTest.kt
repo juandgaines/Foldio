@@ -822,6 +822,95 @@ class HomeViewModelTest {
         )
         job.cancel()
     }
+
+    // -----------------------------------------------------------------
+    // Error-banner dismissal (syncErrorDismissed) — regression for the two
+    // BLOCK-001 follow-up bugs caught in external review.
+    // -----------------------------------------------------------------
+
+    @Test
+    fun `dismissing the banner while SYNCED does not suppress a later ERROR-driven banner`() = runTest {
+        val sync = FakeSyncRepository(SyncStatus.SYNCED)
+        val vm = homeVm(
+            homeRepository = FakeHomeRepository(
+                storageResult = Result.Success(sampleStorage()),
+                recentsResult = Result.Success(listOf(sampleItem())),
+            ),
+            networkObserver = FakeNetworkObserver(connected = true),
+            syncRepository = sync,
+            sessionManager = FakeSessionManager(email = "jane@example.com"),
+        )
+        val job = subscribe(vm, this)
+        advanceUntilIdle()
+
+        // A failed refresh shows the banner via inlineError while sync is healthy.
+        // Dismissing it must NOT arm the ERROR-suppression flag.
+        vm.onAction(HomeAction.DismissError)
+        advanceUntilIdle()
+        assertFalse(
+            vm.state.value.syncErrorDismissed,
+            "dismissing an inlineError banner while SYNCED must not set syncErrorDismissed",
+        )
+
+        // The SSE connection later degrades — the banner must be eligible to show.
+        sync.statusFlow.value = SyncStatus.ERROR
+        advanceUntilIdle()
+        assertFalse(
+            vm.state.value.syncErrorDismissed,
+            "a later ERROR must not be pre-suppressed by an earlier inlineError dismissal",
+        )
+        job.cancel()
+    }
+
+    @Test
+    fun `dismissed ERROR banner stays dismissed while the outage flaps to CONNECTING`() = runTest {
+        val sync = FakeSyncRepository(SyncStatus.SYNCED)
+        val vm = homeVm(
+            homeRepository = FakeHomeRepository(
+                storageResult = Result.Success(sampleStorage()),
+                recentsResult = Result.Success(listOf(sampleItem())),
+            ),
+            networkObserver = FakeNetworkObserver(connected = true),
+            syncRepository = sync,
+            sessionManager = FakeSessionManager(email = "jane@example.com"),
+        )
+        val job = subscribe(vm, this)
+        advanceUntilIdle()
+
+        // Degrade + user dismisses.
+        sync.statusFlow.value = SyncStatus.ERROR
+        advanceUntilIdle()
+        vm.onAction(HomeAction.DismissError)
+        advanceUntilIdle()
+        assertTrue(
+            vm.state.value.syncErrorDismissed,
+            "dismiss during ERROR must persist the suppression",
+        )
+
+        // Reconnect backoff flaps CONNECTING -> ERROR within the same outage:
+        // the dismissed banner must NOT reappear.
+        sync.statusFlow.value = SyncStatus.CONNECTING
+        advanceUntilIdle()
+        assertTrue(
+            vm.state.value.syncErrorDismissed,
+            "a transient CONNECTING during the same outage must not re-arm the banner",
+        )
+        sync.statusFlow.value = SyncStatus.ERROR
+        advanceUntilIdle()
+        assertTrue(
+            vm.state.value.syncErrorDismissed,
+            "the dismissed banner must not re-appear on the next backoff cycle",
+        )
+
+        // A genuine recovery re-arms it for the next outage.
+        sync.statusFlow.value = SyncStatus.SYNCED
+        advanceUntilIdle()
+        assertFalse(
+            vm.state.value.syncErrorDismissed,
+            "a genuine recovery (SYNCED) must re-arm the banner",
+        )
+        job.cancel()
+    }
 }
 
 private fun sampleStorage(): StorageUsage = StorageUsage(
@@ -906,7 +995,8 @@ private class FakeSyncRepository(
     val eventsFlow: MutableSharedFlow<SyncEvent> = MutableSharedFlow(extraBufferCapacity = 8),
 ) : SyncRepository {
     override val events: Flow<SyncEvent> = eventsFlow
-    override val status: StateFlow<SyncStatus> = MutableStateFlow(status)
+    val statusFlow: MutableStateFlow<SyncStatus> = MutableStateFlow(status)
+    override val status: StateFlow<SyncStatus> = statusFlow
     override val lastEventId: Flow<String?> = emptyFlow()
     override fun retry() {}
 }
