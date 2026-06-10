@@ -1,0 +1,69 @@
+<!-- Figma get_metadata output for node 474:6 "Authentication — Landscape" -->
+<!-- File p3GmbWG5ZFgHFM4BzXHzCw, fetched 2026-06-10 -->
+<frame id="474:6" name="Authentication — Landscape" x="48" y="1977" width="1809" height="390">
+  <frame id="467:2" name="Sign In — Landscape" x="0" y="0" width="844" height="390">
+    <frame id="467:3" name="Brand Hero" x="30" y="0" width="364" height="390">
+      <slice id="2180:13392" name="Slice 1" x="132" y="97.25" width="100" height="100" />
+      <frame id="467:4" name="Text" x="160" y="207.25" width="44" height="44">
+        <text id="467:5" name="folder_open" x="0" y="-0.5" width="44" height="44" />
+      </frame>
+      <frame id="467:6" name="Container" x="144.46484375" y="261.25" width="75.0703125" height="31.5">
+        <text id="467:7" name="Foldio" x="0" y="0" width="76" height="31" />
+      </frame>
+    </frame>
+    <frame id="467:8" name="Form Viewport (scrollable)" x="450" y="0" width="364" height="390">
+      <frame id="467:9" name="Form Stack" x="0" y="0" width="364" height="390">
+        <frame id="467:10" name="Container (tab switch)" x="11" y="28" width="342" height="45">
+          <frame id="467:11" name="Container (Sign In tab)" x="4" y="4" width="167" height="37">
+            <text id="467:12" name="Sign In" x="10" y="10" width="147" height="17" />
+          </frame>
+          <frame id="467:13" name="Container (Create Account tab)" x="171" y="4" width="167" height="37">
+            <text id="467:14" name="Create Account" x="10" y="10" width="147" height="17" />
+          </frame>
+        </frame>
+        <frame id="467:15" name="Container (Email field)" x="11" y="89" width="342" height="68.5">
+          <frame id="467:16" name="Label" x="0" y="0" width="342" height="14.5">
+            <text id="467:17" name="EMAIL" x="0" y="0" width="342" height="15" />
+          </frame>
+          <frame id="467:18" name="Container (input)" x="0" y="20.5" width="342" height="48" />
+        </frame>
+        <frame id="467:21" name="Container (Password field)" x="11" y="173.5" width="342" height="73.5">
+          <frame id="467:22" name="Label" x="0" y="0" width="342" height="14.5">
+            <text id="467:23" name="PASSWORD" x="0" y="0" width="342" height="15" />
+          </frame>
+          <frame id="467:24" name="Container (input, focused)" x="0" y="20.5" width="342" height="53" />
+        </frame>
+        <frame id="467:29" name="Button (Sign In)" x="11" y="263" width="342" height="48" />
+        <frame id="467:31" name="Container (footer spacer)" x="11" y="327" width="342" height="15.5" />
+      </frame>
+    </frame>
+    <rounded-rectangle id="467:33" name="Home Indicator" x="829" y="128" width="5" height="134" />
+  </frame>
+  <frame id="469:2" name="Create Account — Error — Landscape" x="872" y="0" width="844" height="390">
+    <frame id="469:3" name="Brand Hero" x="30" y="0" width="364" height="390">
+      <frame id="469:4" name="Text" x="160" y="152.25" width="44" height="44">
+        <text id="469:5" name="folder_open" x="0" y="-0.5" width="44" height="44" />
+      </frame>
+      <frame id="469:6" name="Container" x="144.46484375" y="206.25" width="75.0703125" height="31.5">
+        <text id="469:7" name="Foldio" x="0" y="0" width="76" height="31" />
+      </frame>
+    </frame>
+    <frame id="469:8" name="Form Viewport (scrollable)" x="450" y="0" width="364" height="390">
+      <!-- NOTE: Form Stack height = 749.5 > viewport 390 => form SCROLLS in landscape -->
+      <frame id="469:9" name="Form Stack" x="0" y="0" width="364" height="749.5">
+        <frame id="469:10" name="Container (tab switch)" x="11" y="28" width="342" height="45" />
+        <frame id="469:15" name="Callout — Error" x="11" y="89" width="342" height="42">
+          <text id="469:17" name="An account with this email already exists." />
+        </frame>
+        <frame id="469:20" name="Container (Email field, error)" x="11" y="147" width="342" height="72.5" />
+        <frame id="469:28" name="Container (Passphrase + rules)" x="11" y="235.5" width="342" height="155.5" />
+        <frame id="533:2" name="Label (CONFIRM PASSPHRASE)" x="11" y="407" width="342" height="14.5" />
+        <frame id="533:4" name="Container (confirm input)" x="11" y="437.5" width="342" height="53" />
+        <frame id="533:9" name="Container (Passphrases match)" x="11" y="506.5" width="342" height="14.5" />
+        <frame id="533:13" name="Container (irrecoverable warning)" x="11" y="537" width="342" height="88.5" />
+        <frame id="469:53" name="Button (Create Account)" x="11" y="641.5" width="342" height="48" />
+      </frame>
+    </frame>
+    <rounded-rectangle id="469:55" name="Home Indicator" x="829" y="128" width="5" height="134" />
+  </frame>
+</frame>
