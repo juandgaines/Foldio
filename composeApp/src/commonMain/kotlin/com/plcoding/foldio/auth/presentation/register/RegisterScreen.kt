@@ -154,9 +154,8 @@ fun RegisterScreen(
                 keyboardActions = KeyboardActions(
                     onDone = {
                         focusManager.clearFocus()
-                        if (state.isFormValid) {
-                            onAction(RegisterAction.OnRegisterClick)
-                        }
+                        // VM (requestRegister()) guards form validity.
+                        onAction(RegisterAction.OnRegisterClick)
                     },
                 ),
                 modifier = Modifier.fillMaxWidth(),

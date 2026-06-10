@@ -236,9 +236,8 @@ private fun FormContent(
         keyboardActions = KeyboardActions(
             onDone = {
                 focusManager.clearFocus()
-                if (state.isFormValid && !state.isLoading && !state.isOffline) {
-                    onAction(PasswordChangeAction.OnSubmitClick)
-                }
+                // VM (requestSubmit()) guards form validity / loading / offline.
+                onAction(PasswordChangeAction.OnSubmitClick)
             },
         ),
         modifier = Modifier.fillMaxWidth(),

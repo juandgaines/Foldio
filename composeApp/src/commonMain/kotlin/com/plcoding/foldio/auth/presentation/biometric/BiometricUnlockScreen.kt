@@ -130,9 +130,8 @@ fun BiometricUnlockScreen(
                 keyboardActions = KeyboardActions(
                     onDone = {
                         focusManager.clearFocus()
-                        if (!isAuthenticating && state.password.isNotBlank()) {
-                            onAction(BiometricUnlockAction.OnUnlockClick)
-                        }
+                        // VM (unlockWithPassword()) guards blank/authenticating.
+                        onAction(BiometricUnlockAction.OnUnlockClick)
                     },
                 ),
                 modifier = Modifier.fillMaxWidth(),

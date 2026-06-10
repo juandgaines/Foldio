@@ -172,9 +172,8 @@ fun LoginScreen(
                 keyboardActions = KeyboardActions(
                     onDone = {
                         focusManager.clearFocus()
-                        if (!state.isLoading && !state.isOffline) {
-                            onAction(LoginAction.OnLoginClick)
-                        }
+                        // VM (login()) guards offline/loading/validity.
+                        onAction(LoginAction.OnLoginClick)
                     },
                 ),
                 modifier = Modifier.fillMaxWidth(),
