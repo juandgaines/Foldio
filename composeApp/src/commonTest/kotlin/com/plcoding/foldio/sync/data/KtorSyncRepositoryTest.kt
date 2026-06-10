@@ -4,12 +4,16 @@ import com.plcoding.foldio.auth.data.token.TokenRefresher
 import com.plcoding.foldio.auth.domain.SessionEvent
 import com.plcoding.foldio.auth.domain.SessionEventBus
 import com.plcoding.foldio.auth.domain.SessionManager
+import com.plcoding.foldio.auth.test.FakeAppLifecycleObserver
 import com.plcoding.foldio.auth.test.FakeNetworkObserver
+import com.plcoding.foldio.core.data.lifecycle.AppLifecycleObserver
 import com.plcoding.foldio.core.test.TestDispatcherProvider
 import com.plcoding.foldio.sync.data.fakes.FakeSessionManager
 import com.plcoding.foldio.sync.data.fakes.FakeSyncPreferences
 import com.plcoding.foldio.sync.data.fakes.FakeTokenRefresher
 import com.plcoding.foldio.sync.data.fakes.NoOpLogger
+import com.plcoding.foldio.sync.domain.SyncStatus
+import app.cash.turbine.test
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
@@ -21,6 +25,7 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
@@ -165,6 +170,37 @@ class KtorSyncRepositoryTest {
         collectorJob.cancel()
     }
 
+    @Test
+    fun `backgrounding pauses the gate and foregrounding resumes connecting`() = runTest {
+        // #193 upgrade: app lifecycle gates the SSE socket. When authed + online, the always-on
+        // status driver reports CONNECTING (the gate wants to open) in the foreground and PAUSED
+        // once backgrounded (socket intentionally closed). Driven entirely by the gate's
+        // idleStatus() mapping — no real SSE socket needed.
+        val lifecycle = FakeAppLifecycleObserver(initial = true)
+        val scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler))
+        val repository = buildRepository(
+            tokenRefresher = FakeTokenRefresher(),
+            sessionManager = FakeSessionManager(loggedIn = true),
+            sessionEventBus = SessionEventBus(),
+            scope = scope,
+            appLifecycleObserver = lifecycle,
+        )
+
+        repository.status.test {
+            assertEquals(SyncStatus.CONNECTING, awaitItem(), "foreground + authed + online → CONNECTING")
+
+            lifecycle.setInForeground(false)
+            assertEquals(SyncStatus.PAUSED, awaitItem(), "backgrounded → gate closed → PAUSED")
+
+            lifecycle.setInForeground(true)
+            assertEquals(SyncStatus.CONNECTING, awaitItem(), "foregrounded → gate re-opens → CONNECTING")
+
+            cancelAndIgnoreRemainingEvents()
+        }
+
+        scope.cancel()
+    }
+
     // region helpers ----------------------------------------------------------
 
     /**
@@ -195,6 +231,7 @@ class KtorSyncRepositoryTest {
         sessionManager: SessionManager,
         sessionEventBus: SessionEventBus,
         scope: CoroutineScope,
+        appLifecycleObserver: AppLifecycleObserver = FakeAppLifecycleObserver(initial = true),
     ): KtorSyncRepository = KtorSyncRepository(
         httpClient = HttpClient(MockEngine { _ ->
             respond("", HttpStatusCode.OK, headersOf())
@@ -202,6 +239,7 @@ class KtorSyncRepositoryTest {
         payloadJson = Json { ignoreUnknownKeys = true; isLenient = true },
         syncPreferences = FakeSyncPreferences(),
         networkObserver = FakeNetworkObserver(initial = true),
+        appLifecycleObserver = appLifecycleObserver,
         sessionManager = sessionManager,
         sessionEventBus = sessionEventBus,
         tokenRefresher = tokenRefresher,

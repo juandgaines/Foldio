@@ -45,6 +45,7 @@ val syncModule = module {
             payloadJson = get(),
             syncPreferences = get(),
             networkObserver = get(),
+            appLifecycleObserver = get(),
             sessionManager = get(),
             sessionEventBus = get(),
             tokenRefresher = get(),
