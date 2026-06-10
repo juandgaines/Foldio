@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ErrorOutline
@@ -24,11 +25,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.plcoding.foldio.core.designsystem.components.EmptyStateDensity
 import com.plcoding.foldio.core.designsystem.components.ErrorIconPlate
 import com.plcoding.foldio.core.designsystem.components.FileItemRow
 import com.plcoding.foldio.core.designsystem.components.FileTypeIcon
@@ -504,27 +507,27 @@ private fun RecentsEmptyState(onAction: (HomeAction) -> Unit, modifier: Modifier
     // visually consistent with the rest of the Home body.
     Box(
         modifier = modifier,
-        contentAlignment = androidx.compose.ui.Alignment.Center,
+        contentAlignment = Alignment.Center,
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(androidx.compose.foundation.shape.RoundedCornerShape(14.dp))
+                .clip(RoundedCornerShape(14.dp))
                 .background(MaterialTheme.colorScheme.extended.surfaceElevated)
                 .border(
                     width = 1.dp,
                     color = MaterialTheme.colorScheme.extended.outlineSubtle,
-                    shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(14.dp),
                 )
                 .padding(vertical = 20.dp),
-            horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally,
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             FoldioEmptyState(
                 message = stringResource(Res.string.home_empty_title),
                 subtitle = stringResource(Res.string.home_empty_subtitle),
                 actionText = stringResource(Res.string.home_empty_cta),
                 onAction = { onAction(HomeAction.OnCreateFileClick) },
-                density = com.plcoding.foldio.core.designsystem.components.EmptyStateDensity.CARD,
+                density = EmptyStateDensity.CARD,
             )
         }
     }
