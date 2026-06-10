@@ -43,6 +43,8 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.flow.shareIn
@@ -202,9 +204,23 @@ internal class KtorSyncRepository(
         // decision is the only one that maps to CONNECTING here, and you can't
         // transition between two distinct shouldConnect decisions, so this never
         // flickers a live SYNCED back to CONNECTING.
-        applicationScope.launch {
-            gate.collect { decision -> _status.value = decision.idleStatus() }
-        }
+        gate
+            .onEach { decision ->
+                // One line per distinct gate transition (the flow is
+                // distinctUntilChanged'd). Makes the #193 foreground gate
+                // observable in logcat: shouldConnect flips false when the app
+                // backgrounds / goes offline / loses Wi-Fi and the socket is
+                // torn down, true when it foregrounds and the socket re-opens
+                // (resuming from Last-Event-ID). Grep `SyncRepo` to watch it.
+                logger.info(
+                    TAG,
+                    "SSE gate -> shouldConnect=${decision.shouldConnect} " +
+                        "(authed=${decision.authedAndAllowed} online=${decision.online} " +
+                        "wifiOk=${decision.wifiOk} foreground=${decision.inForeground})",
+                )
+                _status.value = decision.idleStatus()
+            }
+            .launchIn(applicationScope)
     }
 
     override val events: SharedFlow<SyncEvent> = gate
