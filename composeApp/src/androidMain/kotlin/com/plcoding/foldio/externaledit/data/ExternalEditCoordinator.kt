@@ -747,6 +747,19 @@ internal class ExternalEditCoordinator(
      */
     fun discard(docId: String) {
         editTempStore.wipe(editTempStore.tempFileFor(docId))
+        // Clear the OCC pin at session end too — symmetric with the
+        // `pinnedVersionIds.remove(docId)` on the capture path (~line 675).
+        // Without this, a close WITHOUT a clean write (view-only open, or an
+        // editor opened then dismissed) leaves the pin set until process death.
+        // That's harmless for OCC (no capture happens) but Phase J's
+        // [com.plcoding.foldio.downloads.data.AndroidOpenEditGuard] reads this
+        // map as "is the file open for edit RIGHT NOW", so a lingering pin makes
+        // every proactive background refresh for the file `SKIP (open for edit)`
+        // forever — i.e. merely VIEWING a pinned file would silently disable its
+        // auto-refresh until app restart (#199). `discard` is only invoked on the
+        // last-descriptor, no-capture close (see [onFdClose]), so the session is
+        // genuinely over and a later re-open re-pins via `putIfAbsent`.
+        pinnedVersionIds.remove(docId)
     }
 
     /**
