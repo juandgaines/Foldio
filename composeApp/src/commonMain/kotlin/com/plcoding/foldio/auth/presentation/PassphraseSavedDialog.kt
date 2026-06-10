@@ -16,7 +16,9 @@ import org.jetbrains.compose.resources.stringResource
  * (registration, password change). Reminds the user that the master key is
  * derived from this passphrase and the server cannot recover it. Figma
  * `passphrase-saved-check` (`530:74` register / `547:78` password change) —
- * an amber save-icon plate, two horizontal CTAs.
+ * an amber save-icon plate. CTAs are stacked (column) so the long labels
+ * ("Yes, I've saved it" / "I haven't saved it") aren't truncated as they were
+ * in the 141dp horizontal pills.
  *
  * Stateless: caller decides when to render based on its own state flag, and
  * routes the user's choice via [onConfirm] (Yes, I've saved it → proceeds with
@@ -36,6 +38,6 @@ fun PassphraseSavedDialog(
         onConfirm = onConfirm,
         onCancel = onDismiss,
         kind = FoldioDialogKind.WARNING,
-        layout = FoldioDialogLayout.HORIZONTAL,
+        layout = FoldioDialogLayout.STACKED,
     )
 }

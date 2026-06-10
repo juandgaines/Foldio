@@ -1,6 +1,27 @@
-# Auth Figma — Pending Tasks / Open Questions
+# Auth — Figma & Design Pending Tasks
 
-## U5 phone-landscape (added 2026-06-10)
+Consolidated tracker for auth design work that is **blocked** (Figma edit access for
+`juandavidgaines@gmail.com`, or product approval) or deferred for a controlled
+follow-up. Created during the auth-hardening stacked-PR program (2026-06-10).
+
+| # | Task | Blocker | GitHub | Figma node |
+|---|------|---------|--------|------------|
+| 1 | **Email-verification screen** — author a dedicated screen design covering the app's loading / failed / success states. Figma currently only shows opening to Login with a banner. | Figma authoring **+ product/boss approval** on intended behavior | #231 (`blocked`) | (none yet) |
+| 2 | **Dialog buttons → column app-wide** — `PassphraseSavedDialog` migrated to `STACKED` in #225. Flipping `FoldioDialog`'s default from `HORIZONTAL` to `STACKED` for *all* dialogs needs a golden/regression audit (short Cancel/Delete dialogs may not want full-width stacked buttons). | Designer golden audit | #225 (follow-up) | `530:69` |
+| 3 | **Register warning signal** — a warning indicator shown in Figma is not implemented on the Create Account screen. | Confirm exact glyph/placement in Figma | #227 | `526:13` |
+| 4 | **Confirm-passphrase field** — Figma shows a confirm field + validation below the passphrase field; not yet in the app. (Implemented in #227 against described intent.) | Verify final Figma spec | #227 | `1935:13064` |
+| 5 | **Phone-landscape auth layouts** — login/register/biometric/onboarding render the portrait composition in landscape. Dedicated landscape frames exist in Figma. | Designer to confirm landscape compositions | #228 | login/register `474:6`, biometric `1949:13003` |
+| 6 | **Splash screen + launcher icon** — implement from Figma; no splash configured today. | Export assets from Figma | #229 | splash `1:714`, icon `1:716` |
+
+## Notes
+- Items implemented "to described intent" (3, 4, 5, 6) proceed in code now; the
+  designer reconciles against Figma in each unit's Phase-6 audit and logs any
+  residual drift here.
+- Item 1 must NOT be implemented until design + boss approval land.
+
+---
+
+## U5 phone-landscape detail (added 2026-06-10)
 
 1. **Biometric (Re-lock) landscape card surface — Figma vs brief disagreement.**
    - Brief for U5 says: "Biometric unlock on phone = SHOULD have the card
@@ -9,9 +30,7 @@
      two panes edge-to-edge on `#0f0f11`. The root `rounded-[44px]` + bg
      `#0f0f11` is the device-bezel preview, identical to the page color, not a
      tinted surfaceVariant card.
-   - **Decision needed:** (A) follow Figma (cardless, recommended), or (B) honor
-     the brief via an opt-in `useCardSurface` param on the biometric screen.
-   - **Blocker:** design owner sign-off. Do not invent a card without it.
+   - **Decision:** (A) follow Figma (cardless) — chosen by user 2026-06-10.
    - Detail + both implementation options in `auth-landscape-u5.md` →
      "Biometric card exception".
 
