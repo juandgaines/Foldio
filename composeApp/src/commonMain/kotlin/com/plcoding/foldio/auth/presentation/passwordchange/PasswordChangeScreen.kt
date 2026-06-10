@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MarkEmailRead
@@ -25,7 +26,10 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -145,6 +149,7 @@ private fun FormContent(
     onAction: (PasswordChangeAction) -> Unit,
 ) {
     val spacing = FoldioTheme.spacing
+    val focusManager = LocalFocusManager.current
 
     Text(
         text = stringResource(Res.string.password_change_title),
@@ -182,6 +187,10 @@ private fun FormContent(
             onAction(PasswordChangeAction.OnToggleCurrentPasswordVisibility)
         },
         error = state.currentPasswordError?.asString(),
+        imeAction = ImeAction.Next,
+        keyboardActions = KeyboardActions(
+            onNext = { focusManager.moveFocus(FocusDirection.Down) },
+        ),
         modifier = Modifier.fillMaxWidth(),
     )
 
@@ -197,6 +206,10 @@ private fun FormContent(
             onAction(PasswordChangeAction.OnToggleNewPasswordVisibility)
         },
         error = state.newPasswordError?.asString(),
+        imeAction = ImeAction.Next,
+        keyboardActions = KeyboardActions(
+            onNext = { focusManager.moveFocus(FocusDirection.Down) },
+        ),
         modifier = Modifier.fillMaxWidth(),
     )
 
@@ -219,6 +232,15 @@ private fun FormContent(
             onAction(PasswordChangeAction.OnToggleConfirmPasswordVisibility)
         },
         error = state.confirmPasswordError?.asString(),
+        imeAction = ImeAction.Done,
+        keyboardActions = KeyboardActions(
+            onDone = {
+                focusManager.clearFocus()
+                if (state.isFormValid && !state.isLoading && !state.isOffline) {
+                    onAction(PasswordChangeAction.OnSubmitClick)
+                }
+            },
+        ),
         modifier = Modifier.fillMaxWidth(),
     )
 
