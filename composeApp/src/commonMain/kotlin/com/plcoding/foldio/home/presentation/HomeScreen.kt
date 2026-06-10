@@ -18,9 +18,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ErrorOutline
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -35,7 +32,6 @@ import com.plcoding.foldio.core.designsystem.components.FileTypeIcon
 import com.plcoding.foldio.core.designsystem.components.FoldioAvatar
 import com.plcoding.foldio.core.designsystem.components.FoldioBrandTopBar
 import com.plcoding.foldio.core.designsystem.components.FoldioEmptyState
-import com.plcoding.foldio.core.designsystem.components.HorizontalSpacer
 import com.plcoding.foldio.core.designsystem.components.FoldioErrorState
 import com.plcoding.foldio.core.designsystem.components.FoldioFileKind
 import com.plcoding.foldio.core.designsystem.components.FoldioInlineCard
@@ -66,7 +62,6 @@ import com.plcoding.foldio.core.presentation.util.formatRelativeTime
 import com.plcoding.foldio.sync.domain.SyncStatus
 import foldio.composeapp.generated.resources.Res
 import foldio.composeapp.generated.resources.home_brand_avatar_a11y
-import foldio.composeapp.generated.resources.home_search_a11y
 import foldio.composeapp.generated.resources.home_empty_subtitle
 import foldio.composeapp.generated.resources.home_empty_title
 import foldio.composeapp.generated.resources.home_full_error_offline_files
@@ -102,28 +97,14 @@ fun HomeScreen(
         modifier = modifier,
         snackbarHostState = snackbarHostState,
         topBar = {
-            // AC-W6-002: top-bar Search icon sits to the left of the avatar.
-            // Routes via HomeAction.OnSearchClick → HomeEvent.NavigateToSearch
-            // (no current-folder context — Home isn't a folder).
-            val searchA11y = stringResource(Res.string.home_search_a11y)
             val avatarA11y = stringResource(Res.string.home_brand_avatar_a11y)
             FoldioBrandTopBar(
                 trailing = {
-                    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                        IconButton(onClick = { onAction(HomeAction.OnSearchClick) }) {
-                            Icon(
-                                imageVector = Icons.Default.Search,
-                                contentDescription = searchA11y,
-                                tint = MaterialTheme.colorScheme.onSurface,
-                            )
-                        }
-                        HorizontalSpacer(width = 4.dp)
-                        FoldioAvatar(
-                            initial = state.userInitial ?: "?",
-                            onClick = { onAction(HomeAction.OnAccountClick) },
-                            contentDescription = avatarA11y,
-                        )
-                    }
+                    FoldioAvatar(
+                        initial = state.userInitial ?: "?",
+                        onClick = { onAction(HomeAction.OnAccountClick) },
+                        contentDescription = avatarA11y,
+                    )
                 },
             )
         },
@@ -272,22 +253,17 @@ private fun HomeBanners(
                 .padding(horizontal = 16.dp, vertical = 8.dp),
         )
     }
-    // Inline error from a failed load that did NOT trigger the full-error
-    // state (the full-error path renders its own composition). Surfaces
-    // the latest failure regardless of whether it came from storage or
-    // recents — see HomeViewModel.applyResults.
-    val inlineError = state.inlineError
-    if (inlineError != null) {
-        FoldioInlineCard(
-            text = inlineError.asString(),
-            kind = InlineCardKind.ERROR,
-            onDismiss = { onAction(HomeAction.DismissError) },
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-        )
-    }
-    if (!state.isOffline && inlineError == null && state.syncStatus == SyncStatus.ERROR) {
+    // "Can't reach server" inline banner. Shown when a refresh/sync attempt
+    // failed while cached data is present (recents or storage non-empty) and
+    // we are not offline (the offline banner above takes precedence). The
+    // failed-refresh path sets `inlineError` (see HomeViewModel.applyResults);
+    // a degraded SSE connection sets `syncStatus == ERROR`. Either signal,
+    // combined with cached content, surfaces the banner. Pull-to-refresh is
+    // the retry affordance, so the card only carries the X-to-close glyph.
+    val hasCachedData = state.recentFiles.isNotEmpty() || state.storageSummary != null
+    val refreshOrSyncFailed = state.inlineError != null ||
+        (state.syncStatus == SyncStatus.ERROR && !state.syncErrorDismissed)
+    if (!state.isOffline && hasCachedData && refreshOrSyncFailed) {
         FoldioInlineCard(
             text = stringResource(Res.string.home_sync_error_banner),
             kind = InlineCardKind.ERROR,

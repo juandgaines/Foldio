@@ -661,3 +661,18 @@ Re-fetched `925:203` via `get_design_context` + `get_screenshot` to settle revie
 - **Prior drilldown delta:** my earlier `#4f8ef7` capture (§ B above, line 526) was wrong — I conflated the avatar background fill (`925:213`, which IS `#4f8ef7`) with the folder tint (`925:208`). Looking again at the markup `get_design_context` returns, there is no `#4f8ef7` reference anywhere in the brand cluster (`925:204` → `925:212`) — only the avatar (`925:213`). The wordmark hex is literally written in the returned Tailwind class as `text-[#f2f2f7]`. Figma did not change between my prior drilldown and this one; the prior capture was a misread of the structural output. Apologies to W4.5 dev for the bad spec — please use the bindings above.
 - **Screenshot evidence:** `docs/design-cache/home-screenshots/fixloop5-925-203-topbar-recheck.png` (short-lived URL: https://www.figma.com/api/mcp/asset/135e5901-c116-4853-b8c3-d9a86195f870 — fetch with `curl -o` before expiry; agent has no shell per [[feedback_no_shell_curl_blocker]]).
 - **Cross-reference:** this supersedes § B "Brand top bar — `app-bar / brand` (`925:203`)" findings re: folder + wordmark color. The rest of § B (sync pill removal, avatar wiring, top-bar shell) stands unchanged.
+
+---
+
+## Designer-pending (Figma)
+
+_Added 2026-06-10 by presentation-dev (PR `fix/home-pr1-topbar-banner`)._
+
+The Home error banner (`FoldioInlineCard` with `InlineCardKind.ERROR`, string `home_sync_error_banner`) now surfaces on a **pull-to-refresh failure while cached data is present** (not only on `SyncStatus.ERROR`), and pull-to-refresh is the sole retry affordance (no retry button — only the optional X-to-close glyph).
+
+Designer please confirm against Figma:
+
+1. **X-to-close glyph** — the error-banner Figma component should carry the dismiss (X) glyph. **Flag as PENDING if the Figma component lacks the X** (the code path relies on `onDismiss` being the only interactive affordance).
+2. **Copy** — adopt the copy `Can't reach server` (was `Couldn't sync. Tap to retry.`; the "Tap to retry" verb was dropped because pull-to-refresh is the retry).
+
+Also note the offline banner copy changed to `You're offline - showing cached files` (plain hyphen, no trailing period).

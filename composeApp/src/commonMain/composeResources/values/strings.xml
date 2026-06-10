@@ -352,8 +352,6 @@
     <string name="search_offline_everywhere_banner">You&apos;re offline — Search everywhere is unavailable.</string>
     <!-- Subtitle "Root" for items that live at root -->
     <string name="search_result_root_label">Root</string>
-    <!-- Home top bar search affordance -->
-    <string name="home_search_a11y">Search</string>
 
     <!-- File management: recents -->
     <string name="recents_title">Recents</string>
@@ -587,9 +585,9 @@
     <string name="home_tab_label">Home</string>
     <string name="home_recent_section_title">Recent</string>
     <string name="home_recent_see_all">See all</string>
-    <string name="home_sync_error_banner">Couldn't sync. Tap to retry.</string>
+    <string name="home_sync_error_banner">Can't reach server</string>
     <string name="home_storage_critical_banner">Storage almost full — %1$s of %2$s</string>
-    <string name="home_offline_banner">You're offline — viewing cached files.</string>
+    <string name="home_offline_banner">You're offline - showing cached files</string>
     <string name="home_empty_title">No files yet</string>
     <string name="home_empty_subtitle">Your recent files will appear here.</string>
     <string name="home_brand_avatar_a11y">Account</string>

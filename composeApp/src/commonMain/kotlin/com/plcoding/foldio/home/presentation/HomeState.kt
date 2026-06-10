@@ -17,6 +17,15 @@ data class HomeState(
     val inlineError: UiText? = null,
     val inlineWarning: UiText? = null,
     /**
+     * Set when the user dismisses the "Can't reach server" banner while it is
+     * showing due to a degraded SSE connection (`syncStatus == ERROR`). Without
+     * it the banner would re-assert on the next recomposition because the gate
+     * also reads `syncStatus`, making the X a visible no-op for the whole
+     * degraded session. Cleared when the user retries the connection or the
+     * status recovers (see [HomeViewModel.observeSyncStatus]).
+     */
+    val syncErrorDismissed: Boolean = false,
+    /**
      * PR #63 fix-loop-2 — single uppercase letter rendered inside the
      * top-bar avatar. Sourced from the authenticated user's email (or
      * displayName once we surface one) via `SessionManager`. `null` until
