@@ -113,7 +113,7 @@ actual val platformModule: Module = module {
     single { CryptoProvider() }
     single { DatabasePassphraseProvider(androidContext(), get()) }
     single { DatabaseFactory(androidContext(), get()) }
-    single { NetworkObserverImpl(androidContext()) } bind NetworkObserver::class
+    single { NetworkObserverImpl(androidContext(), get()) } bind NetworkObserver::class
     single<DeviceIdProvider> { AndroidDeviceIdProvider(androidContext()) }
     single<DeviceInfoProvider> { AndroidDeviceInfoProvider() }
     single { AuthDeepLinkRouter() }

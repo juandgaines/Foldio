@@ -89,7 +89,7 @@ actual val platformModule: Module = module {
     single { CryptoProvider() }
     single { DatabasePassphraseProvider(get()) }
     single { DatabaseFactory(get()) }
-    single { NetworkObserverImpl() } bind NetworkObserver::class
+    single { NetworkObserverImpl(get()) } bind NetworkObserver::class
     single<DeviceIdProvider> { IosDeviceIdProvider() }
     single<DeviceInfoProvider> { IosDeviceInfoProvider() }
 
