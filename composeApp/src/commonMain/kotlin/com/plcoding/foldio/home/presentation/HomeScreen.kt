@@ -41,7 +41,6 @@ import com.plcoding.foldio.core.designsystem.components.FoldioInlineCard
 import com.plcoding.foldio.core.designsystem.components.FoldioItemActionsSheet
 import com.plcoding.foldio.core.designsystem.components.ItemActionsKind
 import com.plcoding.foldio.core.designsystem.components.FoldioListSectionHeader
-import com.plcoding.foldio.core.designsystem.components.FoldioLoadingIndicator
 import com.plcoding.foldio.core.designsystem.components.FoldioOperationsPill
 import com.plcoding.foldio.core.designsystem.components.FoldioPullToRefresh
 import com.plcoding.foldio.core.designsystem.components.FoldioScaffold
@@ -63,6 +62,7 @@ import com.plcoding.foldio.filemanagement.domain.FileType
 import com.plcoding.foldio.filemanagement.domain.Item
 import com.plcoding.foldio.core.domain.storage.StorageUsage
 import com.plcoding.foldio.core.presentation.util.formatRelativeTime
+import com.plcoding.foldio.home.presentation.components.HomeSkeleton
 import com.plcoding.foldio.sync.domain.SyncStatus
 import foldio.composeapp.generated.resources.Res
 import foldio.composeapp.generated.resources.home_brand_avatar_a11y
@@ -129,7 +129,13 @@ fun HomeScreen(
                 // loads (navigation back to Home with cache) skip this branch
                 // because `storageSummary` / `recentFiles` are non-empty.
                 state.isInitialLoading -> {
-                    HomeInitialLoadingState()
+                    // PR3 Item 7 — first-ever load (no cached data) now renders
+                    // responsive shimmer skeletons matching the body that's
+                    // about to paint, instead of a bare centered spinner. The
+                    // skeleton gates on the SAME `deviceConfig` input as
+                    // [HomeBody] so the skeleton-to-data swap doesn't shift the
+                    // page.
+                    HomeSkeleton(deviceConfig = deviceConfig)
                 }
                 state.isFullErrorNoCache -> {
                     HomeFullErrorState(onAction = onAction)
@@ -522,25 +528,6 @@ private fun RecentsEmptyState(onAction: (HomeAction) -> Unit, modifier: Modifier
             )
         }
     }
-}
-
-/**
- * PR #63 fix-loop-4 — first-ever load skeleton. Renders a centered progress
- * indicator under the brand top bar while `loadAll()` is in flight and no
- * cached data has populated yet. This gate prevents the brief window where
- * `HomeBody` painted an empty Home (no storage, no recents) and the
- * subsequent full-error state then "flickered over" it after both loads
- * failed. Once any data lands (success on either field), this branch falls
- * through to [HomeBody]; if both fail with no cache, [HomeFullErrorState]
- * renders directly without going through this skeleton state.
- *
- * Kept minimal — a single `FoldioLoadingIndicator` — because the design
- * cache does not specify a skeleton composition for Home and a centered
- * spinner mirrors the existing `FoldioLoadingIndicator` usage elsewhere.
- */
-@Composable
-private fun HomeInitialLoadingState() {
-    FoldioLoadingIndicator(modifier = Modifier.fillMaxSize())
 }
 
 /**
