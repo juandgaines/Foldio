@@ -341,8 +341,15 @@ internal class KtorSyncRepository(
                 val domainEvent = parseToDomain(raw) ?: continue
 
                 // Persist BEFORE emit so a crash between the two replays the event on
-                // restart (at-least-once, matches server semantics).
-                syncPreferences.setLastEventId(domainEvent.eventId)
+                // restart (at-least-once, matches server semantics). EXCEPTION:
+                // FULL_SYNC_REQUIRED carries a sentinel eventId ("0"), not a real
+                // cursor — persisting it would regress the resume cursor to 0 and, if
+                // the subsequent /sync/status re-anchor fails, wedge the client in a
+                // FULL_SYNC reconnect loop. The cursor is re-anchored by
+                // SyncEventDispatcher.handleFullSync's getStatus instead (#199).
+                if (domainEvent !is SyncEvent.FullSyncRequired) {
+                    syncPreferences.setLastEventId(domainEvent.eventId)
+                }
 
                 if (domainEvent is SyncEvent.SessionRevoked) {
                     sink.trySend(domainEvent)

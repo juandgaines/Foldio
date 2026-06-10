@@ -96,5 +96,10 @@ internal data class ItemOperationFailedPayload(
 internal data class SyncStatusDto(
     val pendingEventCount: Long,
     val latestEventTimestamp: String?,
-    val latestEventId: Long,
+    // Nullable — the server returns `null` for both timestamp and id when there
+    // are no events in the retention window (e.g. after a >5-min disconnect that
+    // outlived every event). Declaring this non-null made kotlinx.serialization
+    // throw on `null` → `getStatus` failed with UNKNOWN → FULL_SYNC re-anchor
+    // never ran → the client looped on FULL_SYNC_REQUIRED forever (#199).
+    val latestEventId: Long?,
 )

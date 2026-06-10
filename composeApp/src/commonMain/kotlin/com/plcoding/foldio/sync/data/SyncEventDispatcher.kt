@@ -345,8 +345,17 @@ internal class SyncEventDispatcher(
 
             syncApiService.getStatus()
                 .onSuccess { status ->
-                    // Anchor our resume cursor so the next reconnect skips pre-fullsync events.
-                    syncPreferences.setLastEventId(status.latestEventId.toString())
+                    val latest = status.latestEventId
+                    if (latest != null) {
+                        // Anchor our resume cursor so the next reconnect skips pre-fullsync events.
+                        syncPreferences.setLastEventId(latest.toString())
+                    } else {
+                        // No events in the retention window. CLEAR the cursor (don't write
+                        // "null"/"0") so the next reconnect omits Last-Event-ID and starts
+                        // fresh — otherwise it would re-trigger FULL_SYNC_REQUIRED against a
+                        // deleted id and loop (#199).
+                        syncPreferences.clearLastEventId()
+                    }
                     _dispatcherEvents.trySend(SyncDispatcherEvent.FullSync(success = true))
                 }
                 .onFailure { error ->
