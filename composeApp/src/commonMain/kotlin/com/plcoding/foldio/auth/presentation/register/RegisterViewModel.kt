@@ -17,6 +17,7 @@ import foldio.composeapp.generated.resources.Res
 import foldio.composeapp.generated.resources.error_email_already_registered
 import foldio.composeapp.generated.resources.error_invalid_email
 import foldio.composeapp.generated.resources.error_password_requirements
+import foldio.composeapp.generated.resources.error_passwords_dont_match
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -74,6 +75,21 @@ class RegisterViewModel(
                 _state.update { it.copy(isPasswordVisible = !it.isPasswordVisible) }
             }
 
+            is RegisterAction.OnConfirmPasswordChange -> {
+                _state.update {
+                    it.copy(
+                        confirmPassword = action.confirmPassword,
+                        confirmPasswordError = null,
+                    )
+                }
+            }
+
+            RegisterAction.OnToggleConfirmPasswordVisibility -> {
+                _state.update {
+                    it.copy(isConfirmPasswordVisible = !it.isConfirmPasswordVisible)
+                }
+            }
+
             RegisterAction.OnRegisterClick -> requestRegister()
 
             RegisterAction.OnLoginClick -> {
@@ -110,8 +126,10 @@ class RegisterViewModel(
 
         val emailValid = AuthValidator.validateEmail(currentState.email)
         val passwordValid = currentState.passwordRules.all { it.passed }
+        val confirmValid = currentState.confirmPassword == currentState.password &&
+            currentState.confirmPassword.isNotBlank()
 
-        if (!emailValid || !passwordValid) {
+        if (!emailValid || !passwordValid || !confirmValid) {
             _state.update {
                 it.copy(
                     emailError = if (!emailValid) {
@@ -119,6 +137,9 @@ class RegisterViewModel(
                     } else null,
                     passwordError = if (!passwordValid) {
                         UiText.Resource(Res.string.error_password_requirements)
+                    } else null,
+                    confirmPasswordError = if (!confirmValid) {
+                        UiText.Resource(Res.string.error_passwords_dont_match)
                     } else null,
                 )
             }
@@ -137,6 +158,7 @@ class RegisterViewModel(
                     isLoading = true,
                     emailError = null,
                     passwordError = null,
+                    confirmPasswordError = null,
                 )
             }
 

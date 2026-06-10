@@ -7,10 +7,9 @@ import com.plcoding.foldio.core.presentation.util.UiText
 /**
  * Create Account screen state.
  *
- * Figma's Create Account screen (node 1:906) does NOT have a confirm-password
- * field — it relies on the live password-rules checklist to guide the user,
- * so [confirmPassword] / [isConfirmPasswordVisible] / [confirmPasswordError]
- * have been removed per delta REG-CONFIRM-1.
+ * The revised Figma Create Account screen (node 1935:13064) restores a
+ * confirm-passphrase field below the passphrase + rules checklist; [confirmPassword]
+ * must match [password] before the CTA enables (#227).
  *
  * [passwordRules] is a derived snapshot of the five
  * [com.plcoding.foldio.auth.domain.PasswordRule]s evaluated against the
@@ -23,8 +22,11 @@ data class RegisterState(
     val isPasswordVisible: Boolean = false,
     val isLoading: Boolean = false,
     val isOffline: Boolean = false,
+    val confirmPassword: String = "",
+    val isConfirmPasswordVisible: Boolean = false,
     val emailError: UiText? = null,
     val passwordError: UiText? = null,
+    val confirmPasswordError: UiText? = null,
     val passwordRules: List<PasswordRuleResult> = AuthValidator.evaluatePasswordRules(""),
     /**
      * FIX-LOOP-5 — gates the actual register API call on a confirmation
@@ -38,10 +40,13 @@ data class RegisterState(
      * True when the form is valid enough to enable the Create Account CTA.
      * Per delta REG-CTA-1: all 5 password rules must pass AND email must be
      * non-blank AND the ViewModel is not already loading AND not offline.
+     * #227: the confirm-passphrase must also be non-blank and match [password].
      */
     val isFormValid: Boolean
         get() = !isLoading &&
             !isOffline &&
             email.isNotBlank() &&
-            passwordRules.all { it.passed }
+            passwordRules.all { it.passed } &&
+            confirmPassword.isNotBlank() &&
+            confirmPassword == password
 }

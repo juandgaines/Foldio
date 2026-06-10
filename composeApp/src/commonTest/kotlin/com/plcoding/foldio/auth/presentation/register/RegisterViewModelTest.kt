@@ -89,11 +89,28 @@ class RegisterViewModelTest {
 
         viewModel.onAction(RegisterAction.OnPasswordChange(validPassword))
         assertTrue(viewModel.state.value.passwordRules.all { it.passed })
-        // email still empty
+        // email + confirm passphrase still empty
         assertFalse(viewModel.state.value.isFormValid)
 
         viewModel.onAction(RegisterAction.OnEmailChange(validEmail))
+        // #227: confirm passphrase still empty → not yet valid
+        assertFalse(viewModel.state.value.isFormValid)
+
+        viewModel.onAction(RegisterAction.OnConfirmPasswordChange(validPassword))
         assertTrue(viewModel.state.value.isFormValid)
+    }
+
+    // --- #227: confirm passphrase must match the passphrase -----------------
+
+    @Test
+    fun `OnConfirmPasswordChange mismatch keeps isFormValid false`() {
+        val viewModel = createViewModel()
+
+        viewModel.onAction(RegisterAction.OnEmailChange(validEmail))
+        viewModel.onAction(RegisterAction.OnPasswordChange(validPassword))
+        viewModel.onAction(RegisterAction.OnConfirmPasswordChange("different!1A"))
+
+        assertFalse(viewModel.state.value.isFormValid)
     }
 
     // --- OnRegisterClick blocked when !isFormValid --------------------------
@@ -131,7 +148,11 @@ class RegisterViewModelTest {
 
         viewModel.onAction(RegisterAction.OnEmailChange(validEmail))
         viewModel.onAction(RegisterAction.OnPasswordChange(validPassword))
+        viewModel.onAction(RegisterAction.OnConfirmPasswordChange(validPassword))
         viewModel.onAction(RegisterAction.OnRegisterClick)
+        // #227 + FIX-LOOP-5: clear the passphrase-saved confirmation gate so the
+        // register API call actually fires.
+        viewModel.onAction(RegisterAction.OnPassphraseSavedConfirm)
         runCurrent()
 
         assertFalse(viewModel.state.value.isLoading)
@@ -160,7 +181,11 @@ class RegisterViewModelTest {
 
         viewModel.onAction(RegisterAction.OnEmailChange(validEmail))
         viewModel.onAction(RegisterAction.OnPasswordChange(validPassword))
+        viewModel.onAction(RegisterAction.OnConfirmPasswordChange(validPassword))
         viewModel.onAction(RegisterAction.OnRegisterClick)
+        // #227 + FIX-LOOP-5: clear the passphrase-saved confirmation gate so the
+        // register API call actually fires.
+        viewModel.onAction(RegisterAction.OnPassphraseSavedConfirm)
         runCurrent()
 
         assertResourceEquals(
@@ -186,7 +211,11 @@ class RegisterViewModelTest {
 
         viewModel.onAction(RegisterAction.OnEmailChange(validEmail))
         viewModel.onAction(RegisterAction.OnPasswordChange(validPassword))
+        viewModel.onAction(RegisterAction.OnConfirmPasswordChange(validPassword))
         viewModel.onAction(RegisterAction.OnRegisterClick)
+        // #227 + FIX-LOOP-5: clear the passphrase-saved confirmation gate so the
+        // register API call actually fires.
+        viewModel.onAction(RegisterAction.OnPassphraseSavedConfirm)
         runCurrent()
 
         assertResourceEquals(
@@ -211,7 +240,11 @@ class RegisterViewModelTest {
 
         viewModel.onAction(RegisterAction.OnEmailChange(validEmail))
         viewModel.onAction(RegisterAction.OnPasswordChange(validPassword))
+        viewModel.onAction(RegisterAction.OnConfirmPasswordChange(validPassword))
         viewModel.onAction(RegisterAction.OnRegisterClick)
+        // #227 + FIX-LOOP-5: clear the passphrase-saved confirmation gate so the
+        // register API call actually fires.
+        viewModel.onAction(RegisterAction.OnPassphraseSavedConfirm)
         runCurrent()
 
         val errors = emitted.filterIsInstance<RegisterEvent.ShowError>()
@@ -248,6 +281,7 @@ class RegisterViewModelTest {
 
             viewModel.onAction(RegisterAction.OnEmailChange(validEmail))
             viewModel.onAction(RegisterAction.OnPasswordChange(validPassword))
+            viewModel.onAction(RegisterAction.OnConfirmPasswordChange(validPassword))
             runCurrent()
             assertTrue(viewModel.state.value.isFormValid)
 
