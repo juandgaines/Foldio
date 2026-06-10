@@ -18,6 +18,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.Result
 import kotlin.time.Clock
 
@@ -124,11 +125,31 @@ internal class DownloadsAligner(
                     gate.withPermit {
                         try {
                             when (val r = fileRepository.refreshItem(row.fileId)) {
+                                // Updated (or unchanged) → refresh the pin if the
+                                // server version advanced.
                                 is Result.Success -> maybeEnqueueRefresh(r.data)
-                                is Result.Failure -> logger.debug(
-                                    TAG,
-                                    "reconcileAll: refreshItem(${row.fileId.take(8)}) failed: ${r.error}",
-                                )
+                                is Result.Failure ->
+                                    if (r.error == DataError.Remote.NOT_FOUND) {
+                                        // Deleted on the server (another device) →
+                                        // propagate the delete to the local pin, the
+                                        // same as the live SSE ITEM_DELETED path
+                                        // (onItemDeleted → evictDownload). Covers
+                                        // delete events missed while offline past the
+                                        // SSE replay window (T6). 404 is specifically
+                                        // "gone", not a transient error.
+                                        logger.info(
+                                            TAG,
+                                            "reconcileAll: ${row.fileId.take(8)} deleted on server (404) -> evicting pin",
+                                        )
+                                        onItemDeleted(row.fileId)
+                                    } else {
+                                        // Transient (5xx / timeout / offline) — leave
+                                        // the pin; the next reconcile retries.
+                                        logger.debug(
+                                            TAG,
+                                            "reconcileAll: refreshItem(${row.fileId.take(8)}) failed: ${r.error}",
+                                        )
+                                    }
                             }
                         } catch (e: CancellationException) {
                             throw e

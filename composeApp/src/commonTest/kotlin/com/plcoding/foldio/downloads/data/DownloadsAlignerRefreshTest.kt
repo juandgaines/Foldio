@@ -64,10 +64,11 @@ class DownloadsAlignerRefreshTest {
     private val clock = RefreshTestClock(NOW)
     private val dataStore = FakePreferencesDataStore()
     private val bandwidthStore = RefreshBandwidthStore(dataStore, clock)
+    private val downloadRepository = FakeDownloadRepository()
 
     private fun aligner() = DownloadsAligner(
         downloadDao = downloadDao,
-        downloadRepository = FakeDownloadRepository(),
+        downloadRepository = downloadRepository,
         refreshBudgetDao = budgetDao,
         openEditGuard = openEditGuard,
         syncPreferences = syncPrefs,
@@ -224,6 +225,30 @@ class DownloadsAlignerRefreshTest {
     }
 
     @Test
+    fun `reconcileAll evicts a pin deleted on the server - 404`() = runTest {
+        downloadDao.put(refreshCompletedRow("gone", versionId = "v1"))
+        // No entry in fileRepository.items for "gone" -> refreshItem returns
+        // Failure(NOT_FOUND) -> reconcile must evict the local pin (same as the
+        // live ITEM_DELETED path), not just log it.
+        aligner().reconcileAll()
+
+        assertEquals(listOf("gone"), downloadRepository.evicted)
+        assertTrue(scheduler.enqueued.isEmpty())
+    }
+
+    @Test
+    fun `reconcileAll leaves the pin on a transient error`() = runTest {
+        downloadDao.put(refreshCompletedRow("flaky", versionId = "v1"))
+        fileRepository.failWith = DataError.Remote.SERVER_ERROR
+
+        aligner().reconcileAll()
+
+        // Transient (5xx) -> not a delete; pin stays, nothing enqueued.
+        assertTrue(downloadRepository.evicted.isEmpty())
+        assertTrue(scheduler.enqueued.isEmpty())
+    }
+
+    @Test
     fun `bandwidth store rolls over across day boundary`() = runTest {
         bandwidthStore.add(100L)
         assertEquals(100L, bandwidthStore.usedToday())
@@ -369,9 +394,13 @@ private object RefreshTestLogger : FoldioLogger {
 /** Minimal [FileRepository] fake: only [refreshItem] is exercised (reconcileAll). */
 private class RefreshTestFileRepository : FileRepository {
     val items = mutableMapOf<String, Item>()
-    override suspend fun refreshItem(itemId: String): Result<Item, DataError> =
-        items[itemId]?.let { Result.Success(it) }
+    /** When set, refreshItem fails with this error regardless of [items]. */
+    var failWith: DataError? = null
+    override suspend fun refreshItem(itemId: String): Result<Item, DataError> {
+        failWith?.let { return Result.Failure(it) }
+        return items[itemId]?.let { Result.Success(it) }
             ?: Result.Failure(DataError.Remote.NOT_FOUND)
+    }
 
     override fun pagedItems(
         parentId: String?,
