@@ -373,13 +373,25 @@ internal class AuthRepositoryImpl(
 
     override suspend fun logout(): EmptyResult<DataError.Remote> {
         return applicationScope.async {
+            // Captured up front: the server logout attaches these explicitly
+            // (AuthApiService.logout) and the interceptor skips `/auth/`, so the
+            // network call has NO dependency on live session state — we are free
+            // to clear the session before issuing it.
             val accessToken = sessionManager.getAccessToken()
             val refreshToken = sessionManager.getRefreshToken()
             val email = sessionManager.getEmail()
 
-            // Always clear the master key first — even if we can't reach the
-            // server, the user wants to log out locally; leaving the master key
-            // in memory would defeat that.
+            // U7 (#230): clear the SESSION first. MainViewModel's routing combine
+            // short-circuits on `!isLoggedIn` (→ NotLoggedIn → Login), so flipping
+            // isLoggedIn=false before the vault prevents the transient
+            // LoggedInLocked(hasBiometricEnrolment=true) emission that flashed the
+            // biometric unlock screen on the way to Login. Logout now routes
+            // straight to Login.
+            sessionManager.clearSession()
+
+            // Then clear the master key — even if we can't reach the server, the
+            // user wants to log out locally; leaving the master key in memory
+            // would defeat that. Both local clears still precede the network call.
             masterKeyVault.clear()
             masterKeyStore.clear()
             // R5.2c / ADR-011 — cancel in-flight upload Workers BEFORE wiping
@@ -398,16 +410,13 @@ internal class AuthRepositoryImpl(
             }
 
             if (accessToken.isNullOrBlank() || refreshToken.isNullOrBlank()) {
-                sessionManager.clearSession()
                 return@async Result.Success(Unit)
             }
 
-            val result = authApiService.logout(
+            authApiService.logout(
                 refreshToken = refreshToken,
                 accessToken = accessToken,
             )
-            sessionManager.clearSession()
-            result
         }.await()
     }
 

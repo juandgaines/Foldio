@@ -340,6 +340,39 @@ class AuthRepositoryImplTest {
     }
 
     @Test
+    fun `logout clears the session BEFORE the vault so routing never flashes the biometric screen U7 230`() = runTest {
+        // #230: MainViewModel's routing combine short-circuits on !isLoggedIn
+        // (→ NotLoggedIn → Login). If the vault were cleared first, the combine
+        // would emit a transient LoggedInLocked(hasBiometricEnrolment=true) while
+        // isLoggedIn is still true — flashing BiometricUnlock on the way to Login.
+        // Clearing the session first guarantees isLoggedIn=false is observed
+        // before vaultUnlocked=false, so logout routes straight to Login.
+        val orderLog = mutableListOf<String>()
+        val sessionManager = FakeSessionManager(
+            initialAccessToken = "access-1",
+            initialRefreshToken = "refresh-1",
+            initialUserId = "user-1",
+        ).apply { clearSessionObserver = { orderLog += "clearSession" } }
+        val vault = FakeMasterKeyVault().apply {
+            clearObserver = { orderLog += "vaultClear" }
+        }
+        val store = FakeMasterKeyStore()
+        val api = FakeAuthApiService().apply { nextLogoutResult = Result.Success(Unit) }
+        val repo = repository(api, sessionManager, vault, store)
+
+        repo.logout()
+
+        val sessionIndex = orderLog.indexOf("clearSession")
+        val vaultIndex = orderLog.indexOf("vaultClear")
+        assertTrue(sessionIndex >= 0, "clearSession was not invoked during logout")
+        assertTrue(vaultIndex >= 0, "vault.clear was not invoked during logout")
+        assertTrue(
+            sessionIndex < vaultIndex,
+            "clearSession must run BEFORE vault.clear; observed order=$orderLog",
+        )
+    }
+
+    @Test
     fun `logout cancels in-flight uploads BEFORE clearing the Worker key slot per AC-R5-2c-044`() = runTest {
         // Order-of-operations check: a Worker mid-chunk-read must terminate
         // cooperatively before the key vanishes. Reverse order risks a

@@ -209,6 +209,9 @@ class FakeSessionManager(
     var clearSessionCallCount: Int = 0
         private set
 
+    /** Optional order-of-operations probe; invoked on each [clearSession]. */
+    var clearSessionObserver: (() -> Unit)? = null
+
     override suspend fun setSession(authInfo: AuthInfo, email: String?) {
         setSessionCallCount++
         lastSetSessionAuthInfo = authInfo
@@ -225,6 +228,7 @@ class FakeSessionManager(
 
     override suspend fun clearSession() {
         clearSessionCallCount++
+        clearSessionObserver?.invoke()
         storedAccessToken = null
         storedRefreshToken = null
         storedUserId = null
@@ -325,6 +329,9 @@ class FakeMasterKeyVault(initial: MasterKey? = null) : MasterKeyVault {
     var clearCallCount: Int = 0
         private set
 
+    /** Optional order-of-operations probe; invoked on each [clear]. */
+    var clearObserver: (() -> Unit)? = null
+
     override fun set(masterKey: MasterKey) {
         setCallCount++
         ref = masterKey
@@ -335,6 +342,7 @@ class FakeMasterKeyVault(initial: MasterKey? = null) : MasterKeyVault {
 
     override fun clear() {
         clearCallCount++
+        clearObserver?.invoke()
         ref = null
         _isUnlocked.value = false
     }
