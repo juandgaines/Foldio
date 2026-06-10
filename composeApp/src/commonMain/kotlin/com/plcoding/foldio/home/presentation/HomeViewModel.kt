@@ -19,14 +19,18 @@ import com.plcoding.foldio.filemanagement.presentation.browser.ClipboardItem
 import com.plcoding.foldio.filemanagement.presentation.util.toDispatchedUiText
 import com.plcoding.foldio.core.domain.storage.StorageUsage
 import com.plcoding.foldio.home.domain.HomeRepository
+import com.plcoding.foldio.sync.domain.SyncEvent
 import com.plcoding.foldio.sync.domain.SyncRepository
 import com.plcoding.foldio.sync.domain.SyncStatus
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.onStart
@@ -34,6 +38,7 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlin.time.Duration.Companion.milliseconds
 import foldio.composeapp.generated.resources.Res
 import foldio.composeapp.generated.resources.external_view_failed
 import foldio.composeapp.generated.resources.external_view_no_app
@@ -70,6 +75,16 @@ class HomeViewModel(
     private val _state = MutableStateFlow(HomeState())
 
     /**
+     * Debounce trigger for SSE-driven auto-refresh (Home PR4). Each relevant
+     * [SyncEvent] feeds a `Unit` into this flow; a separate `.debounce(...)`
+     * collector coalesces a burst into a SINGLE silent refresh once the stream
+     * goes quiet. `extraBufferCapacity = 1` so the non-suspending `tryEmit`
+     * never drops a tick when the debounce collector is mid-window (we only
+     * ever need to know "at least one event arrived since the last tick").
+     */
+    private val syncRefreshTrigger = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+
+    /**
      * Idempotency guard for the `.onStart {}` block below. Without it, every
      * `.stateIn(WhileSubscribed)` re-subscription (e.g. user navigates away
      * from Home and back inside the 5s grace window, or just past it on a
@@ -99,6 +114,7 @@ class HomeViewModel(
             observersStarted = true
             observeNetworkStatus()
             observeSyncStatus()
+            observeSyncEventsForRefresh()
             hydrateUserInitial()
             loadAll()
         }
@@ -423,6 +439,55 @@ class HomeViewModel(
     }
 
     /**
+     * Home PR4 — auto-refresh on multi-device sync events, debounced.
+     *
+     * Previously Home only loaded on subscribe + pull-to-refresh, so Recents /
+     * storage went stale until the user manually refreshed when another device
+     * created / edited / deleted an item. This wires the SSE stream into a
+     * quiet background refresh.
+     *
+     * Two stages, decoupled through [syncRefreshTrigger]:
+     *  1. Collect [syncRepository.events] and feed a `Unit` into the trigger for
+     *     each event that changes Home's surface. Home shows recents ACROSS ALL
+     *     folders + global storage usage, so — unlike [FileBrowserViewModel]
+     *     which scopes to `currentFolder` — we do NOT filter by `parentId`: any
+     *     create / update / delete (and the batch [SyncEvent.OperationCompleted])
+     *     is relevant.
+     *  2. A separate `.debounce(SYNC_REFRESH_DEBOUNCE)` collector coalesces a
+     *     burst of events into exactly ONE refresh once the stream goes quiet,
+     *     then triggers a SILENT reload — `reloadData(showRefreshing = false)`.
+     *     A passive multi-device update must not pop the pull-to-refresh spinner
+     *     (that affordance is reserved for the user's own explicit gesture).
+     */
+    @OptIn(FlowPreview::class)
+    private fun observeSyncEventsForRefresh() {
+        syncRepository.events
+            .onEach { event ->
+                when (event) {
+                    is SyncEvent.ItemCreated,
+                    is SyncEvent.ItemUpdated,
+                    is SyncEvent.ItemDeleted,
+                    is SyncEvent.OperationCompleted,
+                        // The server truncated its event log past our
+                        // Last-Event-ID, so cached recents/storage may be stale —
+                        // a refresh is the cheapest way to reconcile.
+                    is SyncEvent.FullSyncRequired,
+                    -> {
+                        syncRefreshTrigger.tryEmit(Unit)
+                    }
+
+                    else -> Unit
+                }
+            }
+            .launchIn(viewModelScope)
+
+        syncRefreshTrigger
+            .debounce(SYNC_REFRESH_DEBOUNCE)
+            .onEach { reloadData(showRefreshing = false) }
+            .launchIn(viewModelScope)
+    }
+
+    /**
      * Reads the authenticated user's email from [SessionManager] and uses the
      * first character (uppercased) as the avatar initial. The session source
      * is suspend-based (decrypts persisted ciphertext on first read), so this
@@ -484,9 +549,26 @@ class HomeViewModel(
     }
 
     // `isRefreshing` is cleared in `finally` so cancellation always resets the indicator.
-    private fun refreshAll() {
+    private fun refreshAll() = reloadData(showRefreshing = true)
+
+    /**
+     * Shared re-fetch path for both the user pull-to-refresh gesture and the
+     * SSE-driven background refresh (Home PR4).
+     *
+     * @param showRefreshing when `true` (pull-to-refresh) the visible
+     * pull-to-refresh spinner is toggled via `isRefreshing`; when `false`
+     * (SSE auto-refresh) the reload is SILENT — data updates underneath the
+     * user without a surprise spinner on a passive multi-device update. The
+     * parallel-fetch + `applyResults` body is identical so behavior is
+     * preserved for the existing gesture; only the spinner toggle is gated.
+     */
+    private fun reloadData(showRefreshing: Boolean) {
         viewModelScope.launch {
-            _state.update { it.copy(isRefreshing = true, inlineError = null) }
+            if (showRefreshing) {
+                _state.update { it.copy(isRefreshing = true, inlineError = null) }
+            } else {
+                _state.update { it.copy(inlineError = null) }
+            }
             try {
                 coroutineScope {
                     val storageDeferred = async { homeRepository.getStorageSummary() }
@@ -496,7 +578,9 @@ class HomeViewModel(
                     applyResults(storageDeferred.await(), recentsDeferred.await())
                 }
             } finally {
-                _state.update { it.copy(isRefreshing = false) }
+                if (showRefreshing) {
+                    _state.update { it.copy(isRefreshing = false) }
+                }
             }
         }
     }
@@ -545,6 +629,15 @@ class HomeViewModel(
     private companion object {
         // Mirrors FileBrowserViewModel's grace window.
         const val SUBSCRIPTION_TIMEOUT_MS = 5_000L
+
+        /**
+         * Home PR4 — quiet window after the LAST relevant [SyncEvent] before a
+         * single coalesced auto-refresh fires. Long enough to absorb a burst
+         * from a multi-item server operation (e.g. another device moving 20
+         * files emits many ItemUpdated events back-to-back) into one reload,
+         * short enough that the user sees fresh Recents / storage promptly.
+         */
+        val SYNC_REFRESH_DEBOUNCE = 800.milliseconds
 
         /**
          * Fallback MIME type when an [Item.mimeType] is null — mirrors the
