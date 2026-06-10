@@ -404,10 +404,10 @@ class LoginViewModelTest {
     // dropped — the password-change flow lives behind an authenticated session
     // (PasswordChangeScreen) and is covered by PasswordChangeViewModelTest.
 
-    // --- UPG-001-021: KDF progress label is true while login is in flight ----
+    // --- isLoading is cleared after the login call completes -----------------
 
     @Test
-    fun `OnLoginClick toggles showKdfProgressLabel during the login call`() = runTest {
+    fun `OnLoginClick clears isLoading after the login call`() = runTest {
         val repository = FakeAuthRepository().apply {
             nextLoginResult = Result.Success(
                 AuthInfo("acc", "ref", "u1"),
@@ -420,9 +420,7 @@ class LoginViewModelTest {
         viewModel.onAction(LoginAction.OnLoginClick)
         runCurrent()
 
-        // After completion the label is cleared.
         assertFalse(viewModel.state.value.isLoading)
-        assertFalse(viewModel.state.value.showKdfProgressLabel)
     }
 
     // --- FIX-LOOP-4 #28: biometric prompt is now a root-level overlay ---------

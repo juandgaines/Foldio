@@ -13,12 +13,6 @@ data class LoginState(
     // Inline error banner shown above the form for credential failures
     // (UNAUTHORIZED, NOT_FOUND — anti-enumeration) per delta LOGIN-ERR-1.
     val inlineError: UiText? = null,
-    /**
-     * UPG-001-021 — when [isLoading] is true, swap the bare progress indicator
-     * for "Securing your session…" so the user understands the ~500ms-2s
-     * Argon2id derivation isn't a freeze.
-     */
-    val showKdfProgressLabel: Boolean = false,
     // FIX-LOOP-4 #28: showBiometricEnrolmentPrompt removed. The enrolment
     // prompt is now a root-level overlay driven by BiometricEnrolmentSignal;
     // see App.kt + LoginViewModel.handleLoginSuccess.

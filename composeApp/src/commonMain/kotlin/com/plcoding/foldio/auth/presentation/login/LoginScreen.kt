@@ -27,7 +27,6 @@ import com.plcoding.foldio.core.presentation.util.ObserveAsEvents
 import foldio.composeapp.generated.resources.Res
 import foldio.composeapp.generated.resources.action_retry
 import foldio.composeapp.generated.resources.auth_email_placeholder
-import foldio.composeapp.generated.resources.auth_kdf_deriving
 import foldio.composeapp.generated.resources.auth_password_placeholder
 import foldio.composeapp.generated.resources.auth_tab_create_account
 import foldio.composeapp.generated.resources.auth_tab_sign_in
@@ -181,19 +180,6 @@ fun LoginScreen(
                 isLoading = state.isLoading,
                 modifier = Modifier.fillMaxWidth(),
             )
-
-            // UPG-001-021: surface "Securing your session…" beneath the CTA
-            // while the Argon2id derivation runs (~500ms-2s) so the user knows
-            // the app isn't frozen.
-            if (state.showKdfProgressLabel) {
-                VerticalSpacer(height = spacing.sm)
-                Text(
-                    text = stringResource(Res.string.auth_kdf_deriving),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
 
             // LOGIN-BOTTOM-1: the "Don't have an account?" text button has been
             // removed — the segmented toggle at the top replaces it.

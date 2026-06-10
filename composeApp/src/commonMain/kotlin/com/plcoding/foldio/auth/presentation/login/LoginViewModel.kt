@@ -122,12 +122,9 @@ class LoginViewModel(
         }
 
         viewModelScope.launch {
-            // UPG-001-021: surface the KDF-deriving label whenever a login is in
-            // flight so the ~500ms-2s Argon2id derivation isn't perceived as a freeze.
             _state.update {
                 it.copy(
                     isLoading = true,
-                    showKdfProgressLabel = true,
                     emailError = null,
                     passwordError = null,
                     inlineError = null,
@@ -140,7 +137,7 @@ class LoginViewModel(
             )
 
             _state.update {
-                it.copy(isLoading = false, showKdfProgressLabel = false)
+                it.copy(isLoading = false)
             }
 
             result
