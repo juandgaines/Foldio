@@ -22,7 +22,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.plcoding.foldio.auth.presentation.PassphraseSavedDialog
 import com.plcoding.foldio.core.designsystem.components.FoldioAuthAdaptiveLayout
 import com.plcoding.foldio.core.designsystem.components.FoldioBrandHeader
+import com.plcoding.foldio.core.designsystem.components.FoldioInlineCard
 import com.plcoding.foldio.core.designsystem.components.FoldioPasswordRulesChecklist
+import com.plcoding.foldio.core.designsystem.components.InlineCardKind
 import com.plcoding.foldio.core.designsystem.components.FoldioPasswordTextField
 import com.plcoding.foldio.core.designsystem.components.FoldioPrimaryButton
 import com.plcoding.foldio.core.designsystem.components.FoldioScaffold
@@ -37,10 +39,12 @@ import foldio.composeapp.generated.resources.auth_email_placeholder
 import foldio.composeapp.generated.resources.auth_password_placeholder
 import foldio.composeapp.generated.resources.auth_tab_create_account
 import foldio.composeapp.generated.resources.auth_tab_sign_in
+import foldio.composeapp.generated.resources.confirm_password_label
 import foldio.composeapp.generated.resources.email_label
 import foldio.composeapp.generated.resources.offline_banner
 import foldio.composeapp.generated.resources.password_label
 import foldio.composeapp.generated.resources.register_button
+import foldio.composeapp.generated.resources.register_passphrase_warning
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
@@ -150,13 +154,9 @@ fun RegisterScreen(
                     onAction(RegisterAction.OnTogglePasswordVisibility)
                 },
                 error = state.passwordError?.asString(),
-                imeAction = ImeAction.Done,
+                imeAction = ImeAction.Next,
                 keyboardActions = KeyboardActions(
-                    onDone = {
-                        focusManager.clearFocus()
-                        // VM (requestRegister()) guards form validity.
-                        onAction(RegisterAction.OnRegisterClick)
-                    },
+                    onNext = { focusManager.moveFocus(FocusDirection.Down) },
                 ),
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -170,8 +170,39 @@ fun RegisterScreen(
                 modifier = Modifier.fillMaxWidth(),
             )
 
-            // REG-CONFIRM-1: confirm-password field has been REMOVED — Figma's
-            // Create Account screen relies on the rules checklist instead.
+            VerticalSpacer(height = spacing.md)
+
+            // #227: confirm-passphrase field restored per revised Figma 1935:13064.
+            // Must match the passphrase before the CTA enables (isFormValid).
+            FoldioPasswordTextField(
+                value = state.confirmPassword,
+                onValueChange = { onAction(RegisterAction.OnConfirmPasswordChange(it)) },
+                label = stringResource(Res.string.confirm_password_label),
+                placeholder = stringResource(Res.string.auth_password_placeholder),
+                isPasswordVisible = state.isConfirmPasswordVisible,
+                onTogglePasswordVisibility = {
+                    onAction(RegisterAction.OnToggleConfirmPasswordVisibility)
+                },
+                error = state.confirmPasswordError?.asString(),
+                imeAction = ImeAction.Done,
+                keyboardActions = KeyboardActions(
+                    onDone = {
+                        focusManager.clearFocus()
+                        // VM (requestRegister()) guards form validity.
+                        onAction(RegisterAction.OnRegisterClick)
+                    },
+                ),
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            VerticalSpacer(height = spacing.md)
+
+            // #227: passphrase-irrecoverability warning (Figma 526:13).
+            FoldioInlineCard(
+                text = stringResource(Res.string.register_passphrase_warning),
+                kind = InlineCardKind.WARNING,
+                modifier = Modifier.fillMaxWidth(),
+            )
 
             VerticalSpacer(height = spacing.lg)
 
