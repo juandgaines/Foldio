@@ -137,17 +137,6 @@ fun NavGraphBuilder.homeNavGraph(navController: NavController) {
                     HomeEvent.NavigateToOfflineFiles -> {
                         navController.navigate(FileBrowserRoute())
                     }
-                    // AC-W6-002: Home → Search opens the screen with no
-                    // current-folder context (Home isn't a folder), so the
-                    // Search screen runs Everywhere-only.
-                    HomeEvent.NavigateToSearch -> {
-                        navController.navigate(
-                            SearchRoute(
-                                currentFolderId = null,
-                                currentFolderName = null,
-                            )
-                        )
-                    }
                     // Issue #182 — per-row action snackbars (Delete /
                     // Download / Share-not-yet / Open-in-Files). All short
                     // duration; failures use Long like FileBrowser.

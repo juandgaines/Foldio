@@ -59,8 +59,6 @@ sealed interface HomeAction {
     /** Tap on the top-bar avatar — opens the account / settings surface. */
     data object OnAccountClick : HomeAction
 
-    /** AC-W6-002: top-bar Search icon tap. */
-    data object OnSearchClick : HomeAction
     /** Primary CTA on the full-error state — re-triggers both loads. */
     data object OnRetryAll : HomeAction
     /** Secondary CTA on the full-error state — routes to offline files. */

@@ -20,6 +20,7 @@ import com.plcoding.foldio.filemanagement.presentation.util.toDispatchedUiText
 import com.plcoding.foldio.core.domain.storage.StorageUsage
 import com.plcoding.foldio.home.domain.HomeRepository
 import com.plcoding.foldio.sync.domain.SyncRepository
+import com.plcoding.foldio.sync.domain.SyncStatus
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.channels.Channel
@@ -116,13 +117,21 @@ class HomeViewModel(
             HomeAction.OnPullToRefresh -> refreshAll()
             HomeAction.OnRetryAll -> loadAll()
             HomeAction.RetrySyncConnection -> retrySync()
-            HomeAction.DismissError -> _state.update { it.copy(inlineError = null) }
+            HomeAction.DismissError -> _state.update {
+                // Only persist the dismissal when the banner is currently driven by
+                // a degraded SSE connection; an inlineError-driven banner is cleared
+                // by nulling inlineError, and a stale `true` would wrongly suppress a
+                // later ERROR-driven banner.
+                it.copy(
+                    inlineError = null,
+                    syncErrorDismissed = it.syncStatus == SyncStatus.ERROR,
+                )
+            }
             HomeAction.DismissStorageWarning -> _state.update { it.copy(inlineWarning = null) }
             HomeAction.OnSeeAllRecentsClick -> dispatch(HomeEvent.NavigateToRecents)
             HomeAction.OnOperationsPillClick -> dispatch(HomeEvent.NavigateToOperationsQueue)
             HomeAction.OnStorageWarningClick -> dispatch(HomeEvent.NavigateToStorageSettings)
             HomeAction.OnAccountClick -> dispatch(HomeEvent.NavigateToAccount)
-            HomeAction.OnSearchClick -> dispatch(HomeEvent.NavigateToSearch)
             HomeAction.OnGoToOfflineFiles -> dispatch(HomeEvent.NavigateToOfflineFiles)
             is HomeAction.OnFileClick -> launchExternalView(action.item)
             // Issue #182 — item-actions sheet wiring.
@@ -397,7 +406,17 @@ class HomeViewModel(
     private fun observeSyncStatus() {
         syncRepository.status
             .onEach { status ->
-                _state.update { it.copy(syncStatus = status) }
+                _state.update {
+                    // Keep the dismissal through a single outage cycle: a continuous
+                    // outage flaps ERROR <-> CONNECTING (reconnect backoff), so treating
+                    // CONNECTING as recovery would re-show a banner the user dismissed.
+                    // Re-arm only on a genuine non-outage state (SYNCED / PAUSED / OFFLINE).
+                    val dismissed = when (status) {
+                        SyncStatus.ERROR, SyncStatus.CONNECTING -> it.syncErrorDismissed
+                        else -> false
+                    }
+                    it.copy(syncStatus = status, syncErrorDismissed = dismissed)
+                }
             }
             .launchIn(viewModelScope)
     }
@@ -421,7 +440,7 @@ class HomeViewModel(
     }
 
     private fun retrySync() {
-        _state.update { it.copy(inlineError = null) }
+        _state.update { it.copy(inlineError = null, syncErrorDismissed = false) }
         syncRepository.retry()
     }
 
