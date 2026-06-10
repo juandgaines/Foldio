@@ -43,10 +43,11 @@ import com.plcoding.foldio.core.designsystem.util.currentDeviceConfiguration
  * | width >= 600dp AND height >= 600dp (tablet portrait) | Centered single-column card with brand on top, form below | `Sign In — Tablet Portrait` `479:2`, `Verify Email — Pending — Tablet Portrait` `481:55`, `Re-lock — Tablet Portrait` `1949:13005` |
  * | width >= 600dp AND height < 600dp (tablet / large landscape) | Centered card, two-pane: `brand` left, `form` right. If `brand == null` the card collapses to a single centered pane. | `Sign In — Landscape` `467:2`, `Create Account — Error — Landscape` `469:2`, `Verify Email — Pending — Landscape` `472:2`, `Passphrase — Landscape` `491:4`, `Re-lock — Landscape` `1949:13003` |
  *
- * Phone landscape (≈844×390) sits in the compact-width bucket and stays in the
- * edge-to-edge composition — Figma's landscape frames target tablet-class
- * canvases (≈972×518), not 390-tall phones. Documented in
- * `docs/design-cache/auth-figma-responsive.md`.
+ * Phone landscape (≈844×390) gets its own cardless two-pane composition
+ * ([PhoneLandscapeLayout], U5) — Figma publishes genuine 844×390 phone-landscape
+ * frames (`467:2`, `469:2`, `1949:13003`), so we no longer fall back to the
+ * squashed portrait column. Documented in
+ * `docs/design-cache/auth-landscape-u5.md`.
  *
  * Slots:
  *  - [brand]: optional `BrandSlot` (e.g. Foldio icon + wordmark for sign-in,
@@ -91,13 +92,24 @@ fun FoldioAuthAdaptiveLayout(
     // `Arrangement.Center` works inside `verticalScroll`.
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         when (val config = currentDeviceConfiguration()) {
-            DeviceConfiguration.MOBILE_PORTRAIT,
-            DeviceConfiguration.MOBILE_LANDSCAPE ->
+            DeviceConfiguration.MOBILE_PORTRAIT ->
                 PhonePortraitLayout(
                     brand = brand,
                     form = form,
                     horizontalPadding = horizontalPadding,
                     verticalArrangement = verticalArrangement,
+                    viewportHeight = maxHeight,
+                )
+
+            // U5 (#228): phone-landscape gets its own cardless two-pane
+            // composition (brand left, form right) per Figma `467:2` / `469:2` /
+            // `1949:13003` — previously this fell through to PhonePortraitLayout,
+            // squashing the column on 390-tall landscape phones.
+            DeviceConfiguration.MOBILE_LANDSCAPE ->
+                PhoneLandscapeLayout(
+                    brand = brand,
+                    form = form,
+                    horizontalPadding = horizontalPadding,
                     viewportHeight = maxHeight,
                 )
 
@@ -148,6 +160,87 @@ private fun PhonePortraitLayout(
         CompositionLocalProvider(LocalAuthSurfaceKind provides AuthSurfaceKind.PhonePortrait) {
             brand?.invoke(this@Column)
             form()
+        }
+    }
+}
+
+/**
+ * Phone-landscape composition (U5) — cardless two-pane Row matching the Figma
+ * 844×390 landscape frames (`467:2` Sign In, `469:2` Create Account, `1949:13003`
+ * Re-lock). Brand is vertically centered in the left pane; the form lives in the
+ * right pane and **scrolls independently** when taller than the viewport (the
+ * Create-Account form is ~749dp on a 390-tall phone).
+ *
+ * No card surface — all three landscape frames are edge-to-edge on the page
+ * background (confirmed against Figma 2026-06-10; the biometric "card" exception
+ * from the original brief was dropped in favour of the Figma design).
+ *
+ * When [brand] is null (Verify Email, Password Change Confirm) the form is a
+ * single centered, scrollable column — mirroring the null-brand path of the
+ * tablet [LandscapeCardLayout] but without the card.
+ */
+@Composable
+private fun PhoneLandscapeLayout(
+    brand: (@Composable ColumnScope.() -> Unit)?,
+    form: @Composable ColumnScope.() -> Unit,
+    horizontalPadding: Dp,
+    viewportHeight: Dp,
+) {
+    CompositionLocalProvider(LocalAuthSurfaceKind provides AuthSurfaceKind.PhonePortrait) {
+        if (brand != null) {
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = horizontalPadding),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                // Brand pane (left) — vertically centered, no scroll.
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .padding(end = PHONE_LANDSCAPE_PANE_GAP / 2),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    brand()
+                }
+                // Form pane (right) — heightIn(min = viewport) + verticalScroll
+                // so it centres when short and scrolls when taller than 390.
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = viewportHeight)
+                        .verticalScroll(rememberScrollState())
+                        .padding(start = PHONE_LANDSCAPE_PANE_GAP / 2),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    Column(
+                        modifier = Modifier.widthIn(max = PHONE_LANDSCAPE_FORM_MAX_WIDTH),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        form()
+                    }
+                }
+            }
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .heightIn(min = viewportHeight)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = horizontalPadding),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+            ) {
+                Column(
+                    modifier = Modifier.widthIn(max = PHONE_LANDSCAPE_FORM_MAX_WIDTH),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    form()
+                }
+            }
         }
     }
 }
@@ -304,6 +397,12 @@ private val LANDSCAPE_CARD_MAX_WIDTH: Dp = 920.dp
 private val LANDSCAPE_CARD_OUTER_PADDING: Dp = 48.dp
 private val LANDSCAPE_PANE_GAP: Dp = 48.dp
 private val CARD_INNER_PADDING: Dp = 24.dp
+
+// Phone-landscape (U5) — cardless two-pane geometry from Figma 844×390 frames:
+//  - pane gap ≈ 56dp (brand ends x=394, form starts x=450)
+//  - form content fixed ≈ 342–364dp inside each 364dp pane
+private val PHONE_LANDSCAPE_PANE_GAP: Dp = 56.dp
+private val PHONE_LANDSCAPE_FORM_MAX_WIDTH: Dp = 364.dp
 
 // `CompositionLocalProvider` is in the runtime package; importing here keeps
 // the public-API imports above tidy.

@@ -1,0 +1,24 @@
+<!-- Figma get_metadata output for node 1949:13003 "Re-lock — Landscape" -->
+<!-- File p3GmbWG5ZFgHFM4BzXHzCw, fetched 2026-06-10 -->
+<frame id="1949:13003" name="Re-lock — Landscape" x="48" y="9160" width="844" height="390">
+  <!-- Root: flex row, gap 56px, items-center, px 30px, bg #0f0f11, rounded 44px (device bezel mock, NOT an inset card) -->
+  <frame id="1952:13023" name="identity (brand pane)" x="30" y="145.5" width="364" height="99">
+    <text id="1952:13024" name="Welcome back" x="0" y="0" width="364" height="28" />
+    <frame id="1952:13025" name="Frame (8px spacer)" x="181.5" y="28" width="1" height="8" />
+    <text id="1952:13026" name="philipp@example.com" x="0" y="36" width="364" height="20" />
+    <frame id="1952:13027" name="Frame (16px spacer)" x="181.5" y="56" width="1" height="16" />
+    <frame id="1952:13028" name="locked-pill" x="138" y="72" width="88" height="27">
+      <text id="1952:13029" name="lock" x="12" y="6.5" width="14" height="14" />
+      <text id="1952:13030" name="Locked" x="32" y="6" width="44" height="15" />
+    </frame>
+  </frame>
+  <frame id="1952:13031" name="form (form pane)" x="450" y="45.5" width="364" height="299">
+    <instance id="1952:13032" name="Master Password (field)" x="0" y="0" width="364" height="115" />
+    <frame id="1952:13040" name="Frame (16px spacer)" x="181.5" y="115" width="1" height="16" />
+    <instance id="1952:13041" name="button (Unlock, primary)" x="0" y="131" width="364" height="48" />
+    <frame id="1952:13043" name="Frame (12px spacer)" x="181.5" y="179" width="1" height="12" />
+    <instance id="1952:13044" name="button (Use biometric unlock, outline)" x="0" y="191" width="364" height="48" />
+    <frame id="1952:13046" name="Frame (12px spacer)" x="181.5" y="239" width="1" height="12" />
+    <instance id="1952:13047" name="button (Sign in to a different account, text)" x="0" y="251" width="364" height="48" />
+  </frame>
+</frame>
