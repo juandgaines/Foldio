@@ -590,6 +590,9 @@
     <string name="home_offline_banner">You're offline - showing cached files</string>
     <string name="home_empty_title">No files yet</string>
     <string name="home_empty_subtitle">Your recent files will appear here.</string>
+    <!-- PR2 Item 6 — empty-state CTA routing to the Files section. Bare
+         apostrophe per CMP composeResources (no aapt2 escape). -->
+    <string name="home_empty_cta">Create a file</string>
     <string name="home_brand_avatar_a11y">Account</string>
     <!-- W4.5 fix-loop-2 — full-error state replacing entire body when both
          storage + recents loads fail with no prior cache -->

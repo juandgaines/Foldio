@@ -13,6 +13,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavController
+import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavGraphBuilder
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.dialog
@@ -136,6 +137,21 @@ fun NavGraphBuilder.homeNavGraph(navController: NavController) {
                     // Offline tab is a follow-up.
                     HomeEvent.NavigateToOfflineFiles -> {
                         navController.navigate(FileBrowserRoute())
+                    }
+                    // PR2 Item 6 — "Create a file" CTA switches to the Files
+                    // tab. This is a bottom-nav TAB SWITCH (not a push), so we
+                    // use the exact nav options FoldioBottomBar uses for tab
+                    // switching: popUpTo the graph start with saveState, plus
+                    // launchSingleTop + restoreState. Lands at Files root
+                    // (openParentId = null).
+                    HomeEvent.NavigateToFiles -> {
+                        navController.navigate(FileBrowserRoute(openParentId = null)) {
+                            popUpTo(navController.graph.findStartDestination().id) {
+                                saveState = true
+                            }
+                            launchSingleTop = true
+                            restoreState = true
+                        }
                     }
                     // Issue #182 — per-row action snackbars (Delete /
                     // Download / Share-not-yet / Open-in-Files). All short

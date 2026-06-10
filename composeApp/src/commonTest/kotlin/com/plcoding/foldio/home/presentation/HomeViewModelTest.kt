@@ -29,6 +29,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.emptyFlow
@@ -694,6 +695,222 @@ class HomeViewModelTest {
         )
         second.cancel()
     }
+
+    // --- Home PR4 — debounced auto-refresh on sync events -------------------
+    //
+    // Home shows Recents across all folders + global storage usage, so it must
+    // react to multi-device SSE events (another device created / edited /
+    // deleted an item, or a batch operation completed) by re-fetching. A burst
+    // of events that arrive close together must coalesce into EXACTLY ONE
+    // refresh after the stream goes quiet (the 800ms debounce window in
+    // HomeViewModel.SYNC_REFRESH_DEBOUNCE). Events spaced further apart than
+    // the window each trigger their own refresh.
+
+    @Test
+    fun `a burst of sync events within the debounce window triggers exactly one refresh`() = runTest {
+        val repo = FakeHomeRepository(
+            storageResult = Result.Success(sampleStorage()),
+            recentsResult = Result.Success(listOf(sampleItem())),
+        )
+        val sync = FakeSyncRepository(SyncStatus.SYNCED)
+        val vm = homeVm(
+            homeRepository = repo,
+            networkObserver = FakeNetworkObserver(connected = true),
+            syncRepository = sync,
+            sessionManager = FakeSessionManager(email = "jane@example.com"),
+        )
+
+        val job = subscribe(vm, this)
+        advanceUntilIdle()
+
+        // Initial subscribe ran loadAll() once per leg.
+        assertEquals(1, repo.storageCallCount)
+        assertEquals(1, repo.recentsCallCount)
+
+        // Fire 5 relevant events in rapid succession, each < the 800ms window
+        // apart so they all fall inside one debounce window.
+        repeat(5) { i ->
+            sync.eventsFlow.emit(SyncEvent.ItemCreated(itemId = "i$i", parentId = null, eventId = "e$i"))
+            advanceTimeBy(100L) // well under SYNC_REFRESH_DEBOUNCE (800ms)
+        }
+        // Stream is now quiet — let the debounce window elapse + the refresh run.
+        advanceUntilIdle()
+
+        // Exactly ONE coalesced refresh fired (call count 1 -> 2), not five.
+        assertEquals(
+            2,
+            repo.storageCallCount,
+            "a burst of sync events must coalesce into exactly one storage re-fetch",
+        )
+        assertEquals(
+            2,
+            repo.recentsCallCount,
+            "a burst of sync events must coalesce into exactly one recents re-fetch",
+        )
+        // The SSE-driven refresh is SILENT — it never pops the pull-to-refresh
+        // spinner (that affordance is reserved for the user's own gesture).
+        assertFalse(
+            vm.state.value.isRefreshing,
+            "SSE auto-refresh must not toggle the pull-to-refresh spinner",
+        )
+        job.cancel()
+    }
+
+    @Test
+    fun `sync events spaced further apart than the window each trigger their own refresh`() = runTest {
+        val repo = FakeHomeRepository(
+            storageResult = Result.Success(sampleStorage()),
+            recentsResult = Result.Success(listOf(sampleItem())),
+        )
+        val sync = FakeSyncRepository(SyncStatus.SYNCED)
+        val vm = homeVm(
+            homeRepository = repo,
+            networkObserver = FakeNetworkObserver(connected = true),
+            syncRepository = sync,
+            sessionManager = FakeSessionManager(email = "jane@example.com"),
+        )
+
+        val job = subscribe(vm, this)
+        advanceUntilIdle()
+        assertEquals(1, repo.recentsCallCount)
+
+        // First event — let the full window elapse so it fires its own refresh.
+        sync.eventsFlow.emit(SyncEvent.ItemUpdated(itemId = "a", parentId = null, eventId = "e1"))
+        advanceTimeBy(1_000L) // > SYNC_REFRESH_DEBOUNCE
+        advanceUntilIdle()
+        assertEquals(2, repo.recentsCallCount, "first event must trigger a refresh")
+
+        // Second event, well after the window — a separate refresh.
+        sync.eventsFlow.emit(SyncEvent.ItemDeleted(itemId = "b", eventId = "e2"))
+        advanceTimeBy(1_000L)
+        advanceUntilIdle()
+        assertEquals(2 + 1, repo.recentsCallCount, "a second well-spaced event must trigger another refresh")
+
+        job.cancel()
+    }
+
+    @Test
+    fun `irrelevant sync events do not trigger a refresh`() = runTest {
+        val repo = FakeHomeRepository(
+            storageResult = Result.Success(sampleStorage()),
+            recentsResult = Result.Success(listOf(sampleItem())),
+        )
+        val sync = FakeSyncRepository(SyncStatus.SYNCED)
+        val vm = homeVm(
+            homeRepository = repo,
+            networkObserver = FakeNetworkObserver(connected = true),
+            syncRepository = sync,
+            sessionManager = FakeSessionManager(email = "jane@example.com"),
+        )
+
+        val job = subscribe(vm, this)
+        advanceUntilIdle()
+        val baseline = repo.recentsCallCount
+        assertEquals(1, baseline)
+
+        // Events Home does not care about (no item create/update/delete and no
+        // batch completion) must not provoke a refresh.
+        sync.eventsFlow.emit(SyncEvent.UploadProgress(uploadId = "u", progress = 50, eventId = "e1"))
+        sync.eventsFlow.emit(SyncEvent.OperationProgress(operationId = "o", progress = 10, eventId = "e2"))
+        advanceTimeBy(1_000L)
+        advanceUntilIdle()
+
+        assertEquals(
+            baseline,
+            repo.recentsCallCount,
+            "irrelevant sync events must not trigger an auto-refresh",
+        )
+        job.cancel()
+    }
+
+    // -----------------------------------------------------------------
+    // Error-banner dismissal (syncErrorDismissed) — regression for the two
+    // BLOCK-001 follow-up bugs caught in external review.
+    // -----------------------------------------------------------------
+
+    @Test
+    fun `dismissing the banner while SYNCED does not suppress a later ERROR-driven banner`() = runTest {
+        val sync = FakeSyncRepository(SyncStatus.SYNCED)
+        val vm = homeVm(
+            homeRepository = FakeHomeRepository(
+                storageResult = Result.Success(sampleStorage()),
+                recentsResult = Result.Success(listOf(sampleItem())),
+            ),
+            networkObserver = FakeNetworkObserver(connected = true),
+            syncRepository = sync,
+            sessionManager = FakeSessionManager(email = "jane@example.com"),
+        )
+        val job = subscribe(vm, this)
+        advanceUntilIdle()
+
+        // A failed refresh shows the banner via inlineError while sync is healthy.
+        // Dismissing it must NOT arm the ERROR-suppression flag.
+        vm.onAction(HomeAction.DismissError)
+        advanceUntilIdle()
+        assertFalse(
+            vm.state.value.syncErrorDismissed,
+            "dismissing an inlineError banner while SYNCED must not set syncErrorDismissed",
+        )
+
+        // The SSE connection later degrades — the banner must be eligible to show.
+        sync.statusFlow.value = SyncStatus.ERROR
+        advanceUntilIdle()
+        assertFalse(
+            vm.state.value.syncErrorDismissed,
+            "a later ERROR must not be pre-suppressed by an earlier inlineError dismissal",
+        )
+        job.cancel()
+    }
+
+    @Test
+    fun `dismissed ERROR banner stays dismissed while the outage flaps to CONNECTING`() = runTest {
+        val sync = FakeSyncRepository(SyncStatus.SYNCED)
+        val vm = homeVm(
+            homeRepository = FakeHomeRepository(
+                storageResult = Result.Success(sampleStorage()),
+                recentsResult = Result.Success(listOf(sampleItem())),
+            ),
+            networkObserver = FakeNetworkObserver(connected = true),
+            syncRepository = sync,
+            sessionManager = FakeSessionManager(email = "jane@example.com"),
+        )
+        val job = subscribe(vm, this)
+        advanceUntilIdle()
+
+        // Degrade + user dismisses.
+        sync.statusFlow.value = SyncStatus.ERROR
+        advanceUntilIdle()
+        vm.onAction(HomeAction.DismissError)
+        advanceUntilIdle()
+        assertTrue(
+            vm.state.value.syncErrorDismissed,
+            "dismiss during ERROR must persist the suppression",
+        )
+
+        // Reconnect backoff flaps CONNECTING -> ERROR within the same outage:
+        // the dismissed banner must NOT reappear.
+        sync.statusFlow.value = SyncStatus.CONNECTING
+        advanceUntilIdle()
+        assertTrue(
+            vm.state.value.syncErrorDismissed,
+            "a transient CONNECTING during the same outage must not re-arm the banner",
+        )
+        sync.statusFlow.value = SyncStatus.ERROR
+        advanceUntilIdle()
+        assertTrue(
+            vm.state.value.syncErrorDismissed,
+            "the dismissed banner must not re-appear on the next backoff cycle",
+        )
+
+        // A genuine recovery re-arms it for the next outage.
+        sync.statusFlow.value = SyncStatus.SYNCED
+        advanceUntilIdle()
+        assertFalse(
+            vm.state.value.syncErrorDismissed,
+            "a genuine recovery (SYNCED) must re-arm the banner",
+        )
+        job.cancel()
+    }
 }
 
 private fun sampleStorage(): StorageUsage = StorageUsage(
@@ -766,9 +983,20 @@ private class FakeNetworkObserver(connected: Boolean) : NetworkObserver {
     override val isConnected: StateFlow<Boolean> = MutableStateFlow(connected)
 }
 
-private class FakeSyncRepository(status: SyncStatus) : SyncRepository {
-    override val events: Flow<SyncEvent> = emptyFlow()
-    override val status: StateFlow<SyncStatus> = MutableStateFlow(status)
+/**
+ * Controllable fake — tests drive [eventsFlow] to simulate SSE events
+ * arriving on `/sync/events`. `extraBufferCapacity = 8` so a burst of
+ * `tryEmit`s in a test body never drops a value before the VM's collector
+ * subscribes / runs under virtual time. Defaults to no events for the
+ * existing tests that don't care about the SSE path.
+ */
+private class FakeSyncRepository(
+    status: SyncStatus,
+    val eventsFlow: MutableSharedFlow<SyncEvent> = MutableSharedFlow(extraBufferCapacity = 8),
+) : SyncRepository {
+    override val events: Flow<SyncEvent> = eventsFlow
+    val statusFlow: MutableStateFlow<SyncStatus> = MutableStateFlow(status)
+    override val status: StateFlow<SyncStatus> = statusFlow
     override val lastEventId: Flow<String?> = emptyFlow()
     override fun retry() {}
 }

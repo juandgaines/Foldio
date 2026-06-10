@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -81,6 +82,11 @@ fun FoldioLoadingIndicator(modifier: Modifier = Modifier) {
  * @param primaryActionText override for the primary action label. When null
  *   the SCREEN density uses the default "Retry" string. Ignored under CARD
  *   density (which omits the CTA entirely).
+ * @param secondaryAction optional slot rendered directly under the primary CTA
+ *   inside the same centered column, so the two actions read as one group
+ *   (Home full-error: "Try again" + "Go to Offline files"). Stateless — the
+ *   caller supplies the composable (typically a `TextButton`). Ignored under
+ *   CARD density (which omits the CTA entirely).
  */
 @Composable
 fun FoldioErrorState(
@@ -92,6 +98,7 @@ fun FoldioErrorState(
     subtitle: String? = null,
     density: EmptyStateDensity = EmptyStateDensity.SCREEN,
     primaryActionText: String? = null,
+    secondaryAction: (@Composable () -> Unit)? = null,
 ) {
     val containerModifier = when (density) {
         EmptyStateDensity.SCREEN -> modifier.fillMaxSize()
@@ -164,6 +171,12 @@ fun FoldioErrorState(
                 onClick = onRetry,
                 modifier = Modifier.width(160.dp)
             )
+            // Secondary action sits directly under the primary CTA (8dp gap)
+            // so both read as one centered group.
+            if (secondaryAction != null) {
+                VerticalSpacer(height = 8.dp)
+                secondaryAction()
+            }
         }
     }
 }
@@ -185,9 +198,16 @@ fun FoldioEmptyState(
     onAction: (() -> Unit)? = null,
     density: EmptyStateDensity = EmptyStateDensity.SCREEN,
 ) {
+    val hasCta = actionText != null && onAction != null
     val containerModifier = when (density) {
         EmptyStateDensity.SCREEN -> modifier.fillMaxSize()
-        EmptyStateDensity.CARD -> modifier.width(240.dp).height(160.dp)
+        // When the card carries a CTA the fixed 160dp height can't fit the
+        // button — relax to a min-height so the card grows to wrap it.
+        EmptyStateDensity.CARD -> if (hasCta) {
+            modifier.width(240.dp).heightIn(min = 160.dp)
+        } else {
+            modifier.width(240.dp).height(160.dp)
+        }
     }
     Column(
         modifier = containerModifier,
@@ -243,8 +263,13 @@ fun FoldioEmptyState(
                 modifier = Modifier.padding(horizontal = horizontalPadding),
             )
         }
-        if (actionText != null && onAction != null && density == EmptyStateDensity.SCREEN) {
-            VerticalSpacer(height = 24.dp)
+        // The action CTA renders under BOTH densities when an action is
+        // supplied. CARD density still omits it by default (callers that pass
+        // no `actionText` — e.g. the search no-results card — keep the
+        // CTA-less layout); supplying `actionText`/`onAction` opts the card
+        // into a compact CTA (Home "No files yet" → "Create a file").
+        if (actionText != null && onAction != null) {
+            VerticalSpacer(height = if (density == EmptyStateDensity.CARD) 12.dp else 24.dp)
             FoldioPrimaryButton(
                 text = actionText,
                 onClick = onAction,

@@ -1,5 +1,7 @@
 package com.plcoding.foldio.home.presentation
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,6 +17,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ErrorOutline
@@ -22,10 +25,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.plcoding.foldio.core.designsystem.components.EmptyStateDensity
 import com.plcoding.foldio.core.designsystem.components.ErrorIconPlate
 import com.plcoding.foldio.core.designsystem.components.FileItemRow
 import com.plcoding.foldio.core.designsystem.components.FileTypeIcon
@@ -38,7 +44,6 @@ import com.plcoding.foldio.core.designsystem.components.FoldioInlineCard
 import com.plcoding.foldio.core.designsystem.components.FoldioItemActionsSheet
 import com.plcoding.foldio.core.designsystem.components.ItemActionsKind
 import com.plcoding.foldio.core.designsystem.components.FoldioListSectionHeader
-import com.plcoding.foldio.core.designsystem.components.FoldioLoadingIndicator
 import com.plcoding.foldio.core.designsystem.components.FoldioOperationsPill
 import com.plcoding.foldio.core.designsystem.components.FoldioPullToRefresh
 import com.plcoding.foldio.core.designsystem.components.FoldioScaffold
@@ -52,6 +57,7 @@ import com.plcoding.foldio.core.designsystem.components.StorageCardLayout
 import com.plcoding.foldio.core.designsystem.components.StorageSegment
 import com.plcoding.foldio.core.designsystem.components.SyncCardState
 import com.plcoding.foldio.core.designsystem.components.formatStorageBytes
+import com.plcoding.foldio.core.designsystem.theme.extended
 import com.plcoding.foldio.core.designsystem.util.DeviceConfiguration
 import com.plcoding.foldio.core.designsystem.util.currentDeviceConfiguration
 import com.plcoding.foldio.filemanagement.domain.FileKind
@@ -59,9 +65,11 @@ import com.plcoding.foldio.filemanagement.domain.FileType
 import com.plcoding.foldio.filemanagement.domain.Item
 import com.plcoding.foldio.core.domain.storage.StorageUsage
 import com.plcoding.foldio.core.presentation.util.formatRelativeTime
+import com.plcoding.foldio.home.presentation.components.HomeSkeleton
 import com.plcoding.foldio.sync.domain.SyncStatus
 import foldio.composeapp.generated.resources.Res
 import foldio.composeapp.generated.resources.home_brand_avatar_a11y
+import foldio.composeapp.generated.resources.home_empty_cta
 import foldio.composeapp.generated.resources.home_empty_subtitle
 import foldio.composeapp.generated.resources.home_empty_title
 import foldio.composeapp.generated.resources.home_full_error_offline_files
@@ -124,7 +132,13 @@ fun HomeScreen(
                 // loads (navigation back to Home with cache) skip this branch
                 // because `storageSummary` / `recentFiles` are non-empty.
                 state.isInitialLoading -> {
-                    HomeInitialLoadingState()
+                    // PR3 Item 7 — first-ever load (no cached data) now renders
+                    // responsive shimmer skeletons matching the body that's
+                    // about to paint, instead of a bare centered spinner. The
+                    // skeleton gates on the SAME `deviceConfig` input as
+                    // [HomeBody] so the skeleton-to-data swap doesn't shift the
+                    // page.
+                    HomeSkeleton(deviceConfig = deviceConfig)
                 }
                 state.isFullErrorNoCache -> {
                     HomeFullErrorState(onAction = onAction)
@@ -451,6 +465,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.recentsItems(
     if (state.recentFiles.isEmpty() && !state.isLoading) {
         item(key = "recents-empty") {
             RecentsEmptyState(
+                onAction = onAction,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 24.dp),
@@ -479,32 +494,43 @@ private fun androidx.compose.foundation.lazy.LazyListScope.recentsItems(
 }
 
 @Composable
-private fun RecentsEmptyState(modifier: Modifier = Modifier) {
-    FoldioEmptyState(
-        message = stringResource(Res.string.home_empty_title),
-        subtitle = stringResource(Res.string.home_empty_subtitle),
-        density = com.plcoding.foldio.core.designsystem.components.EmptyStateDensity.CARD,
+private fun RecentsEmptyState(onAction: (HomeAction) -> Unit, modifier: Modifier = Modifier) {
+    // PR2 Item 6 — the "No files yet" empty state now (a) carries a "Create a
+    // file" CTA that routes to the Files section and (b) sits on a distinct
+    // card surface so it reads clearly against the screen background. Pre-PR2
+    // the empty state was bare CARD-density text with no container, which had
+    // poor contrast against the screen surface and offered no recovery path.
+    //
+    // Container token matches the established Home cards (FoldioStorageCard /
+    // FoldioStorageBreakdownCard both use `extended.surfaceElevated` + a 1dp
+    // `extended.outlineSubtle` border at 14dp radius) so the empty state is
+    // visually consistent with the rest of the Home body.
+    Box(
         modifier = modifier,
-    )
-}
-
-/**
- * PR #63 fix-loop-4 — first-ever load skeleton. Renders a centered progress
- * indicator under the brand top bar while `loadAll()` is in flight and no
- * cached data has populated yet. This gate prevents the brief window where
- * `HomeBody` painted an empty Home (no storage, no recents) and the
- * subsequent full-error state then "flickered over" it after both loads
- * failed. Once any data lands (success on either field), this branch falls
- * through to [HomeBody]; if both fail with no cache, [HomeFullErrorState]
- * renders directly without going through this skeleton state.
- *
- * Kept minimal — a single `FoldioLoadingIndicator` — because the design
- * cache does not specify a skeleton composition for Home and a centered
- * spinner mirrors the existing `FoldioLoadingIndicator` usage elsewhere.
- */
-@Composable
-private fun HomeInitialLoadingState() {
-    FoldioLoadingIndicator(modifier = Modifier.fillMaxSize())
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(MaterialTheme.colorScheme.extended.surfaceElevated)
+                .border(
+                    width = 1.dp,
+                    color = MaterialTheme.colorScheme.extended.outlineSubtle,
+                    shape = RoundedCornerShape(14.dp),
+                )
+                .padding(vertical = 20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            FoldioEmptyState(
+                message = stringResource(Res.string.home_empty_title),
+                subtitle = stringResource(Res.string.home_empty_subtitle),
+                actionText = stringResource(Res.string.home_empty_cta),
+                onAction = { onAction(HomeAction.OnCreateFileClick) },
+                density = EmptyStateDensity.CARD,
+            )
+        }
+    }
 }
 
 /**
@@ -515,36 +541,37 @@ private fun HomeInitialLoadingState() {
  */
 @Composable
 private fun HomeFullErrorState(onAction: (HomeAction) -> Unit) {
-    Column(modifier = Modifier.fillMaxSize()) {
-        FoldioErrorState(
-            message = stringResource(Res.string.home_full_error_title),
-            subtitle = stringResource(Res.string.home_full_error_subtitle),
-            onRetry = { onAction(HomeAction.OnRetryAll) },
-            // PR #63 fix-loop-2b — render the 96dp `#3A1820` plate behind the
-            // error icon and use "Try again" copy instead of the generic
-            // "Retry", both per Figma `907:802` drilldown (`home.md` § A).
-            icon = Icons.Default.ErrorOutline,
-            iconPlate = ErrorIconPlate(
-                backgroundColor = HomeFullErrorPlateFill,
-                iconTint = MaterialTheme.colorScheme.error,
-            ),
-            primaryActionText = stringResource(Res.string.home_full_error_retry),
-            modifier = Modifier.weight(1f),
-        )
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(bottom = 16.dp),
-            horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally,
-        ) {
+    // PR2 Item 5 — the primary "Try again" CTA and the secondary "Go to
+    // Offline files" TextButton must read as one group, centered together in
+    // the available space. The previous layout gave FoldioErrorState
+    // `weight(1f)` and rendered the secondary button in a SEPARATE bottom-
+    // anchored Column, stranding it at the bottom of the screen. Now the
+    // secondary button is passed into FoldioErrorState's `secondaryAction`
+    // slot, so it renders directly under the primary CTA inside the same
+    // vertically-centered column — one group, centered as a whole.
+    FoldioErrorState(
+        message = stringResource(Res.string.home_full_error_title),
+        subtitle = stringResource(Res.string.home_full_error_subtitle),
+        onRetry = { onAction(HomeAction.OnRetryAll) },
+        // PR #63 fix-loop-2b — render the 96dp `#3A1820` plate behind the
+        // error icon and use "Try again" copy instead of the generic "Retry",
+        // both per Figma `907:802` drilldown (`home.md` § A).
+        icon = Icons.Default.ErrorOutline,
+        iconPlate = ErrorIconPlate(
+            backgroundColor = HomeFullErrorPlateFill,
+            iconTint = MaterialTheme.colorScheme.error,
+        ),
+        primaryActionText = stringResource(Res.string.home_full_error_retry),
+        secondaryAction = {
             TextButton(onClick = { onAction(HomeAction.OnGoToOfflineFiles) }) {
                 Text(
                     text = stringResource(Res.string.home_full_error_offline_files),
                     style = MaterialTheme.typography.labelLarge,
                 )
             }
-        }
-    }
+        },
+        modifier = Modifier.fillMaxSize(),
+    )
 }
 
 // ---- Mappers from StorageUsage to DS component inputs ----
