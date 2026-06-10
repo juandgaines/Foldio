@@ -135,6 +135,10 @@ kotlin {
             // BiometricPrompt + BiometricManager (UPG-001 R2) — used by
             // MasterKeyStore.android.kt to gate the biometric-wrapped key.
             implementation(libs.androidx.biometric)
+
+            // ProcessLifecycleOwner — app-wide foreground/background signal for
+            // AppLifecycleObserver.android.kt (SSE connect/disconnect on lifecycle).
+            implementation(libs.androidx.lifecycle.process)
         }
         commonMain.dependencies {
             implementation(libs.compose.runtime)
