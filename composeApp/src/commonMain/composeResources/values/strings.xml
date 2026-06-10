@@ -29,7 +29,7 @@
     <string name="login_title">Sign In</string>
     <string name="register_title">Create Account</string>
     <string name="email_label">EMAIL</string>
-    <string name="password_label">PASSWORD</string>
+    <string name="password_label">PASSPHRASE</string>
     <string name="confirm_password_label">CONFIRM PASSWORD</string>
     <string name="login_button">Sign In</string>
     <string name="register_button">Create Account</string>
@@ -60,7 +60,7 @@
     <string name="onboarding_features_title">Always available</string>
     <string name="onboarding_features_description">Access your files even without an internet connection.</string>
     <string name="onboarding_privacy_title">Private by default</string>
-    <string name="onboarding_privacy_description">End-to-end encrypted. Your data stays yours.</string>
+    <string name="onboarding_privacy_description">End-to-end encrypted. Your passphrase never leaves your device.</string>
     <string name="onboarding_get_started">Get Started</string>
     <string name="onboarding_skip">Skip</string>
     <string name="onboarding_next">Next</string>
@@ -68,7 +68,7 @@
     <!-- UPG-001: email verification (two-phase registration) -->
     <string name="email_verify_pending_title">Check your email</string>
     <!-- UPG-001-008/-012/-062: enumeration-resistant copy. Same string for all states. -->
-    <string name="email_verify_pending_description">We sent a verification link to %1$s. Tap the link in the email to activate your account.</string>
+    <string name="email_verify_pending_description">We sent a verification link to %1$s. Tap it from this device to finish signing up.</string>
     <!-- FIX-LOOP-4 EXT-013: shared placeholders for auth-flow text fields. -->
     <string name="auth_email_placeholder">your@email.com</string>
     <string name="auth_password_placeholder">••••••••</string>
@@ -139,9 +139,6 @@
     <string name="notifications_rationale_not_now">Not now</string>
     <string name="biometric_settings_label">Unlock with biometric</string>
     <string name="biometric_settings_description">Use Face ID or fingerprint to unlock Foldio.</string>
-
-    <!-- UPG-001: KDF derivation loading state (UPG-001-021) -->
-    <string name="auth_kdf_deriving">Securing your session…</string>
 
     <!-- UPG-001: typed auth errors (DEV-001 / DEV-002) -->
     <string name="error_auth_kdf_mismatch">This app is out of date and cannot sign in. Please update Foldio.</string>
