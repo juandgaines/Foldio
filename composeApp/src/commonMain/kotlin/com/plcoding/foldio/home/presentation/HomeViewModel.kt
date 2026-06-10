@@ -133,6 +133,7 @@ class HomeViewModel(
             HomeAction.OnStorageWarningClick -> dispatch(HomeEvent.NavigateToStorageSettings)
             HomeAction.OnAccountClick -> dispatch(HomeEvent.NavigateToAccount)
             HomeAction.OnGoToOfflineFiles -> dispatch(HomeEvent.NavigateToOfflineFiles)
+            HomeAction.OnCreateFileClick -> dispatch(HomeEvent.NavigateToFiles)
             is HomeAction.OnFileClick -> launchExternalView(action.item)
             // Issue #182 — item-actions sheet wiring.
             is HomeAction.OnItemLongPress ->

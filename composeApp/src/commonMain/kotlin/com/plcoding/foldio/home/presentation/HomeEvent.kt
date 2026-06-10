@@ -14,6 +14,13 @@ sealed interface HomeEvent {
     /** Routes to the offline files surface (currently aliased to the file
      *  browser; the dedicated Offline tab is a follow-up). */
     data object NavigateToOfflineFiles : HomeEvent
+    /**
+     * PR2 Item 6 — routes to the Files (FileBrowser) tab from the Recents
+     * empty-state "Create a file" CTA. Switches bottom-nav tabs (not a
+     * push), so the host uses the same tab-switch nav options the bottom bar
+     * uses (singleTop + saveState/restoreState).
+     */
+    data object NavigateToFiles : HomeEvent
 
     // -----------------------------------------------------------------
     // Issue #182 — per-row action sheet outcomes. The host NavGraph renders

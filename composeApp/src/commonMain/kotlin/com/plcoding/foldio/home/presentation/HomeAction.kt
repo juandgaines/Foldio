@@ -63,4 +63,10 @@ sealed interface HomeAction {
     data object OnRetryAll : HomeAction
     /** Secondary CTA on the full-error state — routes to offline files. */
     data object OnGoToOfflineFiles : HomeAction
+
+    /**
+     * PR2 Item 6 — "Create a file" CTA on the Recents empty state. Routes to
+     * the Files (FileBrowser) tab where the upload FAB lives.
+     */
+    data object OnCreateFileClick : HomeAction
 }
