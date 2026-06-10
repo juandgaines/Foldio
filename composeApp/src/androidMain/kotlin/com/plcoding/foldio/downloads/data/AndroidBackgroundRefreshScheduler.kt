@@ -25,10 +25,11 @@ import java.util.concurrent.TimeUnit
  *  1. **Unique-work key `refresh-$fileId`** — NEVER the W5b
  *     `download-$fileId-$versionId` key. Sharing the key would let a refresh
  *     enqueue cancel/dedup a live user-initiated download (and vice versa).
- *     The refresh key is also versionless: a storm of `ITEM_UPDATED` events for
- *     the same pinned file coalesces to one Worker via [ExistingWorkPolicy.KEEP],
- *     and the durable `refresh_budget` row (latest `targetVersionId` wins) is the
- *     canonical target — the Worker reads it, not the input data.
+ *     The refresh key is also versionless: every `ITEM_UPDATED` for the same
+ *     pinned file REPLACEs the in-flight Worker (cancel-previous + start-new at
+ *     the latest version), and the durable `refresh_budget` row (latest
+ *     `targetVersionId` wins) is the canonical target — the Worker reads it, not
+ *     the input data. No time-window/rate limit (ADR-026 addendum 2026-06-10).
  *  2. **Distinct tag [DownloadRefreshWorker.TAG]** so [cancelAll] drops only
  *     refresh Workers, leaving in-flight W5b downloads alone.
  *
@@ -60,7 +61,13 @@ internal class AndroidBackgroundRefreshScheduler(
 
         workManager.enqueueUniqueWork(
             uniqueName(fileId),
-            ExistingWorkPolicy.KEEP,
+            // REPLACE = "cancel the in-flight refresh for this file + start a new
+            // one". Every ITEM_UPDATED supersedes the previous target with the
+            // latest version (the Worker reads the freshly-upserted budget row),
+            // and cancelling the superseded Worker prevents its markDone, so no
+            // version clobber. There is no time-window/rate limit (ADR-026
+            // addendum 2026-06-10) — latest wins, react ASAP.
+            ExistingWorkPolicy.REPLACE,
             request,
         ).result.get()
         logger.debug(TAG, "enqueueRefresh(fileId=${fileId.take(8)}) -> ${uniqueName(fileId)}")

@@ -152,9 +152,12 @@ class DownloadsAlignerRefreshTest {
     }
 
     @Test
-    fun `recent lastRefreshAt is rate-limited`() = runTest {
+    fun `recent refresh no longer blocks - no rate-limit window - latest wins`() = runTest {
         downloadDao.put(refreshCompletedRow(FILE, versionId = "v1"))
-        // Last refresh 1 minute ago < 5-minute window.
+        // A refresh completed 1 minute ago. The 5-minute window was removed
+        // (ADR-026 addendum 2026-06-10), so a fresh ITEM_UPDATED must STILL
+        // enqueue immediately at the latest version — the scheduler REPLACEs any
+        // in-flight worker. (Pre-fix this was silently rate-limited.)
         budgetDao.upsert(
             RefreshBudgetEntity(
                 fileId = FILE,
@@ -167,9 +170,10 @@ class DownloadsAlignerRefreshTest {
 
         aligner().onItemUpdated(refreshItemOf(FILE, currentVersionId = "v2"))
 
-        // No new PENDING row, scheduler untouched.
-        assertTrue(scheduler.enqueued.isEmpty())
-        assertEquals(RefreshBudgetStatus.DONE.name, budgetDao.byFileId(FILE)?.status)
+        assertEquals(listOf(FILE), scheduler.enqueued)
+        val row = budgetDao.byFileId(FILE)
+        assertEquals("v2", row?.targetVersionId)
+        assertEquals(RefreshBudgetStatus.PENDING.name, row?.status)
     }
 
     @Test

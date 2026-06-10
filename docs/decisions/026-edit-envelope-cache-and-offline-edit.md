@@ -359,3 +359,32 @@ always re-arms the cadence on completion. No new iOS BGTask identifier (reuses
 **Still open:** hooking `reconcileAll()` directly into `handleFullSync()` would
 close the >5-min foreground gap *immediately* (vs. waiting for the next periodic
 fire). Deferred — the periodic worker already bounds the staleness.
+
+## Addendum (2026-06-10b) — drop the refresh rate-limit window; cancel-in-flight + restart per event
+
+**Decision:** remove the **5-minute per-file rate limit** from the refresh gate
+(`DownloadsAligner.maybeEnqueueRefresh`) and switch the Android scheduler from
+`ExistingWorkPolicy.KEEP` to **`ExistingWorkPolicy.REPLACE`**. Every `ITEM_UPDATED`
+for a pinned file now reacts immediately: cancel any in-flight refresh Worker for
+that file and start a new one at the **latest** version ("latest wins").
+
+**Why.** The 5-min window (`now - lastRefreshAt < RATE_LIMIT_MS → return`, stamped by
+the Worker's `markDone`) silently dropped a second update arriving within 5 min of a
+successful refresh — so rapid re-edits on another device left the pin stale until the
+window elapsed, and the 15-min periodic worker (same gate) skipped too inside the
+window. It was also the silent skip that made the Worker look like it "didn't trigger"
+during device testing. The window added no real protection that the design doesn't
+already provide: `REPLACE` cancels the superseded Worker (so its `markDone` never runs
+— no version clobber) and inherently coalesces a burst to a single completing
+download, and the **500 MB/day bandwidth cap stays** as the one backstop against a
+runaway re-download loop (a *data budget*, not a time *window*).
+
+**Mechanics.** `refresh_budget.lastRefreshAt` is now informational only (no longer
+gates). Android: `enqueueUniqueWork(refresh-$fileId, REPLACE, …)`; `schedulePeriodic`
+keeps `ExistingPeriodicWorkPolicy.KEEP`. iOS has no per-file Worker (one shared
+`downloadRefresh` BGProcessingTask drains the budget queue), so it inherits the
+gate removal and stays latest-wins via the budget-row upsert — no scheduler change.
+
+**Trade-off (accepted):** under a continuous edit storm Android repeatedly
+cancels+restarts the non-resumable refresh, so a very large file could keep
+restarting; bounded by edit cadence, one-in-flight-per-file, and the daily cap.
