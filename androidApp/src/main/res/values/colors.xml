@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- U6 (#229): splash background — Foldio page bg (#0F0F11). -->
+    <color name="splash_background">#0F0F11</color>
+</resources>
