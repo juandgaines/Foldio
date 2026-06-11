@@ -49,9 +49,9 @@ enum class FoldioDialogKind {
 }
 
 /**
- * Action-button layout. `HORIZONTAL` (default) places confirm + cancel in a
- * Row aligned end. `STACKED` places them in a Column with confirm on top,
- * both `fillMaxWidth()`.
+ * Action-button layout. `STACKED` (default) places confirm + cancel in a Column
+ * with confirm on top, both `fillMaxWidth()` — avoids truncated labels. `HORIZONTAL`
+ * places them in a Row aligned end (opt in for short two-word dialogs).
  */
 enum class FoldioDialogLayout {
     HORIZONTAL,
@@ -82,7 +82,7 @@ fun FoldioDialog(
     modifier: Modifier = Modifier,
     body: String? = null,
     kind: FoldioDialogKind = FoldioDialogKind.INFO,
-    layout: FoldioDialogLayout = FoldioDialogLayout.HORIZONTAL,
+    layout: FoldioDialogLayout = FoldioDialogLayout.STACKED,
     isConfirmLoading: Boolean = false,
     isConfirmEnabled: Boolean = true,
     content: @Composable (() -> Unit)? = null,
