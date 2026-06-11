@@ -198,6 +198,8 @@ fun App() {
                                 }
                             }
                         }
+                        // Consume so a re-subscribe on rotation doesn't replay + re-navigate.
+                        deepLinkRouter.consume()
                     }
                 }
 

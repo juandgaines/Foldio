@@ -27,4 +27,9 @@ class AuthDeepLinkRouter {
     fun emit(link: AuthDeepLink) {
         _events.tryEmit(link)
     }
+
+    /** Clears the replay cache after a link is handled so a re-subscribing collector (e.g. on rotation) doesn't re-receive and re-navigate. */
+    fun consume() {
+        _events.resetReplayCache()
+    }
 }

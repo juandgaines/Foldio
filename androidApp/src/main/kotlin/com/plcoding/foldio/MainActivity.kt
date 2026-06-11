@@ -59,7 +59,13 @@ class MainActivity : FragmentActivity() {
         }
         saveAsBridge.bindLauncher(saveAsBinding)
 
-        routeDeepLink(intent)
+        // Only route the launch intent on a FRESH create. On a config-change
+        // recreation (e.g. rotation) the Activity keeps the original VIEW intent,
+        // and re-routing it would re-fire the deep link (re-opening the confirm /
+        // verify screen). Live links while running are handled by onNewIntent.
+        if (savedInstanceState == null) {
+            routeDeepLink(intent)
+        }
 
         setContent {
             App()
