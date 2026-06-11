@@ -80,7 +80,6 @@ import com.plcoding.foldio.settings.presentation.SettingsEvent
 import com.plcoding.foldio.settings.presentation.SettingsScreen
 import com.plcoding.foldio.settings.presentation.SettingsViewModel
 import com.plcoding.foldio.auth.domain.BiometricEnrolmentSignal
-import com.plcoding.foldio.auth.domain.ChooserActivityCoordinator
 import com.plcoding.foldio.core.domain.crypto.EnrolmentKind
 import com.plcoding.foldio.core.domain.crypto.MasterKeyStore
 import com.plcoding.foldio.core.domain.crypto.MasterKeyVault
@@ -485,16 +484,12 @@ fun NavGraphBuilder.homeNavGraph(navController: NavController) {
             // result / view-controller lifecycle — composition-scoped state
             // owned by the route entry, not the (stateless)
             // FileBrowserScreen.
-            // Issue #260: the multi-file picker backgrounds the app while the
-            // system chooser is shown. The coordinator's flag (raised below at
-            // launch time) tells AutoLockController to skip the re-lock for
-            // that round-trip so returning from the chooser doesn't drop the
-            // pick result / upload. Lower the flag here once the result is
-            // consumed — covers every terminal PickResult variant (Picked,
-            // PickedBatch, Cancelled, Unreadable, BatchTooLarge).
-            val chooserActivityCoordinator = koinInject<ChooserActivityCoordinator>()
+            // Issue #260: the chooser-in-flight flag that suppresses auto-lock
+            // for this app-initiated picker round-trip is owned by
+            // FileBrowserViewModel — raised on OnFabClick, lowered in
+            // onPickerResult — so the lifecycle coupling lives in the VM, not
+            // this composable.
             val pickerLauncher = rememberMultiFilePickerLauncher { result ->
-                chooserActivityCoordinator.onChooserResultConsumed()
                 viewModel.onAction(FileBrowserAction.PickerResult(result))
             }
 
@@ -520,11 +515,6 @@ fun NavGraphBuilder.homeNavGraph(navController: NavController) {
                         // notification; the current upload may run silently
                         // — that's acceptable degraded UX.
                         postNotificationsPermissionRequester.requestIfNeeded()
-                        // Issue #260: raise the chooser-in-flight flag BEFORE
-                        // launching so AutoLockController suppresses the
-                        // background→foreground re-lock for this app-initiated
-                        // pick. Lowered in the picker result callback above.
-                        chooserActivityCoordinator.onChooserLaunched()
                         pickerLauncher.launch()
                     }
                     is FileBrowserUploadEvent.UploadStarted -> {

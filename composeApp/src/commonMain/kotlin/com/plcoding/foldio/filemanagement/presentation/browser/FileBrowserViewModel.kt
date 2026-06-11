@@ -14,6 +14,7 @@ import com.plcoding.foldio.core.domain.util.onSuccess
 import com.plcoding.foldio.core.presentation.filepicker.PickResult
 import com.plcoding.foldio.core.presentation.filepicker.PickedFile
 import com.plcoding.foldio.downloads.domain.DownloadRepository
+import com.plcoding.foldio.auth.domain.ChooserActivityCoordinator
 import com.plcoding.foldio.downloads.domain.DownloadState
 import com.plcoding.foldio.externaledit.domain.EditLaunchResult
 import com.plcoding.foldio.externaledit.domain.ExternalEditor
@@ -116,6 +117,15 @@ class FileBrowserViewModel(
      * mirror back to null.
      */
     private val copyClipboard: CopyClipboard,
+    /**
+     * Issue #260: when the user opens the OS file picker for an upload the app
+     * backgrounds while the system chooser is shown. This flag tells
+     * [com.plcoding.foldio.auth.data.AutoLockController] to skip the re-lock for
+     * that app-initiated round-trip so the pick result / upload isn't dropped on
+     * return. Raised on [FileBrowserAction.OnFabClick] (before the picker opens)
+     * and lowered in [onPickerResult] once the result is consumed.
+     */
+    private val chooserActivityCoordinator: ChooserActivityCoordinator,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(FileBrowserState())
@@ -366,6 +376,11 @@ class FileBrowserViewModel(
                 // "New folder" affordance moved to a dedicated TopAppBar
                 // IconButton (FileBrowserAction.ShowCreateFolderDialog), so
                 // the FAB has a single responsibility.
+                // Issue #260: raise the chooser-in-flight flag before the OS
+                // picker opens (and backgrounds the app) so AutoLockController
+                // suppresses the re-lock for this app-initiated round-trip. The
+                // flag is lowered in onPickerResult when the result returns.
+                chooserActivityCoordinator.onChooserLaunched()
                 uploadEventChannel.send(FileBrowserUploadEvent.OpenUploadPicker)
             }
             is FileBrowserAction.PickerResult -> onPickerResult(action.result)
@@ -1853,6 +1868,10 @@ class FileBrowserViewModel(
      *    folder id as parent (AC-R5-2a-013).
      */
     private fun onPickerResult(result: PickResult) {
+        // Issue #260: the app-initiated chooser round-trip is over — clear the
+        // flag so subsequent real backgrounds re-lock normally. Runs for every
+        // terminal PickResult variant, including Cancelled.
+        chooserActivityCoordinator.onChooserResultConsumed()
         when (result) {
             PickResult.Cancelled -> Unit
             is PickResult.Unreadable -> {
