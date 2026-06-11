@@ -3,6 +3,20 @@
 **Canonical for FIX-LOOP-3 #1.** Figma file `p3GmbWG5ZFgHFM4BzXHzCw`, section
 `Authentication` (1:705 / Tablet Portrait 482:3 / Landscape 474:3).
 
+> **CORRECTION (2026-06-11 audit).** The "phone landscape stays in the
+> phone-portrait composition / Figma landscape frames are tablet-class ≈972×518"
+> claims below are **WRONG** and superseded by U5. Verified via Figma MCP
+> `get_metadata`: the landscape frames `467:2` (Sign In), `469:2` (Create
+> Account), `1949:13003` (Re-lock) are genuine **phone-landscape 844×390** —
+> Brand Hero (x=30, w=364) + Form Viewport (x=450, w=364, scrollable), **gap 56,
+> cardless** (a Home Indicator sits at x=829 → it's a phone screen). `MOBILE_LANDSCAPE`
+> renders the dedicated **`PhoneLandscapeLayout`** (cardless two-pane, 364dp form
+> max-width, 56dp pane gap, independent form scroll) — which **matches these frames**.
+> Size-class resolution is `DeviceConfiguration` via `currentWindowAdaptiveInfo()`
+> (ADR-008), **not** `BoxWithConstraints`. The card composition described below
+> applies to **tablet** landscape only. The phone-landscape sections further down
+> are kept for history but are inaccurate.
+
 This file documents the responsive Figma compositions that ship for every auth
 screen and the rules `FoldioAuthAdaptiveLayout`
 (`composeApp/src/commonMain/kotlin/com/plcoding/foldio/core/designsystem/components/FoldioAuthAdaptiveLayout.kt`)
