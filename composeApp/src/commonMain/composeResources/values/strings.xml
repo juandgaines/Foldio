@@ -31,7 +31,8 @@
     <string name="email_label">EMAIL</string>
     <string name="password_label">PASSPHRASE</string>
     <string name="confirm_password_label">CONFIRM PASSPHRASE</string>
-    <string name="register_passphrase_warning">Your passphrase can't be recovered if you lose it.</string>
+    <string name="register_passphrase_warning">This passphrase cannot be recovered. If you lose it, your encrypted files cannot be decrypted on any device.</string>
+    <string name="passphrases_match">Passphrases match</string>
     <string name="login_button">Sign In</string>
     <string name="register_button">Create Account</string>
     <!-- TODO(UPG-001): remove `forgot_password` once LoginScreen drops the link (forgot-password is now Settings-only). -->
