@@ -1,6 +1,6 @@
 package com.plcoding.foldio.versioning.data
 
-import com.plcoding.foldio.versioning.data.database.VersionEntity
+import com.plcoding.foldio.core.database.VersionEntity
 import com.plcoding.foldio.versioning.data.dto.FileVersionDto
 import com.plcoding.foldio.versioning.data.dto.VersionDownloadUrlDto
 import com.plcoding.foldio.versioning.data.dto.toDomain

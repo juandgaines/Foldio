@@ -1,10 +1,10 @@
-package com.plcoding.foldio.externaledit.data.database
+package com.plcoding.foldio.core.database
 
 import androidx.room.Entity
 
 /**
  * One row per **warm-cached** edit envelope (ADR-026). Sibling to
- * [com.plcoding.foldio.downloads.data.database.DownloadEntity] but with
+ * [com.plcoding.foldio.core.database.DownloadEntity] but with
  * deliberately weaker durability semantics — populated as a side-effect of
  * `ExternalEditCoordinator.resolvePlaintext`'s network leg and freely
  * reclaimed by the OS (the file lives under `cacheDir`) or by the in-app

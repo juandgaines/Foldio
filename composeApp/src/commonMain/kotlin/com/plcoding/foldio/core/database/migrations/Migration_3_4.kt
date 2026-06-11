@@ -1,4 +1,4 @@
-package com.plcoding.foldio.upload.data.database
+package com.plcoding.foldio.core.database.migrations
 
 import androidx.room.migration.Migration
 import androidx.sqlite.SQLiteConnection
@@ -7,7 +7,7 @@ import androidx.sqlite.execSQL
 /**
  * v3 → v4 migration: adds the `pending_uploads` table for R5.1 resume support.
  *
- * Stacks on top of [MIGRATION_2_3][com.plcoding.foldio.filemanagement.data.database.MIGRATION_2_3]
+ * Stacks on top of [MIGRATION_2_3][com.plcoding.foldio.core.database.migrations.MIGRATION_2_3]
  * (recent_searches added in v3 by W6 Search). Non-destructive — existing
  * `items`, `remote_keys`, `conflicts`, and `recent_searches` rows are untouched
  * so offline browsing of previously cached folders + history continues to work

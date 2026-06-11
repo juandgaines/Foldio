@@ -1,10 +1,10 @@
 package com.plcoding.foldio.downloads.data
 
 import com.plcoding.foldio.core.logging.FoldioLogger
-import com.plcoding.foldio.downloads.data.database.DownloadDao
-import com.plcoding.foldio.downloads.data.database.RefreshBudgetDao
-import com.plcoding.foldio.downloads.data.database.RefreshBudgetEntity
-import com.plcoding.foldio.downloads.data.database.RefreshBudgetStatus
+import com.plcoding.foldio.core.database.DownloadDao
+import com.plcoding.foldio.core.database.RefreshBudgetDao
+import com.plcoding.foldio.core.database.RefreshBudgetEntity
+import com.plcoding.foldio.core.database.RefreshBudgetStatus
 import com.plcoding.foldio.downloads.domain.BackgroundRefreshScheduler
 import com.plcoding.foldio.downloads.domain.DownloadRepository
 import com.plcoding.foldio.downloads.domain.DownloadState

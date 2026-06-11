@@ -13,7 +13,7 @@ import com.plcoding.foldio.core.domain.util.EmptyResult
 import com.plcoding.foldio.core.domain.util.Result
 import com.plcoding.foldio.core.domain.util.map
 import com.plcoding.foldio.core.domain.util.onSuccess
-import com.plcoding.foldio.filemanagement.data.database.ItemDao
+import com.plcoding.foldio.core.database.ItemDao
 import com.plcoding.foldio.filemanagement.data.dto.CopyFileRequest
 import com.plcoding.foldio.filemanagement.data.dto.CreateItemRequest
 import com.plcoding.foldio.filemanagement.data.dto.UpdateItemRequest

@@ -12,8 +12,8 @@ import androidx.work.testing.SynchronousExecutor
 import androidx.work.testing.WorkManagerTestInitHelper
 import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
 import com.plcoding.foldio.core.logging.FoldioLogger
-import com.plcoding.foldio.externaledit.data.database.EditEnvelopeDao
-import com.plcoding.foldio.externaledit.data.database.EditEnvelopeEntity
+import com.plcoding.foldio.core.database.EditEnvelopeDao
+import com.plcoding.foldio.core.database.EditEnvelopeEntity
 import com.plcoding.foldio.externaledit.domain.EditEnvelopeCacheStore
 import com.plcoding.foldio.externaledit.domain.EnvelopeKey
 import kotlinx.coroutines.CancellationException

@@ -1,8 +1,8 @@
 package com.plcoding.foldio.filemanagement.data
 
 import androidx.paging.PagingSource
-import com.plcoding.foldio.filemanagement.data.database.ItemDao
-import com.plcoding.foldio.filemanagement.data.database.ItemEntity
+import com.plcoding.foldio.core.database.ItemDao
+import com.plcoding.foldio.core.database.ItemEntity
 import com.plcoding.foldio.filemanagement.domain.ItemPathResolver
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async

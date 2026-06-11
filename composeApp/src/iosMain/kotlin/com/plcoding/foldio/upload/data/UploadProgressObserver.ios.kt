@@ -4,8 +4,8 @@ import com.plcoding.foldio.upload.domain.UploadActivityStatus
 
 import com.plcoding.foldio.upload.domain.UploadActivity
 
-import com.plcoding.foldio.upload.data.database.PendingUploadDao
-import com.plcoding.foldio.upload.data.database.PendingUploadEntity
+import com.plcoding.foldio.core.database.PendingUploadDao
+import com.plcoding.foldio.core.database.PendingUploadEntity
 import com.plcoding.foldio.upload.domain.UploadProgressSource
 import com.plcoding.foldio.upload.domain.UploadRunningProgress
 import com.plcoding.foldio.upload.domain.UploadTerminalEvent

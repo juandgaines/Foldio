@@ -2,8 +2,8 @@ package com.plcoding.foldio.core.database.offline
 
 import androidx.room.Embedded
 import androidx.room.Relation
-import com.plcoding.foldio.downloads.data.database.DownloadEntity
-import com.plcoding.foldio.filemanagement.data.database.ItemEntity
+import com.plcoding.foldio.core.database.DownloadEntity
+import com.plcoding.foldio.core.database.ItemEntity
 
 /**
  * Typed item⨯download relation — a [DownloadEntity] joined to the [ItemEntity]

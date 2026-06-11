@@ -4,8 +4,8 @@ import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
 import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.Result as DomainResult
 import com.plcoding.foldio.core.logging.FoldioLogger
-import com.plcoding.foldio.downloads.data.database.DownloadDao
-import com.plcoding.foldio.downloads.data.database.RefreshBudgetDao
+import com.plcoding.foldio.core.database.DownloadDao
+import com.plcoding.foldio.core.database.RefreshBudgetDao
 import com.plcoding.foldio.downloads.domain.BackgroundRefreshScheduler
 import com.plcoding.foldio.downloads.domain.DownloadRepository
 import kotlinx.cinterop.BetaInteropApi

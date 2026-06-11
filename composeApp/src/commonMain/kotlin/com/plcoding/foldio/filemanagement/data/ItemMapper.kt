@@ -1,6 +1,6 @@
 package com.plcoding.foldio.filemanagement.data
 
-import com.plcoding.foldio.filemanagement.data.database.ItemEntity
+import com.plcoding.foldio.core.database.ItemEntity
 import com.plcoding.foldio.filemanagement.data.dto.BatchDeleteAcceptedDto
 import com.plcoding.foldio.filemanagement.data.dto.BatchDeleteStatusDto
 import com.plcoding.foldio.filemanagement.data.dto.BatchFailedItemDto

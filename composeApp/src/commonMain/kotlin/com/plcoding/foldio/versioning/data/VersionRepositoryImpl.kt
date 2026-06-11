@@ -7,8 +7,8 @@ import com.plcoding.foldio.core.domain.util.map
 import com.plcoding.foldio.core.logging.FoldioLogger
 import com.plcoding.foldio.downloads.domain.DownloadUrlInfo
 import com.plcoding.foldio.filemanagement.domain.FileRepository
-import com.plcoding.foldio.versioning.data.database.VersionDao
-import com.plcoding.foldio.versioning.data.database.VersionEntity
+import com.plcoding.foldio.core.database.VersionDao
+import com.plcoding.foldio.core.database.VersionEntity
 import com.plcoding.foldio.versioning.data.dto.toDomain
 import com.plcoding.foldio.versioning.data.dto.toEntity
 import com.plcoding.foldio.versioning.domain.Version

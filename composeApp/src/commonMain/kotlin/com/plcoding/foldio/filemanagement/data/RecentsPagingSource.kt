@@ -4,7 +4,7 @@ import androidx.paging.PagingSource
 import androidx.paging.PagingState
 import com.plcoding.foldio.core.data.paging.DataErrorException
 import com.plcoding.foldio.core.domain.util.Result
-import com.plcoding.foldio.filemanagement.data.database.ItemDao
+import com.plcoding.foldio.core.database.ItemDao
 import com.plcoding.foldio.filemanagement.domain.Item
 
 /**

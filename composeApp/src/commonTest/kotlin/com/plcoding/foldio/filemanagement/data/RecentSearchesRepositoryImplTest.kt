@@ -1,7 +1,7 @@
 package com.plcoding.foldio.filemanagement.data
 
-import com.plcoding.foldio.filemanagement.data.database.RecentSearchEntity
-import com.plcoding.foldio.filemanagement.data.database.RecentSearchesDao
+import com.plcoding.foldio.core.database.RecentSearchEntity
+import com.plcoding.foldio.core.database.RecentSearchesDao
 import com.plcoding.foldio.filemanagement.domain.RecentSearchesRepository.Companion.MAX_RECENTS
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow

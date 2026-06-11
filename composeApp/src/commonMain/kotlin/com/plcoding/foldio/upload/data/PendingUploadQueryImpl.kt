@@ -1,7 +1,7 @@
 package com.plcoding.foldio.upload.data
 
-import com.plcoding.foldio.upload.data.database.PendingUploadDao
-import com.plcoding.foldio.upload.data.database.PendingUploadEntity
+import com.plcoding.foldio.core.database.PendingUploadDao
+import com.plcoding.foldio.core.database.PendingUploadEntity
 import com.plcoding.foldio.upload.domain.PendingUpload
 import com.plcoding.foldio.upload.domain.PendingUploadQuery
 

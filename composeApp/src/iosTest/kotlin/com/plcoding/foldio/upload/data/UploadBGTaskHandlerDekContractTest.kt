@@ -1,8 +1,8 @@
 package com.plcoding.foldio.upload.data
 
 import app.cash.turbine.test
-import com.plcoding.foldio.upload.data.database.PendingUploadDao
-import com.plcoding.foldio.upload.data.database.PendingUploadEntity
+import com.plcoding.foldio.core.database.PendingUploadDao
+import com.plcoding.foldio.core.database.PendingUploadEntity
 import com.plcoding.foldio.upload.domain.UploadError
 import com.plcoding.foldio.upload.domain.UploadProgressObserver
 import com.plcoding.foldio.upload.domain.UploadTerminalEvent

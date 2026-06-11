@@ -1,4 +1,4 @@
-package com.plcoding.foldio.filemanagement.data.database
+package com.plcoding.foldio.core.database
 
 import androidx.room.Entity
 import androidx.room.Index

@@ -20,7 +20,7 @@ import androidx.sqlite.execSQL
  * seek. No additional explicit indexes — `lastAccessedAt`-ordered sweeps
  * read the full row set anyway (the sweeper iterates everything).
  *
- * Schema mirrors [com.plcoding.foldio.externaledit.data.database.EditEnvelopeEntity].
+ * Schema mirrors [com.plcoding.foldio.core.database.EditEnvelopeEntity].
  * Match Room's NOT NULL inference for non-nullable Kotlin types and the
  * absence of `defaultValue` clauses (new table; no backfill needed).
  *

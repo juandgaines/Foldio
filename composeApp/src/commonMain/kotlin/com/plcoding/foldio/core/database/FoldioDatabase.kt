@@ -4,25 +4,9 @@ import androidx.room.ConstructedBy
 import androidx.room.Database
 import androidx.room.RoomDatabase
 import androidx.room.RoomDatabaseConstructor
-import com.plcoding.foldio.conflicts.data.database.ConflictDao
-import com.plcoding.foldio.conflicts.data.database.ConflictEntity
 import com.plcoding.foldio.core.database.offline.OfflineFilesDao
 import com.plcoding.foldio.core.database.pagination.RemoteKeysDao
 import com.plcoding.foldio.core.database.pagination.RemoteKeysEntity
-import com.plcoding.foldio.downloads.data.database.DownloadDao
-import com.plcoding.foldio.downloads.data.database.DownloadEntity
-import com.plcoding.foldio.downloads.data.database.RefreshBudgetDao
-import com.plcoding.foldio.downloads.data.database.RefreshBudgetEntity
-import com.plcoding.foldio.externaledit.data.database.EditEnvelopeDao
-import com.plcoding.foldio.externaledit.data.database.EditEnvelopeEntity
-import com.plcoding.foldio.filemanagement.data.database.ItemDao
-import com.plcoding.foldio.filemanagement.data.database.ItemEntity
-import com.plcoding.foldio.filemanagement.data.database.RecentSearchEntity
-import com.plcoding.foldio.filemanagement.data.database.RecentSearchesDao
-import com.plcoding.foldio.upload.data.database.PendingUploadDao
-import com.plcoding.foldio.upload.data.database.PendingUploadEntity
-import com.plcoding.foldio.versioning.data.database.VersionDao
-import com.plcoding.foldio.versioning.data.database.VersionEntity
 
 @Database(
     entities = [

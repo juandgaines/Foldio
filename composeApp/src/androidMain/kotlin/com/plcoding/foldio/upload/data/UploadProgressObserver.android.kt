@@ -13,8 +13,8 @@ import com.plcoding.foldio.upload.domain.UploadProgressSource
 import android.content.Context
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
-import com.plcoding.foldio.upload.data.database.PendingUploadDao
-import com.plcoding.foldio.upload.data.database.PendingUploadEntity
+import com.plcoding.foldio.core.database.PendingUploadDao
+import com.plcoding.foldio.core.database.PendingUploadEntity
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged

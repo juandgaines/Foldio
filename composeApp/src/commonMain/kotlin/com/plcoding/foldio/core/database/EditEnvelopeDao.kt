@@ -1,4 +1,4 @@
-package com.plcoding.foldio.externaledit.data.database
+package com.plcoding.foldio.core.database
 
 import androidx.room.Dao
 import androidx.room.Insert

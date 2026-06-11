@@ -1,6 +1,6 @@
 package com.plcoding.foldio.conflicts.data
 
-import com.plcoding.foldio.conflicts.data.database.ConflictEntity
+import com.plcoding.foldio.core.database.ConflictEntity
 import com.plcoding.foldio.conflicts.domain.ConflictRecord
 import com.plcoding.foldio.conflicts.domain.ConflictRecord.Detection
 import com.plcoding.foldio.core.domain.DevicePlatform

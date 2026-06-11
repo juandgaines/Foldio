@@ -1,7 +1,7 @@
 package com.plcoding.foldio.filemanagement.data
 
-import com.plcoding.foldio.filemanagement.data.database.RecentSearchEntity
-import com.plcoding.foldio.filemanagement.data.database.RecentSearchesDao
+import com.plcoding.foldio.core.database.RecentSearchEntity
+import com.plcoding.foldio.core.database.RecentSearchesDao
 import com.plcoding.foldio.filemanagement.domain.RecentSearch
 import com.plcoding.foldio.filemanagement.domain.RecentSearchesRepository
 import com.plcoding.foldio.filemanagement.domain.RecentSearchesRepository.Companion.MAX_RECENTS

@@ -11,7 +11,7 @@ import com.plcoding.foldio.upload.domain.BackgroundUploadScheduler
 import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
 import com.plcoding.foldio.core.domain.util.Result as DomainResult
 import com.plcoding.foldio.core.logging.FoldioLogger
-import com.plcoding.foldio.upload.data.database.PendingUploadDao
+import com.plcoding.foldio.core.database.PendingUploadDao
 import com.plcoding.foldio.upload.domain.UploadRepository
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.coroutines.CancellationException
@@ -130,7 +130,7 @@ object UploadBGTaskHandler {
                 // quarantined pending user conflict resolution (Keep Mine /
                 // Save As New / Discard) and must NOT be touched here.
                 pendingUploadDao.findAllByStatus(
-                    com.plcoding.foldio.upload.data.database.PendingUploadEntity
+                    com.plcoding.foldio.core.database.PendingUploadEntity
                         .STATUS_IN_FLIGHT,
                 )
             } catch (e: CancellationException) {
@@ -314,7 +314,7 @@ object UploadBGTaskHandler {
                             // pass so an AWAITING row never triggers a
                             // BGTask resubmission for itself.
                             pendingUploadDao.findAllByStatus(
-                                com.plcoding.foldio.upload.data.database.PendingUploadEntity
+                                com.plcoding.foldio.core.database.PendingUploadEntity
                                     .STATUS_IN_FLIGHT,
                             )
                         } catch (e: CancellationException) {

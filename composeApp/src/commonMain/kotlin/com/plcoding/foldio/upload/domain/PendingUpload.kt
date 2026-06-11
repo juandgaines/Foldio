@@ -7,7 +7,7 @@ package com.plcoding.foldio.upload.domain
  * `docs/reviews/w5-prime-conflicts-external-review.md`.
  *
  * Field provenance is the equivalent column on
- * `com.plcoding.foldio.upload.data.database.PendingUploadEntity`; the adapter
+ * `com.plcoding.foldio.core.database.PendingUploadEntity`; the adapter
  * in `upload/data/PendingUploadQueryImpl` is the only mapper.
  *
  * Consumers:
@@ -37,7 +37,7 @@ data class PendingUpload(
      * Consumed by `ConflictRepositoryImpl` (Keep Mine / Save As New) to
      * unwrap the DEK and decrypt the preserved temp blob before
      * re-uploading. Field shape mirrors
-     * [com.plcoding.foldio.upload.data.database.PendingUploadEntity.wrappedDek].
+     * [com.plcoding.foldio.core.database.PendingUploadEntity.wrappedDek].
      */
     val wrappedDek: String,
     /**
