@@ -7,7 +7,7 @@ import com.plcoding.foldio.core.domain.crypto.defaultChunkCipher
 import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.Result
 import com.plcoding.foldio.core.test.TestDispatcherProvider
-import com.plcoding.foldio.upload.data.database.PendingUploadEntity
+import com.plcoding.foldio.core.database.PendingUploadEntity
 import com.plcoding.foldio.upload.domain.InMemorySourceFile
 import com.plcoding.foldio.upload.domain.UploadError
 import kotlinx.coroutines.CoroutineScope

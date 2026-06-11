@@ -1,4 +1,4 @@
-package com.plcoding.foldio.upload.data.database
+package com.plcoding.foldio.core.database
 
 import com.plcoding.foldio.upload.domain.UploadTerminalEvent
 

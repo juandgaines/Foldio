@@ -1,6 +1,6 @@
 package com.plcoding.foldio.filemanagement.data
 
-import com.plcoding.foldio.filemanagement.data.database.ItemEntity
+import com.plcoding.foldio.core.database.ItemEntity
 import com.plcoding.foldio.filemanagement.data.dto.ContentItemDto
 import com.plcoding.foldio.filemanagement.domain.FileType
 import kotlin.test.Test

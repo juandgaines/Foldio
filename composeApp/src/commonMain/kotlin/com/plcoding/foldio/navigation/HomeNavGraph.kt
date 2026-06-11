@@ -131,12 +131,13 @@ fun NavGraphBuilder.homeNavGraph(navController: NavController) {
                     HomeEvent.NavigateToAccount -> {
                         navController.navigate(SettingsRoute)
                     }
-                    // PR #63 fix-loop-2 — offline files surface aliases
-                    // to the file browser (which serves cached items
-                    // when offline per AC-W45-home-047). A dedicated
-                    // Offline tab is a follow-up.
+                    // Routes to the real Offline Files screen — same destination
+                    // as Settings → Offline Files (OfflineFilesRoute). Used by the
+                    // Home "Available offline" → See all and the full-error "Go to
+                    // Offline files" CTA. Supersedes the earlier file-browser alias
+                    // now that the dedicated OfflineFilesScreen ships.
                     HomeEvent.NavigateToOfflineFiles -> {
-                        navController.navigate(FileBrowserRoute())
+                        navController.navigate(OfflineFilesRoute)
                     }
                     // PR2 Item 6 — "Create a file" CTA switches to the Files
                     // tab. This is a bottom-nav TAB SWITCH (not a push), so we

@@ -534,6 +534,35 @@ class HomeViewModelTest {
     }
 
     @Test
+    fun `offlineFiles mirrors the repository offline-available items flow`() = runTest {
+        // The "Available offline" Home section is fed by the single reactive
+        // items-JOIN-downloads query (FileRepository.observeOfflineAvailableItems),
+        // which already returns real, ordered, capped Items. The VM just mirrors
+        // it into state — no client-side filtering/synthesizing.
+        val a = sampleItem().copy(id = "a", name = "Alpha.pdf", currentVersionId = "va")
+        val b = sampleItem().copy(id = "b", name = "Bravo.pdf", currentVersionId = "vb")
+        val vm = homeVm(
+            homeRepository = FakeHomeRepository(
+                storageResult = Result.Success(sampleStorage()),
+                recentsResult = Result.Success(emptyList()),
+            ),
+            networkObserver = FakeNetworkObserver(connected = false),
+            syncRepository = FakeSyncRepository(SyncStatus.OFFLINE),
+            sessionManager = FakeSessionManager(email = "jane@example.com"),
+            fileRepository = FakeFileRepositoryForHome(offlineAvailableItems = listOf(a, b)),
+        )
+        val job = subscribe(vm, this)
+        advanceUntilIdle()
+
+        val offline = vm.state.value.offlineFiles
+        assertEquals(listOf("a", "b"), offline.map { it.id })
+        // Real Items carry full metadata (no synthesizing).
+        assertEquals("Alpha.pdf", offline.first { it.id == "a" }.name)
+        assertEquals("va", offline.first { it.id == "a" }.currentVersionId)
+        job.cancel()
+    }
+
+    @Test
     fun `OnItemAvailableOfflineClick dispatches queueDownload and emits ShowAvailableOfflineStartedSnackbar`() = runTest {
         // W5' preview pivot — Available offline preserves the pre-pivot Download
         // semantics: pin to download_cipher_cache/ + up-front snackbar.
@@ -1030,6 +1059,8 @@ internal class FakeFileRepositoryForHome(
             ),
         ),
     var deleteResult: EmptyResult<DataError> = Result.Success(Unit),
+    /** Items emitted by [observeOfflineAvailableItems] — drives the Home "Available offline" list. */
+    val offlineAvailableItems: List<Item> = emptyList(),
 ) : FileRepository {
     var copyCallCount: Int = 0
         private set
@@ -1066,6 +1097,8 @@ internal class FakeFileRepositoryForHome(
         Result.Failure(DataError.Remote.NOT_FOUND)
 
     override suspend fun getCachedItem(id: String): Item? = null
+
+    override fun observeOfflineAvailableItems(limit: Int) = flowOf(offlineAvailableItems.take(limit))
 
     override suspend fun getRecents(limit: Int): Result<List<Item>, DataError> =
         Result.Success(emptyList())

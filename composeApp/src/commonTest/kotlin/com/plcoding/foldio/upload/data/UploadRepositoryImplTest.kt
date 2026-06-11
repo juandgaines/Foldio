@@ -14,8 +14,8 @@ import com.plcoding.foldio.core.test.TestDispatcherProvider
 import com.plcoding.foldio.deviceinfo.domain.DeviceInfo
 import com.plcoding.foldio.deviceinfo.domain.DeviceInfoProvider
 import com.plcoding.foldio.filemanagement.domain.Item
-import com.plcoding.foldio.upload.data.database.PendingUploadDao
-import com.plcoding.foldio.upload.data.database.PendingUploadEntity
+import com.plcoding.foldio.core.database.PendingUploadDao
+import com.plcoding.foldio.core.database.PendingUploadEntity
 import com.plcoding.foldio.upload.data.dto.ChunkDto
 import com.plcoding.foldio.upload.data.dto.CompleteUploadDto
 import com.plcoding.foldio.upload.data.dto.CompleteUploadRequest

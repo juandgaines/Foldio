@@ -13,6 +13,16 @@ data class HomeState(
     val activeOperationsCount: Int = 0,
     val storageSummary: StorageUsage? = null,
     val recentFiles: List<Item> = emptyList(),
+    /**
+     * The user's offline-available files (the pinned/COMPLETED downloads the
+     * Offline Files screen lists), resolved to full [Item]s so the Home rows
+     * reuse the exact same tap / overflow / actions-sheet machinery as
+     * [recentFiles]. When [isOffline] is true the Home "Recent" section swaps
+     * its header to "Available offline" and renders THIS list instead; online
+     * it is unused. Kept fresh by [HomeViewModel.observeOfflineFiles] so it is
+     * ready the instant connectivity drops.
+     */
+    val offlineFiles: List<Item> = emptyList(),
     val isOffline: Boolean = false,
     val inlineError: UiText? = null,
     val inlineWarning: UiText? = null,

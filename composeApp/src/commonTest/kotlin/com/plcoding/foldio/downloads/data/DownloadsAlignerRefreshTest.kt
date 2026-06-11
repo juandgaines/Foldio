@@ -6,11 +6,11 @@ import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.EmptyResult
 import com.plcoding.foldio.core.domain.util.Result
 import com.plcoding.foldio.core.logging.FoldioLogger
-import com.plcoding.foldio.downloads.data.database.DownloadDao
-import com.plcoding.foldio.downloads.data.database.DownloadEntity
-import com.plcoding.foldio.downloads.data.database.RefreshBudgetDao
-import com.plcoding.foldio.downloads.data.database.RefreshBudgetEntity
-import com.plcoding.foldio.downloads.data.database.RefreshBudgetStatus
+import com.plcoding.foldio.core.database.DownloadDao
+import com.plcoding.foldio.core.database.DownloadEntity
+import com.plcoding.foldio.core.database.RefreshBudgetDao
+import com.plcoding.foldio.core.database.RefreshBudgetEntity
+import com.plcoding.foldio.core.database.RefreshBudgetStatus
 import com.plcoding.foldio.downloads.domain.BackgroundRefreshScheduler
 import com.plcoding.foldio.downloads.domain.DownloadState
 import com.plcoding.foldio.downloads.domain.OpenEditGuard

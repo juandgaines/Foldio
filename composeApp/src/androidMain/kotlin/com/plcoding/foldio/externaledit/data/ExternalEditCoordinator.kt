@@ -10,8 +10,8 @@ import com.plcoding.foldio.core.logging.FoldioLogger
 import com.plcoding.foldio.downloads.domain.DownloadCacheStore
 import com.plcoding.foldio.downloads.domain.DownloadRepository
 import com.plcoding.foldio.downloads.domain.FileContentResolver
-import com.plcoding.foldio.externaledit.data.database.EditEnvelopeDao
-import com.plcoding.foldio.externaledit.data.database.EditEnvelopeEntity
+import com.plcoding.foldio.core.database.EditEnvelopeDao
+import com.plcoding.foldio.core.database.EditEnvelopeEntity
 import com.plcoding.foldio.externaledit.domain.EditEnvelopeCacheStore
 import com.plcoding.foldio.externaledit.domain.composeDocId
 import com.plcoding.foldio.filemanagement.domain.FileRepository
@@ -46,7 +46,7 @@ internal class ExternalEditCoordinator(
     private val fileRepository: FileRepository,
     private val versionRepository: VersionRepository,
     private val downloadCacheStore: DownloadCacheStore,
-    private val downloadDao: com.plcoding.foldio.downloads.data.database.DownloadDao,
+    private val downloadDao: com.plcoding.foldio.core.database.DownloadDao,
     private val downloadRepository: DownloadRepository,
     private val networkObserver: NetworkObserver,
     private val fileDecryptor: FileDecryptor,

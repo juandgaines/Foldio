@@ -1,6 +1,6 @@
 package com.plcoding.foldio.versioning.data.dto
 
-import com.plcoding.foldio.versioning.data.database.VersionEntity
+import com.plcoding.foldio.core.database.VersionEntity
 import com.plcoding.foldio.versioning.domain.Version
 import kotlinx.serialization.Serializable
 import kotlin.time.Instant

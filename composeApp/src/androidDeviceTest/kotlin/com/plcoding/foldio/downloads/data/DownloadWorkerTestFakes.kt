@@ -70,24 +70,24 @@ internal class FakeDownloadRepository : DownloadRepository {
  * the durable queue the refresh Worker drains; records `markDone` so the test can
  * assert a drained row was stamped DONE.
  */
-internal class FakeRefreshBudgetDao : com.plcoding.foldio.downloads.data.database.RefreshBudgetDao {
-    private val rows = mutableMapOf<String, com.plcoding.foldio.downloads.data.database.RefreshBudgetEntity>()
+internal class FakeRefreshBudgetDao : com.plcoding.foldio.core.database.RefreshBudgetDao {
+    private val rows = mutableMapOf<String, com.plcoding.foldio.core.database.RefreshBudgetEntity>()
     var markDoneCallCount: Int = 0
         private set
     var lastMarkedDoneFileId: String? = null
 
-    override suspend fun upsert(entity: com.plcoding.foldio.downloads.data.database.RefreshBudgetEntity) {
+    override suspend fun upsert(entity: com.plcoding.foldio.core.database.RefreshBudgetEntity) {
         rows[entity.fileId] = entity
     }
 
-    override suspend fun pending(): List<com.plcoding.foldio.downloads.data.database.RefreshBudgetEntity> =
-        rows.values.filter { it.status == com.plcoding.foldio.downloads.data.database.RefreshBudgetStatus.PENDING.name }
+    override suspend fun pending(): List<com.plcoding.foldio.core.database.RefreshBudgetEntity> =
+        rows.values.filter { it.status == com.plcoding.foldio.core.database.RefreshBudgetStatus.PENDING.name }
 
     override fun observePending() = kotlinx.coroutines.flow.flowOf(
-        rows.values.filter { it.status == com.plcoding.foldio.downloads.data.database.RefreshBudgetStatus.PENDING.name }
+        rows.values.filter { it.status == com.plcoding.foldio.core.database.RefreshBudgetStatus.PENDING.name }
     )
 
-    override suspend fun byFileId(fileId: String): com.plcoding.foldio.downloads.data.database.RefreshBudgetEntity? =
+    override suspend fun byFileId(fileId: String): com.plcoding.foldio.core.database.RefreshBudgetEntity? =
         rows[fileId]
 
     override suspend fun markDone(fileId: String, lastRefreshAt: Long) {
@@ -95,7 +95,7 @@ internal class FakeRefreshBudgetDao : com.plcoding.foldio.downloads.data.databas
         lastMarkedDoneFileId = fileId
         rows[fileId]?.let {
             rows[fileId] = it.copy(
-                status = com.plcoding.foldio.downloads.data.database.RefreshBudgetStatus.DONE.name,
+                status = com.plcoding.foldio.core.database.RefreshBudgetStatus.DONE.name,
                 lastRefreshAt = lastRefreshAt,
             )
         }
@@ -111,20 +111,20 @@ internal class FakeRefreshBudgetDao : com.plcoding.foldio.downloads.data.databas
  * Worker reads `byFileId(...).sizeBytes` AFTER a successful refresh for the
  * bandwidth tally; every other op is a no-op.
  */
-internal class FakeDownloadDao : com.plcoding.foldio.downloads.data.database.DownloadDao {
-    private val rows = mutableMapOf<String, com.plcoding.foldio.downloads.data.database.DownloadEntity>()
+internal class FakeDownloadDao : com.plcoding.foldio.core.database.DownloadDao {
+    private val rows = mutableMapOf<String, com.plcoding.foldio.core.database.DownloadEntity>()
 
-    fun seed(entity: com.plcoding.foldio.downloads.data.database.DownloadEntity) {
+    fun seed(entity: com.plcoding.foldio.core.database.DownloadEntity) {
         rows[entity.fileId] = entity
     }
 
-    override suspend fun upsert(entity: com.plcoding.foldio.downloads.data.database.DownloadEntity) {
+    override suspend fun upsert(entity: com.plcoding.foldio.core.database.DownloadEntity) {
         rows[entity.fileId] = entity
     }
 
     override fun observeAll() = kotlinx.coroutines.flow.flowOf(rows.values.toList())
 
-    override suspend fun byFileId(fileId: String): com.plcoding.foldio.downloads.data.database.DownloadEntity? =
+    override suspend fun byFileId(fileId: String): com.plcoding.foldio.core.database.DownloadEntity? =
         rows[fileId]
 
     override suspend fun touchLastAccessed(fileId: String, timestamp: Long) = Unit

@@ -1,5 +1,9 @@
 package com.plcoding.foldio.downloads.data.database
 
+import com.plcoding.foldio.core.database.RefreshBudgetDao
+import com.plcoding.foldio.core.database.RefreshBudgetEntity
+import com.plcoding.foldio.core.database.RefreshBudgetStatus
+
 import android.content.Context
 import androidx.room.Room
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver

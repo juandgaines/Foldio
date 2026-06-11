@@ -11,8 +11,8 @@ import com.plcoding.foldio.core.database.FoldioDatabase
 import com.plcoding.foldio.core.database.pagination.RemoteKeysDao
 import com.plcoding.foldio.core.database.pagination.RemoteKeysEntity
 import com.plcoding.foldio.core.domain.util.Result
-import com.plcoding.foldio.filemanagement.data.database.ItemDao
-import com.plcoding.foldio.filemanagement.data.database.ItemEntity
+import com.plcoding.foldio.core.database.ItemDao
+import com.plcoding.foldio.core.database.ItemEntity
 
 /**
  * Offline-first paging bridge for the `items` table, scoped to a single parent folder.

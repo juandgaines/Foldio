@@ -6,7 +6,7 @@ import com.plcoding.foldio.conflicts.domain.ConflictResolutionError
 import com.plcoding.foldio.conflicts.domain.ConflictStatus
 import com.plcoding.foldio.core.domain.util.Result
 import com.plcoding.foldio.core.test.TestDispatcherProvider
-import com.plcoding.foldio.upload.data.database.PendingUploadEntity
+import com.plcoding.foldio.core.database.PendingUploadEntity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel

@@ -6,6 +6,7 @@ import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.EmptyResult
 import com.plcoding.foldio.core.domain.util.Result
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 
 interface FileRepository {
 
@@ -106,6 +107,19 @@ interface FileRepository {
     suspend fun getCachedItem(id: String): Item?
 
     suspend fun getRecents(limit: Int = 20): Result<List<Item>, DataError>
+
+    /**
+     * Reactive list of the user's offline-available items — files with a
+     * COMPLETED download — joined to their full cached [Item] metadata, newest
+     * pinned first, capped at [limit]. Backed by a local JOIN (items ⨝
+     * downloads), so it resolves fully offline and carries real metadata (no
+     * synthesizing). Drives Home's "Available offline" section.
+     *
+     * Defaults to an empty stream so non-file-cache implementations (fakes,
+     * stubs) don't have to implement it; [FileRepositoryImpl] provides the real
+     * query.
+     */
+    fun observeOfflineAvailableItems(limit: Int = 20): Flow<List<Item>> = flowOf(emptyList())
 
     suspend fun getStorageUsage(): Result<StorageUsage, DataError>
 

@@ -3,12 +3,12 @@ package com.plcoding.foldio.upload.data
 import com.plcoding.foldio.upload.domain.BackgroundUploadScheduler
 
 import com.plcoding.foldio.conflicts.domain.ConflictRepository
-import com.plcoding.foldio.downloads.data.database.DownloadDao
-import com.plcoding.foldio.downloads.data.database.DownloadEntity
+import com.plcoding.foldio.core.database.DownloadDao
+import com.plcoding.foldio.core.database.DownloadEntity
 import com.plcoding.foldio.downloads.domain.DownloadCacheStore
 import com.plcoding.foldio.downloads.domain.DownloadState
-import com.plcoding.foldio.externaledit.data.database.EditEnvelopeDao
-import com.plcoding.foldio.externaledit.data.database.EditEnvelopeEntity
+import com.plcoding.foldio.core.database.EditEnvelopeDao
+import com.plcoding.foldio.core.database.EditEnvelopeEntity
 import com.plcoding.foldio.externaledit.domain.EditEnvelopeCacheStore
 import com.plcoding.foldio.core.data.network.NetworkObserver
 import com.plcoding.foldio.deviceinfo.domain.DeviceInfoProvider
@@ -26,8 +26,8 @@ import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.Result
 import com.plcoding.foldio.core.logging.FoldioLogger
 import com.plcoding.foldio.filemanagement.domain.Item
-import com.plcoding.foldio.upload.data.database.PendingUploadDao
-import com.plcoding.foldio.upload.data.database.PendingUploadEntity
+import com.plcoding.foldio.core.database.PendingUploadDao
+import com.plcoding.foldio.core.database.PendingUploadEntity
 import com.plcoding.foldio.upload.data.dto.CompleteUploadRequest
 import com.plcoding.foldio.upload.data.dto.InitiateUploadRequest
 import com.plcoding.foldio.upload.data.dto.UploadSessionStatus

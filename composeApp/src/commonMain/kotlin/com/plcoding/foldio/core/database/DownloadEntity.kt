@@ -1,4 +1,4 @@
-package com.plcoding.foldio.downloads.data.database
+package com.plcoding.foldio.core.database
 
 import androidx.room.Entity
 import androidx.room.Index
@@ -8,7 +8,7 @@ import androidx.room.PrimaryKey
  * One row per tracked offline download (R5.4 / ADR-019). Durable across
  * process death so the Sync activity feed and Offline Files screen can
  * reconstruct download state on cold start — mirrors
- * [com.plcoding.foldio.upload.data.database.PendingUploadEntity], but unlike
+ * [com.plcoding.foldio.core.database.PendingUploadEntity], but unlike
  * the upload table a `COMPLETED` row is *retained* (it represents a file
  * cached at rest and openable via decrypt-on-access). Eviction is the only
  * thing that removes a completed row.

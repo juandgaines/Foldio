@@ -46,7 +46,7 @@ internal class UploadWorker(
 
     private val workerMasterKeyProvider: WorkerMasterKeyProvider by inject()
     private val uploadRepository: UploadRepository by inject()
-    private val pendingUploadDao: com.plcoding.foldio.upload.data.database.PendingUploadDao by inject()
+    private val pendingUploadDao: com.plcoding.foldio.core.database.PendingUploadDao by inject()
 
     private var displayName: String = ""
 
@@ -65,7 +65,7 @@ internal class UploadWorker(
         // user resolves via ConflictRepository.
         val pending = pendingUploadDao.findById(uploadId)
         if (pending?.status ==
-            com.plcoding.foldio.upload.data.database.PendingUploadEntity
+            com.plcoding.foldio.core.database.PendingUploadEntity
                 .STATUS_AWAITING_CONFLICT_RESOLUTION
         ) {
             return@coroutineScope Result.success()

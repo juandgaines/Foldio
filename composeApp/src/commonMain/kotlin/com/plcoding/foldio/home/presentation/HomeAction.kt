@@ -9,6 +9,12 @@ sealed interface HomeAction {
     data object DismissError : HomeAction
     data object DismissStorageWarning : HomeAction
     data object OnSeeAllRecentsClick : HomeAction
+    /**
+     * "See all" on the section header while **offline** — the section shows
+     * "Available offline" then, so this routes to the Offline Files screen
+     * (vs [OnSeeAllRecentsClick] which routes to Recents when online).
+     */
+    data object OnSeeAllOfflineClick : HomeAction
     data object OnOperationsPillClick : HomeAction
     data object OnStorageWarningClick : HomeAction
     data class OnFileClick(val item: Item) : HomeAction

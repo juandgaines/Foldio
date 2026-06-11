@@ -1,10 +1,10 @@
 package com.plcoding.foldio.upload.data
 
-import com.plcoding.foldio.downloads.data.database.DownloadDao
-import com.plcoding.foldio.downloads.data.database.DownloadEntity
+import com.plcoding.foldio.core.database.DownloadDao
+import com.plcoding.foldio.core.database.DownloadEntity
 import com.plcoding.foldio.downloads.domain.DownloadCacheStore
-import com.plcoding.foldio.externaledit.data.database.EditEnvelopeDao
-import com.plcoding.foldio.externaledit.data.database.EditEnvelopeEntity
+import com.plcoding.foldio.core.database.EditEnvelopeDao
+import com.plcoding.foldio.core.database.EditEnvelopeEntity
 import com.plcoding.foldio.externaledit.domain.EditEnvelopeCacheStore
 import com.plcoding.foldio.externaledit.domain.EnvelopeKey
 import kotlinx.coroutines.flow.Flow

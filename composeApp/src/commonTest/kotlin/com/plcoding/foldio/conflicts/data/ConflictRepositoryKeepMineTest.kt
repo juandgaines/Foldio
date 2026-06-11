@@ -1,7 +1,7 @@
 package com.plcoding.foldio.conflicts.data
 
-import com.plcoding.foldio.conflicts.data.database.ConflictDao
-import com.plcoding.foldio.conflicts.data.database.ConflictEntity
+import com.plcoding.foldio.core.database.ConflictDao
+import com.plcoding.foldio.core.database.ConflictEntity
 import com.plcoding.foldio.conflicts.domain.ConflictResolutionError
 import com.plcoding.foldio.core.domain.crypto.MasterKey
 import com.plcoding.foldio.core.domain.crypto.MasterKeyVault

@@ -14,8 +14,8 @@ import com.plcoding.foldio.filemanagement.domain.PaginatedItems
 import com.plcoding.foldio.filemanagement.domain.SortBy
 import com.plcoding.foldio.filemanagement.domain.SortOrder
 import com.plcoding.foldio.sync.data.fakes.NoOpLogger
-import com.plcoding.foldio.versioning.data.database.VersionDao
-import com.plcoding.foldio.versioning.data.database.VersionEntity
+import com.plcoding.foldio.core.database.VersionDao
+import com.plcoding.foldio.core.database.VersionEntity
 import com.plcoding.foldio.versioning.domain.VersionError
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine

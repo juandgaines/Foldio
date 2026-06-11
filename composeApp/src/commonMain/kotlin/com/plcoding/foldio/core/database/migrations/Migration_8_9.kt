@@ -1,4 +1,4 @@
-package com.plcoding.foldio.downloads.data.database
+package com.plcoding.foldio.core.database.migrations
 
 import androidx.room.migration.Migration
 import androidx.sqlite.SQLiteConnection

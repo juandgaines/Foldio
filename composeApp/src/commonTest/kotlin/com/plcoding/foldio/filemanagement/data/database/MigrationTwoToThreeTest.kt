@@ -1,5 +1,7 @@
 package com.plcoding.foldio.filemanagement.data.database
 
+import com.plcoding.foldio.core.database.migrations.MIGRATION_2_3
+
 import androidx.sqlite.SQLiteConnection
 import androidx.sqlite.SQLiteStatement
 import kotlin.test.Test

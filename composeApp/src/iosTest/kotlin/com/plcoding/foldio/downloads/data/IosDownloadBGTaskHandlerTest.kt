@@ -1,6 +1,6 @@
 package com.plcoding.foldio.downloads.data
 
-import com.plcoding.foldio.downloads.data.database.DownloadEntity
+import com.plcoding.foldio.core.database.DownloadEntity
 import com.plcoding.foldio.downloads.domain.DownloadState
 import kotlin.test.Test
 import kotlin.test.assertEquals

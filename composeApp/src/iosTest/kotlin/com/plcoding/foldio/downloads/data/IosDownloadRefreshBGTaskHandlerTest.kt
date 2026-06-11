@@ -1,7 +1,7 @@
 package com.plcoding.foldio.downloads.data
 
-import com.plcoding.foldio.downloads.data.database.RefreshBudgetEntity
-import com.plcoding.foldio.downloads.data.database.RefreshBudgetStatus
+import com.plcoding.foldio.core.database.RefreshBudgetEntity
+import com.plcoding.foldio.core.database.RefreshBudgetStatus
 import kotlin.test.Test
 import kotlin.test.assertEquals
 

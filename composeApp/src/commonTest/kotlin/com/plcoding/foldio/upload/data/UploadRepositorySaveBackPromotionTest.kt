@@ -7,7 +7,7 @@ import com.plcoding.foldio.core.domain.crypto.defaultChunkCipher
 import com.plcoding.foldio.core.domain.util.Result
 import com.plcoding.foldio.core.test.TestDispatcherProvider
 import com.plcoding.foldio.auth.test.FakeNetworkObserver
-import com.plcoding.foldio.downloads.data.database.DownloadEntity
+import com.plcoding.foldio.core.database.DownloadEntity
 import com.plcoding.foldio.downloads.domain.DownloadState
 import com.plcoding.foldio.externaledit.domain.EnvelopeKey
 import com.plcoding.foldio.upload.data.dto.CompleteUploadDto

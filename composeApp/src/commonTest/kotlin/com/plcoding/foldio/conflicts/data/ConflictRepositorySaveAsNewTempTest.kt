@@ -1,6 +1,6 @@
 package com.plcoding.foldio.conflicts.data
 
-import com.plcoding.foldio.conflicts.data.database.ConflictEntity
+import com.plcoding.foldio.core.database.ConflictEntity
 import com.plcoding.foldio.core.domain.util.Result
 import com.plcoding.foldio.sync.data.fakes.NoOpLogger
 import com.plcoding.foldio.upload.domain.PendingUpload

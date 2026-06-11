@@ -2,8 +2,8 @@ package com.plcoding.foldio.filemanagement.data
 
 import androidx.paging.PagingSource
 import com.plcoding.foldio.core.data.paging.DataErrorException
-import com.plcoding.foldio.filemanagement.data.database.ItemDao
-import com.plcoding.foldio.filemanagement.data.database.ItemEntity
+import com.plcoding.foldio.core.database.ItemDao
+import com.plcoding.foldio.core.database.ItemEntity
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond

@@ -115,6 +115,7 @@ class HomeViewModel(
             observeNetworkStatus()
             observeSyncStatus()
             observeSyncEventsForRefresh()
+            observeOfflineFiles()
             hydrateUserInitial()
             loadAll()
         }
@@ -145,6 +146,7 @@ class HomeViewModel(
             }
             HomeAction.DismissStorageWarning -> _state.update { it.copy(inlineWarning = null) }
             HomeAction.OnSeeAllRecentsClick -> dispatch(HomeEvent.NavigateToRecents)
+            HomeAction.OnSeeAllOfflineClick -> dispatch(HomeEvent.NavigateToOfflineFiles)
             HomeAction.OnOperationsPillClick -> dispatch(HomeEvent.NavigateToOperationsQueue)
             HomeAction.OnStorageWarningClick -> dispatch(HomeEvent.NavigateToStorageSettings)
             HomeAction.OnAccountClick -> dispatch(HomeEvent.NavigateToAccount)
@@ -484,6 +486,24 @@ class HomeViewModel(
         syncRefreshTrigger
             .debounce(SYNC_REFRESH_DEBOUNCE)
             .onEach { reloadData(showRefreshing = false) }
+            .launchIn(viewModelScope)
+    }
+
+    /**
+     * Keeps [HomeState.offlineFiles] in sync with the files the user has made
+     * available offline — items with a COMPLETED download — so the Home section
+     * can render them (under an "Available offline" header) when offline.
+     *
+     * Backed by a single reactive local JOIN (items ⨝ downloads, see
+     * [FileRepository.observeOfflineAvailableItems]): every row is a real,
+     * fully-populated [Item], so the offline rows reuse the identical tap /
+     * overflow / actions-sheet path as the online rows with no synthesizing.
+     * Runs regardless of connectivity so the list is ready the moment we go
+     * offline; the query caps + orders (newest pinned first).
+     */
+    private fun observeOfflineFiles() {
+        fileRepository.observeOfflineAvailableItems(HomeRepository.DEFAULT_RECENT_LIMIT)
+            .onEach { items -> _state.update { it.copy(offlineFiles = items) } }
             .launchIn(viewModelScope)
     }
 

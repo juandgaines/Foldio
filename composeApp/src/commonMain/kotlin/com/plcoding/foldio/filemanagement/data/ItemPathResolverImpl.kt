@@ -1,6 +1,6 @@
 package com.plcoding.foldio.filemanagement.data
 
-import com.plcoding.foldio.filemanagement.data.database.ItemDao
+import com.plcoding.foldio.core.database.ItemDao
 import com.plcoding.foldio.filemanagement.domain.ItemPathResolver
 import com.plcoding.foldio.filemanagement.domain.ItemPathResolver.Companion.DEFAULT_CACHE_SIZE
 import com.plcoding.foldio.filemanagement.domain.ItemPathResolver.Companion.ROOT_LABEL

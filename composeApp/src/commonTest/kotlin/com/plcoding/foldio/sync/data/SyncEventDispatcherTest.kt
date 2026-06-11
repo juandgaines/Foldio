@@ -532,10 +532,10 @@ private fun stubItem(
     updatedAt = kotlin.time.Instant.fromEpochSeconds(1_700_001_000L),
 )
 
-internal object NoOpDownloadDao : com.plcoding.foldio.downloads.data.database.DownloadDao {
-    override suspend fun upsert(entity: com.plcoding.foldio.downloads.data.database.DownloadEntity) = Unit
-    override fun observeAll() = kotlinx.coroutines.flow.flowOf(emptyList<com.plcoding.foldio.downloads.data.database.DownloadEntity>())
-    override suspend fun byFileId(fileId: String): com.plcoding.foldio.downloads.data.database.DownloadEntity? = null
+internal object NoOpDownloadDao : com.plcoding.foldio.core.database.DownloadDao {
+    override suspend fun upsert(entity: com.plcoding.foldio.core.database.DownloadEntity) = Unit
+    override fun observeAll() = kotlinx.coroutines.flow.flowOf(emptyList<com.plcoding.foldio.core.database.DownloadEntity>())
+    override suspend fun byFileId(fileId: String): com.plcoding.foldio.core.database.DownloadEntity? = null
     override suspend fun touchLastAccessed(fileId: String, timestamp: Long) = Unit
     override suspend fun updateDisplayNameIfPresent(fileId: String, displayName: String) = Unit
     override suspend fun delete(fileId: String) = Unit
@@ -555,11 +555,11 @@ internal object NoOpDownloadRepository : com.plcoding.foldio.downloads.domain.Do
 // gate. These SyncEventDispatcher tests never pin a file (NoOpDownloadDao.byFileId
 // returns null), so the gate returns at step 1 and these are never actually
 // invoked — they only need to be resolvable.
-internal object NoOpRefreshBudgetDao : com.plcoding.foldio.downloads.data.database.RefreshBudgetDao {
-    override suspend fun upsert(entity: com.plcoding.foldio.downloads.data.database.RefreshBudgetEntity) = Unit
-    override suspend fun pending(): List<com.plcoding.foldio.downloads.data.database.RefreshBudgetEntity> = emptyList()
-    override fun observePending() = kotlinx.coroutines.flow.flowOf(emptyList<com.plcoding.foldio.downloads.data.database.RefreshBudgetEntity>())
-    override suspend fun byFileId(fileId: String): com.plcoding.foldio.downloads.data.database.RefreshBudgetEntity? = null
+internal object NoOpRefreshBudgetDao : com.plcoding.foldio.core.database.RefreshBudgetDao {
+    override suspend fun upsert(entity: com.plcoding.foldio.core.database.RefreshBudgetEntity) = Unit
+    override suspend fun pending(): List<com.plcoding.foldio.core.database.RefreshBudgetEntity> = emptyList()
+    override fun observePending() = kotlinx.coroutines.flow.flowOf(emptyList<com.plcoding.foldio.core.database.RefreshBudgetEntity>())
+    override suspend fun byFileId(fileId: String): com.plcoding.foldio.core.database.RefreshBudgetEntity? = null
     override suspend fun markDone(fileId: String, lastRefreshAt: Long) = Unit
     override suspend fun delete(fileId: String) = Unit
 }
