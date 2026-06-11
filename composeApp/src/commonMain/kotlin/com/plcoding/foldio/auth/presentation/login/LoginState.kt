@@ -14,8 +14,8 @@ data class LoginState(
     // Inline error banner shown above the form for credential failures
     // (UNAUTHORIZED, NOT_FOUND — anti-enumeration) per delta LOGIN-ERR-1.
     val inlineError: UiText? = null,
-    // Email-verification banner (the dedicated verify screen was removed): success/
-    // failure from the deep link, or pending after register. Mapped to UI in the screen.
+    // Email-verification result banner: success/failure from the deep-link verify
+    // (the result screen was removed). Mapped to UI in the screen.
     val emailVerifyOutcome: EmailVerifyOutcome? = null,
     // FIX-LOOP-4 #28: showBiometricEnrolmentPrompt removed. The enrolment
     // prompt is now a root-level overlay driven by BiometricEnrolmentSignal;

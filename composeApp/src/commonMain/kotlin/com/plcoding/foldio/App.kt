@@ -183,9 +183,23 @@ fun App() {
                                 // The signal owns the verifyEmail call + result
                                 // wiring; App.kt stays a pure delegator.
                                 emailVerificationSignal.verify(link.token)
-                                navController.navigate(LoginRoute) {
-                                    popUpTo<LoginRoute> { inclusive = true }
-                                    launchSingleTop = true
+                                // Only a logged-OUT user lands on Login where the
+                                // banner is shown + consumed. If the link arrives
+                                // while logged in, no LoginScreen mounts to clear
+                                // the signal — consume it here so it can't replay
+                                // on a later (unrelated) logout. Don't force-
+                                // navigate a logged-in user out of Home.
+                                val loggedIn = mainViewModel.uiState.value.let {
+                                    it is MainUiState.LoggedInUnlocked ||
+                                        it is MainUiState.LoggedInLocked
+                                }
+                                if (loggedIn) {
+                                    emailVerificationSignal.consume()
+                                } else {
+                                    navController.navigate(LoginRoute) {
+                                        popUpTo<LoginRoute> { inclusive = true }
+                                        launchSingleTop = true
+                                    }
                                 }
                             }
                             is AuthDeepLink.PasswordChangeConfirm -> {
