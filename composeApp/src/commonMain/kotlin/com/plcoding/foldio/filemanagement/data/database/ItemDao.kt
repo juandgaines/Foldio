@@ -118,25 +118,6 @@ interface ItemDao {
     @Query("SELECT * FROM items ORDER BY updatedAt DESC LIMIT :limit")
     suspend fun getRecents(limit: Int): List<ItemEntity>
 
-    /**
-     * Items the user has made available offline — those with a COMPLETED row in
-     * the `downloads` table — joined to their full cached metadata. Reactive so
-     * Home's "Available offline" section updates as pins land / are evicted;
-     * newest-pinned first (`downloads.createdAt`), capped at [limit]. The
-     * `'COMPLETED'` literal matches `DownloadState.COMPLETED.name` (kept as a
-     * SQL literal so the filemanagement layer doesn't import the downloads enum).
-     */
-    @Query(
-        """
-        SELECT items.* FROM items
-        INNER JOIN downloads ON downloads.fileId = items.id
-        WHERE downloads.state = 'COMPLETED'
-        ORDER BY downloads.createdAt DESC
-        LIMIT :limit
-        """,
-    )
-    fun observeOfflineAvailableItems(limit: Int): Flow<List<ItemEntity>>
-
     @Upsert
     suspend fun upsertAll(items: List<ItemEntity>)
 

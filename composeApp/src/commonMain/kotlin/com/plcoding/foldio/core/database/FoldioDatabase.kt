@@ -6,6 +6,7 @@ import androidx.room.RoomDatabase
 import androidx.room.RoomDatabaseConstructor
 import com.plcoding.foldio.conflicts.data.database.ConflictDao
 import com.plcoding.foldio.conflicts.data.database.ConflictEntity
+import com.plcoding.foldio.core.database.offline.OfflineFilesDao
 import com.plcoding.foldio.core.database.pagination.RemoteKeysDao
 import com.plcoding.foldio.core.database.pagination.RemoteKeysEntity
 import com.plcoding.foldio.downloads.data.database.DownloadDao
@@ -49,6 +50,9 @@ abstract class FoldioDatabase : RoomDatabase() {
     abstract fun refreshBudgetDao(): RefreshBudgetDao
     abstract fun versionDao(): VersionDao
     abstract fun editEnvelopeDao(): EditEnvelopeDao
+
+    /** Cross-entity reads spanning items + downloads (core/database). */
+    abstract fun offlineFilesDao(): OfflineFilesDao
 }
 
 @Suppress("NO_ACTUAL_FOR_EXPECT")

@@ -195,8 +195,8 @@ internal class FileRepositoryImpl(
         itemDao.getById(id)?.toDomain()
 
     override fun observeOfflineAvailableItems(limit: Int): Flow<List<Item>> =
-        itemDao.observeOfflineAvailableItems(limit)
-            .map { rows -> rows.map { it.toDomain() } }
+        database.offlineFilesDao().observeOfflineAvailableItems(limit)
+            .map { rows -> rows.mapNotNull { it.item?.toDomain() } }
 
     override suspend fun getRecents(
         limit: Int,
