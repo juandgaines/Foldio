@@ -17,6 +17,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -53,8 +57,10 @@ import org.jetbrains.compose.resources.stringResource
 // Variant map (matches HomeBody's `when (deviceConfig)`):
 //   MOBILE_LANDSCAPE                          -> two-pane (left storage card +
 //                                                right scrolling list, ~3 rows)
-//   TABLET_LANDSCAPE / TABLET_PORTRAIT /      -> single column, ~6 rows
-//   DESKTOP / MOBILE_PORTRAIT                    (matches HomeBody's HomeSinglePane)
+//   TABLET_LANDSCAPE / DESKTOP                -> full-width storage card + header,
+//                                                then a 2-column row grid (~6 rows)
+//   TABLET_PORTRAIT / MOBILE_PORTRAIT         -> single column, ~6 rows
+//                                                (matches HomeBody's HomeSinglePane)
 //
 // All placeholder rectangles draw a flat `surfaceVariant` fill with
 // `Modifier.foldioShimmer()` overlaid (the shimmer modifier short-circuits in
@@ -95,12 +101,14 @@ fun HomeSkeleton(
     ) {
         when (deviceConfig) {
             DeviceConfiguration.MOBILE_LANDSCAPE -> MobileLandscapeSkeleton()
-            // TABLET_LANDSCAPE groups with TABLET_PORTRAIT/DESKTOP exactly as
-            // HomeBody does (single pane) — a 2-column skeleton here would shift
-            // the layout when the single-column body paints.
+            // Item #4 — TABLET_LANDSCAPE / DESKTOP render a full-width storage
+            // card + header then a 2-column grid of row skeletons, mirroring
+            // HomeBody's [HomeTabletLandscape] so the skeleton-to-data swap
+            // doesn't shift the page. TABLET_PORTRAIT stays single-pane (its
+            // body is single-column).
             DeviceConfiguration.TABLET_LANDSCAPE,
-            DeviceConfiguration.TABLET_PORTRAIT,
-            DeviceConfiguration.DESKTOP -> SinglePaneSkeleton(rowCount = 6)
+            DeviceConfiguration.DESKTOP -> TabletLandscapeSkeleton(rowCount = 6)
+            DeviceConfiguration.TABLET_PORTRAIT -> SinglePaneSkeleton(rowCount = 6)
             DeviceConfiguration.MOBILE_PORTRAIT -> SinglePaneSkeleton(rowCount = 6)
         }
     }
@@ -132,6 +140,40 @@ private fun SinglePaneSkeleton(rowCount: Int) {
             RowCardSkeleton(
                 titleWidthFraction = rowTitleFraction(index),
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+            )
+        }
+    }
+}
+
+/**
+ * Tablet-landscape / desktop variant (Item #4): a full-width ROW storage card
+ * and section header span both columns (`maxLineSpan`), then [rowCount] row
+ * skeletons flow as a 2-column grid. Mirrors [HomeTabletLandscape].
+ */
+@Composable
+private fun TabletLandscapeSkeleton(rowCount: Int) {
+    LazyVerticalGrid(
+        columns = GridCells.Fixed(2),
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        item(key = "skeleton-storage", span = { GridItemSpan(maxLineSpan) }) {
+            StorageCardSkeleton(
+                layout = StorageCardSkeletonLayout.ROW,
+                modifier = Modifier.padding(top = 8.dp),
+            )
+        }
+        item(key = "skeleton-header", span = { GridItemSpan(maxLineSpan) }) {
+            SectionHeaderSkeleton(
+                showTrailing = true,
+                modifier = Modifier.padding(vertical = 4.dp),
+            )
+        }
+        items(rowCount) { index ->
+            RowCardSkeleton(
+                titleWidthFraction = rowTitleFraction(index),
             )
         }
     }
