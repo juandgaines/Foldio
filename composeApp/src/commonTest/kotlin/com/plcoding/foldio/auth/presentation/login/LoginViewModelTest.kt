@@ -64,7 +64,7 @@ class LoginViewModelTest {
                 masterKeyStore,
                 com.plcoding.foldio.core.logging.KermitFoldioLogger(),
             ),
-        emailVerificationSignal: EmailVerificationSignal = EmailVerificationSignal(),
+        emailVerificationSignal: EmailVerificationSignal = EmailVerificationSignal(authRepository),
         settingsPreferences: SettingsPreferences = FakeSettingsPreferencesForLogin(),
     ) = LoginViewModel(
         authRepository = authRepository,
@@ -117,7 +117,7 @@ class LoginViewModelTest {
 
     @Test
     fun `signal Success surfaces a Success verify outcome in state`() = runTest {
-        val signal = EmailVerificationSignal()
+        val signal = EmailVerificationSignal(FakeAuthRepository())
         signal.set(EmailVerifyOutcome.Success)
 
         val viewModel = createViewModel(emailVerificationSignal = signal)
@@ -128,7 +128,7 @@ class LoginViewModelTest {
 
     @Test
     fun `signal Pending surfaces a Pending verify outcome carrying the email`() = runTest {
-        val signal = EmailVerificationSignal()
+        val signal = EmailVerificationSignal(FakeAuthRepository())
         signal.set(EmailVerifyOutcome.Pending("new@example.com"))
 
         val viewModel = createViewModel(emailVerificationSignal = signal)
@@ -142,7 +142,7 @@ class LoginViewModelTest {
 
     @Test
     fun `OnDismissVerifyBanner clears the outcome and consumes the signal`() = runTest {
-        val signal = EmailVerificationSignal()
+        val signal = EmailVerificationSignal(FakeAuthRepository())
         signal.set(EmailVerifyOutcome.Failure)
         val viewModel = createViewModel(emailVerificationSignal = signal)
         runCurrent()

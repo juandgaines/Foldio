@@ -26,16 +26,12 @@ import androidx.navigation.NavDestination.Companion.hierarchy
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
-import com.plcoding.foldio.auth.domain.AuthRepository
 import com.plcoding.foldio.auth.domain.BiometricEnrolmentSignal
 import com.plcoding.foldio.auth.domain.EmailVerificationSignal
-import com.plcoding.foldio.auth.domain.EmailVerifyOutcome
 import com.plcoding.foldio.auth.domain.SessionEvent
 import com.plcoding.foldio.auth.domain.SessionEventBus
 import com.plcoding.foldio.auth.platform.AuthDeepLink
 import com.plcoding.foldio.auth.platform.AuthDeepLinkRouter
-import com.plcoding.foldio.core.domain.util.onFailure
-import com.plcoding.foldio.core.domain.util.onSuccess
 import com.plcoding.foldio.auth.presentation.biometric.BiometricEnrolmentDialog
 import com.plcoding.foldio.core.designsystem.components.FoldioLoadingIndicator
 import com.plcoding.foldio.core.presentation.batch.GlobalBatchUploadSheetHost
@@ -179,19 +175,14 @@ fun App() {
                 // screen loads with the token in its savedStateHandle.
                 val notificationsRationalePrefs = koinInject<NotificationsRationalePreferences>()
                 val deepLinkRouter = koinInject<AuthDeepLinkRouter>()
-                val authRepository = koinInject<AuthRepository>()
                 val emailVerificationSignal = koinInject<EmailVerificationSignal>()
                 LaunchedEffect(navController, deepLinkRouter) {
                     deepLinkRouter.events.collect { link ->
                         when (link) {
                             is AuthDeepLink.EmailVerify -> {
-                                authRepository.verifyEmail(link.token)
-                                    .onSuccess {
-                                        emailVerificationSignal.set(EmailVerifyOutcome.Success)
-                                    }
-                                    .onFailure {
-                                        emailVerificationSignal.set(EmailVerifyOutcome.Failure)
-                                    }
+                                // The signal owns the verifyEmail call + result
+                                // wiring; App.kt stays a pure delegator.
+                                emailVerificationSignal.verify(link.token)
                                 navController.navigate(LoginRoute) {
                                     popUpTo<LoginRoute> { inclusive = true }
                                     launchSingleTop = true

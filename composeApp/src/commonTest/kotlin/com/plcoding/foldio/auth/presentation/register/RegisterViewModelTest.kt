@@ -46,7 +46,7 @@ class RegisterViewModelTest {
     private fun createViewModel(
         authRepository: FakeAuthRepository = FakeAuthRepository(),
         networkObserver: FakeNetworkObserver = FakeNetworkObserver(initial = true),
-        emailVerificationSignal: EmailVerificationSignal = EmailVerificationSignal(),
+        emailVerificationSignal: EmailVerificationSignal = EmailVerificationSignal(authRepository),
     ) = RegisterViewModel(
         authRepository = authRepository,
         emailVerificationSignal = emailVerificationSignal,
@@ -147,7 +147,7 @@ class RegisterViewModelTest {
                 ),
             )
         }
-        val signal = EmailVerificationSignal()
+        val signal = EmailVerificationSignal(repository)
         val viewModel = createViewModel(
             authRepository = repository,
             emailVerificationSignal = signal,
