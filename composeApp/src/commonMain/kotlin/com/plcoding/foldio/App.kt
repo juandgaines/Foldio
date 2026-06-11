@@ -53,14 +53,11 @@ import com.plcoding.foldio.navigation.OnboardingRoute
 import com.plcoding.foldio.navigation.PasswordChangeConfirmRoute
 import com.plcoding.foldio.navigation.RecentsRoute
 import com.plcoding.foldio.navigation.SettingsRoute
-import com.plcoding.foldio.navigation.SyncDot
 import com.plcoding.foldio.navigation.SyncRoute
 import com.plcoding.foldio.navigation.authNavGraph
 import com.plcoding.foldio.navigation.homeNavGraph
 import com.plcoding.foldio.settings.domain.SettingsPreferences
 import com.plcoding.foldio.settings.domain.ThemeMode
-import com.plcoding.foldio.sync.domain.SyncRepository
-import com.plcoding.foldio.sync.domain.SyncStatus
 import foldio.composeapp.generated.resources.Res
 import foldio.composeapp.generated.resources.error_auth_inactivity_expired
 import foldio.composeapp.generated.resources.error_auth_token_reuse
@@ -320,20 +317,12 @@ fun App() {
                 //   TopAppBar status-bar inset. NavigationBar (used by FoldioBottomBar)
                 //   already consumes the navigation-bar inset on its own, so gesture
                 //   nav still has the correct bottom clearance.
-                // SyncDot wiring (DSM-003 delta `nav` STATE_DRIFT). The Files tab
-                // surfaces a 6dp dot driven by `SyncRepository.status` so the user
-                // sees sync engine health without leaving their current screen.
-                // Mapping (non-OFFLINE/PAUSED -> Syncing, ERROR -> Failed,
-                // OFFLINE/PAUSED -> None) keeps the dot quiet during expected idle
-                // states (Wi-Fi gate, no network) and only flags real problems.
-                val syncRepository = koinInject<SyncRepository>()
-                val syncStatus by syncRepository.status.collectAsStateWithLifecycle()
-                val filesSyncDot = when (syncStatus) {
-                    SyncStatus.CONNECTING, SyncStatus.SYNCED -> SyncDot.Syncing
-                    SyncStatus.ERROR -> SyncDot.Failed
-                    SyncStatus.OFFLINE, SyncStatus.PAUSED -> SyncDot.None
-                }
-
+                //
+                // Issue #107-A: removed the Files-tab SyncDot wiring
+                // (syncRepository.status → filesSyncDot). The Files icon is now
+                // a plain icon with no badge per user request. The SyncDot enum,
+                // filesSyncDot parameter, and SyncStatusDotBadge composable have
+                // all been removed from FoldioBottomBar / FoldioNavigationRail.
                 Box(modifier = Modifier.fillMaxSize()) {
                     // PR #63 fix-loop-2 — adaptive chrome. Compact widths
                     // (phone portrait) keep the bottom bar; medium+ widths
@@ -371,7 +360,6 @@ fun App() {
                             ) {
                                 FoldioNavigationRail(
                                     navController = navController,
-                                    filesSyncDot = filesSyncDot,
                                     widthDp = deviceConfig.navigationRailWidth(),
                                 )
                                 NavHost(
@@ -406,7 +394,6 @@ fun App() {
                                 if (useBottomBar) {
                                     FoldioBottomBar(
                                         navController = navController,
-                                        filesSyncDot = filesSyncDot,
                                     )
                                 }
                             }

@@ -24,35 +24,26 @@ import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.currentBackStackEntryAsState
 
 /**
- * Sync-dot overlay for the Files tab per Figma `nav` (1052:763) `SyncDot`
- * sub-axis. None hides the dot, Syncing renders a primary dot, Failed renders
- * an error dot. The pulse animation is intentionally omitted in BottomBar to
- * avoid drawing the eye away from the active tab.
- */
-enum class SyncDot {
-    None,
-    Syncing,
-    Failed,
-}
-
-/**
  * 5-tab bottom navigation per Figma home section (755:3). Tab order:
  *   Home / Files / Recents / Sync / Settings
  *
  * PR #63 fix-loop-2 added the Sync tab (4th position). Item list lives in
  * [foldioNavItems] so this bar and [FoldioNavigationRail] stay in lock-step.
  *
- * - [filesSyncDot] surfaces a 6dp dot on the Files tab when the sync engine
- *   is actively pulling cached files (Syncing) or has hit a failure (Failed).
  * - [syncConflictCount] surfaces a small red dot on the Sync tab when one or
  *   more unresolved sync conflicts exist (count > 0). The dot is visual-only;
  *   wiring of the real conflict count is a follow-up — App.kt passes 0 today.
+ *
+ * Issue #107-A: the Files tab previously rendered a sync-status dot driven by
+ * [SyncRepository.status]. Per user request the Files icon is now just the
+ * icon with no badge. The [SyncDot] enum, the [filesSyncDot] parameter, and
+ * the [SyncStatusDotBadge] private composable have all been removed. Only the
+ * Sync-tab conflict dot ([syncConflictCount]) is retained.
  */
 @Composable
 fun FoldioBottomBar(
     navController: NavController,
     modifier: Modifier = Modifier,
-    filesSyncDot: SyncDot = SyncDot.None,
     syncConflictCount: Int = 0,
 ) {
     val navBackStackEntry by navController.currentBackStackEntryAsState()
@@ -64,16 +55,33 @@ fun FoldioBottomBar(
         items = foldioNavItems,
         selectedItem = selectedItem,
         onItemClick = { item ->
+            // Issue #107-B: intermittent Home-tab no-op from inside Files.
+            //
+            // Root cause: the previous code used `launchSingleTop = true`
+            // unconditionally. When the user taps Home from FileBrowserRoute,
+            // `popUpTo(HomeRoute.id)` pops FileBrowserRoute and exposes
+            // HomeRoute as the current back-stack top. The subsequent
+            // `navigate(HomeRoute) { launchSingleTop = true }` then sees
+            // HomeRoute ALREADY at the top and silently reuses the existing
+            // back-stack entry — no new navigation event fires, so the NavHost
+            // does not re-render and the user perceives the tap as a no-op.
+            //
+            // Fix: only set `launchSingleTop = true` when the user is
+            // tapping the ALREADY-SELECTED tab (to prevent stacking duplicate
+            // entries for the same tab). For cross-tab navigation (e.g.
+            // Files → Home), `launchSingleTop = false` lets Navigation push
+            // a fresh entry even if the destination exists on the stack,
+            // guaranteeing that the NavHost transitions to it visibly.
+            val isCurrentTab = item == selectedItem
             navController.navigate(item.route) {
                 popUpTo(navController.graph.findStartDestination().id) {
                     saveState = true
                 }
-                launchSingleTop = true
+                launchSingleTop = isCurrentTab
                 restoreState = true
             }
         },
         modifier = modifier,
-        filesSyncDot = filesSyncDot,
         syncConflictCount = syncConflictCount,
     )
 }
@@ -90,7 +98,6 @@ fun FoldioBottomBar(
     selectedItem: FoldioNavItem?,
     onItemClick: (FoldioNavItem) -> Unit,
     modifier: Modifier = Modifier,
-    filesSyncDot: SyncDot = SyncDot.None,
     syncConflictCount: Int = 0,
 ) {
     NavigationBar(modifier = modifier) {
@@ -108,62 +115,32 @@ fun FoldioBottomBar(
         )
         items.forEach { item ->
             val selected = item == selectedItem
-            val showFilesSyncDot = item.label == "Files" && filesSyncDot != SyncDot.None
             val showSyncConflictDot = item.label == "Sync" && syncConflictCount > 0
             NavigationBarItem(
                 selected = selected,
                 onClick = { onItemClick(item) },
                 colors = itemColors,
                 icon = {
-                    when {
-                        showFilesSyncDot -> {
-                            BadgedBox(
-                                badge = { SyncStatusDotBadge(filesSyncDot) },
-                            ) {
-                                Icon(
-                                    imageVector = item.icon,
-                                    contentDescription = item.label,
-                                )
-                            }
-                        }
-                        showSyncConflictDot -> {
-                            BadgedBox(
-                                badge = { ConflictDotBadge() },
-                            ) {
-                                Icon(
-                                    imageVector = item.icon,
-                                    contentDescription = item.label,
-                                )
-                            }
-                        }
-                        else -> {
+                    if (showSyncConflictDot) {
+                        BadgedBox(
+                            badge = { ConflictDotBadge() },
+                        ) {
                             Icon(
                                 imageVector = item.icon,
                                 contentDescription = item.label,
                             )
                         }
+                    } else {
+                        Icon(
+                            imageVector = item.icon,
+                            contentDescription = item.label,
+                        )
                     }
                 },
                 label = { Text(text = item.label) },
             )
         }
     }
-}
-
-@Composable
-private fun SyncStatusDotBadge(state: SyncDot) {
-    val color = when (state) {
-        SyncDot.None -> return
-        SyncDot.Syncing -> MaterialTheme.colorScheme.primary
-        SyncDot.Failed -> MaterialTheme.colorScheme.error
-    }
-    Box(
-        modifier = Modifier
-            .size(6.dp)
-            .clip(CircleShape)
-            .background(color),
-        contentAlignment = Alignment.Center,
-    ) {}
 }
 
 @Composable

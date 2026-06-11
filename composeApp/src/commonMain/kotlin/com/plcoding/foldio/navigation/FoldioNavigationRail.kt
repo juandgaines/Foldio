@@ -37,14 +37,17 @@ import androidx.navigation.compose.currentBackStackEntryAsState
  * bar.
  *
  * Behaviour mirrors the bottom bar:
- * - [filesSyncDot] shows a colored dot on the Files tab when sync is active.
  * - [syncConflictCount] shows a red dot on the Sync tab when count > 0.
+ *
+ * Issue #107-A: the Files tab previously rendered a sync-status dot
+ * ([SyncDot] / [filesSyncDot]). Removed per user request — the Files icon
+ * is now just the icon with no badge. The Sync-tab conflict dot
+ * ([syncConflictCount]) is retained.
  */
 @Composable
 fun FoldioNavigationRail(
     navController: NavController,
     modifier: Modifier = Modifier,
-    filesSyncDot: SyncDot = SyncDot.None,
     syncConflictCount: Int = 0,
     widthDp: Dp = 80.dp,
 ) {
@@ -57,16 +60,23 @@ fun FoldioNavigationRail(
         items = foldioNavItems,
         selectedItem = selectedItem,
         onItemClick = { item ->
+            // Issue #107-B: mirrors the fix in FoldioBottomBar — only set
+            // launchSingleTop = true for same-tab re-taps. Cross-tab navigation
+            // (e.g. Files → Home) must use launchSingleTop = false so that
+            // after popUpTo exposes HomeRoute at the top of the back stack,
+            // Navigation still fires a real nav event rather than silently
+            // reusing the existing entry. See FoldioBottomBar KDoc for the
+            // full root-cause explanation.
+            val isCurrentTab = item == selectedItem
             navController.navigate(item.route) {
                 popUpTo(navController.graph.findStartDestination().id) {
                     saveState = true
                 }
-                launchSingleTop = true
+                launchSingleTop = isCurrentTab
                 restoreState = true
             }
         },
         modifier = modifier,
-        filesSyncDot = filesSyncDot,
         syncConflictCount = syncConflictCount,
         widthDp = widthDp,
     )
@@ -85,7 +95,6 @@ fun FoldioNavigationRail(
     selectedItem: FoldioNavItem?,
     onItemClick: (FoldioNavItem) -> Unit,
     modifier: Modifier = Modifier,
-    filesSyncDot: SyncDot = SyncDot.None,
     syncConflictCount: Int = 0,
     widthDp: Dp = 80.dp,
 ) {
@@ -104,40 +113,26 @@ fun FoldioNavigationRail(
         )
         items.forEach { item ->
             val selected = item == selectedItem
-            val showFilesSyncDot = item.label == "Files" && filesSyncDot != SyncDot.None
             val showSyncConflictDot = item.label == "Sync" && syncConflictCount > 0
             NavigationRailItem(
                 selected = selected,
                 onClick = { onItemClick(item) },
                 colors = itemColors,
                 icon = {
-                    when {
-                        showFilesSyncDot -> {
-                            BadgedBox(
-                                badge = { RailSyncStatusDotBadge(filesSyncDot) },
-                            ) {
-                                Icon(
-                                    imageVector = item.icon,
-                                    contentDescription = item.label,
-                                )
-                            }
-                        }
-                        showSyncConflictDot -> {
-                            BadgedBox(
-                                badge = { RailConflictDotBadge() },
-                            ) {
-                                Icon(
-                                    imageVector = item.icon,
-                                    contentDescription = item.label,
-                                )
-                            }
-                        }
-                        else -> {
+                    if (showSyncConflictDot) {
+                        BadgedBox(
+                            badge = { RailConflictDotBadge() },
+                        ) {
                             Icon(
                                 imageVector = item.icon,
                                 contentDescription = item.label,
                             )
                         }
+                    } else {
+                        Icon(
+                            imageVector = item.icon,
+                            contentDescription = item.label,
+                        )
                     }
                 },
                 label = {
@@ -159,22 +154,6 @@ fun FoldioNavigationRail(
             )
         }
     }
-}
-
-@Composable
-private fun RailSyncStatusDotBadge(state: SyncDot) {
-    val color = when (state) {
-        SyncDot.None -> return
-        SyncDot.Syncing -> MaterialTheme.colorScheme.primary
-        SyncDot.Failed -> MaterialTheme.colorScheme.error
-    }
-    Box(
-        modifier = Modifier
-            .size(6.dp)
-            .clip(CircleShape)
-            .background(color),
-        contentAlignment = Alignment.Center,
-    ) {}
 }
 
 @Composable

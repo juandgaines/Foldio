@@ -15,7 +15,6 @@ import com.plcoding.foldio.core.designsystem.components.FoldioBrandTopBar
 import com.plcoding.foldio.core.designsystem.theme.FoldioTheme
 import com.plcoding.foldio.navigation.FoldioBottomBar
 import com.plcoding.foldio.navigation.FoldioNavigationRail
-import com.plcoding.foldio.navigation.SyncDot
 import com.plcoding.foldio.navigation.foldioNavItems
 
 // ---------------------------------------------------------------------------
@@ -27,6 +26,10 @@ import com.plcoding.foldio.navigation.foldioNavItems
 //
 // Uses the stateless overloads (items + selectedItem + onItemClick) so the
 // screenshot source set doesn't have to pull in the nav-compose runtime.
+//
+// Issue #107-A: removed SyncDot / filesSyncDot from previews — the Files tab
+// no longer renders a sync-status dot. Goldens for the conflict-dot previews
+// now only exercise the Sync-tab red dot.
 // ---------------------------------------------------------------------------
 
 @Composable
@@ -123,7 +126,6 @@ fun FoldioBottomBarSyncConflictPreview() {
             selectedItem = foldioNavItems.first(),
             onItemClick = {},
             syncConflictCount = 3,
-            filesSyncDot = SyncDot.Syncing,
         )
     }
 }
@@ -163,7 +165,6 @@ fun FoldioNavigationRailSyncConflictPreview() {
             selectedItem = foldioNavItems.first(),
             onItemClick = {},
             syncConflictCount = 2,
-            filesSyncDot = SyncDot.Failed,
         )
     }
 }
