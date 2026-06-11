@@ -16,6 +16,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -234,8 +238,16 @@ private fun HomeBody(
                 state = state,
                 onAction = onAction,
             )
+            // Item #4 — tablet landscape lays the Recents list out as a
+            // 2-column grid (per Figma `1080:1159`): the storage card + "Recent"
+            // header span the full width, then recents flow two-per-row. DESKTOP
+            // shares this wider treatment. The skeleton ([HomeSkeleton]) mirrors
+            // the same span pattern so the load-to-data swap doesn't shift.
             DeviceConfiguration.TABLET_LANDSCAPE,
-            DeviceConfiguration.DESKTOP,
+            DeviceConfiguration.DESKTOP -> HomeTabletLandscape(
+                state = state,
+                onAction = onAction,
+            )
             DeviceConfiguration.TABLET_PORTRAIT -> HomeSinglePane(
                 state = state,
                 onAction = onAction,
@@ -333,6 +345,54 @@ private fun HomeSinglePane(
             RecentSectionHeader(onAction = onAction)
         }
         recentsItems(
+            state = state,
+            onAction = onAction,
+        )
+    }
+}
+
+/**
+ * Tablet-landscape (and desktop) variant — Item #4. The storage card +
+ * breakdown, the operations pill and the "Recent" section header span the full
+ * content width, then the Recents list flows as a **2-column grid** (per Figma
+ * `1080:1159`). Implemented with a single [LazyVerticalGrid] so the whole
+ * surface scrolls as one and the full-width header blocks are emitted as
+ * `maxLineSpan` items. [HomeSkeleton]'s tablet-landscape variant mirrors this
+ * exact span pattern so the skeleton-to-data swap doesn't shift the page.
+ */
+@Composable
+private fun HomeTabletLandscape(
+    state: HomeState,
+    onAction: (HomeAction) -> Unit,
+) {
+    LazyVerticalGrid(
+        columns = GridCells.Fixed(2),
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        item(key = "tablet-storage", span = { GridItemSpan(maxLineSpan) }) {
+            Column {
+                StorageSection(
+                    state = state,
+                    breakdownLayout = StorageBreakdownLayout.TABLET,
+                )
+                if (state.activeOperationsCount > 0) {
+                    Spacer(modifier = Modifier.height(14.dp))
+                    FoldioOperationsPill(
+                        state = OperationsPillState.ACTIVE,
+                        activeCount = state.activeOperationsCount,
+                        onClick = { onAction(HomeAction.OnOperationsPillClick) },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+        }
+        item(key = "tablet-recents-header", span = { GridItemSpan(maxLineSpan) }) {
+            RecentSectionHeader(onAction = onAction)
+        }
+        recentsGridItems(
             state = state,
             onAction = onAction,
         )
@@ -469,6 +529,47 @@ private fun androidx.compose.foundation.lazy.LazyListScope.recentsItems(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 24.dp),
+            )
+        }
+    } else {
+        items(
+            items = state.recentFiles,
+            key = { it.id },
+        ) { item ->
+            FileItemRow(
+                icon = {
+                    FileTypeIcon(
+                        isFolder = item.type == FileType.FOLDER,
+                        extension = item.name.substringAfterLast('.', ""),
+                    )
+                },
+                name = item.name,
+                metadata = formatRelativeTime(item.updatedAt),
+                onClick = { onAction(HomeAction.OnFileClick(item)) },
+                onOverflowClick = { onAction(HomeAction.OnItemOverflowClick(item)) },
+                onLongPress = { onAction(HomeAction.OnItemLongPress(item)) },
+            )
+        }
+    }
+}
+
+/**
+ * 2-column-grid analogue of [recentsItems] for [HomeTabletLandscape]. The empty
+ * state spans the full grid width (`maxLineSpan`); populated rows each occupy
+ * one cell so they flow two-per-row. Row content is identical to the single-
+ * column variant so behaviour (click / overflow / long-press) stays consistent.
+ */
+private fun androidx.compose.foundation.lazy.grid.LazyGridScope.recentsGridItems(
+    state: HomeState,
+    onAction: (HomeAction) -> Unit,
+) {
+    if (state.recentFiles.isEmpty() && !state.isLoading) {
+        item(key = "recents-empty", span = { GridItemSpan(maxLineSpan) }) {
+            RecentsEmptyState(
+                onAction = onAction,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 24.dp),
             )
         }
     } else {
