@@ -280,7 +280,7 @@ fun App() {
                                     }
                                 }
                                 RoutingTarget.AuthLogin -> {
-                                    // U8 (#222): don't pre-empt the password-change
+                                    // Don't pre-empt the password-change
                                     // confirm success screen. confirmPasswordChange()
                                     // clears the session on success, which flips the
                                     // routing target to AuthLogin — but the user must
