@@ -1,0 +1,133 @@
+package com.plcoding.foldio.auth.data
+
+import com.plcoding.foldio.auth.test.FakeAppLifecycleObserver
+import com.plcoding.foldio.auth.test.FakeMasterKeyVault
+import com.plcoding.foldio.core.domain.crypto.MasterKey
+import com.plcoding.foldio.core.domain.time.TimeProvider
+import com.plcoding.foldio.settings.domain.AutoLockTimeout
+import com.plcoding.foldio.settings.domain.SettingsPreferences
+import com.plcoding.foldio.settings.domain.ThemeMode
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class AutoLockControllerTest {
+
+    private fun masterKey() = MasterKey(ByteArray(MasterKey.BYTES) { it.toByte() })
+
+    @Test
+    fun `IMMEDIATE locks the vault as soon as the app backgrounds`() = runTest {
+        val lifecycle = FakeAppLifecycleObserver(initial = true)
+        val vault = FakeMasterKeyVault().apply { set(masterKey()) }
+        controller(lifecycle, vault, AutoLockTimeout.IMMEDIATE, now = { 0L })
+        runCurrent()
+
+        lifecycle.setInForeground(false)
+        runCurrent()
+
+        assertEquals(1, vault.clearCallCount)
+    }
+
+    @Test
+    fun `NEVER never locks the vault`() = runTest {
+        val lifecycle = FakeAppLifecycleObserver(initial = true)
+        val vault = FakeMasterKeyVault().apply { set(masterKey()) }
+        controller(lifecycle, vault, AutoLockTimeout.NEVER, now = { 0L })
+        runCurrent()
+
+        lifecycle.setInForeground(false)
+        runCurrent()
+        lifecycle.setInForeground(true)
+        runCurrent()
+
+        assertEquals(0, vault.clearCallCount)
+    }
+
+    @Test
+    fun `timed window locks on return when elapsed exceeds the timeout`() = runTest {
+        val lifecycle = FakeAppLifecycleObserver(initial = true)
+        val vault = FakeMasterKeyVault().apply { set(masterKey()) }
+        var now = 0L
+        controller(lifecycle, vault, AutoLockTimeout.ONE_MINUTE, now = { now })
+        runCurrent()
+
+        now = 0L
+        lifecycle.setInForeground(false) // backgrounded at t=0
+        runCurrent()
+
+        now = 2 * 60_000L // 2 minutes later
+        lifecycle.setInForeground(true) // returns to foreground
+        runCurrent()
+
+        assertEquals(1, vault.clearCallCount)
+    }
+
+    @Test
+    fun `timed window does NOT lock when elapsed is within the timeout`() = runTest {
+        val lifecycle = FakeAppLifecycleObserver(initial = true)
+        val vault = FakeMasterKeyVault().apply { set(masterKey()) }
+        var now = 0L
+        controller(lifecycle, vault, AutoLockTimeout.ONE_MINUTE, now = { now })
+        runCurrent()
+
+        now = 0L
+        lifecycle.setInForeground(false)
+        runCurrent()
+
+        now = 30_000L // 30s < 1min
+        lifecycle.setInForeground(true)
+        runCurrent()
+
+        assertEquals(0, vault.clearCallCount)
+    }
+
+    @Test
+    fun `cold-start initial background does not lock before any foreground`() = runTest {
+        // Lifecycle starts backgrounded (no scene shown yet). The seenForeground
+        // guard must prevent treating process launch as a background even under
+        // IMMEDIATE.
+        val lifecycle = FakeAppLifecycleObserver(initial = false)
+        val vault = FakeMasterKeyVault()
+        controller(lifecycle, vault, AutoLockTimeout.IMMEDIATE, now = { 0L })
+        runCurrent()
+
+        assertEquals(0, vault.clearCallCount)
+    }
+
+    // region helpers
+
+    private fun kotlinx.coroutines.test.TestScope.controller(
+        lifecycle: FakeAppLifecycleObserver,
+        vault: FakeMasterKeyVault,
+        timeout: AutoLockTimeout,
+        now: () -> Long,
+    ) = AutoLockController(
+        appLifecycleObserver = lifecycle,
+        settingsPreferences = FakeSettingsPreferences(timeout),
+        masterKeyVault = vault,
+        timeProvider = TimeProvider { now() },
+        scope = backgroundScope,
+    )
+
+    private class FakeSettingsPreferences(
+        timeout: AutoLockTimeout,
+    ) : SettingsPreferences {
+        private val autoLock = MutableStateFlow(timeout)
+        override val themeMode: Flow<ThemeMode> = MutableStateFlow(ThemeMode.SYSTEM)
+        override val autoLockTimeout: Flow<AutoLockTimeout> = autoLock.asStateFlow()
+        override val userOptedOutOfBiometric: Flow<Boolean> = MutableStateFlow(false)
+        override suspend fun setThemeMode(mode: ThemeMode) = Unit
+        override suspend fun setAutoLockTimeout(timeout: AutoLockTimeout) {
+            autoLock.value = timeout
+        }
+        override suspend fun setUserOptedOutOfBiometric(optedOut: Boolean) = Unit
+    }
+
+    // endregion
+}

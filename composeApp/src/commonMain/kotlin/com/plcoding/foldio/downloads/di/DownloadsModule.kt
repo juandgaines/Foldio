@@ -3,15 +3,19 @@ package com.plcoding.foldio.downloads.di
 import com.plcoding.foldio.core.data.crypto.DefaultFileDecryptor
 import com.plcoding.foldio.core.database.FoldioDatabase
 import com.plcoding.foldio.core.domain.crypto.FileDecryptor
+import com.plcoding.foldio.core.domain.session.SessionCleanupParticipant
 import com.plcoding.foldio.downloads.data.DefaultFileContentResolver
 import com.plcoding.foldio.downloads.data.DownloadApiService
 import com.plcoding.foldio.downloads.data.DownloadRepositoryImpl
+import com.plcoding.foldio.downloads.data.DownloadSessionCleanup
 import com.plcoding.foldio.downloads.data.RefreshBandwidthStore
 import com.plcoding.foldio.downloads.domain.DownloadRepository
 import com.plcoding.foldio.downloads.domain.FileContentResolver
 import com.plcoding.foldio.downloads.presentation.offline.OfflineFilesViewModel
 import org.koin.core.module.Module
+import org.koin.core.module.dsl.singleOf
 import org.koin.core.module.dsl.viewModelOf
+import org.koin.dsl.bind
 import org.koin.dsl.module
 
 /**
@@ -38,6 +42,7 @@ val downloadsModule: Module = module {
         )
     }
     single { DownloadApiService(httpClient = get()) }
+    singleOf(::DownloadSessionCleanup) bind SessionCleanupParticipant::class
 
     // W5b PR2 — BackgroundDownloadScheduler is a platform-only binding, bound in
     // PlatformModule.android/ios (same convention as BackgroundUploadScheduler /

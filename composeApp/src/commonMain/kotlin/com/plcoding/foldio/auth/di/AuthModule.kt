@@ -5,6 +5,7 @@ import com.plcoding.foldio.auth.data.AuthApiService
 import com.plcoding.foldio.auth.data.AuthRepositoryImpl
 import com.plcoding.foldio.auth.data.DataStoreKdfParamsCache
 import com.plcoding.foldio.auth.data.KdfParamsCache
+import com.plcoding.foldio.auth.data.AutoLockController
 import com.plcoding.foldio.auth.data.SessionManagerImpl
 import com.plcoding.foldio.auth.domain.AuthRepository
 import com.plcoding.foldio.auth.domain.BiometricEnrolmentSignal
@@ -81,6 +82,20 @@ val authModule = module {
     // depend on the abstraction.
     single<MasterKeyVault> { InMemoryMasterKeyVault() }
 
+    // Auto-lock consumer (#201). Eagerly created so it starts observing the
+    // shared AppLifecycleObserver immediately; re-locks the vault after the
+    // configured background window, and the root session gate handles the
+    // re-prompt.
+    single(createdAtStart = true) {
+        AutoLockController(
+            appLifecycleObserver = get(),
+            settingsPreferences = get(),
+            masterKeyVault = get(),
+            timeProvider = get(),
+            scope = get(qualifier = ApplicationScopeQualifier),
+        )
+    }
+
     // MasterKeyStore is bound by each platform module (PlatformModule.android.kt /
     // PlatformModule.ios.kt) because the actual class has a different constructor
     // signature on each platform.
@@ -95,7 +110,7 @@ val authModule = module {
             kdfParamsCache = get(),
             applicationScope = get(qualifier = ApplicationScopeQualifier),
             httpClient = get(),
-            uploadRepository = get(),
+            sessionCleanupParticipants = getAll(),
         )
     }
 

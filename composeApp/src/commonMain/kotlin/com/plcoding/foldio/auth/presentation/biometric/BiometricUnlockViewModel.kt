@@ -68,15 +68,11 @@ class BiometricUnlockViewModel(
             BiometricUnlockAction.OnUseBiometricClick -> unlockWithBiometric()
             BiometricUnlockAction.OnSignInDifferentAccountClick -> {
                 viewModelScope.launch {
-                    // Switching account: drop everything tied to the current
-                    // session so LoginScreen starts clean.
-                    masterKeyVault.clear()
-                    runCatching { masterKeyStore.clear() }
-                    // R5.2b: account switch is logout — Worker slot MUST be wiped
-                    // alongside [clear] to avoid a background upload scheduled under
-                    // the prior session decrypting content after the switch. ADR-011.
-                    runCatching { masterKeyStore.clearWorkerKey() }
-                    runCatching { sessionManager.clearSession() }
+                    // Account switch == logout: reuse the canonical teardown so it
+                    // matches Sign Out exactly — session-first ordering (ADR-006),
+                    // cancels all session Workers (uploads/downloads/refresh), clears
+                    // vault/store/Worker key, and revokes the refresh token server-side.
+                    authRepository.logout()
                     eventChannel.send(BiometricUnlockEvent.NavigateToLogin)
                 }
             }

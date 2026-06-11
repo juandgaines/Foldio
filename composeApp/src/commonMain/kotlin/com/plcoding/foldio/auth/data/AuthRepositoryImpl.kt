@@ -24,7 +24,7 @@ import com.plcoding.foldio.core.domain.util.Result
 import com.plcoding.foldio.core.domain.util.getOrElse
 import com.plcoding.foldio.core.domain.util.map
 import com.plcoding.foldio.core.domain.util.onSuccess
-import com.plcoding.foldio.upload.domain.UploadRepository
+import com.plcoding.foldio.core.domain.session.SessionCleanupParticipant
 import io.ktor.client.HttpClient
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.async
@@ -85,12 +85,8 @@ internal class AuthRepositoryImpl(
     // refreshTokens tries the stale refresh token and also 403's → user is
     // logged out in a loop. See `invalidateBearerCache` doc in TokenInterceptor.
     private val httpClient: HttpClient,
-    // R5.2c / ADR-011 — at every session-loss site we cancel in-flight upload
-    // Workers BEFORE wiping the master-key Worker slot. Reverse order risks a
-    // Worker on its next chunk read finding a missing key and surfacing as a
-    // real-looking failure; cancelling first lets Workers terminate
-    // cooperatively. Best-effort by `UploadRepository` contract.
-    private val uploadRepository: UploadRepository,
+    // Feature hooks that cancel session-scoped background Workers (uploads, downloads, refresh) before the master-key Worker slot is wiped (R5.2c / ADR-011).
+    private val sessionCleanupParticipants: List<SessionCleanupParticipant>,
 ) : AuthRepository {
 
     override suspend fun login(
@@ -353,17 +349,13 @@ internal class AuthRepositoryImpl(
             // so the cached entry is now stale and would force a /auth/params
             // re-fetch on next login anyway.
             val email = sessionManager.getEmail()
+            // Clear session before the vault (ADR-006): captured `email` survives, and routing never flashes a transient LoggedInLocked.
+            sessionManager.clearSession()
             masterKeyVault.clear()
             masterKeyStore.clear()
-            // R5.2c / ADR-011 — cancel in-flight upload Workers BEFORE wiping
-            // the Worker slot so they terminate cooperatively rather than
-            // hitting a missing key on the next chunk read.
-            uploadRepository.cancelAllUploads()
-            // R5.2b / ADR-011 — wipe the Worker slot too; the password rotation
-            // invalidates the old master-key wrap and the next foreground
-            // login will re-populate both slots.
+            // Cancel all key-reading Workers BEFORE wiping the Worker key slot so they stop cooperatively (R5.2c / ADR-011).
+            sessionCleanupParticipants.forEach { it.onSessionCleared() }
             masterKeyStore.clearWorkerKey()
-            sessionManager.clearSession()
             if (!email.isNullOrBlank()) {
                 kdfParamsCache.remove(email)
             }
@@ -373,41 +365,36 @@ internal class AuthRepositoryImpl(
 
     override suspend fun logout(): EmptyResult<DataError.Remote> {
         return applicationScope.async {
+            // Captured up front: the server logout attaches these explicitly
+            // (AuthApiService.logout) and the interceptor skips `/auth/`, so the
+            // network call has NO dependency on live session state — we are free
+            // to clear the session before issuing it.
             val accessToken = sessionManager.getAccessToken()
             val refreshToken = sessionManager.getRefreshToken()
             val email = sessionManager.getEmail()
 
-            // Always clear the master key first — even if we can't reach the
-            // server, the user wants to log out locally; leaving the master key
-            // in memory would defeat that.
+            // Clear session first: routing short-circuits on !isLoggedIn, preventing a transient LoggedInLocked flash to BiometricUnlock (ADR-006).
+            sessionManager.clearSession()
+
+            // Clear the master key even if the server is unreachable; both local clears precede the network call.
             masterKeyVault.clear()
             masterKeyStore.clear()
-            // R5.2c / ADR-011 — cancel in-flight upload Workers BEFORE wiping
-            // the Worker slot so they terminate cooperatively rather than
-            // hitting a missing key on the next chunk read.
-            uploadRepository.cancelAllUploads()
-            // R5.2b / ADR-011 — the Worker slot is parallel to the foreground
-            // enrolment and must be wiped synchronously on logout; leaving it
-            // behind would let a background upload after sign-out continue to
-            // decrypt content.
+            // Cancel all key-reading Workers BEFORE wiping the Worker key slot so they stop cooperatively (R5.2c / ADR-011).
+            sessionCleanupParticipants.forEach { it.onSessionCleared() }
             masterKeyStore.clearWorkerKey()
-            // EXT-004 — drop the cached KDF entry for this account so a stale
-            // logout doesn't leave per-account residue on disk.
+            // EXT-004 — drop the cached KDF entry so a stale logout leaves no per-account residue.
             if (!email.isNullOrBlank()) {
                 kdfParamsCache.remove(email)
             }
 
             if (accessToken.isNullOrBlank() || refreshToken.isNullOrBlank()) {
-                sessionManager.clearSession()
                 return@async Result.Success(Unit)
             }
 
-            val result = authApiService.logout(
+            authApiService.logout(
                 refreshToken = refreshToken,
                 accessToken = accessToken,
             )
-            sessionManager.clearSession()
-            result
         }.await()
     }
 

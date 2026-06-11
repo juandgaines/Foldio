@@ -1,6 +1,9 @@
+@file:OptIn(ExperimentalComposeUiApi::class)
+
 package com.plcoding.foldio.auth.presentation.biometric
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
@@ -22,7 +25,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -88,7 +92,7 @@ fun BiometricUnlockScreen(
     onAction: (BiometricUnlockAction) -> Unit,
 ) {
     val spacing = FoldioTheme.spacing
-    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     val isAuthenticating = state.stage == BiometricUnlockState.Stage.Authenticating
 
     FoldioScaffold(snackbarHostState = snackbarHostState) { innerPadding ->
@@ -129,7 +133,7 @@ fun BiometricUnlockScreen(
                 imeAction = ImeAction.Done,
                 keyboardActions = KeyboardActions(
                     onDone = {
-                        focusManager.clearFocus()
+                        keyboardController?.hide()
                         // VM (unlockWithPassword()) guards blank/authenticating.
                         onAction(BiometricUnlockAction.OnUnlockClick)
                     },
@@ -141,7 +145,10 @@ fun BiometricUnlockScreen(
 
             FoldioPrimaryButton(
                 text = stringResource(Res.string.relock_unlock_cta),
-                onClick = { onAction(BiometricUnlockAction.OnUnlockClick) },
+                onClick = {
+                    keyboardController?.hide()
+                    onAction(BiometricUnlockAction.OnUnlockClick)
+                },
                 enabled = !isAuthenticating && state.password.isNotBlank(),
                 isLoading = isAuthenticating,
                 modifier = Modifier.fillMaxWidth(),
@@ -171,6 +178,7 @@ fun BiometricUnlockScreen(
                 textAlign = TextAlign.Center,
                 modifier = Modifier
                     .fillMaxWidth()
+                    .clickable { onAction(BiometricUnlockAction.OnSignInDifferentAccountClick) }
                     .padding(vertical = spacing.sm),
             )
         }

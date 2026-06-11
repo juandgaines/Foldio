@@ -412,7 +412,7 @@ class AuthRepositoryImplBodyShapeTest {
         httpClient = HttpClient(MockEngine { _ ->
             respond(content = "", status = HttpStatusCode.OK, headers = headersOf())
         }),
-        uploadRepository = NoopUploadRepository,
+        sessionCleanupParticipants = emptyList(),
     )
 
     /**

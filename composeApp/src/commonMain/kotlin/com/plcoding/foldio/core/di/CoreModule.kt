@@ -25,6 +25,7 @@ import com.plcoding.foldio.core.data.network.createHttpClient
 import com.plcoding.foldio.core.database.DatabaseFactory
 import com.plcoding.foldio.core.database.FoldioDatabase
 import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
+import com.plcoding.foldio.core.domain.time.TimeProvider
 import com.plcoding.foldio.core.logging.FoldioLogger
 import com.plcoding.foldio.core.logging.KermitFoldioLogger
 import com.plcoding.foldio.upload.domain.UploadRepository
@@ -41,6 +42,10 @@ val IsDebugBuildQualifier = named("isDebugBuild")
 val coreModule = module {
     single<DispatcherProvider> { StandardDispatcherProvider }
     single<FoldioLogger> { KermitFoldioLogger() }
+
+    // Wall-clock source for time-dependent logic (e.g. AutoLockController's
+    // backgrounded-elapsed math). Injected so tests can control it.
+    single<TimeProvider> { TimeProvider { kotlin.time.Clock.System.now().toEpochMilliseconds() } }
 
     // Shared kotlinx.serialization Json configuration. Used directly by callers
     // that need to parse raw payloads outside Ktor's ContentNegotiation pipeline

@@ -49,4 +49,8 @@ data class RegisterState(
             passwordRules.all { it.passed } &&
             confirmPassword.isNotBlank() &&
             confirmPassword == password
+
+    /** Drives the positive "Passphrases match" indicator under the confirm field. */
+    val passphrasesMatch: Boolean
+        get() = confirmPassword.isNotBlank() && confirmPassword == password
 }

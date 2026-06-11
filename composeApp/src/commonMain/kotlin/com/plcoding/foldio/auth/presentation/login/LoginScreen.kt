@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalComposeUiApi::class)
+
 package com.plcoding.foldio.auth.presentation.login
 
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -14,7 +16,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -94,6 +98,7 @@ fun LoginScreen(
     val spacing = FoldioTheme.spacing
     val authTypography = FoldioTheme.authTypography
     val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     val signInLabel = stringResource(Res.string.auth_tab_sign_in)
     val createAccountLabel = stringResource(Res.string.auth_tab_create_account)
 
@@ -171,7 +176,7 @@ fun LoginScreen(
                 imeAction = ImeAction.Done,
                 keyboardActions = KeyboardActions(
                     onDone = {
-                        focusManager.clearFocus()
+                        keyboardController?.hide()
                         // VM (login()) guards offline/loading/validity.
                         onAction(LoginAction.OnLoginClick)
                     },
@@ -197,7 +202,10 @@ fun LoginScreen(
 
             FoldioPrimaryButton(
                 text = stringResource(Res.string.login_button),
-                onClick = { onAction(LoginAction.OnLoginClick) },
+                onClick = {
+                    keyboardController?.hide()
+                    onAction(LoginAction.OnLoginClick)
+                },
                 enabled = !state.isLoading && !state.isOffline,
                 isLoading = state.isLoading,
                 modifier = Modifier.fillMaxWidth(),
