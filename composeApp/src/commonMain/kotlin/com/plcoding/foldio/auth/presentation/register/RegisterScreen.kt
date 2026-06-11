@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalComposeUiApi::class)
+
 package com.plcoding.foldio.auth.presentation.register
 
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -14,7 +16,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -98,6 +102,7 @@ fun RegisterScreen(
 ) {
     val spacing = FoldioTheme.spacing
     val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     val signInLabel = stringResource(Res.string.auth_tab_sign_in)
     val createAccountLabel = stringResource(Res.string.auth_tab_create_account)
 
@@ -187,7 +192,7 @@ fun RegisterScreen(
                 imeAction = ImeAction.Done,
                 keyboardActions = KeyboardActions(
                     onDone = {
-                        focusManager.clearFocus()
+                        keyboardController?.hide()
                         // VM (requestRegister()) guards form validity.
                         onAction(RegisterAction.OnRegisterClick)
                     },
@@ -222,7 +227,10 @@ fun RegisterScreen(
             // is rolled into [state.isFormValid].
             FoldioPrimaryButton(
                 text = stringResource(Res.string.register_button),
-                onClick = { onAction(RegisterAction.OnRegisterClick) },
+                onClick = {
+                    keyboardController?.hide()
+                    onAction(RegisterAction.OnRegisterClick)
+                },
                 enabled = state.isFormValid,
                 isLoading = state.isLoading,
                 modifier = Modifier.fillMaxWidth(),

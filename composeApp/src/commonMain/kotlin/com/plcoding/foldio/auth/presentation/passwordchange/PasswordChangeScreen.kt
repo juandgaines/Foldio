@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalComposeUiApi::class)
+
 package com.plcoding.foldio.auth.presentation.passwordchange
 
 import androidx.compose.foundation.background
@@ -27,7 +29,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
@@ -150,6 +154,7 @@ private fun FormContent(
 ) {
     val spacing = FoldioTheme.spacing
     val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
 
     Text(
         text = stringResource(Res.string.password_change_title),
@@ -235,7 +240,7 @@ private fun FormContent(
         imeAction = ImeAction.Done,
         keyboardActions = KeyboardActions(
             onDone = {
-                focusManager.clearFocus()
+                keyboardController?.hide()
                 // VM (requestSubmit()) guards form validity / loading / offline.
                 onAction(PasswordChangeAction.OnSubmitClick)
             },
@@ -257,7 +262,10 @@ private fun FormContent(
 
     FoldioPrimaryButton(
         text = stringResource(Res.string.password_change_submit),
-        onClick = { onAction(PasswordChangeAction.OnSubmitClick) },
+        onClick = {
+            keyboardController?.hide()
+            onAction(PasswordChangeAction.OnSubmitClick)
+        },
         enabled = state.isFormValid && !state.isLoading && !state.isOffline,
         isLoading = state.isLoading,
         modifier = Modifier.fillMaxWidth(),
