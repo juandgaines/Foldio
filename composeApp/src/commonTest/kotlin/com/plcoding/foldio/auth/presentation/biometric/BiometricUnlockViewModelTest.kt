@@ -221,28 +221,19 @@ class BiometricUnlockViewModelTest {
     // --- Sign in to a different account --------------------------------------
 
     @Test
-    fun `OnSignInDifferentAccountClick clears local state and emits NavigateToLogin`() = runTest {
-        val store = FakeMasterKeyStore(enrolled = masterKey())
-        val vault = FakeMasterKeyVault(initial = masterKey())
-        val sessionManager = FakeSessionManager(
-            initialAccessToken = "access-token",
-            initialIsHydrated = true,
-        )
-        val vm = viewModel(
-            sessionManager = sessionManager,
-            store = store,
-            vault = vault,
-        )
+    fun `OnSignInDifferentAccountClick logs out and emits NavigateToLogin`() = runTest {
+        // Account switch == logout: delegates to AuthRepository.logout() (the
+        // canonical teardown — session-first ordering, Worker cancellation, server
+        // revoke, all covered by AuthRepositoryImplTest), then routes to Login.
+        val repository = FakeAuthRepository()
+        val vm = viewModel(repository = repository)
         val emitted = mutableListOf<BiometricUnlockEvent>()
         val job = launch { vm.events.toList(emitted) }
 
         vm.onAction(BiometricUnlockAction.OnSignInDifferentAccountClick)
         runCurrent()
 
-        assertEquals(1, vault.clearCallCount)
-        assertEquals(1, store.clearCallCount)
-        // R5.2b RF-001: account switch is logout — Worker slot wiped alongside.
-        assertEquals(1, store.clearWorkerKeyCallCount)
+        assertEquals(1, repository.logoutCallCount)
         assertTrue(emitted.any { it is BiometricUnlockEvent.NavigateToLogin })
 
         job.cancel()

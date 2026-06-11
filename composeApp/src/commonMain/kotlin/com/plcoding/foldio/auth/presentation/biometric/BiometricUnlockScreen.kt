@@ -3,6 +3,7 @@
 package com.plcoding.foldio.auth.presentation.biometric
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
@@ -177,6 +178,7 @@ fun BiometricUnlockScreen(
                 textAlign = TextAlign.Center,
                 modifier = Modifier
                     .fillMaxWidth()
+                    .clickable { onAction(BiometricUnlockAction.OnSignInDifferentAccountClick) }
                     .padding(vertical = spacing.sm),
             )
         }
