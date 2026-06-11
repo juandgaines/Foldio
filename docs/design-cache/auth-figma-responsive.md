@@ -31,7 +31,12 @@ uses to pick between them.
 
 ## Frame inventory
 
-| Screen | Phone | Tablet Portrait | Landscape |
+> ⚠️ The "Landscape" column below is **phone-landscape (844×390)**, not tablet
+> (corrected at top): `467:2`, `469:2`, `1949:13003` are verified phone-landscape
+> and render via `PhoneLandscapeLayout`. Tablet landscape is a separate (card)
+> composition.
+
+| Screen | Phone | Tablet Portrait | Phone Landscape (844×390) |
 |---|---|---|---|
 | Sign In (Login) | (default) | `479:2` | `467:2` |
 | Create Account (Register) | (default) | `481:2` | `469:2` (error state) |
@@ -40,6 +45,12 @@ uses to pick between them.
 | Re-lock (Biometric Unlock) | (default) | `1949:13005` | `1949:13003` |
 
 ## Composition rules
+
+> ⚠️ STALE — see the correction at the top. Resolution is `DeviceConfiguration`
+> via `currentWindowAdaptiveInfo().windowSizeClass` (ADR-008), **not**
+> `BoxWithConstraints`. And there are **four** compositions, not three:
+> `MOBILE_LANDSCAPE` has its own dedicated **`PhoneLandscapeLayout`** (cardless
+> two-pane, 364dp form, 56dp gap) — frames `467:2`/`469:2`/`1949:13003` (844×390).
 
 `FoldioAuthAdaptiveLayout` resolves the size class with `BoxWithConstraints`
 against three breakpoints — width <600dp (compact), width <840dp (medium),
@@ -66,10 +77,10 @@ Three resulting compositions:
    matching `Verify Email — Pending — Landscape` (472:2). Card max width
    920dp; outer padding 48dp; pane gap 48dp.
 
-Phone landscape (≈844×390 on a 390dp-wide phone) sits in the **compact-width**
-bucket, not the medium-width bucket — so it stays in the phone-portrait
-composition. Figma's Landscape frames target tablet-class canvases (≈972×518).
-This is intentional: a 390dp-wide row with two panes would clip both.
+> ⚠️ STALE (corrected at top). Phone landscape does **not** stay in the
+> phone-portrait composition: `MOBILE_LANDSCAPE` → `PhoneLandscapeLayout`
+> (cardless two-pane). Frames `467:2`/`469:2`/`1949:13003` are phone-landscape
+> **844×390**, not tablet-class 972×518 (that figure was screenshot padding).
 
 ## Per-screen brand-slot mapping
 
@@ -94,8 +105,10 @@ change to `FoldioAuthAdaptiveLayout` or the screen migrations.
 
 - Onboarding screen — uses `HorizontalPager` and isn't in Figma's responsive
   variant set; the existing layout is acceptable on every form factor.
-- Phone landscape (390dp-wide) — stays phone-portrait composition by design;
-  the Figma Landscape frame is for tablet-class canvases.
+- ~~Phone landscape (390dp-wide) — stays phone-portrait composition by design;
+  the Figma Landscape frame is for tablet-class canvases.~~ **WRONG (corrected at
+  top):** phone landscape has its own `PhoneLandscapeLayout` matching the 844×390
+  frames; it is NOT out of scope and does NOT reuse the portrait composition.
 - Foldable (medium width × medium height) — falls into the tablet-portrait
   composition by default. No dedicated Figma frame exists; revisit if one is
   added.
