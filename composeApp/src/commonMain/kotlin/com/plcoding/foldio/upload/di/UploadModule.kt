@@ -48,7 +48,7 @@ import org.koin.dsl.module
 val uploadModule = module {
     single<ChunkCipher> { defaultChunkCipher() }
     singleOf(::UploadApiService)
-    single { UploadSessionCleanup(get()) } bind SessionCleanupParticipant::class
+    singleOf(::UploadSessionCleanup) bind SessionCleanupParticipant::class
     single<UploadRepository> {
         UploadRepositoryImpl(
             apiService = get(),
