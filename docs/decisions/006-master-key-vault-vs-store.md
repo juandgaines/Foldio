@@ -60,6 +60,7 @@ Cold-start would require the user to re-type their password every time the OS sw
 - Reviewers asking "isn't this duplication?" land here. No code change.
 - New crypto call sites should always read from `MasterKeyVault`, never `MasterKeyStore` (the latter is a recovery path only — the cold-start gate calls `unwrap()` once per app launch).
 - `vault.clear()` and `masterKeyStore.clear()` MUST be paired at every session-loss site (logout, token reuse, inactivity expiry, password change).
+- **Ordering invariant (#230):** at every session-loss site, `sessionManager.clearSession()` MUST run **before** `vault.clear()`. Rationale: `MainViewModel.uiState` combines `isLoggedIn` and `vault.isUnlocked` and its `when` short-circuits on `!isLoggedIn` (→ `NotLoggedIn` → Login). If the vault is cleared first while `isLoggedIn` is still `true`, the combine emits a transient `LoggedInLocked(hasBiometricEnrolment=true)` and the root router flashes the biometric-unlock screen on the way to Login. Clearing the session first guarantees `isLoggedIn=false` is observed no later than `vaultUnlocked=false`, so a session-loss never flashes a re-prompt screen. Both local clears still precede any network call, preserving the "tear down even if the server is unreachable" guarantee. Reference impl: `AuthRepositoryImpl.logout()`.
 
 ## Cross-references
 

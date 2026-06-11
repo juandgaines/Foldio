@@ -418,7 +418,8 @@ fun App() {
                     val showBiometricOffer by biometricEnrolmentSignal.pending
                         .collectAsStateWithLifecycle()
                     val biometricOfferScope = rememberCoroutineScope()
-                    if (showBiometricOffer) {
+                    // Gate to a primary shell tab so the offer never flashes over the permissions screen or auth flows; `pending` persists until it reaches one.
+                    if (showBiometricOffer && showChrome) {
                         BiometricEnrolmentDialog(
                             onEnable = {
                                 biometricOfferScope.launch {
