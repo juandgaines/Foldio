@@ -72,8 +72,11 @@ import com.plcoding.foldio.core.presentation.util.formatRelativeTime
 import com.plcoding.foldio.home.presentation.components.HomeSkeleton
 import com.plcoding.foldio.sync.domain.SyncStatus
 import foldio.composeapp.generated.resources.Res
+import foldio.composeapp.generated.resources.home_available_offline_section_title
 import foldio.composeapp.generated.resources.home_brand_avatar_a11y
 import foldio.composeapp.generated.resources.home_empty_cta
+import foldio.composeapp.generated.resources.home_offline_empty_subtitle
+import foldio.composeapp.generated.resources.home_offline_empty_title
 import foldio.composeapp.generated.resources.home_empty_subtitle
 import foldio.composeapp.generated.resources.home_empty_title
 import foldio.composeapp.generated.resources.home_full_error_offline_files
@@ -342,7 +345,7 @@ private fun HomeSinglePane(
                     Spacer(modifier = Modifier.height(8.dp))
                 }
             }
-            RecentSectionHeader(onAction = onAction)
+            RecentSectionHeader(state = state, onAction = onAction)
         }
         recentsItems(
             state = state,
@@ -390,7 +393,7 @@ private fun HomeTabletLandscape(
             }
         }
         item(key = "tablet-recents-header", span = { GridItemSpan(maxLineSpan) }) {
-            RecentSectionHeader(onAction = onAction)
+            RecentSectionHeader(state = state, onAction = onAction)
         }
         recentsGridItems(
             state = state,
@@ -459,7 +462,7 @@ private fun HomeMobileLandscape(
                 )
             }
             item(key = "landscape-recents-header") {
-                RecentSectionHeader(onAction = onAction)
+                RecentSectionHeader(state = state, onAction = onAction)
             }
             recentsItems(
                 state = state,
@@ -503,12 +506,29 @@ private fun syncCardState(state: HomeState): SyncCardState = when {
     else -> SyncCardState.SYNCING
 }
 
+/**
+ * Section header above the Home list. When [HomeState.isOffline] the section
+ * swaps from "Recent" to "Available offline" and "See all" routes to the
+ * Offline Files screen instead of Recents (the list below swaps to
+ * [HomeState.offlineFiles] in lockstep — see [recentsItems]).
+ */
 @Composable
-private fun RecentSectionHeader(onAction: (HomeAction) -> Unit) {
+private fun RecentSectionHeader(state: HomeState, onAction: (HomeAction) -> Unit) {
+    val offline = state.isOffline
     FoldioListSectionHeader(
-        label = stringResource(Res.string.home_recent_section_title),
+        label = stringResource(
+            if (offline) Res.string.home_available_offline_section_title
+            else Res.string.home_recent_section_title,
+        ),
         trailing = {
-            TextButton(onClick = { onAction(HomeAction.OnSeeAllRecentsClick) }) {
+            TextButton(
+                onClick = {
+                    onAction(
+                        if (offline) HomeAction.OnSeeAllOfflineClick
+                        else HomeAction.OnSeeAllRecentsClick,
+                    )
+                },
+            ) {
                 Text(
                     text = stringResource(Res.string.home_recent_see_all),
                     style = MaterialTheme.typography.labelLarge,
@@ -518,13 +538,23 @@ private fun RecentSectionHeader(onAction: (HomeAction) -> Unit) {
     )
 }
 
+/**
+ * The Home list rows. When [HomeState.isOffline] the source swaps from
+ * [HomeState.recentFiles] to [HomeState.offlineFiles] (the user's pinned
+ * "Available offline" files, already resolved to full [Item]s by the VM) and
+ * the empty state swaps to the offline copy. Because both lists are `List<Item>`
+ * the row rendering + interactions ([HomeFileRow]) are byte-for-byte identical
+ * online and offline.
+ */
 private fun androidx.compose.foundation.lazy.LazyListScope.recentsItems(
     state: HomeState,
     onAction: (HomeAction) -> Unit,
 ) {
-    if (state.recentFiles.isEmpty() && !state.isLoading) {
+    val rows = if (state.isOffline) state.offlineFiles else state.recentFiles
+    if (rows.isEmpty() && !state.isLoading) {
         item(key = "recents-empty") {
-            RecentsEmptyState(
+            SectionEmptyState(
+                isOffline = state.isOffline,
                 onAction = onAction,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -533,22 +563,10 @@ private fun androidx.compose.foundation.lazy.LazyListScope.recentsItems(
         }
     } else {
         items(
-            items = state.recentFiles,
+            items = rows,
             key = { it.id },
         ) { item ->
-            FileItemRow(
-                icon = {
-                    FileTypeIcon(
-                        isFolder = item.type == FileType.FOLDER,
-                        extension = item.name.substringAfterLast('.', ""),
-                    )
-                },
-                name = item.name,
-                metadata = formatRelativeTime(item.updatedAt),
-                onClick = { onAction(HomeAction.OnFileClick(item)) },
-                onOverflowClick = { onAction(HomeAction.OnItemOverflowClick(item)) },
-                onLongPress = { onAction(HomeAction.OnItemLongPress(item)) },
-            )
+            HomeFileRow(item = item, onAction = onAction)
         }
     }
 }
@@ -556,16 +574,17 @@ private fun androidx.compose.foundation.lazy.LazyListScope.recentsItems(
 /**
  * 2-column-grid analogue of [recentsItems] for [HomeTabletLandscape]. The empty
  * state spans the full grid width (`maxLineSpan`); populated rows each occupy
- * one cell so they flow two-per-row. Row content is identical to the single-
- * column variant so behaviour (click / overflow / long-press) stays consistent.
+ * one cell so they flow two-per-row. Same offline/online swap as [recentsItems].
  */
 private fun androidx.compose.foundation.lazy.grid.LazyGridScope.recentsGridItems(
     state: HomeState,
     onAction: (HomeAction) -> Unit,
 ) {
-    if (state.recentFiles.isEmpty() && !state.isLoading) {
+    val rows = if (state.isOffline) state.offlineFiles else state.recentFiles
+    if (rows.isEmpty() && !state.isLoading) {
         item(key = "recents-empty", span = { GridItemSpan(maxLineSpan) }) {
-            RecentsEmptyState(
+            SectionEmptyState(
+                isOffline = state.isOffline,
                 onAction = onAction,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -574,21 +593,81 @@ private fun androidx.compose.foundation.lazy.grid.LazyGridScope.recentsGridItems
         }
     } else {
         items(
-            items = state.recentFiles,
+            items = rows,
             key = { it.id },
         ) { item ->
-            FileItemRow(
-                icon = {
-                    FileTypeIcon(
-                        isFolder = item.type == FileType.FOLDER,
-                        extension = item.name.substringAfterLast('.', ""),
-                    )
-                },
-                name = item.name,
-                metadata = formatRelativeTime(item.updatedAt),
-                onClick = { onAction(HomeAction.OnFileClick(item)) },
-                onOverflowClick = { onAction(HomeAction.OnItemOverflowClick(item)) },
-                onLongPress = { onAction(HomeAction.OnItemLongPress(item)) },
+            HomeFileRow(item = item, onAction = onAction)
+        }
+    }
+}
+
+/**
+ * A single Home list row. Shared by the single-column and 2-column-grid
+ * emitters AND by both the online (recents) and offline (available-offline)
+ * lists, so the row layout + interactions are guaranteed identical everywhere.
+ * Offline rows reuse the exact same tap (`OnFileClick` → open in viewer) and
+ * overflow (`OnItemOverflowClick` → actions sheet) wiring as online rows.
+ */
+@Composable
+private fun HomeFileRow(item: Item, onAction: (HomeAction) -> Unit) {
+    FileItemRow(
+        icon = {
+            FileTypeIcon(
+                isFolder = item.type == FileType.FOLDER,
+                extension = item.name.substringAfterLast('.', ""),
+            )
+        },
+        name = item.name,
+        metadata = formatRelativeTime(item.updatedAt),
+        onClick = { onAction(HomeAction.OnFileClick(item)) },
+        onOverflowClick = { onAction(HomeAction.OnItemOverflowClick(item)) },
+        onLongPress = { onAction(HomeAction.OnItemLongPress(item)) },
+    )
+}
+
+/**
+ * Empty state for the Home list — branches on connectivity. Online: the
+ * "No files yet" + "Create a file" CTA. Offline: an informational "No offline
+ * files" card with no CTA (pinning a file for offline access needs a network
+ * connection, so there is no actionable recovery while offline).
+ */
+@Composable
+private fun SectionEmptyState(
+    isOffline: Boolean,
+    onAction: (HomeAction) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    if (isOffline) {
+        OfflineFilesEmptyState(modifier = modifier)
+    } else {
+        RecentsEmptyState(onAction = onAction, modifier = modifier)
+    }
+}
+
+/** Offline empty state — same card container as [RecentsEmptyState], no CTA. */
+@Composable
+private fun OfflineFilesEmptyState(modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier,
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(MaterialTheme.colorScheme.extended.surfaceElevated)
+                .border(
+                    width = 1.dp,
+                    color = MaterialTheme.colorScheme.extended.outlineSubtle,
+                    shape = RoundedCornerShape(14.dp),
+                )
+                .padding(vertical = 20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            FoldioEmptyState(
+                message = stringResource(Res.string.home_offline_empty_title),
+                subtitle = stringResource(Res.string.home_offline_empty_subtitle),
+                density = EmptyStateDensity.CARD,
             )
         }
     }

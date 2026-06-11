@@ -8,6 +8,8 @@ import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.EmptyResult
 import com.plcoding.foldio.core.domain.util.Result
 import com.plcoding.foldio.downloads.domain.DownloadRepository
+import com.plcoding.foldio.downloads.domain.DownloadState
+import com.plcoding.foldio.downloads.domain.DownloadStatus
 import com.plcoding.foldio.filemanagement.domain.BatchOperationHandle
 import com.plcoding.foldio.filemanagement.domain.BatchOperationStatus
 import com.plcoding.foldio.filemanagement.domain.CopyOutcome
@@ -534,6 +536,50 @@ class HomeViewModelTest {
     }
 
     @Test
+    fun `offlineFiles projects only COMPLETED downloads - resolves cached Items - synthesizes on miss - newest first`() = runTest {
+        // The "Available offline" Home section is fed by COMPLETED downloads,
+        // resolved to full Items via the local cache. Non-completed entries are
+        // dropped; a COMPLETED file missing from the items cache is synthesized
+        // so it still appears. Order is newest-pinned-first (feed is createdAt ASC).
+        val cachedA = sampleItem().copy(id = "a", name = "Alpha.pdf", currentVersionId = "va")
+        val cachedB = sampleItem().copy(id = "b", name = "Bravo.pdf", currentVersionId = "vb")
+        val downloads = listOf(
+            DownloadStatus("a", "va", "Alpha.pdf", DownloadState.COMPLETED, sizeBytes = 10L),
+            DownloadStatus("q", "vq", "Queued.pdf", DownloadState.QUEUED, sizeBytes = 99L),
+            DownloadStatus("b", "vb", "Bravo.pdf", DownloadState.COMPLETED, sizeBytes = 20L),
+            DownloadStatus("m", "vm", "Missing.pdf", DownloadState.COMPLETED, sizeBytes = 30L),
+        )
+        val vm = homeVm(
+            homeRepository = FakeHomeRepository(
+                storageResult = Result.Success(sampleStorage()),
+                recentsResult = Result.Success(emptyList()),
+            ),
+            networkObserver = FakeNetworkObserver(connected = false),
+            syncRepository = FakeSyncRepository(SyncStatus.OFFLINE),
+            sessionManager = FakeSessionManager(email = "jane@example.com"),
+            fileRepository = FakeFileRepositoryForHome(
+                cachedItems = mapOf("a" to cachedA, "b" to cachedB),
+            ),
+            downloadRepository = FakeDownloadRepositoryForHome(downloads = downloads),
+        )
+        val job = subscribe(vm, this)
+        advanceUntilIdle()
+
+        val offline = vm.state.value.offlineFiles
+        // QUEUED dropped; the 3 COMPLETED reversed → newest pinned first.
+        assertEquals(listOf("m", "b", "a"), offline.map { it.id })
+        // Cache hit carries the real cached Item.
+        assertEquals("Alpha.pdf", offline.first { it.id == "a" }.name)
+        // Cache miss synthesizes a minimal openable Item from the DownloadStatus.
+        val synth = offline.first { it.id == "m" }
+        assertEquals("Missing.pdf", synth.name)
+        assertEquals("vm", synth.currentVersionId)
+        assertEquals(30L, synth.sizeBytes)
+        assertEquals(FileType.REGULAR, synth.type)
+        job.cancel()
+    }
+
+    @Test
     fun `OnItemAvailableOfflineClick dispatches queueDownload and emits ShowAvailableOfflineStartedSnackbar`() = runTest {
         // W5' preview pivot — Available offline preserves the pre-pivot Download
         // semantics: pin to download_cipher_cache/ + up-front snackbar.
@@ -1030,6 +1076,8 @@ internal class FakeFileRepositoryForHome(
             ),
         ),
     var deleteResult: EmptyResult<DataError> = Result.Success(Unit),
+    /** Local-cache items keyed by id, returned by [getCachedItem] (offline-files resolution). */
+    val cachedItems: Map<String, Item> = emptyMap(),
 ) : FileRepository {
     var copyCallCount: Int = 0
         private set
@@ -1065,7 +1113,7 @@ internal class FakeFileRepositoryForHome(
     override suspend fun getItem(id: String): Result<Item, DataError> =
         Result.Failure(DataError.Remote.NOT_FOUND)
 
-    override suspend fun getCachedItem(id: String): Item? = null
+    override suspend fun getCachedItem(id: String): Item? = cachedItems[id]
 
     override suspend fun getRecents(limit: Int): Result<List<Item>, DataError> =
         Result.Success(emptyList())
@@ -1131,6 +1179,8 @@ internal class FakeFileRepositoryForHome(
 
 internal class FakeDownloadRepositoryForHome(
     var queueResult: Result<Unit, DataError> = Result.Success(Unit),
+    /** Emitted once by [observeDownloads] — drives the offline-files projection. */
+    val downloads: List<com.plcoding.foldio.downloads.domain.DownloadStatus> = emptyList(),
 ) : DownloadRepository {
     var queueCallCount: Int = 0
         private set
@@ -1162,7 +1212,7 @@ internal class FakeDownloadRepositoryForHome(
 
     override suspend fun evictDownload(fileId: String) = Unit
 
-    override fun observeDownloads() = flowOf(emptyList<com.plcoding.foldio.downloads.domain.DownloadStatus>())
+    override fun observeDownloads() = flowOf(downloads)
 }
 
 /**

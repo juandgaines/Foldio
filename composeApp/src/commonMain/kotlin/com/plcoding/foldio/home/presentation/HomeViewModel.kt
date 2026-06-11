@@ -10,6 +10,8 @@ import com.plcoding.foldio.core.domain.util.onFailure
 import com.plcoding.foldio.core.domain.util.onSuccess
 import com.plcoding.foldio.core.presentation.util.toUiText
 import com.plcoding.foldio.downloads.domain.DownloadRepository
+import com.plcoding.foldio.downloads.domain.DownloadState
+import com.plcoding.foldio.downloads.domain.DownloadStatus
 import com.plcoding.foldio.externaledit.domain.DownloadLaunchResult
 import com.plcoding.foldio.filemanagement.domain.FileRepository
 import com.plcoding.foldio.filemanagement.domain.FileType
@@ -38,7 +40,9 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlin.time.Clock
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.ExperimentalTime
 import foldio.composeapp.generated.resources.Res
 import foldio.composeapp.generated.resources.external_view_failed
 import foldio.composeapp.generated.resources.external_view_no_app
@@ -115,6 +119,7 @@ class HomeViewModel(
             observeNetworkStatus()
             observeSyncStatus()
             observeSyncEventsForRefresh()
+            observeOfflineFiles()
             hydrateUserInitial()
             loadAll()
         }
@@ -145,6 +150,7 @@ class HomeViewModel(
             }
             HomeAction.DismissStorageWarning -> _state.update { it.copy(inlineWarning = null) }
             HomeAction.OnSeeAllRecentsClick -> dispatch(HomeEvent.NavigateToRecents)
+            HomeAction.OnSeeAllOfflineClick -> dispatch(HomeEvent.NavigateToOfflineFiles)
             HomeAction.OnOperationsPillClick -> dispatch(HomeEvent.NavigateToOperationsQueue)
             HomeAction.OnStorageWarningClick -> dispatch(HomeEvent.NavigateToStorageSettings)
             HomeAction.OnAccountClick -> dispatch(HomeEvent.NavigateToAccount)
@@ -485,6 +491,64 @@ class HomeViewModel(
             .debounce(SYNC_REFRESH_DEBOUNCE)
             .onEach { reloadData(showRefreshing = false) }
             .launchIn(viewModelScope)
+    }
+
+    /**
+     * Keeps [HomeState.offlineFiles] in sync with the files the user has pinned
+     * as "Available offline" (the COMPLETED downloads the Offline Files screen
+     * lists). When the device is offline the Home section swaps to render this
+     * list under an "Available offline" header.
+     *
+     * The download feed only carries `fileId / versionId / displayName /
+     * sizeBytes`, so each COMPLETED entry is resolved to a full [Item] via the
+     * OFFLINE-SAFE local cache lookup [FileRepository.getCachedItem] (a pure
+     * Room read). Resolving to a real [Item] is what lets the offline rows reuse
+     * the identical tap / overflow / actions-sheet path as the online rows — no
+     * special-cased rendering. For the rare case where a pinned file's [Item]
+     * is no longer in the local items cache (e.g. the Paging cache evicted the
+     * row while the download stays pinned), we synthesize a minimal [Item] so
+     * the available-offline file still appears and is still openable.
+     *
+     * Runs regardless of connectivity so the list is already populated the
+     * moment we go offline. Capped at [HomeRepository.DEFAULT_RECENT_LIMIT] and
+     * ordered newest-pinned-first (the DAO feed is `createdAt ASC`).
+     */
+    private fun observeOfflineFiles() {
+        downloadRepository.observeDownloads()
+            .onEach { statuses ->
+                val pinned = statuses
+                    .filter { it.state == DownloadState.COMPLETED }
+                    .takeLast(HomeRepository.DEFAULT_RECENT_LIMIT)
+                    .asReversed()
+                val items = pinned.map { status ->
+                    fileRepository.getCachedItem(status.fileId) ?: status.toSyntheticItem()
+                }
+                _state.update { it.copy(offlineFiles = items) }
+            }
+            .launchIn(viewModelScope)
+    }
+
+    /**
+     * Fallback projection used only when a pinned file's real [Item] is absent
+     * from the local cache (see [observeOfflineFiles]). Carries just enough for
+     * the row + the viewer open-path (`fileId`, `versionId`, `displayName`,
+     * `sizeBytes`); timestamps default to "now" so the relative-time metadata
+     * reads sensibly rather than as an epoch artifact.
+     */
+    @OptIn(ExperimentalTime::class)
+    private fun DownloadStatus.toSyntheticItem(): Item {
+        val now = Clock.System.now()
+        return Item(
+            id = fileId,
+            name = displayName,
+            type = FileType.REGULAR,
+            parentId = null,
+            mimeType = null,
+            sizeBytes = sizeBytes,
+            currentVersionId = versionId,
+            createdAt = now,
+            updatedAt = now,
+        )
     }
 
     /**
