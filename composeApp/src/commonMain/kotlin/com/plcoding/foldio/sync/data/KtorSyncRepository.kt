@@ -4,6 +4,7 @@ import com.plcoding.foldio.auth.data.token.TokenRefresher
 import com.plcoding.foldio.auth.domain.SessionEvent
 import com.plcoding.foldio.auth.domain.SessionEventBus
 import com.plcoding.foldio.auth.domain.SessionManager
+import com.plcoding.foldio.core.data.lifecycle.AppLifecycleObserver
 import com.plcoding.foldio.core.data.network.NetworkObserver
 import com.plcoding.foldio.core.data.network.constructRoute
 import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
@@ -33,6 +34,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.catch
@@ -41,9 +43,12 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.flow.shareIn
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
@@ -68,6 +73,8 @@ import kotlin.time.Duration.Companion.seconds
  *   - The internal `sessionRevoked` flag is `false` (cleared by [retry] or fresh login).
  *   - `NetworkObserver.isConnected == true`
  *   - Wi-Fi gate passes (`!syncWifiOnly || isOnWifi`).
+ *   - `AppLifecycleObserver.isInForeground == true` — backgrounding proactively closes the
+ *     socket; foregrounding re-opens it, resuming from `Last-Event-ID` (issue #193).
  * The `retryTrigger` flow is included so [retry] can force-evaluate the gate even
  * when none of the inputs change.
  *
@@ -101,6 +108,7 @@ internal class KtorSyncRepository(
     private val payloadJson: Json,
     private val syncPreferences: SyncPreferences,
     private val networkObserver: NetworkObserver,
+    private val appLifecycleObserver: AppLifecycleObserver,
     private val sessionManager: SessionManager,
     private val sessionEventBus: SessionEventBus,
     private val tokenRefresher: TokenRefresher,
@@ -133,8 +141,28 @@ internal class KtorSyncRepository(
         networkObserver.isOnWifi,
     ) { wifiOnly, onWifi -> !wifiOnly || onWifi }
 
+    /** Authed AND not revoked — pre-combined to keep the main gate within combine's 5-arg arity. */
+    private val authGate: Flow<Boolean> = combine(
+        sessionManager.isLoggedIn,
+        sessionRevoked,
+    ) { loggedIn, revoked -> loggedIn && !revoked }
+
     /**
-     * Shared connectivity / auth gate. Collected by BOTH the always-on status
+     * App foreground signal, shared as a [StateFlow] so the cold platform observer
+     * (ProcessLifecycleOwner / UIApplication notifications) is registered ONCE for the process
+     * rather than re-registered per gate collector. Eagerly so it tracks from construction.
+     *
+     * Seeds `true`: the common case is a foreground launch, where seeding `true` avoids a
+     * one-frame PAUSED flash before the platform observer fires. The rare opposite — the graph
+     * being eagerly built in an already-backgrounded process — produces at most a brief
+     * CONNECTING→PAUSED pulse (the observer pushes the real `false` within a frame and the socket
+     * never actually opens, since `flatMapLatest` sees `shouldConnect=false` first).
+     */
+    private val inForeground: StateFlow<Boolean> = appLifecycleObserver.isInForeground
+        .stateIn(applicationScope, SharingStarted.Eagerly, true)
+
+    /**
+     * Shared connectivity / auth / lifecycle gate. Collected by BOTH the always-on status
      * driver ([init]) and the [events] SSE flow.
      *
      * CRITICAL: dedup identical gate decisions. Without this, every emission
@@ -144,18 +172,23 @@ internal class KtorSyncRepository(
      * stream + opens a new one even though the gate state didn't change —
      * killing every socket ~3s after open and losing ~70% of broadcast events
      * (issue #111 root cause).
+     *
+     * `inForeground` gates the socket on app lifecycle: backgrounding closes the SSE stream
+     * (proactively — the always-on [SyncEventDispatcher] subscriber would otherwise hold it open
+     * forever), and foregrounding re-opens it, resuming from `Last-Event-ID` (issue #193 upgrade).
      */
     private val gate: Flow<GateDecision> = combine(
-        sessionManager.isLoggedIn,
+        authGate,
         networkObserver.isConnected,
         wifiGate,
-        sessionRevoked,
+        inForeground,
         retryTrigger.onStart { emit(Unit) },
-    ) { loggedIn, online, wifiOk, revoked, _ ->
+    ) { authedAndAllowed, online, wifiOk, foreground, _ ->
         GateDecision(
-            authedAndAllowed = loggedIn && !revoked,
+            authedAndAllowed = authedAndAllowed,
             online = online,
             wifiOk = wifiOk,
+            inForeground = foreground,
         )
     }.distinctUntilChanged()
 
@@ -171,9 +204,23 @@ internal class KtorSyncRepository(
         // decision is the only one that maps to CONNECTING here, and you can't
         // transition between two distinct shouldConnect decisions, so this never
         // flickers a live SYNCED back to CONNECTING.
-        applicationScope.launch {
-            gate.collect { decision -> _status.value = decision.idleStatus() }
-        }
+        gate
+            .onEach { decision ->
+                // One line per distinct gate transition (the flow is
+                // distinctUntilChanged'd). Makes the #193 foreground gate
+                // observable in logcat: shouldConnect flips false when the app
+                // backgrounds / goes offline / loses Wi-Fi and the socket is
+                // torn down, true when it foregrounds and the socket re-opens
+                // (resuming from Last-Event-ID). Grep `SyncRepo` to watch it.
+                logger.info(
+                    TAG,
+                    "SSE gate -> shouldConnect=${decision.shouldConnect} " +
+                        "(authed=${decision.authedAndAllowed} online=${decision.online} " +
+                        "wifiOk=${decision.wifiOk} foreground=${decision.inForeground})",
+                )
+                _status.value = decision.idleStatus()
+            }
+            .launchIn(applicationScope)
     }
 
     override val events: SharedFlow<SyncEvent> = gate
@@ -181,6 +228,11 @@ internal class KtorSyncRepository(
             if (!decision.shouldConnect) {
                 emptyFlow()
             } else {
+                // A new gate decision opened the socket (login / network recovery / foreground).
+                // Reset the backoff counter so this fresh reconnect is immediate rather than
+                // inheriting a stale delay from the previous connection's failures. Retries WITHIN
+                // this activation still accumulate via shouldRetry — this runs once per transition.
+                attempt = 0
                 openSseFlow()
                     .retryWhen { cause, _ -> shouldRetry(cause) }
                     .catch { e ->
@@ -231,6 +283,16 @@ internal class KtorSyncRepository(
                     requestTimeoutMillis = HttpTimeoutConfig.INFINITE_TIMEOUT_MS
                 }
             },
+            // Surface the server's 30s heartbeat *comments* to `incoming`. Ktor
+            // drops comment-only frames by default, so without this the
+            // [HEARTBEAT_TIMEOUT] watchdog in [consumeSession] never sees the
+            // keepalive and tears the idle stream down every 60s — churning
+            // reconnects, preventing reliable FULL_SYNC_REQUIRED delivery (T6),
+            // and (because no real event survives to be persisted) leaving the
+            // resume cursor empty (`resumeFromId=-`). consumeSession already
+            // no-ops these frames via `frame.data ?: continue`, so they only
+            // reset the watchdog. (#199 device triage 2026-06-10.)
+            showCommentEvents = true,
         ) {
             // Reaching this block means the SSE handshake completed (200 OK + the
             // server is willing to stream). The token the Ktor Auth plugin
@@ -289,8 +351,15 @@ internal class KtorSyncRepository(
                 val domainEvent = parseToDomain(raw) ?: continue
 
                 // Persist BEFORE emit so a crash between the two replays the event on
-                // restart (at-least-once, matches server semantics).
-                syncPreferences.setLastEventId(domainEvent.eventId)
+                // restart (at-least-once, matches server semantics). EXCEPTION:
+                // FULL_SYNC_REQUIRED carries a sentinel eventId ("0"), not a real
+                // cursor — persisting it would regress the resume cursor to 0 and, if
+                // the subsequent /sync/status re-anchor fails, wedge the client in a
+                // FULL_SYNC reconnect loop. The cursor is re-anchored by
+                // SyncEventDispatcher.handleFullSync's getStatus instead (#199).
+                if (domainEvent !is SyncEvent.FullSyncRequired) {
+                    syncPreferences.setLastEventId(domainEvent.eventId)
+                }
 
                 if (domainEvent is SyncEvent.SessionRevoked) {
                     sink.trySend(domainEvent)
@@ -420,13 +489,16 @@ private data class GateDecision(
     val authedAndAllowed: Boolean,
     val online: Boolean,
     val wifiOk: Boolean,
+    val inForeground: Boolean,
 ) {
-    val shouldConnect: Boolean = authedAndAllowed && online && wifiOk
+    val shouldConnect: Boolean = authedAndAllowed && online && wifiOk && inForeground
 
     /** Status to surface while the gate blocks (i.e. before we open). */
     fun idleStatus(): SyncStatus = when {
         !authedAndAllowed -> SyncStatus.PAUSED
         !online -> SyncStatus.OFFLINE
+        // Backgrounded: socket intentionally closed; surface PAUSED (UI isn't visible anyway).
+        !inForeground -> SyncStatus.PAUSED
         !wifiOk -> SyncStatus.PAUSED
         else -> SyncStatus.CONNECTING
     }

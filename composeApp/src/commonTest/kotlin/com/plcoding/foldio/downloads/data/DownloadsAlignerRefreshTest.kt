@@ -26,9 +26,11 @@ import com.plcoding.foldio.filemanagement.domain.Item
 import com.plcoding.foldio.filemanagement.domain.PaginatedItems
 import com.plcoding.foldio.filemanagement.domain.SortBy
 import com.plcoding.foldio.filemanagement.domain.SortOrder
+import com.plcoding.foldio.core.test.TestDispatcherProvider
 import com.plcoding.foldio.settings.data.FakePreferencesDataStore
 import com.plcoding.foldio.sync.domain.SyncPreferences
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -62,10 +64,11 @@ class DownloadsAlignerRefreshTest {
     private val clock = RefreshTestClock(NOW)
     private val dataStore = FakePreferencesDataStore()
     private val bandwidthStore = RefreshBandwidthStore(dataStore, clock)
+    private val downloadRepository = FakeDownloadRepository()
 
     private fun aligner() = DownloadsAligner(
         downloadDao = downloadDao,
-        downloadRepository = FakeDownloadRepository(),
+        downloadRepository = downloadRepository,
         refreshBudgetDao = budgetDao,
         openEditGuard = openEditGuard,
         syncPreferences = syncPrefs,
@@ -150,9 +153,12 @@ class DownloadsAlignerRefreshTest {
     }
 
     @Test
-    fun `recent lastRefreshAt is rate-limited`() = runTest {
+    fun `recent refresh no longer blocks - no rate-limit window - latest wins`() = runTest {
         downloadDao.put(refreshCompletedRow(FILE, versionId = "v1"))
-        // Last refresh 1 minute ago < 5-minute window.
+        // A refresh completed 1 minute ago. The 5-minute window was removed
+        // (ADR-026 addendum 2026-06-10), so a fresh ITEM_UPDATED must STILL
+        // enqueue immediately at the latest version — the scheduler REPLACEs any
+        // in-flight worker. (Pre-fix this was silently rate-limited.)
         budgetDao.upsert(
             RefreshBudgetEntity(
                 fileId = FILE,
@@ -165,9 +171,10 @@ class DownloadsAlignerRefreshTest {
 
         aligner().onItemUpdated(refreshItemOf(FILE, currentVersionId = "v2"))
 
-        // No new PENDING row, scheduler untouched.
-        assertTrue(scheduler.enqueued.isEmpty())
-        assertEquals(RefreshBudgetStatus.DONE.name, budgetDao.byFileId(FILE)?.status)
+        assertEquals(listOf(FILE), scheduler.enqueued)
+        val row = budgetDao.byFileId(FILE)
+        assertEquals("v2", row?.targetVersionId)
+        assertEquals(RefreshBudgetStatus.PENDING.name, row?.status)
     }
 
     @Test
@@ -218,12 +225,52 @@ class DownloadsAlignerRefreshTest {
     }
 
     @Test
+    fun `reconcileAll evicts a pin deleted on the server - 404`() = runTest {
+        downloadDao.put(refreshCompletedRow("gone", versionId = "v1"))
+        // No entry in fileRepository.items for "gone" -> refreshItem returns
+        // Failure(NOT_FOUND) -> reconcile must evict the local pin (same as the
+        // live ITEM_DELETED path), not just log it.
+        aligner().reconcileAll()
+
+        assertEquals(listOf("gone"), downloadRepository.evicted)
+        assertTrue(scheduler.enqueued.isEmpty())
+    }
+
+    @Test
+    fun `reconcileAll leaves the pin on a transient error`() = runTest {
+        downloadDao.put(refreshCompletedRow("flaky", versionId = "v1"))
+        fileRepository.failWith = DataError.Remote.SERVER_ERROR
+
+        aligner().reconcileAll()
+
+        // Transient (5xx) -> not a delete; pin stays, nothing enqueued.
+        assertTrue(downloadRepository.evicted.isEmpty())
+        assertTrue(scheduler.enqueued.isEmpty())
+    }
+
+    @Test
     fun `bandwidth store rolls over across day boundary`() = runTest {
         bandwidthStore.add(100L)
         assertEquals(100L, bandwidthStore.usedToday())
 
         clock.advanceTo(NOW + 86_400_000L) // next day
         assertEquals(0L, bandwidthStore.usedToday())
+    }
+
+    @Test
+    fun `reconciler registers periodic cadence on construction`() = runTest {
+        // No COMPLETED downloads → reconcileAll early-returns; assert the
+        // recurring catch-up (Phase J+) is registered exactly once at cold start.
+        DownloadRefreshReconciler(
+            aligner = aligner(),
+            scheduler = scheduler,
+            applicationScope = backgroundScope,
+            dispatchers = TestDispatcherProvider(),
+        )
+        advanceUntilIdle()
+
+        assertEquals(1, scheduler.periodicCount)
+        assertTrue(scheduler.enqueued.isEmpty())
     }
 
     private companion object {
@@ -308,7 +355,9 @@ private class RefreshTestBudgetDao : RefreshBudgetDao {
 
 private class RefreshTestScheduler : BackgroundRefreshScheduler {
     val enqueued = mutableListOf<String>()
+    var periodicCount = 0
     override suspend fun enqueueRefresh(fileId: String) { enqueued += fileId }
+    override suspend fun schedulePeriodic() { periodicCount++ }
     override suspend fun cancelAll() = Unit
 }
 
@@ -345,9 +394,13 @@ private object RefreshTestLogger : FoldioLogger {
 /** Minimal [FileRepository] fake: only [refreshItem] is exercised (reconcileAll). */
 private class RefreshTestFileRepository : FileRepository {
     val items = mutableMapOf<String, Item>()
-    override suspend fun refreshItem(itemId: String): Result<Item, DataError> =
-        items[itemId]?.let { Result.Success(it) }
+    /** When set, refreshItem fails with this error regardless of [items]. */
+    var failWith: DataError? = null
+    override suspend fun refreshItem(itemId: String): Result<Item, DataError> {
+        failWith?.let { return Result.Failure(it) }
+        return items[itemId]?.let { Result.Success(it) }
             ?: Result.Failure(DataError.Remote.NOT_FOUND)
+    }
 
     override fun pagedItems(
         parentId: String?,

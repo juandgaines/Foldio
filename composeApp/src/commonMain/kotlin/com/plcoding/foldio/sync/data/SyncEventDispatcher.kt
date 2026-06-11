@@ -53,7 +53,7 @@ import kotlinx.coroutines.withContext
  *
  * **Wave 3 scope:**
  * - `ItemCreated` / `ItemUpdated` / `ItemDeleted` → `fileRepository.invalidateItem(id)`.
- * - `FullSyncRequired` → `invalidateAll()` then `GET /sync/status`; emits [SyncDispatcherEvent.FullSync].
+ * - `FullSyncRequired` → `invalidateAll()` then `GET /sync/status`; emits [SyncDispatcherEvent.FullSync]; then reconciles deleted uploads (D2 Path III) AND pinned-file freshness ([DownloadsAligner.reconcileAll], Phase J).
  * - `SessionRevoked` → clear auth + emit [SyncDispatcherEvent.SessionRevoked]. The
  *   SSE connection is torn down by the repository itself when this event arrives
  *   (the repository sets its internal `sessionRevoked` flag, which flips the
@@ -345,8 +345,25 @@ internal class SyncEventDispatcher(
 
             syncApiService.getStatus()
                 .onSuccess { status ->
-                    // Anchor our resume cursor so the next reconnect skips pre-fullsync events.
-                    syncPreferences.setLastEventId(status.latestEventId.toString())
+                    val latest = status.latestEventId
+                    // #199 cursor-reanchor triage (2026-06-10): log what the server
+                    // actually returned so we can tell a genuine "no events" (null,
+                    // which clears the cursor) apart from an unexpected null that
+                    // would silently wipe the resume anchor after a FULL_SYNC.
+                    logger.info(
+                        TAG,
+                        "Full-sync re-anchor: getStatus latestEventId=$latest pending=${status.pendingEventCount}",
+                    )
+                    if (latest != null) {
+                        // Anchor our resume cursor so the next reconnect skips pre-fullsync events.
+                        syncPreferences.setLastEventId(latest.toString())
+                    } else {
+                        // No events in the retention window. CLEAR the cursor (don't write
+                        // "null"/"0") so the next reconnect omits Last-Event-ID and starts
+                        // fresh — otherwise it would re-trigger FULL_SYNC_REQUIRED against a
+                        // deleted id and loop (#199).
+                        syncPreferences.clearLastEventId()
+                    }
                     _dispatcherEvents.trySend(SyncDispatcherEvent.FullSync(success = true))
                 }
                 .onFailure { error ->
@@ -363,6 +380,24 @@ internal class SyncEventDispatcher(
             // Path II. Best-effort: any per-fileId failure is logged + skipped
             // so a transient hiccup on one row doesn't block the rest.
             reconcileDeletedUploads()
+
+            // Phase J — pinned-file catch-up. FULL_SYNC_REQUIRED means we were
+            // disconnected past the SSE replay window, so any number of
+            // ITEM_UPDATED events for pinned (offline) files may have been
+            // missed AND cannot be replayed. Walk the COMPLETED pins against the
+            // freshly-synced server version (direct GET — no replay dependency)
+            // and refresh the stale ones through the same budget gate. This is
+            // what makes pinned bytes — not just item metadata — current again
+            // on a foreground/reconnect after the window lapsed (ADR-026), so we
+            // don't have to wait for the 15-min periodic worker. Best-effort:
+            // reconcileAll absorbs its own per-pin failures.
+            try {
+                downloadsAligner.reconcileAll()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                logger.warn(TAG, "Full-sync downloads reconcile failed", e)
+            }
         }
     }
 

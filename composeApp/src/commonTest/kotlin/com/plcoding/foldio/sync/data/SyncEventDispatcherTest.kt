@@ -570,6 +570,7 @@ internal object NoOpOpenEditGuard : com.plcoding.foldio.downloads.domain.OpenEdi
 
 internal object NoOpBackgroundRefreshScheduler : com.plcoding.foldio.downloads.domain.BackgroundRefreshScheduler {
     override suspend fun enqueueRefresh(fileId: String) = Unit
+    override suspend fun schedulePeriodic() = Unit
     override suspend fun cancelAll() = Unit
 }
 

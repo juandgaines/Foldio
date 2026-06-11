@@ -1,6 +1,7 @@
 package com.plcoding.foldio.downloads.data
 
 import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
+import com.plcoding.foldio.downloads.domain.BackgroundRefreshScheduler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
@@ -29,14 +30,23 @@ import kotlinx.coroutines.launch
  * Mirrors [com.plcoding.foldio.externaledit.data.EditTempSweeper]: fire-and-forget,
  * fires exactly once per launch (one construction per process), failures absorbed
  * inside the aligner and never blocking boot.
+ *
+ * It also (re)registers the recurring [BackgroundRefreshScheduler.schedulePeriodic]
+ * catch-up on every cold start (idempotent) — the 15-minute periodic worker that
+ * bounds worst-case staleness for `ITEM_UPDATED` events missed while the app was
+ * backgrounded past the SSE replay window on a never-killed process. The periodic
+ * registration is done FIRST so it's in place even if the immediate
+ * [DownloadsAligner.reconcileAll] pass is slow.
  */
 internal class DownloadRefreshReconciler(
     aligner: DownloadsAligner,
+    scheduler: BackgroundRefreshScheduler,
     applicationScope: CoroutineScope,
     dispatchers: DispatcherProvider,
 ) {
     init {
         applicationScope.launch(dispatchers.io) {
+            scheduler.schedulePeriodic()
             aligner.reconcileAll()
         }
     }

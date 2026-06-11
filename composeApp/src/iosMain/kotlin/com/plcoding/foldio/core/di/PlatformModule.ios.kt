@@ -9,6 +9,8 @@ import com.plcoding.foldio.auth.platform.AuthDeepLinkRouter
 import com.plcoding.foldio.core.data.encryption.CryptoProvider
 import com.plcoding.foldio.core.data.network.DeviceIdProvider
 import com.plcoding.foldio.core.data.network.IosDeviceIdProvider
+import com.plcoding.foldio.core.data.lifecycle.AppLifecycleObserver
+import com.plcoding.foldio.core.data.lifecycle.AppLifecycleObserverImpl
 import com.plcoding.foldio.core.data.network.NetworkObserver
 import com.plcoding.foldio.core.data.network.NetworkObserverImpl
 import com.plcoding.foldio.core.database.DatabaseFactory
@@ -92,6 +94,7 @@ actual val platformModule: Module = module {
     single {
         NetworkObserverImpl(scope = get(qualifier = ApplicationScopeQualifier))
     } bind NetworkObserver::class
+    single { AppLifecycleObserverImpl(get()) } bind AppLifecycleObserver::class
     single<DeviceIdProvider> { IosDeviceIdProvider() }
     single<DeviceInfoProvider> { IosDeviceInfoProvider() }
 
@@ -220,6 +223,7 @@ actual val platformModule: Module = module {
     single(createdAtStart = true) {
         DownloadRefreshReconciler(
             aligner = get(),
+            scheduler = get(),
             applicationScope = get(qualifier = ApplicationScopeQualifier),
             dispatchers = get(),
         )

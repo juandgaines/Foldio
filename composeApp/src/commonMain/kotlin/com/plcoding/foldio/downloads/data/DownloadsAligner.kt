@@ -18,6 +18,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.Result
 import kotlin.time.Clock
 
@@ -124,11 +125,31 @@ internal class DownloadsAligner(
                     gate.withPermit {
                         try {
                             when (val r = fileRepository.refreshItem(row.fileId)) {
+                                // Updated (or unchanged) → refresh the pin if the
+                                // server version advanced.
                                 is Result.Success -> maybeEnqueueRefresh(r.data)
-                                is Result.Failure -> logger.debug(
-                                    TAG,
-                                    "reconcileAll: refreshItem(${row.fileId.take(8)}) failed: ${r.error}",
-                                )
+                                is Result.Failure ->
+                                    if (r.error == DataError.Remote.NOT_FOUND) {
+                                        // Deleted on the server (another device) →
+                                        // propagate the delete to the local pin, the
+                                        // same as the live SSE ITEM_DELETED path
+                                        // (onItemDeleted → evictDownload). Covers
+                                        // delete events missed while offline past the
+                                        // SSE replay window (T6). 404 is specifically
+                                        // "gone", not a transient error.
+                                        logger.info(
+                                            TAG,
+                                            "reconcileAll: ${row.fileId.take(8)} deleted on server (404) -> evicting pin",
+                                        )
+                                        onItemDeleted(row.fileId)
+                                    } else {
+                                        // Transient (5xx / timeout / offline) — leave
+                                        // the pin; the next reconcile retries.
+                                        logger.debug(
+                                            TAG,
+                                            "reconcileAll: refreshItem(${row.fileId.take(8)}) failed: ${r.error}",
+                                        )
+                                    }
                             }
                         } catch (e: CancellationException) {
                             throw e
@@ -161,43 +182,58 @@ internal class DownloadsAligner(
         val target = item.currentVersionId
         if (target == null || target == row.versionId) return
 
+        // From here the file is a pinned, fully-cached pin whose server version
+        // advanced — so a skip below is "interesting" and gets logged (the #1/#2
+        // returns above fire for nearly every event and are intentionally silent).
+        val short = item.id.take(8)
+
         // 3. User toggle (default ON). Off → Phase I lazy refresh-on-Edit still runs.
-        if (!syncPreferences.autoRefreshOffline.first()) return
+        if (!syncPreferences.autoRefreshOffline.first()) {
+            logger.info(TAG, "refresh SKIP (autoRefresh off) fileId=$short")
+            return
+        }
 
         // 4. Mid-edit guard — never swap bytes under an open external-edit session.
-        if (openEditGuard.isOpenForEdit(item.id)) return
+        if (openEditGuard.isOpenForEdit(item.id)) {
+            logger.info(TAG, "refresh SKIP (open for edit) fileId=$short")
+            return
+        }
 
         val now = clock.now().toEpochMilliseconds()
 
-        // 5. Per-file rate limit — at most one refresh per 5 minutes.
-        val budget = refreshBudgetDao.byFileId(item.id)
-        val lastRefreshAt = budget?.lastRefreshAt ?: 0L
-        if (now - lastRefreshAt < RATE_LIMIT_MS) return
-
-        // 6. Daily bandwidth cap (estimate from cached size; null → 0 so it
-        //    can't over-block).
+        // 5. Daily bandwidth cap (estimate from cached size; null → 0 so it
+        //    can't over-block). NOTE: there is deliberately NO time-window /
+        //    rate limit — every ITEM_UPDATED reacts immediately and the
+        //    scheduler REPLACEs any in-flight refresh for this file with one at
+        //    the latest version (cancel-previous + start-new, "latest wins").
+        //    The bandwidth cap is the only remaining backstop. See ADR-026
+        //    addendum (2026-06-10).
         val estimate = row.sizeBytes ?: 0L
-        if (bandwidthStore.usedToday() + estimate > DAILY_BANDWIDTH_CAP_BYTES) return
+        if (bandwidthStore.usedToday() + estimate > DAILY_BANDWIDTH_CAP_BYTES) {
+            logger.info(TAG, "refresh SKIP (daily bandwidth cap) fileId=$short")
+            return
+        }
 
-        // 7. Enqueue. Carries forward the existing lastRefreshAt so the rate
-        //    limit survives the PENDING re-write; the runner stamps a fresh one
-        //    via markDone on success.
+        // 6. Enqueue at the latest target. `lastRefreshAt` is preserved purely
+        //    as informational metadata now (the runner re-stamps it on success);
+        //    it no longer gates anything.
+        val priorLastRefreshAt = refreshBudgetDao.byFileId(item.id)?.lastRefreshAt
         refreshBudgetDao.upsert(
             RefreshBudgetEntity(
                 fileId = item.id,
                 targetVersionId = target,
                 status = RefreshBudgetStatus.PENDING.name,
-                lastRefreshAt = lastRefreshAt.takeIf { it > 0L },
+                lastRefreshAt = priorLastRefreshAt,
                 createdAt = now,
             ),
         )
+        logger.info(TAG, "refresh ENQUEUE fileId=$short ${row.versionId.take(8)} -> ${target.take(8)}")
         scheduler.enqueueRefresh(item.id)
     }
 
     private companion object {
         const val TAG = "DownloadsAligner"
         const val RECONCILE_CONCURRENCY = 4
-        const val RATE_LIMIT_MS = 5L * 60L * 1000L // 5 minutes
         const val DAILY_BANDWIDTH_CAP_BYTES = 500L * 1024L * 1024L // 500 MB
     }
 }

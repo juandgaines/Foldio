@@ -24,7 +24,9 @@ import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
 import platform.BackgroundTasks.BGProcessingTaskRequest
 import platform.BackgroundTasks.BGTaskScheduler
+import platform.Foundation.NSDate
 import platform.Foundation.NSError
+import platform.Foundation.dateWithTimeIntervalSinceNow
 import kotlin.time.Clock
 
 /**
@@ -94,6 +96,21 @@ internal class IosBackgroundRefreshScheduler(
         }
     }
 
+    override suspend fun schedulePeriodic() = withContext(dispatchers.io) {
+        // Recurring catch-up (Phase J+). iOS has no true PeriodicWorkRequest — we
+        // submit a BGProcessingTask with `earliestBeginDate = now + 15 min` as a
+        // FLOOR and re-submit it from the handler's completion path
+        // (IosDownloadRefreshBGTaskHandler) so the cadence self-sustains, mirroring
+        // IosEditEnvelopeBGTask. iOS still runs it opportunistically (often far
+        // less often than 15 min), so on iOS the cold-start reconcile + live SSE
+        // remain the primary freshness mechanisms; this is best-effort gravy.
+        // Idempotent: iOS dedups by identifier, so a re-submit just updates
+        // earliestBeginDate. No foreground fallback here — schedulePeriodic only
+        // registers the cadence; the foreground fallback belongs to enqueueRefresh.
+        submitRequest(earliestBeginInSeconds = PERIODIC_INTERVAL_SECONDS)
+        Unit
+    }
+
     override suspend fun cancelAll() = withContext(dispatchers.io) {
         cancelRequest()
     }
@@ -101,11 +118,18 @@ internal class IosBackgroundRefreshScheduler(
     /**
      * Returns `true` when the BGTask request was scheduled, `false` when iOS
      * rejected the submission (caller falls back to a foreground drain).
+     *
+     * [earliestBeginInSeconds] (when non-null) sets `earliestBeginDate` — the
+     * FLOOR before iOS may run the task. `null` (the [enqueueRefresh] reactive
+     * path) means "as soon as the OS is willing".
      */
-    private fun submitRequest(): Boolean {
+    private fun submitRequest(earliestBeginInSeconds: Double? = null): Boolean {
         val request = BGProcessingTaskRequest(identifier = TASK_IDENTIFIER)
         request.requiresNetworkConnectivity = true
         request.requiresExternalPower = false
+        if (earliestBeginInSeconds != null) {
+            request.earliestBeginDate = NSDate.dateWithTimeIntervalSinceNow(earliestBeginInSeconds)
+        }
         return memScoped {
             val errPtr = alloc<ObjCObjectVar<NSError?>>()
             val ok = BGTaskScheduler.sharedScheduler.submitTaskRequest(request, errPtr.ptr)
@@ -183,6 +207,9 @@ internal class IosBackgroundRefreshScheduler(
          * never collide with a live W5b download.
          */
         const val TASK_IDENTIFIER: String = "com.plcoding.foldio.downloadRefresh"
+
+        /** 15-min FLOOR for the recurring catch-up (parity with the Android worker). */
+        const val PERIODIC_INTERVAL_SECONDS: Double = 15.0 * 60.0
 
         const val TAG = "IosBGRefresh"
     }

@@ -305,3 +305,86 @@ Tracked in `docs/pending/offline-pinned-files-auto-sync.md` +
 - `iosApp/iosApp/iOSApp.swift` — register `BGAppRefreshTask` handler
 - `iosApp/iosApp/Info.plist` — add `editEnvelopeSweep` to
   `BGTaskSchedulerPermittedIdentifiers`
+
+## Addendum (2026-06-10) — Phase J+ periodic refresh catch-up (#199, PR #223)
+
+**Decision:** add a recurring **15-minute** background worker (Android
+`PeriodicWorkRequest`, iOS `BGProcessingTask` with `earliestBeginDate` floor)
+that re-checks **every** pinned file against the server's current version, on
+top of Phase J's SSE-live trigger + cold-start reconcile.
+
+**Why we did this.** Phase J shipped two refresh triggers: the live SSE
+`ITEM_UPDATED` path, and a **cold-start** `DownloadRefreshReconciler` that runs
+`DownloadsAligner.reconcileAll()` once per process launch. Device testing
+exposed a gap that neither closes: when a pinned file's server version advances
+while the app is **backgrounded past the 5-minute SSE replay window** on a
+process that is **never killed**, the reconnect yields `FULL_SYNC_REQUIRED`,
+whose handler (`SyncEventDispatcher.handleFullSync`) re-syncs item *metadata*
+(`invalidateAll()` + `GET /sync/status`) but **does not** call `reconcileAll()`
+— so the pinned *bytes* stay stale until the next cold start. The SSE-foreground
+gate (PR #223) makes this worse: it now proactively drops the socket on every
+background, so the >5-min `FULL_SYNC_REQUIRED` path is hit far more often. A
+periodic worker **bounds worst-case staleness to the interval** regardless of
+foreground/background/kill state — matching Drive/Dropbox "available offline"
+behaviour and, critically, **shrinking the OCC conflict window**: a fresher local
+baseline means fewer save-time `baseVersionId` conflicts.
+
+**Cadence = 15 min** (WorkManager's floor), chosen over 6 h / 24 h specifically
+to react ASAP and minimise the conflict window — the explicit priority.
+
+**Reuse, not new machinery.** The periodic worker is a pure *trigger*: its
+`doWork()` just calls the existing `reconcileAll()`, which funnels stale pins
+through the **same** rate-limit (5 min/file) + daily-bandwidth-cap (500 MB) +
+mid-edit gate to the existing one-shot `DownloadRefreshWorker`. No new download
+or crypto code; the no-break-offline invariant (§5: `refreshDownload` swaps the
+`downloads` `(versionId, wrappedDek, localCiphertextPath)` triple atomically) is
+untouched. Server `currentVersionId` is the authoritative change token — no SHA
+comparison is needed.
+
+**Platform asymmetry (documented, not a bug).** Android honours ~15 min
+best-effort (Doze/standby may defer). iOS `BGProcessingTaskRequest.earliestBeginDate`
+is a *floor*, not a schedule — iOS runs background tasks opportunistically (often
+hours apart), so the BGTask self-reschedules from its completion handler to
+sustain the cadence (mirrors `IosEditEnvelopeBGTask`), and on iOS the
+**cold-start reconcile + live SSE remain the primary freshness mechanisms** with
+the periodic task as best-effort gravy.
+
+**Files (Phase J+):** `BackgroundRefreshScheduler.schedulePeriodic()` (+ NoOp);
+`DownloadRefreshReconciler` calls it every cold start; new Android
+`DownloadRefreshReconcileWorker` + `AndroidBackgroundRefreshScheduler.schedulePeriodic()`;
+iOS `IosBackgroundRefreshScheduler.schedulePeriodic()` + `IosDownloadRefreshBGTaskHandler`
+always re-arms the cadence on completion. No new iOS BGTask identifier (reuses
+`com.plcoding.foldio.downloadRefresh`).
+
+**Still open:** hooking `reconcileAll()` directly into `handleFullSync()` would
+close the >5-min foreground gap *immediately* (vs. waiting for the next periodic
+fire). Deferred — the periodic worker already bounds the staleness.
+
+## Addendum (2026-06-10b) — drop the refresh rate-limit window; cancel-in-flight + restart per event
+
+**Decision:** remove the **5-minute per-file rate limit** from the refresh gate
+(`DownloadsAligner.maybeEnqueueRefresh`) and switch the Android scheduler from
+`ExistingWorkPolicy.KEEP` to **`ExistingWorkPolicy.REPLACE`**. Every `ITEM_UPDATED`
+for a pinned file now reacts immediately: cancel any in-flight refresh Worker for
+that file and start a new one at the **latest** version ("latest wins").
+
+**Why.** The 5-min window (`now - lastRefreshAt < RATE_LIMIT_MS → return`, stamped by
+the Worker's `markDone`) silently dropped a second update arriving within 5 min of a
+successful refresh — so rapid re-edits on another device left the pin stale until the
+window elapsed, and the 15-min periodic worker (same gate) skipped too inside the
+window. It was also the silent skip that made the Worker look like it "didn't trigger"
+during device testing. The window added no real protection that the design doesn't
+already provide: `REPLACE` cancels the superseded Worker (so its `markDone` never runs
+— no version clobber) and inherently coalesces a burst to a single completing
+download, and the **500 MB/day bandwidth cap stays** as the one backstop against a
+runaway re-download loop (a *data budget*, not a time *window*).
+
+**Mechanics.** `refresh_budget.lastRefreshAt` is now informational only (no longer
+gates). Android: `enqueueUniqueWork(refresh-$fileId, REPLACE, …)`; `schedulePeriodic`
+keeps `ExistingPeriodicWorkPolicy.KEEP`. iOS has no per-file Worker (one shared
+`downloadRefresh` BGProcessingTask drains the budget queue), so it inherits the
+gate removal and stays latest-wins via the budget-row upsert — no scheduler change.
+
+**Trade-off (accepted):** under a continuous edit storm Android repeatedly
+cancels+restarts the non-resumable refresh, so a very large file could keep
+restarting; bounded by edit cadence, one-in-flight-per-file, and the daily cap.
