@@ -346,6 +346,14 @@ internal class SyncEventDispatcher(
             syncApiService.getStatus()
                 .onSuccess { status ->
                     val latest = status.latestEventId
+                    // #199 cursor-reanchor triage (2026-06-10): log what the server
+                    // actually returned so we can tell a genuine "no events" (null,
+                    // which clears the cursor) apart from an unexpected null that
+                    // would silently wipe the resume anchor after a FULL_SYNC.
+                    logger.info(
+                        TAG,
+                        "Full-sync re-anchor: getStatus latestEventId=$latest pending=${status.pendingEventCount}",
+                    )
                     if (latest != null) {
                         // Anchor our resume cursor so the next reconnect skips pre-fullsync events.
                         syncPreferences.setLastEventId(latest.toString())
