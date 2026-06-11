@@ -44,8 +44,6 @@ import foldio.composeapp.generated.resources.external_download_failed
 import foldio.composeapp.generated.resources.external_edit_download_failed
 import foldio.composeapp.generated.resources.external_edit_failed
 import foldio.composeapp.generated.resources.external_edit_no_app
-import foldio.composeapp.generated.resources.external_view_failed
-import foldio.composeapp.generated.resources.external_view_no_app
 import foldio.composeapp.generated.resources.external_edit_offline_unavailable
 import foldio.composeapp.generated.resources.files_batch_failed
 import foldio.composeapp.generated.resources.files_batch_move_target_fallback
@@ -1067,85 +1065,15 @@ class FileBrowserViewModel(
         }
         when (item.type) {
             FileType.FOLDER -> navigateToFolder(item)
-            FileType.REGULAR -> launchExternalView(item)
-        }
-    }
-
-    /**
-     * W5' single-tap pivot (#179) — tapping a FILE row routes to the platform
-     * handler via [ExternalEditor.view] (same flow as the Edit action minus
-     * the upload-on-close listener). Folders are unchanged — they still
-     * navigate into the browser via [onItemClick] above. The prior
-     * `FileBrowserEvent.NavigateToFileDetail` event was a no-op in the
-     * NavGraph (no detail screen exists), so this is the first live file-open
-     * surface on the Browser.
-     *
-     * Per AC-W5p-A-008: `LAUNCHED` shows no UI; `NO_APP` surfaces
-     * `external_view_no_app`; `FAILED` surfaces `external_view_failed`
-     * parameterised with the filename. Mirrors the structure of `editFile`.
-     */
-    private fun launchExternalView(item: Item) {
-        // EXT-002: a file with no `currentVersionId` has nothing viewable —
-        // there is no version on disk OR on the server to open. Previously the
-        // call site coerced this to `""` and dispatched anyway; the SAF docId
-        // then carried an empty version suffix that misrouted as a past-version
-        // open and 404'd silently. Surface the same FAILED snackbar the editor
-        // would have raised, without ever entering the launch path.
-        val currentVersionId = item.currentVersionId
-        if (currentVersionId == null) {
-            viewModelScope.launch {
-                eventChannel.send(
-                    FileBrowserEvent.ShowError(
-                        UiText.Resource(
-                            Res.string.external_view_failed,
-                            arrayOf(item.name),
-                        ),
-                    ),
-                )
-            }
-            return
-        }
-        viewModelScope.launch {
-            try {
-                when (
-                    externalEditor.view(
-                        fileId = item.id,
-                        versionId = currentVersionId,
-                        displayName = item.name,
-                        mimeType = item.mimeType ?: DEFAULT_EDIT_MIME_TYPE,
-                        plaintextSize = item.sizeBytes ?: 0L,
-                    )
-                ) {
-                    com.plcoding.foldio.externaledit.domain.ViewLaunchResult.LAUNCHED -> Unit
-                    com.plcoding.foldio.externaledit.domain.ViewLaunchResult.NO_APP ->
-                        eventChannel.send(
-                            FileBrowserEvent.ShowError(
-                                UiText.Resource(
-                                    Res.string.external_view_no_app,
-                                ),
-                            ),
-                        )
-                    com.plcoding.foldio.externaledit.domain.ViewLaunchResult.FAILED ->
-                        eventChannel.send(
-                            FileBrowserEvent.ShowError(
-                                UiText.Resource(
-                                    Res.string.external_view_failed,
-                                    arrayOf(item.name),
-                                ),
-                            ),
-                        )
-                }
-            } catch (e: Throwable) {
-                if (e is kotlinx.coroutines.CancellationException) throw e
-                eventChannel.send(
-                    FileBrowserEvent.ShowError(
-                        UiText.Resource(
-                            Res.string.external_view_failed,
-                            arrayOf(item.name),
-                        ),
-                    ),
-                )
-            }
+            // #179/#200: single-tap on a FILE opens it directly in the external
+            // editor with a WRITABLE (R+W) grant via the same path as the kebab
+            // "Edit" action (download-gating + offline guard + save-back
+            // listener). The prior read-only `view()` path let editors like
+            // QuickEdit type into a non-writable SAF URI and then throw
+            // SecurityException on save (#200) — opening writable from the start
+            // removes that failure mode. Per the 2026-06-11 triage decision:
+            // tap == edit, always.
+            FileType.REGULAR -> onEditClick(item)
         }
     }
 

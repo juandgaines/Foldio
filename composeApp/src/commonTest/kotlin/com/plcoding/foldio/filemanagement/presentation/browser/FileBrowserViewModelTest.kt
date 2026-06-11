@@ -662,19 +662,33 @@ class FileBrowserViewModelTest {
         job.cancel()
     }
 
-    // --- AC-W5p-A-T-003: single-tap → externalEditor.view() (closes #179) ----
+    // --- #179/#200: single-tap → externalEditor.edit() (writable open) -------
     //
-    // Fix-loop 2 backfill — the W5' preview pivot routes a REGULAR file tap
-    // through `launchExternalView` (FileBrowserViewModel.kt:1066-1068), while
-    // a FOLDER tap continues to navigate into the browser. The behavior was
-    // implemented but never unit-tested; AC-W5p-A-T-003 failed acceptance
-    // until these two tests landed.
+    // 2026-06-11 triage: tapping a REGULAR file now opens it directly in the
+    // external editor with a WRITABLE grant — the same path as the kebab
+    // "Edit" action (download-gating + offline guard + save-back). The prior
+    // read-only view() path let editors like QuickEdit type into a
+    // non-writable SAF URI and then throw SecurityException on save (#200);
+    // opening writable from the start removes that failure mode. A FOLDER tap
+    // still navigates into the browser.
 
     @Test
-    fun `OnItemClick on a regular file calls externalEditor view and does not navigate`() = runTest {
+    fun `OnItemClick on a regular file edits it and does not navigate`() = runTest {
         val item = sampleItems(1).first() // FileType.REGULAR
+        // Seed the file as already-downloaded so the edit path reaches the
+        // editor synchronously (no queue/await).
+        val downloads = FakeDownloadRepository(
+            initial = listOf(
+                DownloadStatus(
+                    fileId = item.id,
+                    versionId = item.currentVersionId!!,
+                    displayName = item.name,
+                    state = DownloadState.COMPLETED,
+                ),
+            ),
+        )
         val editor = FakeExternalEditor()
-        val viewModel = createViewModel(externalEditor = editor)
+        val viewModel = createViewModel(downloadRepository = downloads, externalEditor = editor)
         runCurrent()
         // Precondition: not in a folder yet — `currentFolder` is null so we can
         // detect a (wrong) folder-style navigation if the regular-file branch
@@ -684,8 +698,9 @@ class FileBrowserViewModelTest {
         viewModel.onAction(FileBrowserAction.OnItemClick(item))
         runCurrent()
 
-        assertEquals(1, editor.viewed.size, "regular-file tap must launch the external viewer")
-        val call = editor.viewed.single()
+        assertTrue(editor.viewed.isEmpty(), "single-tap must NOT use the read-only viewer")
+        assertEquals(1, editor.edited.size, "regular-file tap must launch the writable editor")
+        val call = editor.edited.single()
         assertEquals(item.id, call.fileId)
         assertEquals(item.currentVersionId, call.versionId)
         assertEquals(item.name, call.displayName)
@@ -694,7 +709,7 @@ class FileBrowserViewModelTest {
     }
 
     @Test
-    fun `OnItemClick on a folder navigates into it and does not call externalEditor view`() = runTest {
+    fun `OnItemClick on a folder navigates into it and does not edit`() = runTest {
         val folder = sampleItems(1).first().copy(
             id = "folder-0",
             name = "Folder 0",
@@ -708,7 +723,8 @@ class FileBrowserViewModelTest {
         viewModel.onAction(FileBrowserAction.OnItemClick(folder))
         runCurrent()
 
-        assertTrue(editor.viewed.isEmpty(), "folder tap must NOT launch the external viewer")
+        assertTrue(editor.edited.isEmpty(), "folder tap must NOT launch the editor")
+        assertTrue(editor.viewed.isEmpty(), "folder tap must NOT launch the viewer")
         assertEquals(folder.id, viewModel.state.value.currentFolder?.id)
     }
 
