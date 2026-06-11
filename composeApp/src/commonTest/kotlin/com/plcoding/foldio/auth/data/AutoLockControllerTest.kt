@@ -1,5 +1,6 @@
 package com.plcoding.foldio.auth.data
 
+import com.plcoding.foldio.auth.domain.ChooserActivityCoordinator
 import com.plcoding.foldio.auth.test.FakeAppLifecycleObserver
 import com.plcoding.foldio.auth.test.FakeMasterKeyVault
 import com.plcoding.foldio.core.domain.crypto.MasterKey
@@ -88,6 +89,71 @@ class AutoLockControllerTest {
     }
 
     @Test
+    fun `IMMEDIATE does not lock while an app-initiated chooser is in flight`() = runTest {
+        // Issue #260: the upload picker backgrounds the app for its own
+        // operation. With the chooser flag raised, the IMMEDIATE background
+        // must NOT clear the vault, and the return-to-foreground must NOT lock.
+        val lifecycle = FakeAppLifecycleObserver(initial = true)
+        val vault = FakeMasterKeyVault().apply { set(masterKey()) }
+        val coordinator = ChooserActivityCoordinator().apply { onChooserLaunched() }
+        controller(lifecycle, vault, AutoLockTimeout.IMMEDIATE, now = { 0L }, coordinator = coordinator)
+        runCurrent()
+
+        lifecycle.setInForeground(false) // chooser opens → app backgrounds
+        runCurrent()
+        lifecycle.setInForeground(true) // user picks a file → app returns
+        runCurrent()
+
+        assertEquals(0, vault.clearCallCount)
+    }
+
+    @Test
+    fun `timed window does not lock on return from an app-initiated chooser even past timeout`() = runTest {
+        // Even if the user lingers in the chooser past the timeout, returning
+        // from the app's own chooser must not drop the pick/upload.
+        val lifecycle = FakeAppLifecycleObserver(initial = true)
+        val vault = FakeMasterKeyVault().apply { set(masterKey()) }
+        var now = 0L
+        val coordinator = ChooserActivityCoordinator().apply { onChooserLaunched() }
+        controller(lifecycle, vault, AutoLockTimeout.ONE_MINUTE, now = { now }, coordinator = coordinator)
+        runCurrent()
+
+        now = 0L
+        lifecycle.setInForeground(false)
+        runCurrent()
+
+        now = 5 * 60_000L // 5 minutes in the chooser, well past 1 min
+        lifecycle.setInForeground(true)
+        runCurrent()
+
+        assertEquals(0, vault.clearCallCount)
+    }
+
+    @Test
+    fun `lock resumes after the chooser result is consumed`() = runTest {
+        // Once the pick is consumed (flag lowered), a subsequent real
+        // background locks normally under IMMEDIATE.
+        val lifecycle = FakeAppLifecycleObserver(initial = true)
+        val vault = FakeMasterKeyVault().apply { set(masterKey()) }
+        val coordinator = ChooserActivityCoordinator().apply { onChooserLaunched() }
+        controller(lifecycle, vault, AutoLockTimeout.IMMEDIATE, now = { 0L }, coordinator = coordinator)
+        runCurrent()
+
+        lifecycle.setInForeground(false) // chooser round-trip, suppressed
+        runCurrent()
+        lifecycle.setInForeground(true)
+        runCurrent()
+        assertEquals(0, vault.clearCallCount)
+
+        // Pick consumed → flag lowered → next background locks.
+        coordinator.onChooserResultConsumed()
+        lifecycle.setInForeground(false)
+        runCurrent()
+
+        assertEquals(1, vault.clearCallCount)
+    }
+
+    @Test
     fun `cold-start initial background does not lock before any foreground`() = runTest {
         // Lifecycle starts backgrounded (no scene shown yet). The seenForeground
         // guard must prevent treating process launch as a background even under
@@ -107,11 +173,13 @@ class AutoLockControllerTest {
         vault: FakeMasterKeyVault,
         timeout: AutoLockTimeout,
         now: () -> Long,
+        coordinator: ChooserActivityCoordinator = ChooserActivityCoordinator(),
     ) = AutoLockController(
         appLifecycleObserver = lifecycle,
         settingsPreferences = FakeSettingsPreferences(timeout),
         masterKeyVault = vault,
         timeProvider = TimeProvider { now() },
+        chooserActivityCoordinator = coordinator,
         scope = backgroundScope,
     )
 
