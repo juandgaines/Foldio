@@ -5,6 +5,8 @@ import androidx.lifecycle.viewModelScope
 import com.plcoding.foldio.auth.domain.AuthError
 import com.plcoding.foldio.auth.domain.AuthRepository
 import com.plcoding.foldio.auth.domain.AuthValidator
+import com.plcoding.foldio.auth.domain.EmailVerificationSignal
+import com.plcoding.foldio.auth.domain.EmailVerifyOutcome
 import com.plcoding.foldio.auth.domain.RegisterResult
 import com.plcoding.foldio.auth.presentation.toAuthUiText
 import com.plcoding.foldio.core.data.network.NetworkObserver
@@ -29,6 +31,7 @@ import kotlinx.coroutines.launch
 
 class RegisterViewModel(
     private val authRepository: AuthRepository,
+    private val emailVerificationSignal: EmailVerificationSignal,
     networkObserver: NetworkObserver,
 ) : ViewModel() {
 
@@ -172,12 +175,14 @@ class RegisterViewModel(
             result
                 .onSuccess { data ->
                     // UPG-001-006 / -007: register no longer auto-logs the user in.
-                    // 202 PENDING_VERIFICATION → route to EmailVerify with the email.
+                    // 202 PENDING_VERIFICATION → push a Pending banner to the signal
+                    // and return to Login (the dedicated verify screen was removed).
                     when (data) {
                         is RegisterResult.PendingVerification -> {
-                            eventChannel.send(
-                                RegisterEvent.NavigateToEmailVerify(email = data.email)
+                            emailVerificationSignal.set(
+                                EmailVerifyOutcome.Pending(email = data.email)
                             )
+                            eventChannel.send(RegisterEvent.Registered)
                         }
                     }
                 }

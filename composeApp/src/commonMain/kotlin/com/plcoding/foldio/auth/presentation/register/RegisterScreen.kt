@@ -67,7 +67,7 @@ fun RegisterScreenRoot(
     viewModel: RegisterViewModel,
     onRegisterSuccess: () -> Unit,
     onNavigateToLogin: () -> Unit,
-    onNavigateToEmailVerify: (email: String) -> Unit,
+    onRegistered: () -> Unit,
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -76,7 +76,7 @@ fun RegisterScreenRoot(
     ObserveAsEvents(viewModel.events) { event ->
         when (event) {
             RegisterEvent.RegisterSuccess -> onRegisterSuccess()
-            is RegisterEvent.NavigateToEmailVerify -> onNavigateToEmailVerify(event.email)
+            RegisterEvent.Registered -> onRegistered()
             RegisterEvent.NavigateToLogin -> onNavigateToLogin()
             is RegisterEvent.ShowError -> {
                 scope.launch {

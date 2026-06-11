@@ -40,14 +40,6 @@ data object PasswordChangeRoute
 data class PasswordChangeConfirmRoute(val token: String? = null)
 
 /**
- * UPG-001: email verification screen shown after register (PENDING_VERIFICATION).
- * Also re-entered from a deep link `foldio://auth/verify?token=...` /
- * `https://foldio.app/auth/verify?token=...`.
- */
-@Serializable
-data class EmailVerifyRoute(val email: String? = null, val token: String? = null)
-
-/**
  * UPG-001: cold-start biometric unlock gate when biometric enrolment is enabled.
  * Routed from the root session gate when isHydrated && hasEnroledBiometric.
  */

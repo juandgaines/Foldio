@@ -26,11 +26,16 @@ import androidx.navigation.NavDestination.Companion.hierarchy
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.plcoding.foldio.auth.domain.AuthRepository
 import com.plcoding.foldio.auth.domain.BiometricEnrolmentSignal
+import com.plcoding.foldio.auth.domain.EmailVerificationSignal
+import com.plcoding.foldio.auth.domain.EmailVerifyOutcome
 import com.plcoding.foldio.auth.domain.SessionEvent
 import com.plcoding.foldio.auth.domain.SessionEventBus
 import com.plcoding.foldio.auth.platform.AuthDeepLink
 import com.plcoding.foldio.auth.platform.AuthDeepLinkRouter
+import com.plcoding.foldio.core.domain.util.onFailure
+import com.plcoding.foldio.core.domain.util.onSuccess
 import com.plcoding.foldio.auth.presentation.biometric.BiometricEnrolmentDialog
 import com.plcoding.foldio.core.designsystem.components.FoldioLoadingIndicator
 import com.plcoding.foldio.core.presentation.batch.GlobalBatchUploadSheetHost
@@ -41,7 +46,6 @@ import com.plcoding.foldio.core.designsystem.util.navigationRailWidth
 import com.plcoding.foldio.notifications.NotificationsRationalePreferences
 import com.plcoding.foldio.navigation.AuthGraph
 import com.plcoding.foldio.navigation.BiometricUnlockRoute
-import com.plcoding.foldio.navigation.EmailVerifyRoute
 import com.plcoding.foldio.navigation.FileBrowserRoute
 import com.plcoding.foldio.navigation.FoldioBottomBar
 import com.plcoding.foldio.navigation.FoldioNavigationRail
@@ -165,29 +169,32 @@ fun App() {
                         it.hasRoute(SettingsRoute::class)
                 } == true
 
-                // UPG-001 — process-wide auth deep-link consumer. Forwards the
-                // emitted [AuthDeepLink] to the appropriate typed route so the
-                // verification + password-change-confirm screens load with the
-                // token already in their savedStateHandle.
+                // UPG-001 — process-wide auth deep-link consumer.
                 //
-                // FIX-LOOP-4: cannot use `launchSingleTop = true` here. Navigation
-                // Compose dedupes by destination *type* (NavDestination), not by
-                // arg values. When the user is already on
-                // `EmailVerifyRoute(email = X, token = null)` (post-register
-                // Pending state) and a deep link delivers
-                // `EmailVerifyRoute(token = Y)`, launchSingleTop reuses the
-                // existing back-stack entry — keeping the old VM with the old
-                // args and never starting the verify call. Pop the old entry
-                // first (`popUpTo(...) { inclusive = true }`) so the new one
-                // gets a fresh ViewModel created from the new args.
+                // EmailVerify: the dedicated verify screen was removed, so we run
+                // the verify call here and surface the outcome as a banner on the
+                // Login screen via [EmailVerificationSignal].
+                //
+                // PasswordChangeConfirm: forwarded to its typed route so the
+                // screen loads with the token in its savedStateHandle.
                 val notificationsRationalePrefs = koinInject<NotificationsRationalePreferences>()
                 val deepLinkRouter = koinInject<AuthDeepLinkRouter>()
+                val authRepository = koinInject<AuthRepository>()
+                val emailVerificationSignal = koinInject<EmailVerificationSignal>()
                 LaunchedEffect(navController, deepLinkRouter) {
                     deepLinkRouter.events.collect { link ->
                         when (link) {
                             is AuthDeepLink.EmailVerify -> {
-                                navController.navigate(EmailVerifyRoute(token = link.token)) {
-                                    popUpTo<EmailVerifyRoute> { inclusive = true }
+                                authRepository.verifyEmail(link.token)
+                                    .onSuccess {
+                                        emailVerificationSignal.set(EmailVerifyOutcome.Success)
+                                    }
+                                    .onFailure {
+                                        emailVerificationSignal.set(EmailVerifyOutcome.Failure)
+                                    }
+                                navController.navigate(LoginRoute) {
+                                    popUpTo<LoginRoute> { inclusive = true }
+                                    launchSingleTop = true
                                 }
                             }
                             is AuthDeepLink.PasswordChangeConfirm -> {

@@ -67,10 +67,6 @@
     <string name="onboarding_skip">Skip</string>
     <string name="onboarding_next">Next</string>
 
-    <!-- UPG-001: email verification (two-phase registration) -->
-    <string name="email_verify_pending_title">Check your email</string>
-    <!-- UPG-001-008/-012/-062: enumeration-resistant copy. Same string for all states. -->
-    <string name="email_verify_pending_description">We sent a verification link to %1$s. Tap it from this device to finish signing up.</string>
     <!-- FIX-LOOP-4 EXT-013: shared placeholders for auth-flow text fields. -->
     <string name="auth_email_placeholder">your@email.com</string>
     <string name="auth_password_placeholder">••••••••</string>
@@ -79,19 +75,12 @@
     <string name="passphrase_save_check_body">Make sure you've written it down somewhere safe. There is no way to recover it if lost.</string>
     <string name="passphrase_save_check_confirm">Yes, I've saved it</string>
     <string name="passphrase_save_check_dismiss">I haven't saved it</string>
-    <string name="email_verify_resend_button">Resend email</string>
-    <string name="email_verify_resend_confirmation">Verification email sent.</string>
-    <!-- FIX-LOOP-2 #2: countdown CTA (Figma `Verify Email — Pending (Cooldown 2:00)` 455:41) -->
-    <string name="email_verify_resend_cooldown">Resend email in %1$s</string>
-    <!-- FIX-LOOP-2 #2: helper text below the back-to-sign-in link (Figma `Verify Email — Pending (Default)`). -->
-    <string name="email_verify_spam_hint">Didn't receive it? Check your spam folder.</string>
+    <!-- Shared "back to sign in" link, also used by the password-change screen. -->
     <string name="email_verify_back_to_login">Back to sign in</string>
-    <string name="email_verify_success_title">Email verified</string>
-    <string name="email_verify_success_description">Your account is ready. Sign in to continue.</string>
-    <string name="email_verify_success_action">Sign in</string>
-    <string name="email_verify_error_title">Verification link expired</string>
-    <string name="email_verify_error_description">This verification link is no longer valid. Request a new one and try again.</string>
-    <string name="email_verify_verifying">Verifying your email…</string>
+    <!-- Email-verification banners on the Login screen (dedicated verify screen removed). -->
+    <string name="login_email_verified">Email verified. You can sign in now.</string>
+    <string name="login_email_verify_failed">This verification link is invalid or expired.</string>
+    <string name="login_email_verify_pending">Check your email to verify %1$s, then sign in.</string>
 
     <!-- UPG-001: password change phase 1 (authenticated) -->
     <string name="password_change_title">Change passphrase</string>

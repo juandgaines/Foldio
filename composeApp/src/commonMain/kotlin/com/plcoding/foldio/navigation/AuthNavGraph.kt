@@ -7,8 +7,6 @@ import androidx.navigation.navigation
 import androidx.navigation.toRoute
 import com.plcoding.foldio.auth.presentation.biometric.BiometricUnlockScreenRoot
 import com.plcoding.foldio.auth.presentation.biometric.BiometricUnlockViewModel
-import com.plcoding.foldio.auth.presentation.emailverify.EmailVerifyScreenRoot
-import com.plcoding.foldio.auth.presentation.emailverify.EmailVerifyViewModel
 import com.plcoding.foldio.auth.presentation.login.LoginScreenRoot
 import com.plcoding.foldio.auth.presentation.login.LoginViewModel
 import com.plcoding.foldio.auth.presentation.onboarding.OnboardingScreenRoot
@@ -53,12 +51,12 @@ fun NavGraphBuilder.authNavGraph(
             RegisterScreenRoot(
                 viewModel = viewModel,
                 // UPG-001-006 / -007 — registration always returns 202
-                // PENDING_VERIFICATION, so this callback is unused; the new
-                // path is `onNavigateToEmailVerify` below.
+                // PENDING_VERIFICATION; the VM pushes a Pending banner to the
+                // EmailVerificationSignal and we just return to Login.
                 onRegisterSuccess = { /* handled by root session gate */ },
                 onNavigateToLogin = { navController.navigateUp() },
-                onNavigateToEmailVerify = { email ->
-                    navController.navigate(EmailVerifyRoute(email = email)) {
+                onRegistered = {
+                    navController.navigate(LoginRoute) {
                         popUpTo(RegisterRoute) { inclusive = true }
                         launchSingleTop = true
                     }
@@ -75,23 +73,6 @@ fun NavGraphBuilder.authNavGraph(
                         launchSingleTop = true
                     }
                 }
-            )
-        }
-
-        // UPG-001 — email verification (post-register pending state + deep-link target).
-        composable<EmailVerifyRoute> { backStackEntry ->
-            val route = backStackEntry.toRoute<EmailVerifyRoute>()
-            val viewModel = koinViewModel<EmailVerifyViewModel>(
-                parameters = { parametersOf(route.email, route.token) },
-            )
-            EmailVerifyScreenRoot(
-                viewModel = viewModel,
-                onNavigateToLogin = {
-                    navController.navigate(LoginRoute) {
-                        popUpTo(AuthGraph) { inclusive = false }
-                        launchSingleTop = true
-                    }
-                },
             )
         }
 

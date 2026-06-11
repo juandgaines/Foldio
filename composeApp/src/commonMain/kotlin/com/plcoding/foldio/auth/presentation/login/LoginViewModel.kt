@@ -6,6 +6,7 @@ import com.plcoding.foldio.auth.domain.AuthError
 import com.plcoding.foldio.auth.domain.AuthRepository
 import com.plcoding.foldio.auth.domain.AuthValidator
 import com.plcoding.foldio.auth.domain.BiometricEnrolmentSignal
+import com.plcoding.foldio.auth.domain.EmailVerificationSignal
 import com.plcoding.foldio.auth.presentation.toAuthUiText
 import com.plcoding.foldio.core.data.network.NetworkObserver
 import com.plcoding.foldio.core.domain.crypto.EnrolmentKind
@@ -37,6 +38,7 @@ class LoginViewModel(
     private val masterKeyStore: MasterKeyStore,
     private val masterKeyVault: MasterKeyVault,
     private val biometricEnrolmentSignal: BiometricEnrolmentSignal,
+    private val emailVerificationSignal: EmailVerificationSignal,
     private val settingsPreferences: SettingsPreferences,
     networkObserver: NetworkObserver,
 ) : ViewModel() {
@@ -54,6 +56,12 @@ class LoginViewModel(
             .onEach { connected ->
                 _state.update { it.copy(isOffline = !connected) }
             }
+            .launchIn(viewModelScope)
+
+        // Email-verification banner: the deep-link handler / register flow write the
+        // outcome here (the dedicated verify screen was removed); mirror it into state.
+        emailVerificationSignal.outcome
+            .onEach { outcome -> _state.update { it.copy(emailVerifyOutcome = outcome) } }
             .launchIn(viewModelScope)
     }
 
@@ -93,6 +101,11 @@ class LoginViewModel(
 
             LoginAction.OnDismissInlineError -> {
                 _state.update { it.copy(inlineError = null) }
+            }
+
+            LoginAction.OnDismissVerifyBanner -> {
+                _state.update { it.copy(emailVerifyOutcome = null) }
+                emailVerificationSignal.consume()
             }
         }
     }

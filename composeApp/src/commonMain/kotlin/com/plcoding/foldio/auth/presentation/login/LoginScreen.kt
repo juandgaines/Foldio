@@ -23,9 +23,12 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.plcoding.foldio.auth.domain.EmailVerifyOutcome
 import com.plcoding.foldio.core.designsystem.components.FoldioAuthAdaptiveLayout
 import com.plcoding.foldio.core.designsystem.components.FoldioBrandHeader
+import com.plcoding.foldio.core.designsystem.components.FoldioInlineCard
 import com.plcoding.foldio.core.designsystem.components.FoldioInlineErrorBanner
+import com.plcoding.foldio.core.designsystem.components.InlineCardKind
 import com.plcoding.foldio.core.designsystem.components.FoldioPasswordTextField
 import com.plcoding.foldio.core.designsystem.components.FoldioPrimaryButton
 import com.plcoding.foldio.core.designsystem.components.FoldioScaffold
@@ -42,6 +45,9 @@ import foldio.composeapp.generated.resources.auth_tab_create_account
 import foldio.composeapp.generated.resources.auth_tab_sign_in
 import foldio.composeapp.generated.resources.email_label
 import foldio.composeapp.generated.resources.login_button
+import foldio.composeapp.generated.resources.login_email_verified
+import foldio.composeapp.generated.resources.login_email_verify_failed
+import foldio.composeapp.generated.resources.login_email_verify_pending
 import foldio.composeapp.generated.resources.offline_banner
 import foldio.composeapp.generated.resources.password_label
 import kotlinx.coroutines.launch
@@ -140,6 +146,32 @@ fun LoginScreen(
                 FoldioInlineErrorBanner(
                     text = state.inlineError.asString(),
                     onDismiss = { onAction(LoginAction.OnDismissInlineError) },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                VerticalSpacer(height = spacing.md)
+            }
+
+            // EMAIL-VERIFY-BANNER: the dedicated verify screen was removed; the
+            // deep-link handler / register flow push an outcome that we surface
+            // here. Success/Failure from the link, Pending right after register.
+            state.emailVerifyOutcome?.let { outcome ->
+                val (kind, bannerText) = when (outcome) {
+                    EmailVerifyOutcome.Success ->
+                        InlineCardKind.SUCCESS to stringResource(Res.string.login_email_verified)
+
+                    EmailVerifyOutcome.Failure ->
+                        InlineCardKind.ERROR to stringResource(Res.string.login_email_verify_failed)
+
+                    is EmailVerifyOutcome.Pending ->
+                        InlineCardKind.INFO to stringResource(
+                            Res.string.login_email_verify_pending,
+                            outcome.email,
+                        )
+                }
+                FoldioInlineCard(
+                    text = bannerText,
+                    kind = kind,
+                    onDismiss = { onAction(LoginAction.OnDismissVerifyBanner) },
                     modifier = Modifier.fillMaxWidth(),
                 )
                 VerticalSpacer(height = spacing.md)
