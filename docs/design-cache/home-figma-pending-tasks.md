@@ -16,6 +16,7 @@ Figma *edits* are blocked on edit access for `juandavidgaines@gmail.com`.
 | 1 | **Error banner** (`FoldioInlineCard` kind=ERROR) | Confirm the component carries the **X-to-close** glyph (the app relies on `onDismiss` as the only affordance — pull-to-refresh is the retry, so there is no retry button). Update copy to **"Can't reach server"** (was "Couldn't sync. Tap to retry."). | Figma edit access |
 | 2 | **Offline banner** | Copy → **"You're offline - showing cached files"**. **Color decision:** the app renders this as `InlineCardKind.WARNING` (amber); the recon notes Figma intends `kind=Info` (blue `#4f8ef7`). Pick one and make Figma + code agree. | Figma edit access + color decision |
 | 3 | **Empty state** ("No files yet") | The shipped empty state adds a **"Create a file" CTA** (routes to Files) and sits on a distinct elevated card surface (`extended.surfaceElevated` + `outlineSubtle`, 14dp). The Figma frame shows bare CARD-density text with neither — add the CTA + card container. | Figma edit access |
+| 5 | **"Available offline" section (offline state)** | When offline the Home section swaps "Recent" → **"Available offline"** (header + "See all" → Offline Files), lists the user's pinned files in the Home row layout, and shows a **"No offline files"** empty card when none are pinned. The offline banner copy is now **"You're offline — showing offline files"**. No Figma frames exist yet for this offline-section swap or its empty state — author them under `755:3`. | Figma edit access |
 
 ## B. Design decisions resolved
 

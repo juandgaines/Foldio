@@ -242,6 +242,7 @@ private class RecordingItemDao : ItemDao {
     override fun observeFoldersByParentId(parentId: String?): Flow<List<ItemEntity>> = flowOf(emptyList())
     override suspend fun getById(id: String): ItemEntity? = null
     override suspend fun getRecents(limit: Int): List<ItemEntity> = emptyList()
+    override fun observeOfflineAvailableItems(limit: Int): Flow<List<ItemEntity>> = flowOf(emptyList())
     override suspend fun upsert(item: ItemEntity) = Unit
     override suspend fun deleteById(id: String) = Unit
     override suspend fun updateParentId(id: String, newParentId: String?) = Unit

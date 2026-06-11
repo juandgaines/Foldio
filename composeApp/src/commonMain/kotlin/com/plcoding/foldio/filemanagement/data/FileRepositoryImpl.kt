@@ -194,6 +194,10 @@ internal class FileRepositoryImpl(
     override suspend fun getCachedItem(id: String): Item? =
         itemDao.getById(id)?.toDomain()
 
+    override fun observeOfflineAvailableItems(limit: Int): Flow<List<Item>> =
+        itemDao.observeOfflineAvailableItems(limit)
+            .map { rows -> rows.map { it.toDomain() } }
+
     override suspend fun getRecents(
         limit: Int,
     ): Result<List<Item>, DataError> {

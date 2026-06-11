@@ -269,6 +269,7 @@ private class FakeItemDao(
     override suspend fun getByParentId(parentId: String?): List<ItemEntity> = emptyList()
     override fun observeFoldersByParentId(parentId: String?): Flow<List<ItemEntity>> = flowOf(emptyList())
     override suspend fun getRecents(limit: Int): List<ItemEntity> = emptyList()
+    override fun observeOfflineAvailableItems(limit: Int): Flow<List<ItemEntity>> = flowOf(emptyList())
     override suspend fun upsertAll(items: List<ItemEntity>) = Unit
     override suspend fun upsert(item: ItemEntity) = Unit
     override suspend fun deleteById(id: String) = Unit
