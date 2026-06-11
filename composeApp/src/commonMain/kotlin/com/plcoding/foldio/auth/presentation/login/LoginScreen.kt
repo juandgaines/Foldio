@@ -47,7 +47,6 @@ import foldio.composeapp.generated.resources.email_label
 import foldio.composeapp.generated.resources.login_button
 import foldio.composeapp.generated.resources.login_email_verified
 import foldio.composeapp.generated.resources.login_email_verify_failed
-import foldio.composeapp.generated.resources.login_email_verify_pending
 import foldio.composeapp.generated.resources.offline_banner
 import foldio.composeapp.generated.resources.password_label
 import kotlinx.coroutines.launch
@@ -151,9 +150,9 @@ fun LoginScreen(
                 VerticalSpacer(height = spacing.md)
             }
 
-            // EMAIL-VERIFY-BANNER: the dedicated verify screen was removed; the
-            // deep-link handler / register flow push an outcome that we surface
-            // here. Success/Failure from the link, Pending right after register.
+            // EMAIL-VERIFY-BANNER: the deep-link verify *result* is surfaced here
+            // (the dedicated result screen was removed). Success / Failure only —
+            // the post-register Pending state has its own screen.
             state.emailVerifyOutcome?.let { outcome ->
                 val (kind, bannerText) = when (outcome) {
                     EmailVerifyOutcome.Success ->
@@ -161,12 +160,6 @@ fun LoginScreen(
 
                     EmailVerifyOutcome.Failure ->
                         InlineCardKind.ERROR to stringResource(Res.string.login_email_verify_failed)
-
-                    is EmailVerifyOutcome.Pending ->
-                        InlineCardKind.INFO to stringResource(
-                            Res.string.login_email_verify_pending,
-                            outcome.email,
-                        )
                 }
                 FoldioInlineCard(
                     text = bannerText,

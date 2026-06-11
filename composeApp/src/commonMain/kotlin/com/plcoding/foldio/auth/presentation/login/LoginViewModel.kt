@@ -192,6 +192,10 @@ class LoginViewModel(
             biometricEnrolmentSignal.requestOffer()
         }
 
+        // Clear any verify banner so a stale Success/Failure never replays the
+        // next time a LoginViewModel re-subscribes (logout, account switch).
+        emailVerificationSignal.consume()
+
         // Always emit LoginSuccess — App.kt's session collector handles the
         // navigation regardless of whether the biometric offer is showing.
         eventChannel.send(LoginEvent.LoginSuccess)

@@ -116,35 +116,33 @@ class LoginViewModelTest {
     // --- Email-verification banner (from EmailVerificationSignal) -------------
 
     @Test
-    fun `signal Success surfaces a Success verify outcome in state`() = runTest {
-        val signal = EmailVerificationSignal(FakeAuthRepository())
-        signal.set(EmailVerifyOutcome.Success)
+    fun `verify success surfaces a Success outcome in state`() = runTest {
+        val repository = FakeAuthRepository().apply {
+            nextVerifyEmailResult = Result.Success(Unit)
+        }
+        val signal = EmailVerificationSignal(repository)
+        signal.verify("good-token")
 
-        val viewModel = createViewModel(emailVerificationSignal = signal)
+        val viewModel = createViewModel(
+            authRepository = repository,
+            emailVerificationSignal = signal,
+        )
         runCurrent()
 
         assertEquals(EmailVerifyOutcome.Success, viewModel.state.value.emailVerifyOutcome)
     }
 
     @Test
-    fun `signal Pending surfaces a Pending verify outcome carrying the email`() = runTest {
-        val signal = EmailVerificationSignal(FakeAuthRepository())
-        signal.set(EmailVerifyOutcome.Pending("new@example.com"))
-
-        val viewModel = createViewModel(emailVerificationSignal = signal)
-        runCurrent()
-
-        assertEquals(
-            EmailVerifyOutcome.Pending("new@example.com"),
-            viewModel.state.value.emailVerifyOutcome,
-        )
-    }
-
-    @Test
     fun `OnDismissVerifyBanner clears the outcome and consumes the signal`() = runTest {
-        val signal = EmailVerificationSignal(FakeAuthRepository())
-        signal.set(EmailVerifyOutcome.Failure)
-        val viewModel = createViewModel(emailVerificationSignal = signal)
+        val repository = FakeAuthRepository().apply {
+            nextVerifyEmailResult = Result.Failure(DataError.Remote.UNAUTHORIZED)
+        }
+        val signal = EmailVerificationSignal(repository)
+        signal.verify("bad-token")
+        val viewModel = createViewModel(
+            authRepository = repository,
+            emailVerificationSignal = signal,
+        )
         runCurrent()
         assertEquals(EmailVerifyOutcome.Failure, viewModel.state.value.emailVerifyOutcome)
 

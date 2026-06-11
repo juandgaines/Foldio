@@ -1,7 +1,5 @@
 package com.plcoding.foldio.auth.presentation.register
 
-import com.plcoding.foldio.auth.domain.EmailVerificationSignal
-import com.plcoding.foldio.auth.domain.EmailVerifyOutcome
 import com.plcoding.foldio.auth.domain.PasswordRule
 import com.plcoding.foldio.auth.test.FakeAuthRepository
 import com.plcoding.foldio.auth.test.FakeNetworkObserver
@@ -46,10 +44,8 @@ class RegisterViewModelTest {
     private fun createViewModel(
         authRepository: FakeAuthRepository = FakeAuthRepository(),
         networkObserver: FakeNetworkObserver = FakeNetworkObserver(initial = true),
-        emailVerificationSignal: EmailVerificationSignal = EmailVerificationSignal(authRepository),
     ) = RegisterViewModel(
         authRepository = authRepository,
-        emailVerificationSignal = emailVerificationSignal,
         networkObserver = networkObserver,
     )
 
@@ -132,14 +128,12 @@ class RegisterViewModelTest {
         assertEquals(0, repository.registerCallCount)
     }
 
-    // --- UPG-001-007: PendingVerification --> Pending banner signal + Registered ---
-    // The dedicated email-verify screen was removed; the ZK flow returns 202
-    // PENDING_VERIFICATION, so the VM pushes an EmailVerifyOutcome.Pending(email)
-    // to the signal (rendered as a banner on Login) and emits Registered to
-    // navigate back to Login.
+    // --- UPG-001-007: PendingVerification --> NavigateToEmailVerify(email) ---
+    // The ZK flow always returns 202 PENDING_VERIFICATION, so the VM routes to
+    // the EmailVerify Pending screen (Resend) carrying the email.
 
     @Test
-    fun `OnRegisterClick happy path pushes Pending signal and emits Registered`() = runTest {
+    fun `OnRegisterClick happy path emits NavigateToEmailVerify with the email`() = runTest {
         val repository = FakeAuthRepository().apply {
             nextRegisterResult = Result.Success(
                 com.plcoding.foldio.auth.domain.RegisterResult.PendingVerification(
@@ -147,11 +141,7 @@ class RegisterViewModelTest {
                 ),
             )
         }
-        val signal = EmailVerificationSignal(repository)
-        val viewModel = createViewModel(
-            authRepository = repository,
-            emailVerificationSignal = signal,
-        )
+        val viewModel = createViewModel(authRepository = repository)
         val emitted = mutableListOf<RegisterEvent>()
         val job = launch { viewModel.events.toList(emitted) }
 
@@ -169,8 +159,8 @@ class RegisterViewModelTest {
         assertEquals(validEmail, repository.lastRegisterEmail)
         assertEquals(validPassword, repository.lastRegisterPassword)
 
-        assertEquals(EmailVerifyOutcome.Pending(validEmail), signal.outcome.value)
-        assertTrue(emitted.any { it is RegisterEvent.Registered })
+        val navEvent = emitted.filterIsInstance<RegisterEvent.NavigateToEmailVerify>().single()
+        assertEquals(validEmail, navEvent.email)
 
         job.cancel()
     }
@@ -201,7 +191,7 @@ class RegisterViewModelTest {
             Res.string.error_email_already_registered,
             viewModel.state.value.emailError,
         )
-        assertTrue(emitted.none { it is RegisterEvent.Registered })
+        assertTrue(emitted.none { it is RegisterEvent.NavigateToEmailVerify })
         assertTrue(emitted.none { it is RegisterEvent.ShowError })
 
         job.cancel()

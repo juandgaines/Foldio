@@ -6,17 +6,16 @@ sealed interface RegisterEvent {
     /**
      * Retained for source compatibility with the legacy auto-login path. The new
      * ZK flow always returns 202 PENDING_VERIFICATION, so this is effectively
-     * unused — callers wire [Registered] instead.
+     * unused — callers wire [NavigateToEmailVerify] instead.
      */
     data object RegisterSuccess : RegisterEvent
 
     /**
-     * UPG-001-006 / -007 — server returned 202 PENDING_VERIFICATION. The VM has
-     * already pushed a Pending banner to the EmailVerificationSignal; the screen
-     * just returns to Login where the banner is rendered (the dedicated
-     * email-verify screen was removed).
+     * UPG-001-006 / -007 — server returned 202 PENDING_VERIFICATION. The screen
+     * navigates to the EmailVerify Pending state with [email] pre-filled so the
+     * resend action has the right address.
      */
-    data object Registered : RegisterEvent
+    data class NavigateToEmailVerify(val email: String) : RegisterEvent
 
     data object NavigateToLogin : RegisterEvent
 

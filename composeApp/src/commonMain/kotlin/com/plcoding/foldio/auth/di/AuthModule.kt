@@ -13,6 +13,7 @@ import com.plcoding.foldio.auth.domain.EmailVerificationSignal
 import com.plcoding.foldio.auth.domain.SessionEventBus
 import com.plcoding.foldio.auth.domain.SessionManager
 import com.plcoding.foldio.auth.presentation.biometric.BiometricUnlockViewModel
+import com.plcoding.foldio.auth.presentation.emailverify.EmailVerifyViewModel
 import com.plcoding.foldio.auth.presentation.login.LoginViewModel
 import com.plcoding.foldio.auth.presentation.notifications.NotificationsRationaleViewModel
 import com.plcoding.foldio.auth.presentation.onboarding.OnboardingViewModel
@@ -144,9 +145,15 @@ val authModule = module {
     // FIX-LOOP-5: notifications rationale screen + its preference store.
     singleOf(::DataStoreNotificationsRationalePreferences) bind NotificationsRationalePreferences::class
     viewModelOf(::NotificationsRationaleViewModel)
-    // PasswordChangeConfirmViewModel takes a primitive route argument (token),
-    // passed via Koin parametersOf at the composable layer so the ViewModel
-    // never depends on navigation Route classes.
+    // EmailVerifyViewModel + PasswordChangeConfirmViewModel take primitive route
+    // arguments (email/token), passed via Koin parametersOf at the composable
+    // layer so the ViewModel never depends on navigation Route classes.
+    viewModel { params ->
+        EmailVerifyViewModel(
+            email = params.values.getOrNull(0) as? String,
+            authRepository = get(),
+        )
+    }
     viewModel { params ->
         PasswordChangeConfirmViewModel(
             token = params.values.getOrNull(0) as? String,

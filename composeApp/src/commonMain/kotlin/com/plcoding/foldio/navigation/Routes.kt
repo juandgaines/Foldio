@@ -40,6 +40,14 @@ data object PasswordChangeRoute
 data class PasswordChangeConfirmRoute(val token: String? = null)
 
 /**
+ * UPG-001: post-register email-verification Pending screen (202
+ * PENDING_VERIFICATION). Shows "check your email" + Resend. The deep-link verify
+ * *result* is no longer routed here — it surfaces as a banner on Login.
+ */
+@Serializable
+data class EmailVerifyRoute(val email: String? = null)
+
+/**
  * UPG-001: cold-start biometric unlock gate when biometric enrolment is enabled.
  * Routed from the root session gate when isHydrated && hasEnroledBiometric.
  */

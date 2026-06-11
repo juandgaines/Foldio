@@ -6,24 +6,25 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
-/** Outcome surfaced as a banner on the Login screen (the dedicated email-verify screen was removed). */
+/**
+ * Result of a deep-link email verification, surfaced as a banner on the Login
+ * screen. (The post-register Pending state has its own screen, so it is not an
+ * outcome here.)
+ */
 sealed interface EmailVerifyOutcome {
     /** Deep-link verify succeeded (204). */
     data object Success : EmailVerifyOutcome
 
     /** Deep-link verify failed (invalid / expired / consumed token, or network). */
     data object Failure : EmailVerifyOutcome
-
-    /** Just registered; account awaits verification. Carries the email for the banner copy. */
-    data class Pending(val email: String) : EmailVerifyOutcome
 }
 
 /**
- * Process-wide channel for the email-verification outcome, observed by the Login
- * screen which renders it as a banner. Mirrors [BiometricEnrolmentSignal]: it
- * owns the side-effectful domain call ([verify]) internally so the deep-link
- * handler in App.kt stays a pure delegator, while the register flow pushes a
- * [Pending] outcome via [set]. Login reads [outcome].
+ * Process-wide channel for the deep-link email-verification result, observed by
+ * the Login screen which renders it as a banner. Mirrors [BiometricEnrolmentSignal]:
+ * it owns the side-effectful domain call ([verify]) internally so the deep-link
+ * handler in App.kt stays a pure delegator. Cleared on any terminal Login path
+ * (banner dismiss + login success) so a stale result never replays.
  */
 class EmailVerificationSignal(
     private val authRepository: AuthRepository,
@@ -40,11 +41,6 @@ class EmailVerificationSignal(
         authRepository.verifyEmail(token)
             .onSuccess { _outcome.value = EmailVerifyOutcome.Success }
             .onFailure { _outcome.value = EmailVerifyOutcome.Failure }
-    }
-
-    /** Used by the register flow to surface a [Pending] banner after 202 PENDING_VERIFICATION. */
-    fun set(outcome: EmailVerifyOutcome) {
-        _outcome.value = outcome
     }
 
     /** Cleared once the banner is shown / dismissed so it doesn't re-appear on re-subscribe. */
