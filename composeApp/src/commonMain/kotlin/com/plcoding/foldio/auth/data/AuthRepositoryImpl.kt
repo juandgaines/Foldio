@@ -349,12 +349,13 @@ internal class AuthRepositoryImpl(
             // so the cached entry is now stale and would force a /auth/params
             // re-fetch on next login anyway.
             val email = sessionManager.getEmail()
+            // Clear session before the vault (ADR-006) so routing never flashes a transient LoggedInLocked.
+            sessionManager.clearSession()
             masterKeyVault.clear()
             masterKeyStore.clear()
             // Cancel all key-reading Workers BEFORE wiping the Worker key slot so they stop cooperatively (R5.2c / ADR-011).
             sessionCleanupParticipants.forEach { it.onSessionCleared() }
             masterKeyStore.clearWorkerKey()
-            sessionManager.clearSession()
             if (!email.isNullOrBlank()) {
                 kdfParamsCache.remove(email)
             }
