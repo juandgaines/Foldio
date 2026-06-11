@@ -24,6 +24,8 @@ import com.plcoding.foldio.core.domain.util.Result
 import com.plcoding.foldio.core.domain.util.getOrElse
 import com.plcoding.foldio.core.domain.util.map
 import com.plcoding.foldio.core.domain.util.onSuccess
+import com.plcoding.foldio.downloads.domain.BackgroundDownloadScheduler
+import com.plcoding.foldio.downloads.domain.BackgroundRefreshScheduler
 import com.plcoding.foldio.upload.domain.UploadRepository
 import io.ktor.client.HttpClient
 import kotlinx.coroutines.CoroutineScope
@@ -91,6 +93,10 @@ internal class AuthRepositoryImpl(
     // real-looking failure; cancelling first lets Workers terminate
     // cooperatively. Best-effort by `UploadRepository` contract.
     private val uploadRepository: UploadRepository,
+    // Cancelled at every session-loss site alongside uploads — these Workers also
+    // read the master-key Worker slot and must stop before it is wiped.
+    private val backgroundDownloadScheduler: BackgroundDownloadScheduler,
+    private val backgroundRefreshScheduler: BackgroundRefreshScheduler,
 ) : AuthRepository {
 
     override suspend fun login(
@@ -381,30 +387,18 @@ internal class AuthRepositoryImpl(
             val refreshToken = sessionManager.getRefreshToken()
             val email = sessionManager.getEmail()
 
-            // U7 (#230): clear the SESSION first. MainViewModel's routing combine
-            // short-circuits on `!isLoggedIn` (→ NotLoggedIn → Login), so flipping
-            // isLoggedIn=false before the vault prevents the transient
-            // LoggedInLocked(hasBiometricEnrolment=true) emission that flashed the
-            // biometric unlock screen on the way to Login. Logout now routes
-            // straight to Login.
+            // Clear session first: routing short-circuits on !isLoggedIn, preventing a transient LoggedInLocked flash to BiometricUnlock (ADR-006).
             sessionManager.clearSession()
 
-            // Then clear the master key — even if we can't reach the server, the
-            // user wants to log out locally; leaving the master key in memory
-            // would defeat that. Both local clears still precede the network call.
+            // Clear the master key even if the server is unreachable; both local clears precede the network call.
             masterKeyVault.clear()
             masterKeyStore.clear()
-            // R5.2c / ADR-011 — cancel in-flight upload Workers BEFORE wiping
-            // the Worker slot so they terminate cooperatively rather than
-            // hitting a missing key on the next chunk read.
+            // Cancel all key-reading Workers BEFORE wiping the Worker key slot so they stop cooperatively (R5.2c / ADR-011).
             uploadRepository.cancelAllUploads()
-            // R5.2b / ADR-011 — the Worker slot is parallel to the foreground
-            // enrolment and must be wiped synchronously on logout; leaving it
-            // behind would let a background upload after sign-out continue to
-            // decrypt content.
+            backgroundDownloadScheduler.cancelAllDownloads()
+            backgroundRefreshScheduler.cancelAll()
             masterKeyStore.clearWorkerKey()
-            // EXT-004 — drop the cached KDF entry for this account so a stale
-            // logout doesn't leave per-account residue on disk.
+            // EXT-004 — drop the cached KDF entry so a stale logout leaves no per-account residue.
             if (!email.isNullOrBlank()) {
                 kdfParamsCache.remove(email)
             }

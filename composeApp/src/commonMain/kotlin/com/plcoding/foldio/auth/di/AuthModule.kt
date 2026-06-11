@@ -96,6 +96,8 @@ val authModule = module {
             applicationScope = get(qualifier = ApplicationScopeQualifier),
             httpClient = get(),
             uploadRepository = get(),
+            backgroundDownloadScheduler = get(),
+            backgroundRefreshScheduler = get(),
         )
     }
 

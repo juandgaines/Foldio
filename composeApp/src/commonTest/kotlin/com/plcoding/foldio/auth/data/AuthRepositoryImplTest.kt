@@ -340,13 +340,7 @@ class AuthRepositoryImplTest {
     }
 
     @Test
-    fun `logout clears the session BEFORE the vault so routing never flashes the biometric screen U7 230`() = runTest {
-        // #230: MainViewModel's routing combine short-circuits on !isLoggedIn
-        // (→ NotLoggedIn → Login). If the vault were cleared first, the combine
-        // would emit a transient LoggedInLocked(hasBiometricEnrolment=true) while
-        // isLoggedIn is still true — flashing BiometricUnlock on the way to Login.
-        // Clearing the session first guarantees isLoggedIn=false is observed
-        // before vaultUnlocked=false, so logout routes straight to Login.
+    fun `logout clears the session BEFORE the vault so routing never flashes the biometric screen`() = runTest {
         val orderLog = mutableListOf<String>()
         val sessionManager = FakeSessionManager(
             initialAccessToken = "access-1",
@@ -405,6 +399,45 @@ class AuthRepositoryImplTest {
             cancelIndex < clearIndex,
             "cancelAllUploads must run BEFORE clearWorkerKey; observed order=$orderLog",
         )
+    }
+
+    @Test
+    fun `logout cancels download and refresh Workers before clearing the Worker key slot`() = runTest {
+        val orderLog = mutableListOf<String>()
+        val sessionManager = FakeSessionManager(
+            initialAccessToken = "access-1",
+            initialRefreshToken = "refresh-1",
+            initialUserId = "user-1",
+        )
+        val store = RecordingMasterKeyStore { event -> orderLog += event }
+        val downloadScheduler = object : com.plcoding.foldio.downloads.domain.BackgroundDownloadScheduler {
+            override suspend fun enqueueDownload(fileId: String, versionId: String) = Unit
+            override suspend fun cancelDownload(fileId: String, versionId: String) = Unit
+            override suspend fun cancelAllDownloads() { orderLog += "cancelAllDownloads" }
+        }
+        val refreshScheduler = object : com.plcoding.foldio.downloads.domain.BackgroundRefreshScheduler {
+            override suspend fun enqueueRefresh(fileId: String) = Unit
+            override suspend fun schedulePeriodic() = Unit
+            override suspend fun cancelAll() { orderLog += "cancelAllRefresh" }
+        }
+        val api = FakeAuthApiService().apply { nextLogoutResult = Result.Success(Unit) }
+        val repo = repository(
+            api,
+            sessionManager,
+            store = store,
+            backgroundDownloadScheduler = downloadScheduler,
+            backgroundRefreshScheduler = refreshScheduler,
+        )
+
+        repo.logout()
+
+        val clearIndex = orderLog.indexOf("clearWorkerKey")
+        val downloadIndex = orderLog.indexOf("cancelAllDownloads")
+        val refreshIndex = orderLog.indexOf("cancelAllRefresh")
+        assertTrue(downloadIndex >= 0, "cancelAllDownloads was not invoked during logout")
+        assertTrue(refreshIndex >= 0, "cancelAllRefresh was not invoked during logout")
+        assertTrue(downloadIndex < clearIndex, "downloads must be cancelled before clearWorkerKey; observed=$orderLog")
+        assertTrue(refreshIndex < clearIndex, "refresh must be cancelled before clearWorkerKey; observed=$orderLog")
     }
 
     @Test
@@ -493,6 +526,10 @@ class AuthRepositoryImplTest {
         store: com.plcoding.foldio.core.domain.crypto.MasterKeyStore = FakeMasterKeyStore(),
         kdfParamsCache: KdfParamsCache = InMemoryKdfParamsCache(),
         uploadRepository: FakeUploadRepositoryForAuthTests = FakeUploadRepositoryForAuthTests(),
+        backgroundDownloadScheduler: com.plcoding.foldio.downloads.domain.BackgroundDownloadScheduler =
+            com.plcoding.foldio.downloads.domain.NoOpBackgroundDownloadScheduler,
+        backgroundRefreshScheduler: com.plcoding.foldio.downloads.domain.BackgroundRefreshScheduler =
+            com.plcoding.foldio.downloads.domain.NoOpBackgroundRefreshScheduler,
     ): AuthRepositoryImpl {
         return AuthRepositoryImpl(
             authApiService = api,
@@ -512,6 +549,8 @@ class AuthRepositoryImplTest {
                 respond(content = "", status = HttpStatusCode.OK, headers = headersOf())
             }),
             uploadRepository = uploadRepository,
+            backgroundDownloadScheduler = backgroundDownloadScheduler,
+            backgroundRefreshScheduler = backgroundRefreshScheduler,
         )
     }
 

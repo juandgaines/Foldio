@@ -413,6 +413,8 @@ class AuthRepositoryImplBodyShapeTest {
             respond(content = "", status = HttpStatusCode.OK, headers = headersOf())
         }),
         uploadRepository = NoopUploadRepository,
+        backgroundDownloadScheduler = com.plcoding.foldio.downloads.domain.NoOpBackgroundDownloadScheduler,
+        backgroundRefreshScheduler = com.plcoding.foldio.downloads.domain.NoOpBackgroundRefreshScheduler,
     )
 
     /**

@@ -418,16 +418,7 @@ fun App() {
                     val showBiometricOffer by biometricEnrolmentSignal.pending
                         .collectAsStateWithLifecycle()
                     val biometricOfferScope = rememberCoroutineScope()
-                    // U7 (#230): gate the offer to a primary Home surface. After
-                    // login the gate routes to Home and then immediately pushes the
-                    // NotificationsRationaleRoute (permissions screen) when unseen;
-                    // firing requestOffer() in handleLoginSuccess() otherwise flashed
-                    // the dialog over that permissions screen. `showChrome` is true
-                    // only on the 5 top-level shell destinations (Home/Files/Recents/
-                    // Sync/Settings) — never on the permissions screen or auth flows —
-                    // so the offer now surfaces on first Home landing. The `pending`
-                    // signal persists until confirm()/dismiss(), so it simply waits
-                    // for the user to reach a Home tab.
+                    // Gate to a primary shell tab so the offer never flashes over the permissions screen or auth flows; `pending` persists until it reaches one.
                     if (showBiometricOffer && showChrome) {
                         BiometricEnrolmentDialog(
                             onEnable = {
