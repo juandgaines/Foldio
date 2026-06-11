@@ -280,12 +280,31 @@ fun App() {
                                     }
                                 }
                                 RoutingTarget.AuthLogin -> {
-                                    // On session loss OR cold start without biometric
-                                    // enrolment, re-enter the AuthGraph at Login. Pop
-                                    // HomeGraph off the stack so Back exits the app.
-                                    navController.navigate(LoginRoute) {
-                                        popUpTo(HomeGraph) { inclusive = true }
-                                        launchSingleTop = true
+                                    // U8 (#222): don't pre-empt the password-change
+                                    // confirm success screen. confirmPasswordChange()
+                                    // clears the session on success, which flips the
+                                    // routing target to AuthLogin — but the user must
+                                    // first SEE the success state and tap "Sign In".
+                                    // While on PasswordChangeConfirmRoute the only
+                                    // session-clearing event is that very success
+                                    // (InvalidToken/Error stages never clear it), so
+                                    // suppress the reactive redirect here and let the
+                                    // screen's OnSignInClick → NavigateToLogin drive
+                                    // navigation. `navController.currentDestination` is
+                                    // read live (not the captured Compose state) so it
+                                    // reflects the destination at emission time.
+                                    val onPasswordChangeConfirm = navController
+                                        .currentDestination
+                                        ?.hierarchy
+                                        ?.any { it.hasRoute(PasswordChangeConfirmRoute::class) } == true
+                                    if (!onPasswordChangeConfirm) {
+                                        // On session loss OR cold start without biometric
+                                        // enrolment, re-enter the AuthGraph at Login. Pop
+                                        // HomeGraph off the stack so Back exits the app.
+                                        navController.navigate(LoginRoute) {
+                                            popUpTo(HomeGraph) { inclusive = true }
+                                            launchSingleTop = true
+                                        }
                                     }
                                 }
                             }
