@@ -588,7 +588,7 @@
     <string name="home_recent_see_all">See all</string>
     <string name="home_sync_error_banner">Can't reach server</string>
     <string name="home_storage_critical_banner">Storage almost full — %1$s of %2$s</string>
-    <string name="home_offline_banner">You're offline - showing cached files</string>
+    <string name="home_offline_banner">You're offline — showing offline files</string>
     <string name="home_empty_title">No files yet</string>
     <string name="home_empty_subtitle">Your recent files will appear here.</string>
     <!-- PR2 Item 6 — empty-state CTA routing to the Files section. Bare
