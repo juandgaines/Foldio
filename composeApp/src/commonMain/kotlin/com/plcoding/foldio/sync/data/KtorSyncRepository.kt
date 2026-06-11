@@ -283,6 +283,16 @@ internal class KtorSyncRepository(
                     requestTimeoutMillis = HttpTimeoutConfig.INFINITE_TIMEOUT_MS
                 }
             },
+            // Surface the server's 30s heartbeat *comments* to `incoming`. Ktor
+            // drops comment-only frames by default, so without this the
+            // [HEARTBEAT_TIMEOUT] watchdog in [consumeSession] never sees the
+            // keepalive and tears the idle stream down every 60s — churning
+            // reconnects, preventing reliable FULL_SYNC_REQUIRED delivery (T6),
+            // and (because no real event survives to be persisted) leaving the
+            // resume cursor empty (`resumeFromId=-`). consumeSession already
+            // no-ops these frames via `frame.data ?: continue`, so they only
+            // reset the watchdog. (#199 device triage 2026-06-10.)
+            showCommentEvents = true,
         ) {
             // Reaching this block means the SSE handshake completed (200 OK + the
             // server is willing to stream). The token the Ktor Auth plugin
