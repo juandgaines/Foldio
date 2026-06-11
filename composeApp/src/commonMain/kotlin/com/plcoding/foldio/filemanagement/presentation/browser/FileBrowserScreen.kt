@@ -35,7 +35,6 @@ import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.automirrored.filled.ViewList
 import androidx.compose.material.icons.filled.WifiOff
 import androidx.compose.material3.CenterAlignedTopAppBar
@@ -1913,15 +1912,12 @@ private fun FileContextMenu(
                     onClick = onEdit,
                 ),
             )
-            add(
-                BottomSheetAction(
-                    icon = Icons.Default.Share,
-                    label = "Share",
-                    onClick = { /* Future wave */ },
-                ),
-            )
-            // AC-005-003 / design-cache §7 — "Versions" inserted between Share
-            // and Delete for FILE rows only. Folders have no version history.
+            // #262: the "Share" row was a `/* Future wave */` no-op stub — a
+            // tappable-but-inert row reads as broken. Removed until real
+            // ACTION_SEND / content-URI share support lands (then re-add
+            // intentionally).
+            // AC-005-003 / design-cache §7 — "Versions" inserted for FILE rows
+            // only. Folders have no version history.
             if (item.type != FileType.FOLDER) {
                 add(
                     BottomSheetAction(
