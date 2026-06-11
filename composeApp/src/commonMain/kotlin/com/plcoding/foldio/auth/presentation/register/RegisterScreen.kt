@@ -2,10 +2,16 @@
 
 package com.plcoding.foldio.auth.presentation.register
 
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
@@ -14,6 +20,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.ExperimentalComposeUiApi
@@ -36,6 +43,7 @@ import com.plcoding.foldio.core.designsystem.components.FoldioSegmentedToggle
 import com.plcoding.foldio.core.designsystem.components.FoldioTextField
 import com.plcoding.foldio.core.designsystem.components.VerticalSpacer
 import com.plcoding.foldio.core.designsystem.theme.FoldioTheme
+import com.plcoding.foldio.core.designsystem.theme.extended
 import com.plcoding.foldio.core.presentation.util.ObserveAsEvents
 import foldio.composeapp.generated.resources.Res
 import foldio.composeapp.generated.resources.action_retry
@@ -46,6 +54,7 @@ import foldio.composeapp.generated.resources.auth_tab_sign_in
 import foldio.composeapp.generated.resources.confirm_password_label
 import foldio.composeapp.generated.resources.email_label
 import foldio.composeapp.generated.resources.offline_banner
+import foldio.composeapp.generated.resources.passphrases_match
 import foldio.composeapp.generated.resources.password_label
 import foldio.composeapp.generated.resources.register_button
 import foldio.composeapp.generated.resources.register_passphrase_warning
@@ -199,6 +208,27 @@ fun RegisterScreen(
                 ),
                 modifier = Modifier.fillMaxWidth(),
             )
+
+            if (state.passphrasesMatch) {
+                VerticalSpacer(height = spacing.sm)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Check,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.extended.success,
+                        modifier = Modifier.size(13.dp),
+                    )
+                    Text(
+                        text = stringResource(Res.string.passphrases_match),
+                        style = FoldioTheme.authTypography.ruleItem,
+                        color = MaterialTheme.colorScheme.extended.success,
+                    )
+                }
+            }
 
             VerticalSpacer(height = spacing.md)
 
