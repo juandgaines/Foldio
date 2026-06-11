@@ -1,8 +1,15 @@
 # Home — Responsive Variants
 
-**Date:** 2026-05-12
+**Date:** 2026-05-12 · **Updated:** 2026-06-10
 **Figma section:** `755:3` — https://www.figma.com/design/p3GmbWG5ZFgHFM4BzXHzCw/Foldio?node-id=755-3
 **Scope:** documents the **non-phone-portrait** layouts the Home section exposes, per the FIX-LOOP-3 #1 blocking deliverable in the designer agent definition.
+
+> **2026-06-10 housekeeping:** Two stale facts corrected. (1) `QuickActionsRow`
+> was removed from the Home body in a prior iteration — all references below
+> are struck. (2) Tablet-landscape is **not** a two-pane split; the current
+> Figma frame (`1080:1159`) and the shipped body lay the Recents list out as a
+> **2-column grid** under a full-width storage card + header. Descriptions
+> updated to match.
 
 A phone-portrait-only design cache is **insufficient** — this file is the gate that lets Phase 3 (CODE) accept Home. If the Figma file exposes a Tablet Portrait, Tablet Landscape, or Foldable variant, it MUST be documented here AND have a screenshot golden in `androidApp/src/screenshotTest/...` before Phase 7 (acceptance) passes.
 
@@ -16,7 +23,7 @@ From the 755:3 overview screenshot the Home section publishes phone-portrait fra
 |---|---|---|---|
 | **Phone portrait** | 362 × ~800 | Single-column vertical stack (see `home.md` § Composition). Default development target. | Row 1 (default), Row 3 (empty/error states) |
 | **Tablet portrait** | 488 × ~1100 | Single column at wider container width; storage card body stays 362dp left-aligned with trailing space, breakdown card uses `StorageBreakdownLayout.TABLET` (488dp, 2-col flex grid). | Row 6 |
-| **Tablet landscape** | ~1180 × ~820 | **Two-pane horizontal split**: left pane (488dp, fixed) carries storage card + breakdown + quick actions; right pane (remaining width) carries the Recent section header + Recents list. Top bar + bottom bar span full width. | Row 7+ |
+| **Tablet landscape** | ~1180 × ~820 | **Full-width header + 2-column grid** (Figma `1080:1159`): storage card + breakdown + the "Recent" header span the full content width, then the Recents list flows **two-per-row** in a `LazyVerticalGrid(2)`. Top bar + bottom bar span full width. | Row 7+ |
 
 ---
 
@@ -37,31 +44,35 @@ Each row below specifies what the W4.5 presentation-dev MUST implement, plus the
 - **Composition:** same vertical stack as phone portrait, but:
   - `FoldioStorageCard` renders at full container width; its multi-segment donut + sync block stay at intrinsic 362dp internal layout, padded with end space.
   - `FoldioStorageBreakdownCard(layout = TABLET)` — 488×203dp, 2-col flex grid (each col `weight(1f)`).
-  - `QuickActionsRow` — each of the 3 buttons gets ~150dp width since `weight(1f)` of 488dp / 3 minus 8dp gaps.
+  - ~~`QuickActionsRow`~~ — **removed** (no quick-actions row on Home anymore).
 - **Required golden:** `HomeTabletPortraitDefault` (1 PNG; states inherit from phone portrait).
 - **Render hint:** gate on `currentWindowAdaptiveInfo().windowSizeClass.widthSizeClass >= MEDIUM`.
 
 ### Tablet landscape (widthDp >= 840 OR foldable spread)
 
-- **Layout:** two-pane horizontal split using `Row(Modifier.fillMaxSize())`.
-- **Left pane (`Modifier.width(488.dp)`):**
-  - `FoldioStorageCard(layout = ROW)`
-  - 14dp `Spacer`
-  - `FoldioStorageBreakdownCard(layout = TABLET)`
-  - 14dp `Spacer`
-  - `QuickActionsRow`
-  - 16dp bottom padding
-- **Right pane (`Modifier.weight(1f).fillMaxHeight()`):**
+> **Superseded 2026-06-10.** The earlier two-pane split (left storage pane +
+> right recents pane) was replaced to match Figma `1080:1159`: a **single
+> vertically-scrolling `LazyVerticalGrid(GridCells.Fixed(2))`** where the
+> header blocks span both columns and recents flow two-per-row. The
+> `HomeTabletLandscape` composable in `HomeScreen.kt` is the source of truth.
+
+- **Layout:** `LazyVerticalGrid(columns = GridCells.Fixed(2))`, the whole
+  surface scrolls as one (no independent panes).
+- **Full-width header blocks (`span = { GridItemSpan(maxLineSpan) }`):**
+  - `FoldioStorageCard(layout = ROW)` + 14dp `Spacer` + `FoldioStorageBreakdownCard(layout = TABLET)` (via `StorageSection`)
+  - `FoldioOperationsPill` (only when `activeOperationsCount > 0`)
   - `FoldioListSectionHeader(title = "Recent", trailing = "See all")`
-  - `LazyColumn` of `FileItemRow`s — `Modifier.weight(1f)` so it scrolls independently of the left pane.
-- **Shared shell:** `FoldioBrandTopBar` above the Row spans full width; `FoldioBottomBar` below the Row spans full width.
-- **Inline error / warning banners:** when present, they render **above the Row** spanning full width, not inside a pane.
-- **Required golden:** `HomeTabletLandscapeDefault` (1 PNG; states inherit from phone portrait — the panes themselves don't change composition for empty/error/offline, only the storage card / breakdown / pill content).
-- **Render hint:** gate on `currentWindowAdaptiveInfo().windowSizeClass.widthSizeClass >= EXPANDED`. If using simple Material 3 adaptive helpers, `ListDetailPaneScaffold` is **NOT** appropriate here because Home doesn't navigate between panes — use a plain `Row` gate instead.
+- **Recents grid cells:** each `FileItemRow` occupies one cell (two per row);
+  `horizontalArrangement`/`verticalArrangement` `spacedBy(12.dp)`. The empty
+  state spans the full width.
+- **Shared shell:** `FoldioBrandTopBar` above spans full width; the inline
+  error / offline / storage banners render above the grid (in `HomeBanners`).
+- **Required golden:** `HomeTabletLandscapeDefault` (1 PNG; states inherit from phone portrait — only the storage card / breakdown / banner content changes).
+- **Render hint:** gate on `DeviceConfiguration.TABLET_LANDSCAPE` (and `DESKTOP`) via `currentDeviceConfiguration()` (ADR-008), which reads `currentWindowAdaptiveInfo().windowSizeClass`.
 
 ### PhoneLandscape (widthDp 600–840, landscape orientation)
 
-Not separately depicted in the section overview at the resolution captured. **Recommendation for W4.5:** render the same single-column phone-portrait stack but apply `StorageBreakdownLayout.PHONE_LANDSCAPE` (260×277dp, 1-col list) for the breakdown card. The Storage card stays Row layout. Quick actions row stays 3 weighted buttons.
+Not separately depicted in the section overview at the resolution captured. **Implemented as** `HomeMobileLandscape`: a two-pane split (360dp left storage card + scrolling right recents pane), `StorageBreakdownLayout.PHONE_LANDSCAPE` for the breakdown card. (No quick-actions row — that element was removed.)
 
 - **Required golden:** `HomePhoneLandscapeDefault` (1 PNG). If this configuration is rare in practice, can be deferred — flag at Phase 7 acceptance whether it's needed for shipping.
 
@@ -79,7 +90,7 @@ The following golden tests MUST exist in `androidApp/src/screenshotTest/kotlin/.
 | `HomePhonePortraitStorageCritical` | 360 | 800 | storage warning banner |
 | `HomePhonePortraitOffline` | 360 | 800 | offline banner + disabled actions |
 | `HomeTabletPortraitDefault` | 600 | 1024 | default (488dp content) |
-| `HomeTabletLandscapeDefault` | 1280 | 800 | two-pane split |
+| `HomeTabletLandscapeDefault` | 1280 | 800 | 2-column recents grid |
 | `HomePhoneLandscapeDefault` (optional) | 800 | 360 | single-column phone-landscape |
 
 Minimum to ship: **all 5 phone portrait states + tablet portrait + tablet landscape = 7 PNGs**. Phone landscape is optional and can ship in a follow-up if Phase 7 doesn't block on it.
