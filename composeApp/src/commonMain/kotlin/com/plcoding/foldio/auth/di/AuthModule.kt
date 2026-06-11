@@ -9,6 +9,7 @@ import com.plcoding.foldio.auth.data.AutoLockController
 import com.plcoding.foldio.auth.data.SessionManagerImpl
 import com.plcoding.foldio.auth.domain.AuthRepository
 import com.plcoding.foldio.auth.domain.BiometricEnrolmentSignal
+import com.plcoding.foldio.auth.domain.ChooserActivityCoordinator
 import com.plcoding.foldio.auth.domain.EmailVerificationSignal
 import com.plcoding.foldio.auth.domain.SessionEventBus
 import com.plcoding.foldio.auth.domain.SessionManager
@@ -83,6 +84,13 @@ val authModule = module {
     // depend on the abstraction.
     single<MasterKeyVault> { InMemoryMasterKeyVault() }
 
+    // Issue #260: process-lifetime flag raised while an app-initiated OS
+    // chooser/picker is open (upload picker, SAF save-as). Consulted by
+    // AutoLockController so returning from the app's own chooser doesn't
+    // re-lock the vault and drop the in-flight pick/upload. Shared singleton —
+    // the picker launch site raises it, the result handler lowers it.
+    singleOf(::ChooserActivityCoordinator)
+
     // Auto-lock consumer (#201). Eagerly created so it starts observing the
     // shared AppLifecycleObserver immediately; re-locks the vault after the
     // configured background window, and the root session gate handles the
@@ -93,6 +101,7 @@ val authModule = module {
             settingsPreferences = get(),
             masterKeyVault = get(),
             timeProvider = get(),
+            chooserActivityCoordinator = get(),
             scope = get(qualifier = ApplicationScopeQualifier),
         )
     }

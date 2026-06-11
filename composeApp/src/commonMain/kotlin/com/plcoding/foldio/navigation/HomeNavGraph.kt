@@ -484,6 +484,11 @@ fun NavGraphBuilder.homeNavGraph(navController: NavController) {
             // result / view-controller lifecycle — composition-scoped state
             // owned by the route entry, not the (stateless)
             // FileBrowserScreen.
+            // Issue #260: the chooser-in-flight flag that suppresses auto-lock
+            // for this app-initiated picker round-trip is owned by
+            // FileBrowserViewModel — raised on OnFabClick, lowered in
+            // onPickerResult — so the lifecycle coupling lives in the VM, not
+            // this composable.
             val pickerLauncher = rememberMultiFilePickerLauncher { result ->
                 viewModel.onAction(FileBrowserAction.PickerResult(result))
             }

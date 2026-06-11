@@ -85,6 +85,8 @@ class FileBrowserViewModelTest {
         externalEditor: FakeExternalEditor = FakeExternalEditor(),
         copyClipboard: com.plcoding.foldio.filemanagement.domain.clipboard.CopyClipboard =
             com.plcoding.foldio.filemanagement.domain.clipboard.InMemoryCopyClipboard(),
+        chooserActivityCoordinator: com.plcoding.foldio.auth.domain.ChooserActivityCoordinator =
+            com.plcoding.foldio.auth.domain.ChooserActivityCoordinator(),
     ) = FileBrowserViewModel(
         fileRepository = fileRepository,
         networkObserver = networkObserver,
@@ -96,6 +98,7 @@ class FileBrowserViewModelTest {
         downloadRepository = downloadRepository,
         externalEditor = externalEditor,
         copyClipboard = copyClipboard,
+        chooserActivityCoordinator = chooserActivityCoordinator,
     )
 
     // --- UPG-002-015 / UPG-002-016: Sort state transitions -------------------
