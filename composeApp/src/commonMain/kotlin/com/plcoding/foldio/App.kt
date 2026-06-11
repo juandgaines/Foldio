@@ -280,12 +280,19 @@ fun App() {
                                     }
                                 }
                                 RoutingTarget.AuthLogin -> {
-                                    // On session loss OR cold start without biometric
-                                    // enrolment, re-enter the AuthGraph at Login. Pop
-                                    // HomeGraph off the stack so Back exits the app.
-                                    navController.navigate(LoginRoute) {
-                                        popUpTo(HomeGraph) { inclusive = true }
-                                        launchSingleTop = true
+                                    // Don't redirect off the password-change confirm screen — its success clears the session; let the screen's Sign In drive nav. Read destination live.
+                                    val onPasswordChangeConfirm = navController
+                                        .currentDestination
+                                        ?.hierarchy
+                                        ?.any { it.hasRoute(PasswordChangeConfirmRoute::class) } == true
+                                    if (!onPasswordChangeConfirm) {
+                                        // On session loss OR cold start without biometric
+                                        // enrolment, re-enter the AuthGraph at Login. Pop
+                                        // HomeGraph off the stack so Back exits the app.
+                                        navController.navigate(LoginRoute) {
+                                            popUpTo(HomeGraph) { inclusive = true }
+                                            launchSingleTop = true
+                                        }
                                     }
                                 }
                             }

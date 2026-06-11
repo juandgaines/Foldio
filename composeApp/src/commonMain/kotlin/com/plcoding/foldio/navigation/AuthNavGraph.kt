@@ -114,8 +114,9 @@ fun NavGraphBuilder.authNavGraph(
             PasswordChangeConfirmScreenRoot(
                 viewModel = viewModel,
                 onNavigateToLogin = {
+                    // Reset the whole back stack to Login — works for both the cold-start and warm-session deep-link shapes; the session is gone after confirm.
                     navController.navigate(LoginRoute) {
-                        popUpTo(AuthGraph) { inclusive = false }
+                        popUpTo(navController.graph.id) { inclusive = true }
                         launchSingleTop = true
                     }
                 },

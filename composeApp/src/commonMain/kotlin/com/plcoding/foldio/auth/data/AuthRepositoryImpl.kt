@@ -349,7 +349,7 @@ internal class AuthRepositoryImpl(
             // so the cached entry is now stale and would force a /auth/params
             // re-fetch on next login anyway.
             val email = sessionManager.getEmail()
-            // Clear session before the vault (ADR-006) so routing never flashes a transient LoggedInLocked.
+            // Clear session before the vault (ADR-006): captured `email` survives, and routing never flashes a transient LoggedInLocked.
             sessionManager.clearSession()
             masterKeyVault.clear()
             masterKeyStore.clear()
