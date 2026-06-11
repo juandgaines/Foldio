@@ -36,13 +36,16 @@ uses to pick between them.
 > and render via `PhoneLandscapeLayout`. Tablet landscape is a separate (card)
 > composition.
 
-| Screen | Phone | Tablet Portrait | Phone Landscape (844×390) |
+| Screen | Phone | Tablet Portrait | Landscape |
 |---|---|---|---|
-| Sign In (Login) | (default) | `479:2` | `467:2` |
-| Create Account (Register) | (default) | `481:2` | `469:2` (error state) |
-| Verify Email — Pending | `455:14` | `481:55` | `472:2` |
-| Passphrase (Password Change) | (default) | `499:4` | `491:4` |
-| Re-lock (Biometric Unlock) | (default) | `1949:13005` | `1949:13003` |
+| Sign In (Login) | (default) | `479:2` | `467:2` ✓ phone-landscape 844×390 |
+| Create Account (Register) | (default) | `481:2` | `469:2` (error state) ✓ phone-landscape 844×390 |
+| Verify Email — Pending | `455:14` | `481:55` | `472:2` (not re-verified) |
+| Passphrase (Password Change) | (default) | `499:4` | `491:4` (not re-verified) |
+| Re-lock (Biometric Unlock) | (default) | `1949:13005` | `1949:13003` ✓ phone-landscape 844×390 |
+
+✓ = confirmed phone-landscape 844×390 in the 2026-06-11 audit. The unmarked
+frames (`472:2`, `491:4`) were not re-verified in that pass.
 
 ## Composition rules
 
