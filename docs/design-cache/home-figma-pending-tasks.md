@@ -1,38 +1,43 @@
-# Home — Pending Figma Tasks
+# Home — Figma & Design Pending Tasks
 
-**Created:** 2026-06-10
-**Figma section:** `755:3` — https://www.figma.com/design/p3GmbWG5ZFgHFM4BzXHzCw/Foldio?node-id=755-3
+Consolidated tracker for Home design work that is **blocked** (Figma edit access for
+`juandavidgaines@gmail.com`) or deferred for a controlled follow-up. Created
+2026-06-10. Mirrors the format of `auth-figma-pending-tasks.md`.
 
-Tracks the Home-section items where the **Figma file** still diverges from the
-shipped app. Mirrors the format of `auth-figma-pending-tasks.md`. Items needing
-Figma *edits* are blocked on edit access for `juandavidgaines@gmail.com`.
+> **2026-06-11 — Home reconciliation batch shipped.** The following are DONE and
+> removed from this tracker: tablet-landscape **2-column Recents grid** (#250);
+> `home-figma-responsive.md` correction (#251); the **"Available offline" section**
+> + offline-banner copy ("You're offline — showing offline files") + **"See all" →
+> Offline Files** routing (closes **#70**) + items⨯downloads Room `@Relation` and
+> full `core/database` consolidation (#254); the **8-item Home polish**
+> (SSE-debounced auto-refresh, Search removed from top bar, "Can't reach server"
+> error banner, full-error CTA grouping, empty-state CTA, first-load shimmer
+> skeletons); `QuickActionsRow` + `home_quick_action_*` removal; and
+> bare-apostrophe strings (closes **#65**). Only the items below remain.
 
----
+> **Cross-ref:** cross-feature gaps → `docs/pending/figma-impl-gaps.md`; deeper Home
+> recon + per-state specs → `home.md` / `home-recon.md` / `home-figma-responsive.md`.
 
-## A. Figma edits needed (change Figma to match shipped code)
+## Figma edits needed (blocked on Figma edit access)
 
-| # | Component / frame | Required change | Blocker |
-|---|---|---|---|
-| 1 | **Error banner** (`FoldioInlineCard` kind=ERROR) | Confirm the component carries the **X-to-close** glyph (the app relies on `onDismiss` as the only affordance — pull-to-refresh is the retry, so there is no retry button). Update copy to **"Can't reach server"** (was "Couldn't sync. Tap to retry."). | Figma edit access |
-| 2 | **Offline banner** | Copy → **"You're offline - showing cached files"**. **Color decision:** the app renders this as `InlineCardKind.WARNING` (amber); the recon notes Figma intends `kind=Info` (blue `#4f8ef7`). Pick one and make Figma + code agree. | Figma edit access + color decision |
-| 3 | **Empty state** ("No files yet") | The shipped empty state adds a **"Create a file" CTA** (routes to Files) and sits on a distinct elevated card surface (`extended.surfaceElevated` + `outlineSubtle`, 14dp). The Figma frame shows bare CARD-density text with neither — add the CTA + card container. | Figma edit access |
-| 5 | **"Available offline" section (offline state)** | When offline the Home section swaps "Recent" → **"Available offline"** (header + "See all" → Offline Files), lists the user's pinned files in the Home row layout, and shows a **"No offline files"** empty card when none are pinned. The offline banner copy is now **"You're offline — showing offline files"**. No Figma frames exist yet for this offline-section swap or its empty state — author them under `755:3`. | Figma edit access |
+| # | Task | Blocker | GitHub | Figma node |
+|---|------|---------|--------|------------|
+| 1 | **Error banner** — confirm the `FoldioInlineCard kind=ERROR` component carries the **X-to-close** glyph; copy is "Can't reach server" (no retry button — pull-to-refresh is the retry). Code shipped; Figma frame pending. | Figma authoring | — | `755:3` |
+| 2 | **Offline-banner color** — copy shipped ("You're offline — showing offline files"); the **color is undecided**: code uses `InlineCardKind.WARNING` (amber), recon suggests `kind=Info` (blue `#4f8ef7`). Pick one + align Figma. Tied to #6. | Figma authoring + color decision | #66 | `755:3` |
+| 3 | **Empty state** — shipped "No files yet" adds a "Create a file" CTA + elevated card (`extended.surfaceElevated` + `outlineSubtle`, 14dp); Figma shows bare CARD text. Add the CTA + card container to the frame. | Figma authoring | — | `755:3` |
+| 4 | **"Available offline" section** — the offline swap (header "Available offline", "See all", pinned-file list in the Home row layout, "No offline files" empty card) shipped in #254 but has **no Figma frames**. Author them under the Home section. | Figma authoring | — | `755:3` |
 
-## B. Design decisions resolved
+## Design decisions — open (Figma underspecifies)
 
-| # | Item | Resolution |
-|---|---|---|
-| 4 | **Tablet-landscape: 2-column vs 1-column** — Figma `1080:1159` shows a 2-column Recents grid; the body shipped single-column. | **Resolved 2026-06-10 → two columns.** `HomeTabletLandscape` + `TabletLandscapeSkeleton` now render a `LazyVerticalGrid(2)` matching Figma. See PR "feat(home): 2-column Recents grid on tablet-landscape (Item #4)". `home-figma-responsive.md` updated. |
+| # | Task | Blocker | GitHub | Figma node |
+|---|------|---------|--------|------------|
+| 5 | **First-launch / empty Home — breakdown card**: collapse `FoldioStorageBreakdownCard` to 0-height, or render it with all-"Empty" rows? Deferred at W4.5, still unresolved (`home.md` §219/§364). | Product/design decision | — | `755:3` |
+| 6 | **`extended.offline` token** — `#6B7280` has no Figma backing; remove the orphan token, or remap to Info blue `#4f8ef7` (wide blast radius → its own DSM PR). Tied to #2. | Decision + DSM PR | #66 | — |
 
-## C. Design-cache capture tasks (process — not Figma content)
+## Capture + golden tasks (process — not Figma content)
 
 | # | Task | Blocker |
-|---|---|---|
-| 5 | Per-state Home screenshots `01-default` … `07-tablet-landscape` in `home.md` are still "Pending" capture. | Needs the per-frame phone/tablet **node IDs** under section `755:3` (the MCP `get_metadata` overview doesn't enumerate them — must be read off the Figma canvas and dropped here). |
-| 6 | Skeleton goldens — add `@PreviewTest` goldens for the 3 non-portrait skeleton variants (mobile-landscape, tablet-landscape 2-col, single-pane). | None — follow-up test work. |
-
-## Already done (not pending)
-
-- `QuickActionsRow` removed from the Home body; `home_quick_action_*` strings removed.
-- `home-figma-responsive.md` corrected (QuickActionsRow struck; tablet-landscape re-documented as the 2-column grid) — 2026-06-10.
-- Token note: `extended.offline` (`#6B7280`) has no Figma backing — tracked separately as issue **#66** (remove/remap), out of scope here.
+|---|------|---------|
+| 7 | Per-state Home screenshots `01-default` … `07-tablet-landscape` (`home.md`) still **Pending** capture. | Per-frame phone/tablet node IDs under `755:3` (MCP `get_metadata` overview doesn't enumerate them — read off the canvas + drop here). |
+| 8 | Skeleton goldens — `@PreviewTest` goldens for the 3 non-portrait skeleton variants (mobile-landscape, tablet-landscape 2-col, single-pane). | None — follow-up test work. |
+| 9 | Body goldens (`home.md` §636) — add the **missing `HomeMobileLandscapeDefault`**; re-render `HomeTabletPortraitDefault` + `HomeTabletLandscapeDefault` **with the NavigationRail chrome**. | None — follow-up test work. |
