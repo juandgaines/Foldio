@@ -205,7 +205,7 @@ Both share `team-protocol.md`, `scope-boundaries.md`, and `git-flow.md` (which l
 | Provide light/dark variants for extended colors (success, warning, offline) | `docs/design-cache/extended-colors-pending-task.md` | Designer input needed |
 | Add `snackbar / Kind=Progress` Figma variant (in-app upload progress); needed for R5.2b background uploads | `docs/design-cache/r5-2a-pending-tasks.md` | Figma edit access for `juandavidgaines@gmail.com` |
 | Normalise `FoldioSnackbar` icon glyphs to match Figma (`check_circle`, `cancel`) — MINOR DS polish | `docs/design-cache/r5-2a-pending-tasks.md` | None — single-line code change |
-| Fix 3 Home Figma divergences (error-banner X+copy, offline-banner color, empty-state "Create a file" CTA + card) | `docs/design-cache/home-figma-pending-tasks.md` | Figma edit access for `juandavidgaines@gmail.com` |
+| Home design follow-ups: error-banner X-glyph, offline-banner color, empty-state CTA + "Available offline" Figma frames; open decisions (empty-Home breakdown card, `extended.offline` #66); goldens. (Reconciliation #250/#251/#254 shipped 2026-06-11.) | `docs/design-cache/home-figma-pending-tasks.md` | Figma edit access for `juandavidgaines@gmail.com` |
 
 ## Cross-Cutting Requirements
 
