@@ -280,19 +280,7 @@ fun App() {
                                     }
                                 }
                                 RoutingTarget.AuthLogin -> {
-                                    // Don't pre-empt the password-change
-                                    // confirm success screen. confirmPasswordChange()
-                                    // clears the session on success, which flips the
-                                    // routing target to AuthLogin — but the user must
-                                    // first SEE the success state and tap "Sign In".
-                                    // While on PasswordChangeConfirmRoute the only
-                                    // session-clearing event is that very success
-                                    // (InvalidToken/Error stages never clear it), so
-                                    // suppress the reactive redirect here and let the
-                                    // screen's OnSignInClick → NavigateToLogin drive
-                                    // navigation. `navController.currentDestination` is
-                                    // read live (not the captured Compose state) so it
-                                    // reflects the destination at emission time.
+                                    // Don't redirect off the password-change confirm screen — its success clears the session; let the screen's Sign In drive nav. Read destination live.
                                     val onPasswordChangeConfirm = navController
                                         .currentDestination
                                         ?.hierarchy

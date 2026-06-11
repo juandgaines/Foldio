@@ -114,15 +114,7 @@ fun NavGraphBuilder.authNavGraph(
             PasswordChangeConfirmScreenRoot(
                 viewModel = viewModel,
                 onNavigateToLogin = {
-                    // Reset the whole back stack to Login. The confirm screen is
-                    // reached via deep link from EITHER a cold start (stack:
-                    // [AuthGraph(Login), confirm]) OR a warm, logged-in session
-                    // (stack: [HomeGraph, confirm]). A `popUpTo(AuthGraph)` only
-                    // cleans the cold path; on the warm path AuthGraph isn't on
-                    // the stack, so it would leave [HomeGraph, Login] and Back
-                    // would return to an authenticated shell with no session.
-                    // Popping the NavHost root inclusive clears both shapes to a
-                    // single [Login], since the session is gone after confirm.
+                    // Reset the whole back stack to Login — works for both the cold-start and warm-session deep-link shapes; the session is gone after confirm.
                     navController.navigate(LoginRoute) {
                         popUpTo(navController.graph.id) { inclusive = true }
                         launchSingleTop = true
