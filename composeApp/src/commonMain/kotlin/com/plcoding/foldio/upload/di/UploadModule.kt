@@ -8,6 +8,8 @@ import com.plcoding.foldio.core.domain.crypto.defaultChunkCipher
 import com.plcoding.foldio.upload.data.PendingUploadQueryImpl
 import com.plcoding.foldio.auth.di.ApplicationScopeQualifier
 import com.plcoding.foldio.upload.data.UploadApiService
+import com.plcoding.foldio.core.domain.session.SessionCleanupParticipant
+import com.plcoding.foldio.upload.data.UploadSessionCleanup
 import com.plcoding.foldio.upload.data.UploadRepositoryImpl
 import com.plcoding.foldio.upload.data.UploadTempCipherSweeper
 import com.plcoding.foldio.upload.data.WorkerMasterKeyProvider
@@ -46,6 +48,7 @@ import org.koin.dsl.module
 val uploadModule = module {
     single<ChunkCipher> { defaultChunkCipher() }
     singleOf(::UploadApiService)
+    single { UploadSessionCleanup(get()) } bind SessionCleanupParticipant::class
     single<UploadRepository> {
         UploadRepositoryImpl(
             apiService = get(),

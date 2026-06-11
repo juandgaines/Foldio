@@ -15,6 +15,7 @@ import com.plcoding.foldio.auth.test.FakeSessionManager
 import com.plcoding.foldio.core.domain.crypto.KdfParams
 import com.plcoding.foldio.core.domain.crypto.MasterKey
 import com.plcoding.foldio.core.domain.crypto.PasswordKdf
+import com.plcoding.foldio.core.domain.session.SessionCleanupParticipant
 import com.plcoding.foldio.core.domain.crypto.WrappedMasterKey
 import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.EmptyResult
@@ -367,81 +368,32 @@ class AuthRepositoryImplTest {
     }
 
     @Test
-    fun `logout cancels in-flight uploads BEFORE clearing the Worker key slot per AC-R5-2c-044`() = runTest {
-        // Order-of-operations check: a Worker mid-chunk-read must terminate
-        // cooperatively before the key vanishes. Reverse order risks a
-        // Worker on its next read finding a missing key and surfacing as a
-        // real-looking failure (per ADR-011 §Consequences).
+    fun `logout runs session-cleanup participants before clearing the Worker key slot`() = runTest {
         val orderLog = mutableListOf<String>()
         val sessionManager = FakeSessionManager(
             initialAccessToken = "access-1",
             initialRefreshToken = "refresh-1",
             initialUserId = "user-1",
         )
-        val vault = FakeMasterKeyVault()
         val store = RecordingMasterKeyStore { event -> orderLog += event }
-        val uploadRepository = FakeUploadRepositoryForAuthTests().apply {
-            cancelAllUploadsObserver = { orderLog += "cancelAllUploads" }
-        }
-        val api = FakeAuthApiService().apply {
-            nextLogoutResult = Result.Success(Unit)
-        }
-        val repo = repository(api, sessionManager, vault, store, uploadRepository = uploadRepository)
+        val cleanup = SessionCleanupParticipant { orderLog += "cleanup" }
+        val api = FakeAuthApiService().apply { nextLogoutResult = Result.Success(Unit) }
+        val repo = repository(api, sessionManager, store = store, sessionCleanupParticipants = listOf(cleanup))
 
         repo.logout()
 
-        // Must contain BOTH and the cancel must precede the clearWorkerKey.
-        val cancelIndex = orderLog.indexOf("cancelAllUploads")
+        val cleanupIndex = orderLog.indexOf("cleanup")
         val clearIndex = orderLog.indexOf("clearWorkerKey")
-        assertTrue(cancelIndex >= 0, "cancelAllUploads was not invoked during logout")
+        assertTrue(cleanupIndex >= 0, "cleanup participant was not invoked during logout")
         assertTrue(clearIndex >= 0, "clearWorkerKey was not invoked during logout")
         assertTrue(
-            cancelIndex < clearIndex,
-            "cancelAllUploads must run BEFORE clearWorkerKey; observed order=$orderLog",
+            cleanupIndex < clearIndex,
+            "cleanup must run BEFORE clearWorkerKey; observed order=$orderLog",
         )
     }
 
     @Test
-    fun `logout cancels download and refresh Workers before clearing the Worker key slot`() = runTest {
-        val orderLog = mutableListOf<String>()
-        val sessionManager = FakeSessionManager(
-            initialAccessToken = "access-1",
-            initialRefreshToken = "refresh-1",
-            initialUserId = "user-1",
-        )
-        val store = RecordingMasterKeyStore { event -> orderLog += event }
-        val downloadScheduler = object : com.plcoding.foldio.downloads.domain.BackgroundDownloadScheduler {
-            override suspend fun enqueueDownload(fileId: String, versionId: String) = Unit
-            override suspend fun cancelDownload(fileId: String, versionId: String) = Unit
-            override suspend fun cancelAllDownloads() { orderLog += "cancelAllDownloads" }
-        }
-        val refreshScheduler = object : com.plcoding.foldio.downloads.domain.BackgroundRefreshScheduler {
-            override suspend fun enqueueRefresh(fileId: String) = Unit
-            override suspend fun schedulePeriodic() = Unit
-            override suspend fun cancelAll() { orderLog += "cancelAllRefresh" }
-        }
-        val api = FakeAuthApiService().apply { nextLogoutResult = Result.Success(Unit) }
-        val repo = repository(
-            api,
-            sessionManager,
-            store = store,
-            backgroundDownloadScheduler = downloadScheduler,
-            backgroundRefreshScheduler = refreshScheduler,
-        )
-
-        repo.logout()
-
-        val clearIndex = orderLog.indexOf("clearWorkerKey")
-        val downloadIndex = orderLog.indexOf("cancelAllDownloads")
-        val refreshIndex = orderLog.indexOf("cancelAllRefresh")
-        assertTrue(downloadIndex >= 0, "cancelAllDownloads was not invoked during logout")
-        assertTrue(refreshIndex >= 0, "cancelAllRefresh was not invoked during logout")
-        assertTrue(downloadIndex < clearIndex, "downloads must be cancelled before clearWorkerKey; observed=$orderLog")
-        assertTrue(refreshIndex < clearIndex, "refresh must be cancelled before clearWorkerKey; observed=$orderLog")
-    }
-
-    @Test
-    fun `confirmPasswordChange cancels in-flight uploads BEFORE clearing the Worker key slot`() = runTest {
+    fun `confirmPasswordChange runs session-cleanup participants before clearing the Worker key slot`() = runTest {
         val orderLog = mutableListOf<String>()
         val sessionManager = FakeSessionManager(
             initialAccessToken = "access-1",
@@ -453,23 +405,21 @@ class AuthRepositoryImplTest {
             set(MasterKey(ByteArray(MasterKey.BYTES) { it.toByte() }))
         }
         val store = RecordingMasterKeyStore { event -> orderLog += event }
-        val uploadRepository = FakeUploadRepositoryForAuthTests().apply {
-            cancelAllUploadsObserver = { orderLog += "cancelAllUploads" }
-        }
+        val cleanup = SessionCleanupParticipant { orderLog += "cleanup" }
         val api = FakeAuthApiService().apply {
             nextConfirmPasswordChangeResult = Result.Success(Unit)
         }
-        val repo = repository(api, sessionManager, vault, store, uploadRepository = uploadRepository)
+        val repo = repository(api, sessionManager, vault, store, sessionCleanupParticipants = listOf(cleanup))
 
         repo.confirmPasswordChange(token = "tok")
 
-        val cancelIndex = orderLog.indexOf("cancelAllUploads")
+        val cleanupIndex = orderLog.indexOf("cleanup")
         val clearIndex = orderLog.indexOf("clearWorkerKey")
-        assertTrue(cancelIndex >= 0, "cancelAllUploads was not invoked during confirmPasswordChange")
+        assertTrue(cleanupIndex >= 0, "cleanup participant was not invoked during confirmPasswordChange")
         assertTrue(clearIndex >= 0, "clearWorkerKey was not invoked during confirmPasswordChange")
         assertTrue(
-            cancelIndex < clearIndex,
-            "cancelAllUploads must run BEFORE clearWorkerKey; observed order=$orderLog",
+            cleanupIndex < clearIndex,
+            "cleanup must run BEFORE clearWorkerKey; observed order=$orderLog",
         )
     }
 
@@ -525,11 +475,7 @@ class AuthRepositoryImplTest {
         vault: FakeMasterKeyVault = FakeMasterKeyVault(),
         store: com.plcoding.foldio.core.domain.crypto.MasterKeyStore = FakeMasterKeyStore(),
         kdfParamsCache: KdfParamsCache = InMemoryKdfParamsCache(),
-        uploadRepository: FakeUploadRepositoryForAuthTests = FakeUploadRepositoryForAuthTests(),
-        backgroundDownloadScheduler: com.plcoding.foldio.downloads.domain.BackgroundDownloadScheduler =
-            com.plcoding.foldio.downloads.domain.NoOpBackgroundDownloadScheduler,
-        backgroundRefreshScheduler: com.plcoding.foldio.downloads.domain.BackgroundRefreshScheduler =
-            com.plcoding.foldio.downloads.domain.NoOpBackgroundRefreshScheduler,
+        sessionCleanupParticipants: List<com.plcoding.foldio.core.domain.session.SessionCleanupParticipant> = emptyList(),
     ): AuthRepositoryImpl {
         return AuthRepositoryImpl(
             authApiService = api,
@@ -548,9 +494,7 @@ class AuthRepositoryImplTest {
             httpClient = HttpClient(MockEngine { _ ->
                 respond(content = "", status = HttpStatusCode.OK, headers = headersOf())
             }),
-            uploadRepository = uploadRepository,
-            backgroundDownloadScheduler = backgroundDownloadScheduler,
-            backgroundRefreshScheduler = backgroundRefreshScheduler,
+            sessionCleanupParticipants = sessionCleanupParticipants,
         )
     }
 

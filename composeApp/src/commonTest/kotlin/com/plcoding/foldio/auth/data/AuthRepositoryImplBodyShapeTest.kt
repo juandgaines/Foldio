@@ -412,9 +412,7 @@ class AuthRepositoryImplBodyShapeTest {
         httpClient = HttpClient(MockEngine { _ ->
             respond(content = "", status = HttpStatusCode.OK, headers = headersOf())
         }),
-        uploadRepository = NoopUploadRepository,
-        backgroundDownloadScheduler = com.plcoding.foldio.downloads.domain.NoOpBackgroundDownloadScheduler,
-        backgroundRefreshScheduler = com.plcoding.foldio.downloads.domain.NoOpBackgroundRefreshScheduler,
+        sessionCleanupParticipants = emptyList(),
     )
 
     /**
