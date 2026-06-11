@@ -4,16 +4,9 @@ import com.plcoding.foldio.core.presentation.util.UiText
 import kotlin.time.Duration
 
 /**
- * State machine for [EmailVerifyScreen].
- *
- * Four stages:
- * - [Stage.Pending]   — user landed here after register's 202 PENDING_VERIFICATION;
- *                       no token yet, just "check your email" copy + Resend.
- * - [Stage.Verifying] — deep link delivered a token; we're calling
- *                       `authRepository.verifyEmail(token)`.
- * - [Stage.Success]   — verifyEmail returned 204; offer Sign-In CTA.
- * - [Stage.Error]     — verifyEmail returned AUTH_VERIFICATION_TOKEN_INVALID;
- *                       offer Resend recovery affordance (UPG-001-011).
+ * State for [EmailVerifyScreen] — the post-register "check your email" Pending
+ * state with a Resend affordance. The deep-link verify *result* is no longer a
+ * stage here; it surfaces as a banner on the Login screen.
  *
  * FIX-LOOP-2 #2 fields:
  * - [showResendBanner] — when true, render an inline "Verification email sent."
@@ -26,12 +19,9 @@ import kotlin.time.Duration
  */
 data class EmailVerifyState(
     val email: String = "",
-    val stage: Stage = Stage.Pending,
     val isResending: Boolean = false,
     val isResendOnCooldown: Boolean = false,
     val showResendBanner: Boolean = false,
     val cooldownRemaining: Duration? = null,
     val resendError: UiText? = null,
-) {
-    enum class Stage { Pending, Verifying, Success, Error }
-}
+)

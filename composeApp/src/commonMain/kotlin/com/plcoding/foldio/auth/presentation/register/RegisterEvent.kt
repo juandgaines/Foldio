@@ -12,7 +12,7 @@ sealed interface RegisterEvent {
 
     /**
      * UPG-001-006 / -007 — server returned 202 PENDING_VERIFICATION. The screen
-     * navigates to the EmailVerify pending state with [email] pre-filled so the
+     * navigates to the EmailVerify Pending state with [email] pre-filled so the
      * resend action has the right address.
      */
     data class NavigateToEmailVerify(val email: String) : RegisterEvent

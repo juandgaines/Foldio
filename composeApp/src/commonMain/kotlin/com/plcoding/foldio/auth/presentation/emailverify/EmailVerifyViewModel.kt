@@ -2,10 +2,8 @@ package com.plcoding.foldio.auth.presentation.emailverify
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.plcoding.foldio.auth.domain.AuthError
 import com.plcoding.foldio.auth.domain.AuthRepository
 import com.plcoding.foldio.auth.presentation.toAuthUiText
-import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.onFailure
 import com.plcoding.foldio.core.domain.util.onSuccess
 import com.plcoding.foldio.core.presentation.util.isRetryable
@@ -22,73 +20,33 @@ import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * UPG-001 — email verification screen.
+ * UPG-001 — email verification screen (post-register Pending state).
  *
- * Lifecycle:
- *  - Constructed with [email] and optional deep-link [token]. When [token] is
- *    present we auto-fire `verifyEmail` on [onStart]; the screen renders
- *    Stage.Verifying then transitions to Success or Error.
- *  - When [token] is null (post-register entry) we render Stage.Pending with
- *    a Resend button. UPG-001-013: rapid double-tap dedupe via [isResending]
- *    + a 30-second cooldown.
+ * Reached after register's 202 PENDING_VERIFICATION, carrying [email]. Renders
+ * "check your email" copy + a Resend button. UPG-001-013: rapid double-tap
+ * dedupe via [isResending] + a 2-minute cooldown.
+ *
+ * The deep-link verify *result* (success/error) is handled in App.kt and shown
+ * as a banner on the Login screen — it is no longer a stage of this screen.
  */
 class EmailVerifyViewModel(
     private val email: String?,
-    private val token: String?,
     private val authRepository: AuthRepository,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(
-        EmailVerifyState(
-            email = email.orEmpty(),
-            stage = if (!token.isNullOrBlank()) {
-                EmailVerifyState.Stage.Verifying
-            } else {
-                EmailVerifyState.Stage.Pending
-            },
-        ),
+        EmailVerifyState(email = email.orEmpty()),
     )
     val state = _state.asStateFlow()
 
     private val eventChannel = Channel<EmailVerifyEvent>()
     val events = eventChannel.receiveAsFlow()
 
-    private var hasStarted = false
     private var cooldownJob: Job? = null
-
-    fun onStart() {
-        if (hasStarted) return
-        hasStarted = true
-
-        val safeToken = token?.takeIf { it.isNotBlank() } ?: return
-        viewModelScope.launch {
-            authRepository.verifyEmail(safeToken)
-                .onSuccess {
-                    _state.update { it.copy(stage = EmailVerifyState.Stage.Success) }
-                }
-                .onFailure { error ->
-                    val isInvalid = error is AuthError.VerificationTokenInvalid ||
-                        error == DataError.Remote.UNAUTHORIZED ||
-                        error == DataError.Remote.BAD_REQUEST
-                    if (isInvalid) {
-                        _state.update { it.copy(stage = EmailVerifyState.Stage.Error) }
-                    } else {
-                        _state.update { it.copy(stage = EmailVerifyState.Stage.Error) }
-                        eventChannel.send(
-                            EmailVerifyEvent.ShowError(
-                                error = error.toAuthUiText(),
-                                isRetryable = error.isRetryable(),
-                            )
-                        )
-                    }
-                }
-        }
-    }
 
     fun onAction(action: EmailVerifyAction) {
         when (action) {
             EmailVerifyAction.OnResendClick -> resend()
-            EmailVerifyAction.OnSignInClick,
             EmailVerifyAction.OnBackToLoginClick -> {
                 viewModelScope.launch {
                     eventChannel.send(EmailVerifyEvent.NavigateToLogin)

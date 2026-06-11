@@ -78,11 +78,11 @@ fun NavGraphBuilder.authNavGraph(
             )
         }
 
-        // UPG-001 — email verification (post-register pending state + deep-link target).
+        // UPG-001 — post-register email-verification Pending screen (Resend).
         composable<EmailVerifyRoute> { backStackEntry ->
             val route = backStackEntry.toRoute<EmailVerifyRoute>()
             val viewModel = koinViewModel<EmailVerifyViewModel>(
-                parameters = { parametersOf(route.email, route.token) },
+                parameters = { parametersOf(route.email) },
             )
             EmailVerifyScreenRoot(
                 viewModel = viewModel,

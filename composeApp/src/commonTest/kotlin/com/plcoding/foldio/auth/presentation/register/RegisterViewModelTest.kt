@@ -129,9 +129,8 @@ class RegisterViewModelTest {
     }
 
     // --- UPG-001-007: PendingVerification --> NavigateToEmailVerify(email) ---
-    // Carve-out: legacy test asserted RegisterEvent.RegisterSuccess; the ZK flow
-    // always returns 202 PENDING_VERIFICATION instead, so the new contract is
-    // NavigateToEmailVerify(email).
+    // The ZK flow always returns 202 PENDING_VERIFICATION, so the VM routes to
+    // the EmailVerify Pending screen (Resend) carrying the email.
 
     @Test
     fun `OnRegisterClick happy path emits NavigateToEmailVerify with the email`() = runTest {

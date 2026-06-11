@@ -9,10 +9,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.MarkEmailRead
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHostState
@@ -20,14 +17,12 @@ import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.plcoding.foldio.core.presentation.util.ObserveAsEvents
 import foldio.composeapp.generated.resources.action_retry
-import foldio.composeapp.generated.resources.email_verify_resend_confirmation
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.getString
 import androidx.compose.ui.Alignment
@@ -49,28 +44,22 @@ import com.plcoding.foldio.core.designsystem.components.FoldioScaffold
 import com.plcoding.foldio.core.designsystem.components.InlineCardKind
 import com.plcoding.foldio.core.designsystem.components.VerticalSpacer
 import com.plcoding.foldio.core.designsystem.theme.FoldioTheme
-import com.plcoding.foldio.core.designsystem.theme.extended
 import foldio.composeapp.generated.resources.Res
 import foldio.composeapp.generated.resources.email_verify_back_to_login
-import foldio.composeapp.generated.resources.email_verify_error_description
-import foldio.composeapp.generated.resources.email_verify_error_title
 import foldio.composeapp.generated.resources.email_verify_pending_description
 import foldio.composeapp.generated.resources.email_verify_pending_title
 import foldio.composeapp.generated.resources.email_verify_resend_button
 import foldio.composeapp.generated.resources.email_verify_resend_confirmation
 import foldio.composeapp.generated.resources.email_verify_resend_cooldown
 import foldio.composeapp.generated.resources.email_verify_spam_hint
-import foldio.composeapp.generated.resources.email_verify_success_action
-import foldio.composeapp.generated.resources.email_verify_success_description
-import foldio.composeapp.generated.resources.email_verify_success_title
-import foldio.composeapp.generated.resources.email_verify_verifying
 import kotlin.time.Duration
 import org.jetbrains.compose.resources.stringResource
 
 /**
- * Root host — wires the [EmailVerifyViewModel] to the screen, runs `onStart()`
- * on entry (which fires the verifyEmail call when a deep-link token is present),
- * and renders snackbars for [EmailVerifyEvent.ResendConfirmed] / [EmailVerifyEvent.ShowError].
+ * Root host — wires the [EmailVerifyViewModel] to the screen and renders the
+ * snackbar for [EmailVerifyEvent.ShowError]. The post-register Pending state
+ * (check-your-email + Resend) is the only stage; the deep-link verify *result*
+ * (success/error) is surfaced as a banner on the Login screen instead.
  */
 @Composable
 fun EmailVerifyScreenRoot(
@@ -80,8 +69,6 @@ fun EmailVerifyScreenRoot(
     val state by viewModel.state.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
-
-    LaunchedEffect(Unit) { viewModel.onStart() }
 
     ObserveAsEvents(viewModel.events) { event ->
         when (event) {
@@ -117,7 +104,7 @@ fun EmailVerifyScreenRoot(
 }
 
 /**
- * EmailVerifyScreen — UPG-001-008 to -013.
+ * EmailVerifyScreen — UPG-001-008 to -013. Post-register Pending state only.
  *
  * NOTE: Designer-debt. No Figma frame exists for this screen. Layout reuses the
  * icon-plate + heading + body + CTA pattern.
@@ -128,8 +115,6 @@ fun EmailVerifyScreen(
     snackbarHostState: SnackbarHostState,
     onAction: (EmailVerifyAction) -> Unit,
 ) {
-    val spacing = FoldioTheme.spacing
-
     FoldioScaffold(snackbarHostState = snackbarHostState) { innerPadding ->
         // FIX-LOOP-3 #1: adaptive layout — Verify Email has no brand pane on
         // landscape (Figma `Verify Email — Pending — Landscape` 472:2 is a
@@ -140,25 +125,14 @@ fun EmailVerifyScreen(
             modifier = Modifier.padding(innerPadding),
             verticalArrangement = Arrangement.Center,
         ) {
-            when (state.stage) {
-                EmailVerifyState.Stage.Pending -> PendingContent(
-                    email = state.email,
-                    isResending = state.isResending,
-                    isResendOnCooldown = state.isResendOnCooldown,
-                    showResendBanner = state.showResendBanner,
-                    cooldownRemaining = state.cooldownRemaining,
-                    onAction = onAction,
-                )
-                EmailVerifyState.Stage.Verifying -> VerifyingContent()
-                EmailVerifyState.Stage.Success -> SuccessContent(onAction = onAction)
-                EmailVerifyState.Stage.Error -> ErrorContent(
-                    isResending = state.isResending,
-                    isResendOnCooldown = state.isResendOnCooldown,
-                    showResendBanner = state.showResendBanner,
-                    cooldownRemaining = state.cooldownRemaining,
-                    onAction = onAction,
-                )
-            }
+            PendingContent(
+                email = state.email,
+                isResending = state.isResending,
+                isResendOnCooldown = state.isResendOnCooldown,
+                showResendBanner = state.showResendBanner,
+                cooldownRemaining = state.cooldownRemaining,
+                onAction = onAction,
+            )
         }
     }
 }
@@ -254,138 +228,6 @@ private fun PendingContent(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
         )
-    }
-}
-
-@Composable
-private fun VerifyingContent() {
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
-        VerticalSpacer(height = FoldioTheme.spacing.lg)
-        Text(
-            text = stringResource(Res.string.email_verify_verifying),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-    }
-}
-
-@Composable
-private fun SuccessContent(onAction: (EmailVerifyAction) -> Unit) {
-    val spacing = FoldioTheme.spacing
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        IconPlate(
-            icon = Icons.Default.CheckCircle,
-            background = MaterialTheme.colorScheme.extended.success,
-            tint = MaterialTheme.colorScheme.extended.onSuccess,
-        )
-
-        VerticalSpacer(height = spacing.lg)
-
-        Text(
-            text = stringResource(Res.string.email_verify_success_title),
-            style = MaterialTheme.typography.headlineSmall.copy(
-                fontWeight = FontWeight.ExtraBold,
-            ),
-            color = MaterialTheme.colorScheme.onBackground,
-            textAlign = TextAlign.Center,
-        )
-
-        VerticalSpacer(height = spacing.sm)
-
-        Text(
-            text = stringResource(Res.string.email_verify_success_description),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.padding(horizontal = spacing.md),
-        )
-
-        VerticalSpacer(height = spacing.xl)
-
-        FoldioPrimaryButton(
-            text = stringResource(Res.string.email_verify_success_action),
-            onClick = { onAction(EmailVerifyAction.OnSignInClick) },
-            modifier = Modifier.fillMaxWidth(),
-        )
-    }
-}
-
-@Composable
-private fun ErrorContent(
-    isResending: Boolean,
-    isResendOnCooldown: Boolean,
-    showResendBanner: Boolean,
-    cooldownRemaining: Duration?,
-    onAction: (EmailVerifyAction) -> Unit,
-) {
-    val spacing = FoldioTheme.spacing
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        IconPlate(
-            icon = Icons.Default.ErrorOutline,
-            background = MaterialTheme.colorScheme.error,
-            tint = MaterialTheme.colorScheme.onError,
-        )
-
-        VerticalSpacer(height = spacing.lg)
-
-        Text(
-            text = stringResource(Res.string.email_verify_error_title),
-            style = MaterialTheme.typography.headlineSmall.copy(
-                fontWeight = FontWeight.ExtraBold,
-            ),
-            color = MaterialTheme.colorScheme.onBackground,
-            textAlign = TextAlign.Center,
-        )
-
-        VerticalSpacer(height = spacing.sm)
-
-        Text(
-            text = stringResource(Res.string.email_verify_error_description),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.padding(horizontal = spacing.md),
-        )
-
-        VerticalSpacer(height = spacing.xl)
-
-        if (showResendBanner) {
-            FoldioInlineCard(
-                text = stringResource(Res.string.email_verify_resend_confirmation),
-                kind = InlineCardKind.SUCCESS,
-                onDismiss = { onAction(EmailVerifyAction.OnDismissResendBanner) },
-                modifier = Modifier.fillMaxWidth(),
-            )
-            VerticalSpacer(height = spacing.md)
-        }
-
-        FoldioPrimaryButton(
-            text = resendButtonText(isResendOnCooldown, cooldownRemaining),
-            onClick = { onAction(EmailVerifyAction.OnResendClick) },
-            enabled = !isResending && !isResendOnCooldown,
-            isLoading = isResending,
-            modifier = Modifier.fillMaxWidth(),
-        )
-
-        VerticalSpacer(height = spacing.md)
-
-        TextButton(onClick = { onAction(EmailVerifyAction.OnBackToLoginClick) }) {
-            Text(
-                text = stringResource(Res.string.email_verify_back_to_login),
-                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                color = MaterialTheme.colorScheme.primary,
-            )
-        }
     }
 }
 

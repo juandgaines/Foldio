@@ -9,6 +9,7 @@ import com.plcoding.foldio.auth.data.AutoLockController
 import com.plcoding.foldio.auth.data.SessionManagerImpl
 import com.plcoding.foldio.auth.domain.AuthRepository
 import com.plcoding.foldio.auth.domain.BiometricEnrolmentSignal
+import com.plcoding.foldio.auth.domain.EmailVerificationSignal
 import com.plcoding.foldio.auth.domain.SessionEventBus
 import com.plcoding.foldio.auth.domain.SessionManager
 import com.plcoding.foldio.auth.presentation.biometric.BiometricUnlockViewModel
@@ -128,6 +129,11 @@ val authModule = module {
     // tried to show.
     singleOf(::BiometricEnrolmentSignal)
 
+    // Process-wide signal for the email-verification banner on Login. The
+    // dedicated verify screen was removed; the deep-link handler (App.kt) and
+    // RegisterViewModel write outcomes here and LoginViewModel renders them.
+    singleOf(::EmailVerificationSignal)
+
     // Presentation layer
     viewModelOf(::MainViewModel)
     viewModelOf(::LoginViewModel)
@@ -142,17 +148,9 @@ val authModule = module {
     // EmailVerifyViewModel + PasswordChangeConfirmViewModel take primitive route
     // arguments (email/token), passed via Koin parametersOf at the composable
     // layer so the ViewModel never depends on navigation Route classes.
-    //
-    // BUGFIX 2026-05-08: parametersOf is positional, but `params.getOrNull()`
-    // (no index) returns the first match BY TYPE — with two String? args, both
-    // calls resolved to index 0 (the email), and EmailVerifyViewModel's
-    // onStart() fired `verifyEmail(email)` thinking it was the deep-link
-    // token. Indexed lookups via DefinitionParameters[i] route each constructor
-    // arg to its correct slot.
     viewModel { params ->
         EmailVerifyViewModel(
             email = params.values.getOrNull(0) as? String,
-            token = params.values.getOrNull(1) as? String,
             authRepository = get(),
         )
     }

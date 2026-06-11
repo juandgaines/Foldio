@@ -1,6 +1,5 @@
 package com.plcoding.foldio.auth.presentation.emailverify
 
-import com.plcoding.foldio.auth.domain.AuthError
 import com.plcoding.foldio.auth.test.FakeAuthRepository
 import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.Result
@@ -11,6 +10,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
@@ -23,8 +23,9 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /**
- * UPG-001-008 / -009 / -011 / -014 / -015 — pin the email verification state
- * machine and the resend cooldown contract.
+ * UPG-001-008 / -014 / -015 — pin the post-register Pending state + resend
+ * cooldown contract. (The deep-link verify result is no longer a stage of this
+ * screen; it surfaces as a Login banner — see LoginViewModelTest.)
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class EmailVerifyViewModelTest {
@@ -43,100 +44,20 @@ class EmailVerifyViewModelTest {
 
     private fun createViewModel(
         email: String? = "user@example.com",
-        token: String? = null,
         repository: FakeAuthRepository = FakeAuthRepository(),
     ) = EmailVerifyViewModel(
         email = email,
-        token = token,
         authRepository = repository,
     )
 
-    // --- UPG-001-008: created with email but no token --> Pending stage ----------
+    // --- UPG-001-008: created with email --> Pending copy carries the email ----
 
     @Test
-    fun `constructed with email and no token starts in Pending stage`() {
-        val viewModel = createViewModel(email = "user@example.com", token = null)
+    fun `constructed with email exposes it in state`() {
+        val viewModel = createViewModel(email = "user@example.com")
 
-        val state = viewModel.state.value
-        assertEquals("user@example.com", state.email)
-        assertEquals(EmailVerifyState.Stage.Pending, state.stage)
+        assertEquals("user@example.com", viewModel.state.value.email)
     }
-
-    // --- UPG-001-009: token present --> verifying then Success ------------------
-
-    @Test
-    fun `onStart with token calls verifyEmail once and transitions Verifying then Success`() =
-        runTest(dispatcher) {
-            val repository = FakeAuthRepository().apply {
-                nextVerifyEmailResult = Result.Success(Unit)
-            }
-            val viewModel = createViewModel(
-                email = "user@example.com",
-                token = "verif-token",
-                repository = repository,
-            )
-
-            // Constructed with token --> initial stage is Verifying.
-            assertEquals(EmailVerifyState.Stage.Verifying, viewModel.state.value.stage)
-
-            viewModel.onStart()
-            advanceUntilIdle()
-
-            assertEquals(1, repository.verifyEmailCallCount)
-            assertEquals("verif-token", repository.lastVerifyEmailToken)
-            assertEquals(EmailVerifyState.Stage.Success, viewModel.state.value.stage)
-        }
-
-    @Test
-    fun `onStart is idempotent so re-fired side effects make no second API call`() = runTest(dispatcher) {
-        val repository = FakeAuthRepository().apply {
-            nextVerifyEmailResult = Result.Success(Unit)
-        }
-        val viewModel = createViewModel(token = "tok", repository = repository)
-
-        viewModel.onStart()
-        viewModel.onStart()
-        viewModel.onStart()
-        advanceUntilIdle()
-
-        assertEquals(1, repository.verifyEmailCallCount)
-    }
-
-    // --- UPG-001-011: token-invalid --> Error stage ----------------------------
-
-    @Test
-    fun `onStart with VerificationTokenInvalid transitions to Error`() = runTest(dispatcher) {
-        val repository = FakeAuthRepository().apply {
-            nextVerifyEmailResult = Result.Failure(AuthError.VerificationTokenInvalid)
-        }
-        val viewModel = createViewModel(token = "bad", repository = repository)
-
-        viewModel.onStart()
-        advanceUntilIdle()
-
-        assertEquals(EmailVerifyState.Stage.Error, viewModel.state.value.stage)
-    }
-
-    @Test
-    fun `onStart with non-token-failure also lands in Error and emits ShowError`() =
-        runTest(dispatcher) {
-            val repository = FakeAuthRepository().apply {
-                nextVerifyEmailResult = Result.Failure(DataError.Remote.SERVER_ERROR)
-            }
-            val viewModel = createViewModel(token = "tok", repository = repository)
-            val emitted = mutableListOf<EmailVerifyEvent>()
-            val job = launch { viewModel.events.toList(emitted) }
-
-            viewModel.onStart()
-            advanceUntilIdle()
-
-            assertEquals(EmailVerifyState.Stage.Error, viewModel.state.value.stage)
-            val errors = emitted.filterIsInstance<EmailVerifyEvent.ShowError>()
-            assertEquals(1, errors.size)
-            assertTrue(errors.first().isRetryable)
-
-            job.cancel()
-        }
 
     // --- UPG-001-014 / FIX-LOOP-2 #2: resend cooldown semantics ---------------
     // Cooldown is 2 minutes (Figma `Verify Email — Pending (Cooldown 2:00)` 455:41).
@@ -149,13 +70,17 @@ class EmailVerifyViewModelTest {
             }
             val viewModel = createViewModel(
                 email = "user@example.com",
-                token = null,
                 repository = repository,
             )
+            // Drain events — ResendConfirmed is sent on a rendezvous channel, so
+            // without a receiver the resend coroutine suspends before it starts
+            // the cooldown ticker.
+            val job = launch { viewModel.events.toList(mutableListOf()) }
 
-            // First resend goes through.
+            // First resend goes through. runCurrent (not advanceUntilIdle) so the
+            // cooldown ticker starts but virtual time doesn't skip past it.
             viewModel.onAction(EmailVerifyAction.OnResendClick)
-            advanceUntilIdle()
+            runCurrent()
             assertEquals(1, repository.resendVerificationCallCount)
             assertTrue(viewModel.state.value.isResendOnCooldown)
             // FIX-LOOP-2 #2: success surfaces an inline banner (not a snackbar).
@@ -177,9 +102,11 @@ class EmailVerifyViewModelTest {
 
             // Now resend works again.
             viewModel.onAction(EmailVerifyAction.OnResendClick)
-            advanceUntilIdle()
+            runCurrent()
             assertEquals(2, repository.resendVerificationCallCount)
             assertEquals("user@example.com", repository.lastResendVerificationEmail)
+
+            job.cancel()
         }
 
     @Test
@@ -189,9 +116,10 @@ class EmailVerifyViewModelTest {
                 nextResendVerificationResult = Result.Success(Unit)
             }
             val viewModel = createViewModel(repository = repository)
+            val job = launch { viewModel.events.toList(mutableListOf()) }
 
             viewModel.onAction(EmailVerifyAction.OnResendClick)
-            advanceUntilIdle()
+            runCurrent()
             assertTrue(viewModel.state.value.showResendBanner)
             assertTrue(viewModel.state.value.isResendOnCooldown)
 
@@ -200,6 +128,8 @@ class EmailVerifyViewModelTest {
             viewModel.onAction(EmailVerifyAction.OnDismissResendBanner)
             assertFalse(viewModel.state.value.showResendBanner)
             assertTrue(viewModel.state.value.isResendOnCooldown)
+
+            job.cancel()
         }
 
     // --- UPG-001-015: successful resend emits ResendConfirmed ------------------
@@ -216,8 +146,6 @@ class EmailVerifyViewModelTest {
         viewModel.onAction(EmailVerifyAction.OnResendClick)
         advanceUntilIdle()
 
-        // Capture before the cooldown advance to keep the assertion focused on the
-        // confirmation event itself.
         assertTrue(emitted.any { it is EmailVerifyEvent.ResendConfirmed })
 
         job.cancel()
@@ -243,15 +171,15 @@ class EmailVerifyViewModelTest {
         job.cancel()
     }
 
-    // --- Sign-in / back-to-login navigation ------------------------------------
+    // --- Back-to-login navigation ----------------------------------------------
 
     @Test
-    fun `OnSignInClick emits NavigateToLogin`() = runTest(dispatcher) {
+    fun `OnBackToLoginClick emits NavigateToLogin`() = runTest(dispatcher) {
         val viewModel = createViewModel()
         val emitted = mutableListOf<EmailVerifyEvent>()
         val job = launch { viewModel.events.toList(emitted) }
 
-        viewModel.onAction(EmailVerifyAction.OnSignInClick)
+        viewModel.onAction(EmailVerifyAction.OnBackToLoginClick)
         advanceUntilIdle()
 
         assertEquals(1, emitted.size)

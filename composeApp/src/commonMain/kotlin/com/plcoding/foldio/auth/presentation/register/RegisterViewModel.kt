@@ -172,7 +172,8 @@ class RegisterViewModel(
             result
                 .onSuccess { data ->
                     // UPG-001-006 / -007: register no longer auto-logs the user in.
-                    // 202 PENDING_VERIFICATION → route to EmailVerify with the email.
+                    // 202 PENDING_VERIFICATION → route to the EmailVerify Pending
+                    // screen (Resend) with the email.
                     when (data) {
                         is RegisterResult.PendingVerification -> {
                             eventChannel.send(

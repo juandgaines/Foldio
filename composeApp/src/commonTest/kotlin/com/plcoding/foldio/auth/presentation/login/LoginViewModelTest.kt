@@ -1,6 +1,8 @@
 package com.plcoding.foldio.auth.presentation.login
 
 import com.plcoding.foldio.auth.domain.AuthInfo
+import com.plcoding.foldio.auth.domain.EmailVerificationSignal
+import com.plcoding.foldio.auth.domain.EmailVerifyOutcome
 import com.plcoding.foldio.auth.test.FakeAuthRepository
 import com.plcoding.foldio.auth.test.FakeNetworkObserver
 import com.plcoding.foldio.auth.test.assertResourceEquals
@@ -62,12 +64,14 @@ class LoginViewModelTest {
                 masterKeyStore,
                 com.plcoding.foldio.core.logging.KermitFoldioLogger(),
             ),
+        emailVerificationSignal: EmailVerificationSignal = EmailVerificationSignal(authRepository),
         settingsPreferences: SettingsPreferences = FakeSettingsPreferencesForLogin(),
     ) = LoginViewModel(
         authRepository = authRepository,
         masterKeyStore = masterKeyStore,
         masterKeyVault = masterKeyVault,
         biometricEnrolmentSignal = biometricEnrolmentSignal,
+        emailVerificationSignal = emailVerificationSignal,
         settingsPreferences = settingsPreferences,
         networkObserver = networkObserver,
     )
@@ -106,6 +110,47 @@ class LoginViewModelTest {
         assertNull(state.emailError)
         assertNull(state.passwordError)
         assertNull(state.inlineError)
+        assertNull(state.emailVerifyOutcome)
+    }
+
+    // --- Email-verification banner (from EmailVerificationSignal) -------------
+
+    @Test
+    fun `verify success surfaces a Success outcome in state`() = runTest {
+        val repository = FakeAuthRepository().apply {
+            nextVerifyEmailResult = Result.Success(Unit)
+        }
+        val signal = EmailVerificationSignal(repository)
+        signal.verify("good-token")
+
+        val viewModel = createViewModel(
+            authRepository = repository,
+            emailVerificationSignal = signal,
+        )
+        runCurrent()
+
+        assertEquals(EmailVerifyOutcome.Success, viewModel.state.value.emailVerifyOutcome)
+    }
+
+    @Test
+    fun `OnDismissVerifyBanner clears the outcome and consumes the signal`() = runTest {
+        val repository = FakeAuthRepository().apply {
+            nextVerifyEmailResult = Result.Failure(DataError.Remote.UNAUTHORIZED)
+        }
+        val signal = EmailVerificationSignal(repository)
+        signal.verify("bad-token")
+        val viewModel = createViewModel(
+            authRepository = repository,
+            emailVerificationSignal = signal,
+        )
+        runCurrent()
+        assertEquals(EmailVerifyOutcome.Failure, viewModel.state.value.emailVerifyOutcome)
+
+        viewModel.onAction(LoginAction.OnDismissVerifyBanner)
+        runCurrent()
+
+        assertNull(viewModel.state.value.emailVerifyOutcome)
+        assertNull(signal.outcome.value)
     }
 
     // --- OnEmailChange -------------------------------------------------------

@@ -7,6 +7,7 @@ sealed interface LoginAction {
     data object OnLoginClick : LoginAction
     data object OnRegisterClick : LoginAction
     data object OnDismissInlineError : LoginAction
+    data object OnDismissVerifyBanner : LoginAction
     // FIX-LOOP-4 #28: OnEnrolBiometric / OnDismissBiometricPrompt removed.
     // The biometric enrolment prompt is now a root overlay driven by
     // BiometricEnrolmentSignal — App.kt owns the dialog and forwards the
