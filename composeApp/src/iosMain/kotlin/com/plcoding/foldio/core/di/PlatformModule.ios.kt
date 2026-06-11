@@ -248,8 +248,20 @@ actual val platformModule: Module = module {
         IosEditEnvelopeBGTaskScheduler(logger = get())
     }
 
-    // External-Edit (track D, ADR-020) — iOS no-op actual. Editing is
-    // Android-only in v1; this binding exists so commonMain consumers can
-    // inject ExternalEditor on both targets.
-    single<ExternalEditor> { IosExternalEditor(get()) }
+    // External-Edit (issue #153, ADR-030 — supersedes ADR-020's Android-only
+    // scope). iOS has no system ACTION_EDIT, so:
+    //   - view()     → QLPreviewController (QuickLook) read-only preview
+    //   - download() → UIActivityViewController (share sheet) save-as/open-with
+    //   - edit()     → best-effort share-sheet hand-off (true write-back needs a
+    //                  File Provider extension — Xcode target, see ADR-030)
+    // All three reuse the shared FileContentResolver decrypt-on-access path so
+    // no crypto is re-implemented on iOS.
+    single<ExternalEditor> {
+        IosExternalEditor(
+            fileContentResolver = get(),
+            applicationScope = get(qualifier = ApplicationScopeQualifier),
+            dispatchers = get(),
+            logger = get(),
+        )
+    }
 }
