@@ -13,6 +13,7 @@ import com.plcoding.foldio.core.domain.util.onFailure
 import com.plcoding.foldio.core.domain.util.onSuccess
 import com.plcoding.foldio.core.presentation.filepicker.PickResult
 import com.plcoding.foldio.core.presentation.filepicker.PickedFile
+import com.plcoding.foldio.conflicts.domain.ConflictRepository
 import com.plcoding.foldio.downloads.domain.DownloadRepository
 import com.plcoding.foldio.auth.domain.ChooserActivityCoordinator
 import com.plcoding.foldio.downloads.domain.DownloadState
@@ -27,6 +28,8 @@ import com.plcoding.foldio.filemanagement.domain.FileType
 import com.plcoding.foldio.filemanagement.domain.SortBy
 import com.plcoding.foldio.filemanagement.domain.SortOrder
 import com.plcoding.foldio.core.presentation.util.UiText
+import com.plcoding.foldio.core.presentation.util.buildItemSyncStatusMap
+import com.plcoding.foldio.core.presentation.util.toDownloadFacet
 import com.plcoding.foldio.filemanagement.presentation.util.toDispatchedUiText
 import com.plcoding.foldio.sync.domain.SyncEvent
 import com.plcoding.foldio.sync.domain.SyncRepository
@@ -124,6 +127,13 @@ class FileBrowserViewModel(
      * and lowered in [onPickerResult] once the result is consumed.
      */
     private val chooserActivityCoordinator: ChooserActivityCoordinator,
+    /**
+     * #277-B item 4: the durable conflict store (ADR-025). Its
+     * [ConflictRepository.observeConflicts] feed lists every `fileId` currently
+     * in conflict; the badge resolver maps those to [ItemSyncFacet.CONFLICT] so
+     * the affected row surfaces the amber conflict badge. Domain interface only.
+     */
+    private val conflictRepository: ConflictRepository,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(FileBrowserState())
@@ -1613,16 +1623,43 @@ class FileBrowserViewModel(
      * COMPLETED.
      */
     private fun observeDownloadedFiles() {
-        downloadRepository.observeDownloads()
-            .map { statuses ->
-                statuses.asSequence()
-                    .filter { it.state == DownloadState.COMPLETED }
-                    .map { it.fileId }
-                    .toSet()
-            }
+        combine(
+            downloadRepository.observeDownloads(),
+            conflictRepository.observeConflicts(),
+            // #281: pinned files refreshing to a new version — their `downloads`
+            // row stays COMPLETED, so this is the only source that sees the refresh.
+            downloadRepository.observeRefreshingFileIds(),
+        ) { statuses, conflicts, refreshingIds ->
+            val completedIds = statuses.asSequence()
+                .filter { it.state == DownloadState.COMPLETED }
+                .map { it.fileId }
+                .toSet()
+
+            // #197 / #277-B / #281 — #274 review: the badge-priority projection
+            // lives in ONE place ([buildItemSyncStatusMap]); this VM keeps only
+            // the thin repo wiring. Files does NOT observe
+            // `observeOfflineAvailableItems`, so `offlineAvailableIds` is empty
+            // here — offline readiness already flows through the COMPLETED
+            // download rows in `downloadFacetById`. The resolved key set is the
+            // union of download-tracked + conflicted + refreshing ids; items with
+            // none of these get their badge resolved at the row instead
+            // (offline-unreachable fallback via `resolveRowSyncStatus`).
+            val syncStatusByItemId = buildItemSyncStatusMap(
+                offlineAvailableIds = emptySet(),
+                downloadFacetById = statuses.associate { it.fileId to it.state.toDownloadFacet() },
+                conflictFileIds = conflicts.map { it.fileId }.toSet(),
+                refreshingFileIds = refreshingIds,
+            )
+            completedIds to syncStatusByItemId
+        }
             .distinctUntilChanged()
-            .onEach { ids ->
-                _state.update { it.copy(downloadedFileIds = ids) }
+            .onEach { (ids, syncStatusByItemId) ->
+                _state.update {
+                    it.copy(
+                        downloadedFileIds = ids,
+                        syncStatusByItemId = syncStatusByItemId,
+                    )
+                }
             }
             .launchIn(viewModelScope)
     }

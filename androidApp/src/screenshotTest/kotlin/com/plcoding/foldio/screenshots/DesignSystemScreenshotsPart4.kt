@@ -795,16 +795,18 @@ fun FoldioSyncBadgeDownloadQueuedDarkPreview() {
 
 @PreviewTest
 @Preview(
-    name = "FoldioSyncBadge - PartiallyOffline - Dark",
+    name = "FoldioSyncBadge - Stale - Dark",
     showBackground = true,
     uiMode = Configuration.UI_MODE_NIGHT_YES,
     widthDp = PREVIEW_WIDTH_PHONE_PART4,
 )
 @Composable
-fun FoldioSyncBadgePartiallyOfflineDarkPreview() {
+fun FoldioSyncBadgeStaleDarkPreview() {
     FoldioTheme(darkTheme = true) {
         DarkSurfacePart4 {
-            SyncStatusIndicator(syncStatus = ItemSyncStatus.PARTIALLY_OFFLINE)
+            // #197 — STALE renders an `outline` plate with a `?` glyph (forward-
+            // compat: the mapper never emits it until a freshness signal lands).
+            SyncStatusIndicator(syncStatus = ItemSyncStatus.STALE)
         }
     }
 }

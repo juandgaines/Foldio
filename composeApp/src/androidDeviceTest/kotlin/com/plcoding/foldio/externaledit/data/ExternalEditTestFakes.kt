@@ -583,6 +583,7 @@ internal class FakeNetworkObserver(
  */
 internal class NoopDownloadRepository : DownloadRepository {
     override fun observeDownloads(): Flow<List<DownloadStatus>> = flowOf(emptyList())
+    override fun observeRefreshingFileIds(): Flow<Set<String>> = flowOf(emptySet())
     override suspend fun queueDownload(
         fileId: String,
         versionId: String,

@@ -75,6 +75,10 @@ val downloadsModule: Module = module {
         DownloadRepositoryImpl(
             apiService = get(),
             downloadDao = get(),
+            // Issue #281 — observe the proactive-refresh queue so a pinned file
+            // refreshing to a new version surfaces a SYNCING badge while its
+            // `downloads` row stays COMPLETED (old version readable offline).
+            refreshBudgetDao = get(),
             cacheStore = get(),
             // ADR-026 Phase E — pin elevation: a queueDownload that finds
             // the requested (fileId, versionId) already in the warm cache

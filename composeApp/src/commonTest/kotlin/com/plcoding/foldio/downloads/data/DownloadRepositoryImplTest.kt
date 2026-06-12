@@ -6,6 +6,9 @@ import com.plcoding.foldio.core.domain.util.Result
 import com.plcoding.foldio.core.test.TestDispatcherProvider
 import com.plcoding.foldio.core.database.DownloadDao
 import com.plcoding.foldio.core.database.DownloadEntity
+import com.plcoding.foldio.core.database.RefreshBudgetDao
+import com.plcoding.foldio.core.database.RefreshBudgetEntity
+import com.plcoding.foldio.core.database.RefreshBudgetStatus
 import com.plcoding.foldio.downloads.domain.BackgroundDownloadScheduler
 import com.plcoding.foldio.downloads.domain.DownloadCacheStore
 import com.plcoding.foldio.downloads.domain.DownloadState
@@ -19,6 +22,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
@@ -42,6 +46,7 @@ class DownloadRepositoryImplTest {
 
     private val dispatchers = TestDispatcherProvider()
     private val dao = FakeDownloadDao()
+    private val refreshBudgetDao = FakeRefreshBudgetDao()
     private val cache = FakeDownloadCacheStore()
     private val warmCache = NoopEditEnvelopeCacheStore()
     private val warmDao = NoopEditEnvelopeDao()
@@ -55,6 +60,7 @@ class DownloadRepositoryImplTest {
     private fun repo(api: DownloadApiService) = DownloadRepositoryImpl(
         apiService = api,
         downloadDao = dao,
+        refreshBudgetDao = refreshBudgetDao,
         cacheStore = cache,
         editEnvelopeCacheStore = warmCache,
         editEnvelopeDao = warmDao,
@@ -62,6 +68,48 @@ class DownloadRepositoryImplTest {
         diskSpaceProbe = diskProbe,
         dispatchers = dispatchers,
     )
+
+    // region observeRefreshingFileIds (#281)
+
+    @Test
+    fun `observeRefreshingFileIds projects only PENDING refresh rows to the fileId set`() = runTest {
+        val repo = repo(FakeDownloadApiService(envelope = ByteArray(50)))
+        // A PENDING refresh for fileId and a DONE refresh for another file.
+        refreshBudgetDao.upsert(
+            RefreshBudgetEntity(
+                fileId = fileId,
+                targetVersionId = "v-new",
+                status = RefreshBudgetStatus.PENDING.name,
+                lastRefreshAt = null,
+                createdAt = 0L,
+            ),
+        )
+        refreshBudgetDao.upsert(
+            RefreshBudgetEntity(
+                fileId = "33333333-3333-3333-3333-333333333333",
+                targetVersionId = "v-old",
+                status = RefreshBudgetStatus.DONE.name,
+                lastRefreshAt = 1L,
+                createdAt = 0L,
+            ),
+        )
+
+        val refreshing = repo.observeRefreshingFileIds().first()
+
+        // Only the PENDING row's fileId is in the set; DONE rows are excluded.
+        assertEquals(setOf(fileId), refreshing)
+    }
+
+    @Test
+    fun `observeRefreshingFileIds is empty when no refresh is pending`() = runTest {
+        val repo = repo(FakeDownloadApiService(envelope = ByteArray(50)))
+
+        val refreshing = repo.observeRefreshingFileIds().first()
+
+        assertTrue(refreshing.isEmpty())
+    }
+
+    // endregion
 
     // region queueDownload — enqueue-and-return
 
@@ -448,6 +496,44 @@ private class FakeDownloadDao : DownloadDao {
     override suspend fun updateDisplayNameIfPresent(fileId: String, displayName: String) {
         rows.update { current ->
             current.map { if (it.fileId == fileId) it.copy(displayName = displayName) else it }
+        }
+    }
+
+    override suspend fun delete(fileId: String) {
+        rows.update { current -> current.filterNot { it.fileId == fileId } }
+    }
+}
+
+/**
+ * In-memory [RefreshBudgetDao] for the #281 `observeRefreshingFileIds` test.
+ * `observePending` is a reactive view of every row at `PENDING` — exactly what
+ * the repository projects to the refreshing-fileId set.
+ */
+private class FakeRefreshBudgetDao : RefreshBudgetDao {
+    private val rows = MutableStateFlow<List<RefreshBudgetEntity>>(emptyList())
+
+    override suspend fun upsert(entity: RefreshBudgetEntity) {
+        rows.update { current -> current.filterNot { it.fileId == entity.fileId } + entity }
+    }
+
+    override suspend fun pending(): List<RefreshBudgetEntity> =
+        rows.value.filter { it.status == RefreshBudgetStatus.PENDING.name }
+
+    override fun observePending(): Flow<List<RefreshBudgetEntity>> =
+        rows.map { list -> list.filter { it.status == RefreshBudgetStatus.PENDING.name } }
+
+    override suspend fun byFileId(fileId: String): RefreshBudgetEntity? =
+        rows.value.firstOrNull { it.fileId == fileId }
+
+    override suspend fun markDone(fileId: String, lastRefreshAt: Long) {
+        rows.update { current ->
+            current.map {
+                if (it.fileId == fileId) {
+                    it.copy(status = RefreshBudgetStatus.DONE.name, lastRefreshAt = lastRefreshAt)
+                } else {
+                    it
+                }
+            }
         }
     }
 

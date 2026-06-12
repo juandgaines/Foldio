@@ -382,13 +382,15 @@ fun FoldioItemActionsSheetFileDarkPreview() {
                 subtitle = "1.8 MB · PDF Document",
                 isFolder = false,
                 extension = "pdf",
+                // #262 removed Share; #196 added Edit (file-only) + Versions row.
                 actions = listOf(
                     Action("Rename", PlaceholderActionIconPart3, false),
                     Action("Move", PlaceholderActionIconPart3, false),
                     Action("Copy", PlaceholderActionIconPart3, false),
                     Action("Download", PlaceholderActionIconPart3, false),
                     Action("Available offline", PlaceholderActionIconPart3, false),
-                    Action("Share", PlaceholderActionIconPart3, false),
+                    Action("Edit", PlaceholderActionIconPart3, false),
+                    Action("Versions", PlaceholderActionIconPart3, false),
                     Action("Delete", PlaceholderActionIconPart3, true),
                 ),
                 footer = "Modified Mar 13, 2026 · Syncing…",

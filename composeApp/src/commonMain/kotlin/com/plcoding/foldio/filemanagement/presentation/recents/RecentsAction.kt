@@ -24,5 +24,4 @@ sealed interface RecentsAction {
     data class OnItemRenameClick(val item: Item) : RecentsAction
     data class OnItemMoveClick(val item: Item) : RecentsAction
     data class OnItemEditClick(val item: Item) : RecentsAction
-    data class OnItemShareClick(val item: Item) : RecentsAction
 }

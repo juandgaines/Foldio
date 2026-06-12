@@ -1544,7 +1544,7 @@ fun SyncStatusIndicatorPreview() {
                     SyncStatusIndicator(syncStatus = ItemSyncStatus.DOWNLOADING)
                     SyncStatusIndicator(syncStatus = ItemSyncStatus.DOWNLOAD_FAILED)
                     SyncStatusIndicator(syncStatus = ItemSyncStatus.DOWNLOAD_QUEUED)
-                    SyncStatusIndicator(syncStatus = ItemSyncStatus.PARTIALLY_OFFLINE)
+                    SyncStatusIndicator(syncStatus = ItemSyncStatus.STALE)
                 }
             }
         }

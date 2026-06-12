@@ -35,6 +35,8 @@ internal class FakeDownloadRepository : DownloadRepository {
 
     override fun observeDownloads(): Flow<List<DownloadStatus>> = emptyFlow()
 
+    override fun observeRefreshingFileIds(): Flow<Set<String>> = emptyFlow()
+
     override suspend fun queueDownload(
         fileId: String,
         versionId: String,

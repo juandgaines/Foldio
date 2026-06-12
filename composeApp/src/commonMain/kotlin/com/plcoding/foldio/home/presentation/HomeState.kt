@@ -1,6 +1,7 @@
 package com.plcoding.foldio.home.presentation
 
 import androidx.compose.runtime.Immutable
+import com.plcoding.foldio.core.designsystem.components.ItemSyncStatus
 import com.plcoding.foldio.core.presentation.util.UiText
 import com.plcoding.foldio.filemanagement.domain.Item
 import com.plcoding.foldio.core.domain.storage.StorageUsage
@@ -60,6 +61,15 @@ data class HomeState(
      * `null` before launching the operation so the sheet auto-dismisses.
      */
     val selectedItemForActions: Item? = null,
+    /**
+     * #197 — per-item sync badge state, keyed by item id. Computed in
+     * [HomeViewModel] from the download/offline-readiness flows via
+     * [com.plcoding.foldio.core.designsystem.components.resolveItemSyncStatus].
+     * Items absent from the map get no badge (no offline pin, no activity).
+     * Offline-available rows resolve to AVAILABLE; in-flight downloads to
+     * DOWNLOADING / DOWNLOAD_QUEUED / DOWNLOAD_FAILED.
+     */
+    val syncStatusByItemId: Map<String, ItemSyncStatus> = emptyMap(),
 )
 
 /**

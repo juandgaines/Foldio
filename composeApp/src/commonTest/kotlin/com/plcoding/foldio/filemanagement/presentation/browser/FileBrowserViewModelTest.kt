@@ -87,6 +87,8 @@ class FileBrowserViewModelTest {
             com.plcoding.foldio.filemanagement.domain.clipboard.InMemoryCopyClipboard(),
         chooserActivityCoordinator: com.plcoding.foldio.auth.domain.ChooserActivityCoordinator =
             com.plcoding.foldio.auth.domain.ChooserActivityCoordinator(),
+        conflictRepository: com.plcoding.foldio.conflicts.presentation.fakes.FakeConflictRepository =
+            com.plcoding.foldio.conflicts.presentation.fakes.FakeConflictRepository(),
     ) = FileBrowserViewModel(
         fileRepository = fileRepository,
         networkObserver = networkObserver,
@@ -99,6 +101,7 @@ class FileBrowserViewModelTest {
         externalEditor = externalEditor,
         copyClipboard = copyClipboard,
         chooserActivityCoordinator = chooserActivityCoordinator,
+        conflictRepository = conflictRepository,
     )
 
     // --- UPG-002-015 / UPG-002-016: Sort state transitions -------------------
@@ -440,6 +443,83 @@ class FileBrowserViewModelTest {
         )
         runCurrent()
         assertEquals(setOf(items[1].id), viewModel.state.value.downloadedFileIds)
+
+        collector.cancel()
+    }
+
+    @Test
+    fun `conflict feed maps the affected fileId to a CONFLICT badge`() = runTest {
+        // #277-B item 4: a live conflict row → CONFLICT badge in syncStatusByItemId.
+        val items = sampleItems(2)
+        val conflicts = com.plcoding.foldio.conflicts.presentation.fakes.FakeConflictRepository()
+        val viewModel = createViewModel(conflictRepository = conflicts)
+
+        val collector = launch { viewModel.state.toList(mutableListOf()) }
+        runCurrent()
+
+        // No conflicts yet — no CONFLICT badge.
+        assertNull(viewModel.state.value.syncStatusByItemId[items[0].id])
+
+        conflicts.emit(
+            listOf(
+                com.plcoding.foldio.conflicts.domain.ConflictRecord(
+                    fileId = items[0].id,
+                    mineVersionId = null,
+                    detection = com.plcoding.foldio.conflicts.domain.ConflictRecord.Detection
+                        .EditEdit(theirsVersionId = "v-server"),
+                    kind = null,
+                    status = com.plcoding.foldio.conflicts.domain.ConflictRecord.STATUS_DETECTED,
+                    detectedAt = "2026-06-12T10:00:00Z",
+                    mineDeviceName = "Pixel",
+                    theirsDeviceName = "MacBook",
+                    mineSizeBytes = 1L,
+                    theirsSizeBytes = 2L,
+                ),
+            ),
+        )
+        runCurrent()
+
+        assertEquals(
+            com.plcoding.foldio.core.designsystem.components.ItemSyncStatus.CONFLICT,
+            viewModel.state.value.syncStatusByItemId[items[0].id],
+        )
+        // The other item is unaffected.
+        assertNull(viewModel.state.value.syncStatusByItemId[items[1].id])
+
+        collector.cancel()
+    }
+
+    @Test
+    fun `a pending pinned refresh maps the fileId to a SYNCING badge`() = runTest {
+        // #281: a pinned file refreshing to a new version keeps its downloads row
+        // COMPLETED (old version readable offline) and tracks the refresh in
+        // refresh_budget. observeRefreshingFileIds surfaces that otherwise-invisible
+        // window so the VM resolves a SYNCING (Activity-tier) badge that wins over
+        // COMPLETED→AVAILABLE: Available → (refresh enqueued) Syncing → (done) Available.
+        val items = sampleItems(2)
+        val downloads = FakeDownloadRepository()
+        val viewModel = createViewModel(downloadRepository = downloads)
+
+        val collector = launch { viewModel.state.toList(mutableListOf()) }
+        runCurrent()
+
+        // No refresh in flight — no SYNCING badge.
+        assertNull(viewModel.state.value.syncStatusByItemId[items[0].id])
+
+        downloads.emitRefreshing(setOf(items[0].id))
+        runCurrent()
+
+        assertEquals(
+            com.plcoding.foldio.core.designsystem.components.ItemSyncStatus.SYNCING,
+            viewModel.state.value.syncStatusByItemId[items[0].id],
+        )
+        // The other item is unaffected.
+        assertNull(viewModel.state.value.syncStatusByItemId[items[1].id])
+
+        // Refresh completes → drops out of the set → badge clears.
+        downloads.emitRefreshing(emptySet())
+        runCurrent()
+        assertNull(viewModel.state.value.syncStatusByItemId[items[0].id])
 
         collector.cancel()
     }

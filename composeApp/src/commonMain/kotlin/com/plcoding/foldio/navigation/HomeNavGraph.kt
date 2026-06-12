@@ -46,7 +46,6 @@ import foldio.composeapp.generated.resources.home_item_deleted
 import foldio.composeapp.generated.resources.home_open_in_files_for_edit
 import foldio.composeapp.generated.resources.home_open_in_files_for_move
 import foldio.composeapp.generated.resources.home_open_in_files_for_rename
-import foldio.composeapp.generated.resources.home_share_not_yet
 import foldio.composeapp.generated.resources.action_retry
 import foldio.composeapp.generated.resources.files_batch_retry
 import foldio.composeapp.generated.resources.snackbar_upload_failed_template
@@ -195,13 +194,6 @@ fun NavGraphBuilder.homeNavGraph(navController: NavController) {
                                 Res.string.external_download_failed,
                                 event.displayName,
                             ),
-                            duration = SnackbarDuration.Short,
-                        )
-                    }
-                    HomeEvent.ShowShareNotYetSnackbar -> {
-                        snackbarHostState.currentSnackbarData?.dismiss()
-                        snackbarHostState.showSnackbar(
-                            message = getString(Res.string.home_share_not_yet),
                             duration = SnackbarDuration.Short,
                         )
                     }
@@ -659,13 +651,6 @@ fun NavGraphBuilder.homeNavGraph(navController: NavController) {
                                 Res.string.external_download_failed,
                                 event.displayName,
                             ),
-                            duration = SnackbarDuration.Short,
-                        )
-                    }
-                    RecentsEvent.ShowShareNotYetSnackbar -> {
-                        snackbarHostState.currentSnackbarData?.dismiss()
-                        snackbarHostState.showSnackbar(
-                            message = getString(Res.string.home_share_not_yet),
                             duration = SnackbarDuration.Short,
                         )
                     }

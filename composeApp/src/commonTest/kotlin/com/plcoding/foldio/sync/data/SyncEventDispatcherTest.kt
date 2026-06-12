@@ -549,6 +549,7 @@ internal object NoOpDownloadRepository : com.plcoding.foldio.downloads.domain.Do
     override suspend fun cancelDownload(fileId: String) = Unit
     override suspend fun evictDownload(fileId: String) = Unit
     override fun observeDownloads() = kotlinx.coroutines.flow.flowOf(emptyList<com.plcoding.foldio.downloads.domain.DownloadStatus>())
+    override fun observeRefreshingFileIds() = kotlinx.coroutines.flow.flowOf(emptySet<String>())
 }
 
 // Phase J (issue #199) — no-op collaborators for the DownloadsAligner refresh
