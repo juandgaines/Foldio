@@ -73,7 +73,15 @@ enum class ItemSyncFacet {
  *     no freshness source emits this yet; see [isStale] doc.)
  *  3. **OFFLINE READINESS** (pinned-for-offline): AVAILABLE (pinned + downloaded)
  *     or UNAVAILABLE (pinned, bytes not yet here).
- *  4. **DEFAULT**: SYNCED.
+ *  4. **OFFLINE UNREACHABLE** (#277-B item 1): when [isOfflineUnreachable] is
+ *     `true` — the device is offline AND the item is neither pinned nor cached —
+ *     the item cannot be opened, so it resolves to UNAVAILABLE. This only fires
+ *     once Activity, Freshness and pin-based offline readiness have all declined
+ *     (it never overrides AVAILABLE, an in-flight DOWNLOADING, etc.). It is the
+ *     network-aware sibling of [ItemDownloadFacet.PINNED_NOT_DOWNLOADED]: both
+ *     surface UNAVAILABLE, but this one covers the "not pinned, just unreachable
+ *     because we're offline" case that no download row models.
+ *  5. **DEFAULT**: SYNCED.
  *
  * @param downloadFacet the download lifecycle, or [ItemDownloadFacet.NONE] if
  *   the item is not pinned for offline.
@@ -83,11 +91,17 @@ enum class ItemSyncFacet {
  *   freshness signal, so every caller passes `false` today.** The STALE badge +
  *   mapping are in place so the moment a freshness source lands, callers flip
  *   this to `true` and the badge lights up with no further wiring.
+ * @param isOfflineUnreachable #277-B — `true` when the device is offline AND the
+ *   item has no locally-readable bytes (not pinned, not cached, no COMPLETED
+ *   download). Resolves to UNAVAILABLE so the user sees the item can't be opened
+ *   offline. Defaults `false` so online callers (and callers that already model
+ *   pin state via [downloadFacet]) are unaffected.
  */
 fun resolveItemSyncStatus(
     downloadFacet: ItemDownloadFacet,
     syncFacet: ItemSyncFacet,
     isStale: Boolean = false,
+    isOfflineUnreachable: Boolean = false,
 ): ItemSyncStatus {
     // 1. ACTIVITY — upload/sync side first (in-flight write to cloud is most urgent).
     when (syncFacet) {
@@ -114,13 +128,20 @@ fun resolveItemSyncStatus(
     if (isStale) return ItemSyncStatus.STALE
 
     // 3. OFFLINE READINESS (only for pinned items).
-    return when (downloadFacet) {
-        ItemDownloadFacet.COMPLETED -> ItemSyncStatus.AVAILABLE
-        ItemDownloadFacet.PINNED_NOT_DOWNLOADED -> ItemSyncStatus.UNAVAILABLE
-        // 4. DEFAULT — not pinned, nothing in flight, fresh.
+    when (downloadFacet) {
+        ItemDownloadFacet.COMPLETED -> return ItemSyncStatus.AVAILABLE
+        ItemDownloadFacet.PINNED_NOT_DOWNLOADED -> return ItemSyncStatus.UNAVAILABLE
+        // Not pinned (or a non-terminal download facet that already fell through
+        // the activity walk above) — keep resolving.
         ItemDownloadFacet.NONE,
         ItemDownloadFacet.QUEUED,
         ItemDownloadFacet.DOWNLOADING,
-        ItemDownloadFacet.FAILED -> ItemSyncStatus.SYNCED
+        ItemDownloadFacet.FAILED -> Unit
     }
+
+    // 4. OFFLINE UNREACHABLE (#277-B item 1) — offline + no local bytes.
+    if (isOfflineUnreachable) return ItemSyncStatus.UNAVAILABLE
+
+    // 5. DEFAULT — online (or cached), nothing in flight, fresh.
+    return ItemSyncStatus.SYNCED
 }
