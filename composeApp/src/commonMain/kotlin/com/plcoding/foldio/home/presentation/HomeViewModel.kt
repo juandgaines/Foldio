@@ -373,11 +373,6 @@ class HomeViewModel(
         viewModelScope.launch { eventChannel.send(event) }
     }
 
-    /**
-     * #181: tapping a Home (recent-section) row navigates to where the item
-     * lives in Files (its parent folder) instead of opening it in an external
-     * app. External Edit stays reachable from the long-press actions sheet.
-     */
     private fun navigateToParentFolder(item: Item) {
         dispatch(HomeEvent.NavigateToFile(itemId = item.id, parentId = item.parentId))
     }

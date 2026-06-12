@@ -221,11 +221,6 @@ class RecentsViewModel(
      * gets immediate confirmation that the clipboard armed — same event
      * across Files / Home / Recents.
      */
-    /**
-     * #181: tapping a Recents row navigates to where the item lives in Files
-     * (its parent folder) instead of opening it in an external app. External
-     * Edit stays reachable from the long-press actions sheet.
-     */
     private fun navigateToParentFolder(item: Item) {
         viewModelScope.launch {
             eventChannel.send(
