@@ -67,6 +67,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.map
@@ -210,6 +211,9 @@ class FileBrowserViewModel(
             // it survives app return. The toggle writes through DataStore; this
             // collector reflects the stored value back into state.
             observeViewModePreference()
+            // #106: keep the authoritative server breadcrumb in sync with the
+            // current folder so the trail is correct on any arrival path.
+            observeBreadcrumb()
             // Issue #190 follow-up: track which files are downloaded so the
             // offline-Edit gate in FileContextMenu can let the user edit a
             // downloaded file while offline. Save-back goes through the
@@ -1080,6 +1084,34 @@ class FileBrowserViewModel(
         // value (no-op). (#289)
         _state.update { it.copy(viewMode = next) }
         viewModelScope.launch { settingsPreferences.setFilesGridView(next == ViewMode.GRID) }
+    }
+
+    /**
+     * #106: fetch the authoritative root→current folder trail whenever the
+     * current folder changes and mirror it into [FileBrowserState.serverBreadcrumb].
+     * A lightweight `limit=1` listing carries the same envelope `breadcrumb`, so
+     * the trail is correct regardless of how the user reached the folder (drill,
+     * deep-link, Recents-tap). Root (null) + any failure → empty trail, and the
+     * renderer falls back to the locally-walked [FileBrowserState.folderStack].
+     */
+    private fun observeBreadcrumb() {
+        parentIdFlow
+            .flatMapLatest { parentId ->
+                flow {
+                    emit(
+                        if (parentId == null) {
+                            emptyList()
+                        } else {
+                            when (val r = fileRepository.getItems(parentId = parentId, cursor = null, limit = 1)) {
+                                is Result.Success -> r.data.breadcrumb
+                                is Result.Failure -> emptyList()
+                            }
+                        },
+                    )
+                }
+            }
+            .onEach { crumbs -> _state.update { it.copy(serverBreadcrumb = crumbs) } }
+            .launchIn(viewModelScope)
     }
 
     /** #289: reflect the persisted grid/list layout into state on screen entry. */

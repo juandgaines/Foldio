@@ -169,6 +169,7 @@ import com.plcoding.foldio.core.designsystem.components.SortDirection
 import com.plcoding.foldio.sync.domain.SyncStatus
 import com.plcoding.foldio.core.designsystem.theme.extended
 import com.plcoding.foldio.filemanagement.domain.FileKind
+import com.plcoding.foldio.filemanagement.domain.FolderCrumb
 import com.plcoding.foldio.filemanagement.domain.Item
 import com.plcoding.foldio.filemanagement.domain.FileType
 import com.plcoding.foldio.filemanagement.domain.SortBy
@@ -385,7 +386,7 @@ fun FileBrowserScreen(
             }
 
             if (!hideBreadcrumb) {
-            val breadcrumbPath = buildBreadcrumbPath(state.folderStack, state.currentFolder)
+            val breadcrumbPath = buildBreadcrumbPath(state.serverBreadcrumb, state.folderStack, state.currentFolder)
             // UPG-016 C3 — expanded popover state hoisted at the screen level
             // and keyed on the current folder id so navigating dismisses the
             // popover automatically. Presentation-only state — fine to live in
@@ -2061,11 +2062,21 @@ private fun DeleteConfirmationDialog(
 }
 
 private fun buildBreadcrumbPath(
+    serverBreadcrumb: List<FolderCrumb>,
     folderStack: List<Item>,
     currentFolder: Item?,
 ): List<BreadcrumbItem> {
-    if (currentFolder == null) return emptyList()
+    // #106: prefer the server trail (correct on any arrival path); the crumb
+    // list already ends at the current folder, so just prepend Root.
+    if (serverBreadcrumb.isNotEmpty()) {
+        return buildList {
+            add(BreadcrumbItem(id = null, name = "Root"))
+            serverBreadcrumb.forEach { add(BreadcrumbItem(id = it.id, name = it.name)) }
+        }
+    }
 
+    // Fallback (offline / not yet fetched): the locally-walked stack.
+    if (currentFolder == null) return emptyList()
     val path = mutableListOf(BreadcrumbItem(id = null, name = "Root"))
     folderStack.forEach { folder ->
         path.add(BreadcrumbItem(id = folder.id, name = folder.name))

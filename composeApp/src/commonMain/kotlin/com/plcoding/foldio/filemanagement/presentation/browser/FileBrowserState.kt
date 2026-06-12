@@ -4,6 +4,7 @@ import com.plcoding.foldio.core.designsystem.components.ItemSyncStatus
 import com.plcoding.foldio.core.presentation.filepicker.PickedFile
 import com.plcoding.foldio.core.presentation.util.UiText
 import com.plcoding.foldio.filemanagement.domain.FileKind
+import com.plcoding.foldio.filemanagement.domain.FolderCrumb
 import com.plcoding.foldio.filemanagement.domain.Item
 import com.plcoding.foldio.filemanagement.domain.SortBy
 import com.plcoding.foldio.filemanagement.domain.SortOrder
@@ -19,6 +20,13 @@ import com.plcoding.foldio.sync.domain.SyncStatus
 data class FileBrowserState(
     val currentFolder: Item? = null,
     val folderStack: List<Item> = emptyList(),
+    /**
+     * #106: authoritative root→current folder trail from the server (the
+     * `breadcrumb` on the listing response). When non-empty the breadcrumb
+     * renders from this — correct regardless of how the user reached the folder
+     * (drill / deep-link / Recents-tap). Empty → fall back to [folderStack].
+     */
+    val serverBreadcrumb: List<FolderCrumb> = emptyList(),
     val viewMode: ViewMode = ViewMode.LIST,
     val storageUsage: StorageUsage? = null,
     val isOffline: Boolean = false,
