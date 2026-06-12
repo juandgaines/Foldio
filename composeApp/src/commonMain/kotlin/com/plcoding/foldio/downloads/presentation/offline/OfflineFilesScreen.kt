@@ -50,6 +50,9 @@ import com.plcoding.foldio.core.designsystem.components.HorizontalSpacer
 import com.plcoding.foldio.core.designsystem.theme.extended
 import com.plcoding.foldio.core.presentation.util.formatFileSize
 import foldio.composeapp.generated.resources.Res
+import foldio.composeapp.generated.resources.action_delete
+import foldio.composeapp.generated.resources.action_move
+import foldio.composeapp.generated.resources.action_rename
 import foldio.composeapp.generated.resources.offline_files_actions_a11y
 import foldio.composeapp.generated.resources.offline_files_available
 import foldio.composeapp.generated.resources.offline_files_badge_a11y
@@ -143,16 +146,21 @@ private fun OfflineFileActionsSheet(
             label = stringResource(Res.string.offline_files_remove_action),
             onClick = { onAction(OfflineFilesAction.OnRemoveClick(row.fileId)) },
         ),
-        BottomSheetAction(icon = Icons.Default.Edit, label = "Rename", enabled = false, onClick = {}),
+        BottomSheetAction(
+            icon = Icons.Default.Edit,
+            label = stringResource(Res.string.action_rename),
+            enabled = false,
+            onClick = {},
+        ),
         BottomSheetAction(
             icon = Icons.AutoMirrored.Filled.DriveFileMove,
-            label = "Move",
+            label = stringResource(Res.string.action_move),
             enabled = false,
             onClick = {},
         ),
         BottomSheetAction(
             icon = Icons.Default.Delete,
-            label = "Delete",
+            label = stringResource(Res.string.action_delete),
             isDestructive = true,
             enabled = false,
             onClick = {},
