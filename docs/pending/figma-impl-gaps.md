@@ -45,3 +45,7 @@
 ## Recents / Home — "Reveal in Files" action (#276)
 
 - [ ] **Home/Recents item-actions sheet — "Reveal in Files" / go-to-location action (#276).** The sheet needs an action that navigates to the file inside the Files section (its parent folder) so the breadcrumb shows where it lives. The sheet-triggered sibling of #181 (Recents tap → folder). Depends on the deep-link breadcrumb (WT-G + the now-live backend `breadcrumb` field). → Add the action + `FileBrowserRoute(openParentId, scrollToItemId)` nav; fold into WT-G. (Device feedback 2026-06-12.)
+
+## Sync section — surface silent pinned-refresh downloads (#282)
+
+- [ ] **SSE-triggered pinned-refresh downloads run silently — not shown in the Sync feed (#282).** When the pinned-refresh worker re-downloads a new version (after SSE `ITEM_UPDATED`), it keeps the `downloads` row at COMPLETED (no-break-offline, ADR-026 §5) and temp-swaps, so it never surfaces in `observeDownloads()` → invisible in the Sync section. The only indicator is the badge (#281). → Have `SyncViewModel` also observe `DownloadRepository.observeRefreshingFileIds()` (added in #281) and render an "Updating <name>…" transfer row (indeterminate, or determinate % if the refresh worker reports bytes), disappearing on completion. (Device-confirmed 2026-06-12.)
