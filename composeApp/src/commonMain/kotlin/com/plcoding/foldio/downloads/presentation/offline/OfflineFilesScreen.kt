@@ -17,11 +17,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.DriveFileMove
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudOff
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -50,9 +47,6 @@ import com.plcoding.foldio.core.designsystem.components.HorizontalSpacer
 import com.plcoding.foldio.core.designsystem.theme.extended
 import com.plcoding.foldio.core.presentation.util.formatFileSize
 import foldio.composeapp.generated.resources.Res
-import foldio.composeapp.generated.resources.action_delete
-import foldio.composeapp.generated.resources.action_move
-import foldio.composeapp.generated.resources.action_rename
 import foldio.composeapp.generated.resources.offline_files_actions_a11y
 import foldio.composeapp.generated.resources.offline_files_available
 import foldio.composeapp.generated.resources.offline_files_badge_a11y
@@ -130,40 +124,19 @@ fun OfflineFilesScreen(
     }
 }
 
-/**
- * #146/#261: kebab actions sheet for an offline row. Only "Remove from offline"
- * applies to a local cached copy — the server-side actions are shown disabled.
- */
+/** #146/#261: kebab actions sheet — only "Remove from offline" applies to a local copy (Edit → #290). */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun OfflineFileActionsSheet(
     row: OfflineFileRow,
     onAction: (OfflineFilesAction) -> Unit,
 ) {
+    // Only "Remove from offline" applies to a local cached copy. (Edit → #290.)
     val actions = listOf(
         BottomSheetAction(
             icon = Icons.Default.CloudOff,
             label = stringResource(Res.string.offline_files_remove_action),
             onClick = { onAction(OfflineFilesAction.OnRemoveClick(row.fileId)) },
-        ),
-        BottomSheetAction(
-            icon = Icons.Default.Edit,
-            label = stringResource(Res.string.action_rename),
-            enabled = false,
-            onClick = {},
-        ),
-        BottomSheetAction(
-            icon = Icons.AutoMirrored.Filled.DriveFileMove,
-            label = stringResource(Res.string.action_move),
-            enabled = false,
-            onClick = {},
-        ),
-        BottomSheetAction(
-            icon = Icons.Default.Delete,
-            label = stringResource(Res.string.action_delete),
-            isDestructive = true,
-            enabled = false,
-            onClick = {},
         ),
     )
     FoldioBottomSheet(

@@ -49,3 +49,7 @@
 ## Sync section — surface silent pinned-refresh downloads (#282)
 
 - [ ] **SSE-triggered pinned-refresh downloads run silently — not shown in the Sync feed (#282).** When the pinned-refresh worker re-downloads a new version (after SSE `ITEM_UPDATED`), it keeps the `downloads` row at COMPLETED (no-break-offline, ADR-026 §5) and temp-swaps, so it never surfaces in `observeDownloads()` → invisible in the Sync section. The only indicator is the badge (#281). → Have `SyncViewModel` also observe `DownloadRepository.observeRefreshingFileIds()` (added in #281) and render an "Updating <name>…" transfer row (indeterminate, or determinate % if the refresh worker reports bytes), disappearing on completion. (Device-confirmed 2026-06-12.)
+
+## Offline screen — kebab actions sheet (#146) needs Figma
+
+- [ ] **Offline Files row kebab → actions sheet (#146/#286) has no Figma frame.** The row now has a ⋮ kebab opening an actions sheet (Remove from offline; Edit per #290). Figma `1650:10319` shows only the row + a trash control. → Author the offline-row kebab + actions-sheet frame (which actions, order, disabled treatment). Also the **pinned-version chip** (#163) on the row — no frame yet. (Device feedback 2026-06-12.)
