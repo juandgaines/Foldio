@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -106,6 +107,7 @@ fun FileItemRow(
     onLongPress: () -> Unit,
     modifier: Modifier = Modifier,
     syncStatus: ItemSyncStatus? = null,
+    isFolder: Boolean = false,
     isSelected: Boolean = false,
     selectionMode: Boolean = false,
     isContextMenuOpen: Boolean = false,
@@ -125,6 +127,22 @@ fun FileItemRow(
     }
     val checkboxVisible = effectiveSelection != FileItemRowSelection.None
     val isChecked = effectiveSelection == FileItemRowSelection.Checked
+
+    // #197 offline contrast: an Unavailable item (pinned for offline but bytes
+    // not yet here) renders its primary text — and, for folders, its glyph —
+    // at onSurfaceVariant instead of onSurface, distinguishing "pinned but not
+    // yet readable here" from everything that is locally available. This is a
+    // token swap (onSurface → onSurfaceVariant), not a whole-row alpha.
+    val isOfflineDimmed = syncStatus == ItemSyncStatus.UNAVAILABLE
+
+    // #197 folder-Synced suppress: a Synced folder draws NO badge (clean default);
+    // a Synced FILE still shows the green check. Every other state renders the
+    // badge for both kinds.
+    val effectiveSyncStatus: ItemSyncStatus? = when {
+        syncStatus == null -> null
+        isFolder && syncStatus == ItemSyncStatus.SYNCED -> null
+        else -> syncStatus
+    }
 
     val backgroundColor = when {
         isChecked -> MaterialTheme.colorScheme.primaryContainer
@@ -197,7 +215,14 @@ fun FileItemRow(
             HorizontalSpacer(width = 12.dp)
         }
 
-        icon()
+        // Offline-dimmed folder glyph: the icon is a caller-provided slot, so we
+        // dim it via alpha rather than recolouring (FileTypeIcon owns its own
+        // tint). Only applied for UNAVAILABLE, matching the row-name token swap.
+        if (isOfflineDimmed) {
+            Box(modifier = Modifier.alpha(0.5f)) { icon() }
+        } else {
+            icon()
+        }
 
         HorizontalSpacer(width = 12.dp)
 
@@ -208,10 +233,11 @@ fun FileItemRow(
             Text(
                 text = name,
                 style = MaterialTheme.typography.titleSmall,
-                color = if (isChecked) {
-                    MaterialTheme.colorScheme.onPrimaryContainer
-                } else {
-                    MaterialTheme.colorScheme.onSurface
+                color = when {
+                    isChecked -> MaterialTheme.colorScheme.onPrimaryContainer
+                    // #197 offline contrast: Unavailable rows dim the name.
+                    isOfflineDimmed -> MaterialTheme.colorScheme.onSurfaceVariant
+                    else -> MaterialTheme.colorScheme.onSurface
                 },
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -235,8 +261,8 @@ fun FileItemRow(
 
         HorizontalSpacer(width = 8.dp)
 
-        if (syncStatus != null) {
-            SyncStatusIndicator(syncStatus = syncStatus)
+        if (effectiveSyncStatus != null) {
+            SyncStatusIndicator(syncStatus = effectiveSyncStatus)
             HorizontalSpacer(width = 8.dp)
         }
 

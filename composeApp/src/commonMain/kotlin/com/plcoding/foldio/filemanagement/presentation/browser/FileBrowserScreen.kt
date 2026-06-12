@@ -1578,6 +1578,8 @@ private fun FileItemRowWithDrag(
         },
         name = item.name,
         metadata = formatFileMetadata(item),
+        isFolder = item.type == FileType.FOLDER,
+        syncStatus = state.syncStatusByItemId[item.id],
         onClick = { onAction(FileBrowserAction.OnItemClick(item)) },
         onOverflowClick = { onAction(FileBrowserAction.OnItemOverflowClick(item)) },
         // UPG-010 BUG FIX: the unified gesture handler on the outer modifier

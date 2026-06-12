@@ -5,6 +5,9 @@ import androidx.lifecycle.viewModelScope
 import androidx.paging.PagingData
 import androidx.paging.cachedIn
 import com.plcoding.foldio.core.data.network.NetworkObserver
+import com.plcoding.foldio.core.designsystem.components.ItemDownloadFacet
+import com.plcoding.foldio.core.designsystem.components.ItemSyncFacet
+import com.plcoding.foldio.core.designsystem.components.resolveItemSyncStatus
 import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.Result
 import com.plcoding.foldio.core.domain.util.onFailure
@@ -16,8 +19,10 @@ import com.plcoding.foldio.filemanagement.domain.Item
 import com.plcoding.foldio.filemanagement.domain.clipboard.CopyClipboard
 import com.plcoding.foldio.filemanagement.presentation.browser.ClipboardItem
 import com.plcoding.foldio.filemanagement.presentation.util.toDispatchedUiText
+import com.plcoding.foldio.filemanagement.presentation.util.toDownloadFacet
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asSharedFlow
@@ -125,6 +130,45 @@ class RecentsViewModel(
                 _state.update { it.copy(isOffline = !connected) }
             }
             .launchIn(viewModelScope)
+        observeItemSyncStatuses()
+    }
+
+    /**
+     * #197 — keeps [RecentsState.syncStatusByItemId] fresh from the download
+     * lifecycle so each recents row renders its per-item badge. Combines the
+     * pinned/COMPLETED items ([FileRepository.observeOfflineAvailableItems]) with
+     * the in-flight/queued/failed downloads ([DownloadRepository.observeDownloads])
+     * and resolves one [com.plcoding.foldio.core.designsystem.components.ItemSyncStatus]
+     * per item via `resolveItemSyncStatus` (Activity → Freshness → Offline
+     * readiness). Freshness (STALE) is forward-compat — no cloud-version-newer
+     * signal exists yet (TODO(#197)).
+     */
+    private fun observeItemSyncStatuses() {
+        combine(
+            fileRepository.observeOfflineAvailableItems(),
+            downloadRepository.observeDownloads(),
+        ) { offlineItems, downloads ->
+            val downloadFacetById: Map<String, ItemDownloadFacet> = downloads
+                .associate { it.fileId to it.state.toDownloadFacet() }
+            val offlineCompletedIds: Set<String> = offlineItems.map { it.id }.toSet()
+
+            (downloadFacetById.keys + offlineCompletedIds).associateWith { id ->
+                val facet = downloadFacetById[id]
+                    ?: if (id in offlineCompletedIds) {
+                        ItemDownloadFacet.COMPLETED
+                    } else {
+                        ItemDownloadFacet.NONE
+                    }
+                resolveItemSyncStatus(
+                    downloadFacet = facet,
+                    syncFacet = ItemSyncFacet.NONE,
+                    // TODO(#197): emit STALE once the sync engine exposes a freshness signal.
+                    isStale = false,
+                )
+            }
+        }
+            .onEach { map -> _state.update { it.copy(syncStatusByItemId = map) } }
+            .launchIn(viewModelScope)
     }
 
     fun onAction(action: RecentsAction) {
@@ -160,10 +204,6 @@ class RecentsViewModel(
                 action.item,
                 RecentsEvent::OpenInFilesForEdit,
             )
-            is RecentsAction.OnItemShareClick -> {
-                _state.update { it.copy(selectedItemForActions = null) }
-                viewModelScope.launch { eventChannel.send(RecentsEvent.ShowShareNotYetSnackbar) }
-            }
         }
     }
 

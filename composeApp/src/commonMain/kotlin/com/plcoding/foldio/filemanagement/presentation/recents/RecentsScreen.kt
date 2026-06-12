@@ -35,6 +35,7 @@ import androidx.paging.PagingData
 import androidx.paging.compose.LazyPagingItems
 import androidx.paging.compose.collectAsLazyPagingItems
 import com.plcoding.foldio.core.designsystem.components.FileItemRow
+import com.plcoding.foldio.core.designsystem.components.ItemSyncStatus
 import com.plcoding.foldio.core.designsystem.components.FileTypeIcon
 import com.plcoding.foldio.core.designsystem.components.FoldioEmptyState
 import com.plcoding.foldio.core.designsystem.components.FoldioErrorState
@@ -167,7 +168,8 @@ private fun RecentsItemActionsSheet(
         onCopy = { onAction(RecentsAction.OnItemCopyClick(item)) },
         onDownload = { onAction(RecentsAction.OnItemDownloadClick(item)) },
         onAvailableOffline = { onAction(RecentsAction.OnItemAvailableOfflineClick(item)) },
-        onShare = { onAction(RecentsAction.OnItemShareClick(item)) },
+        // #196 — Edit opens the file in Files (where download-gating lives).
+        onEdit = { onAction(RecentsAction.OnItemEditClick(item)) },
         onDelete = { onAction(RecentsAction.OnItemDeleteClick(item)) },
         onShowVersions = { onAction(RecentsAction.OnItemShowVersionsClick(item)) },
         onDismiss = { onAction(RecentsAction.DismissItemActionsSheet) },
@@ -363,6 +365,7 @@ fun RecentsLoadedBody(
 
         recentsSectionedItems(
             grouped = groupedSections,
+            syncStatusByItemId = state.syncStatusByItemId,
             onItemClick = onItemClick,
             onAction = onAction,
         )
@@ -392,6 +395,7 @@ fun RecentsLoadedBody(
 @OptIn(ExperimentalFoundationApi::class)
 private fun LazyListScope.recentsSectionedItems(
     grouped: Map<RecentSection, List<Item>>,
+    syncStatusByItemId: Map<String, ItemSyncStatus>,
     onItemClick: (Item) -> Unit,
     onAction: (RecentsAction) -> Unit,
 ) {
@@ -414,6 +418,8 @@ private fun LazyListScope.recentsSectionedItems(
                 },
                 name = item.name,
                 metadata = formatRelativeTime(item.updatedAt),
+                isFolder = item.type == FileType.FOLDER,
+                syncStatus = syncStatusByItemId[item.id],
                 onClick = { onItemClick(item) },
                 // Issue #182 — long-press / overflow open the per-row
                 // actions sheet via the shared dispatcher. Tapping the

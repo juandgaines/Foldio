@@ -4,6 +4,9 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.plcoding.foldio.auth.domain.SessionManager
 import com.plcoding.foldio.core.data.network.NetworkObserver
+import com.plcoding.foldio.core.designsystem.components.ItemDownloadFacet
+import com.plcoding.foldio.core.designsystem.components.ItemSyncFacet
+import com.plcoding.foldio.core.designsystem.components.resolveItemSyncStatus
 import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.Result
 import com.plcoding.foldio.core.domain.util.onFailure
@@ -17,6 +20,7 @@ import com.plcoding.foldio.filemanagement.domain.Item
 import com.plcoding.foldio.filemanagement.domain.clipboard.CopyClipboard
 import com.plcoding.foldio.filemanagement.presentation.browser.ClipboardItem
 import com.plcoding.foldio.filemanagement.presentation.util.toDispatchedUiText
+import com.plcoding.foldio.filemanagement.presentation.util.toDownloadFacet
 import com.plcoding.foldio.core.domain.storage.StorageUsage
 import com.plcoding.foldio.home.domain.HomeRepository
 import com.plcoding.foldio.sync.domain.SyncEvent
@@ -30,6 +34,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
@@ -116,6 +121,7 @@ class HomeViewModel(
             observeSyncStatus()
             observeSyncEventsForRefresh()
             observeOfflineFiles()
+            observeItemSyncStatuses()
             hydrateUserInitial()
             loadAll()
         }
@@ -177,10 +183,6 @@ class HomeViewModel(
                 action.item,
                 HomeEvent::OpenInFilesForEdit,
             )
-            is HomeAction.OnItemShareClick -> {
-                _state.update { it.copy(selectedItemForActions = null) }
-                dispatch(HomeEvent.ShowShareNotYetSnackbar)
-            }
         }
     }
 
@@ -504,6 +506,50 @@ class HomeViewModel(
     private fun observeOfflineFiles() {
         fileRepository.observeOfflineAvailableItems(HomeRepository.DEFAULT_RECENT_LIMIT)
             .onEach { items -> _state.update { it.copy(offlineFiles = items) } }
+            .launchIn(viewModelScope)
+    }
+
+    /**
+     * #197 — keeps [HomeState.syncStatusByItemId] fresh from the download
+     * lifecycle so each row renders the correct per-item badge. Combines two
+     * durable flows:
+     *  - [FileRepository.observeOfflineAvailableItems] — pinned + COMPLETED items
+     *    (offline readiness → AVAILABLE).
+     *  - [DownloadRepository.observeDownloads] — in-flight / queued / failed
+     *    downloads (activity → DOWNLOADING / DOWNLOAD_QUEUED / DOWNLOAD_FAILED),
+     *    which take priority over offline readiness per the Activity → Freshness
+     *    → Offline-readiness model.
+     *
+     * The badge is resolved by [resolveItemSyncStatus]. Freshness (STALE) is
+     * forward-compat — the sync engine exposes no cloud-version-newer signal
+     * yet, so `isStale` is always `false` here (TODO(#197)).
+     */
+    private fun observeItemSyncStatuses() {
+        combine(
+            fileRepository.observeOfflineAvailableItems(HomeRepository.DEFAULT_RECENT_LIMIT),
+            downloadRepository.observeDownloads(),
+        ) { offlineItems, downloads ->
+            val downloadFacetById: Map<String, ItemDownloadFacet> = downloads
+                .associate { it.fileId to it.state.toDownloadFacet() }
+            val offlineCompletedIds: Set<String> = offlineItems.map { it.id }.toSet()
+
+            // Union of every id that has either an offline pin or a tracked download.
+            (downloadFacetById.keys + offlineCompletedIds).associateWith { id ->
+                val facet = downloadFacetById[id]
+                    ?: if (id in offlineCompletedIds) {
+                        ItemDownloadFacet.COMPLETED
+                    } else {
+                        ItemDownloadFacet.NONE
+                    }
+                resolveItemSyncStatus(
+                    downloadFacet = facet,
+                    syncFacet = ItemSyncFacet.NONE,
+                    // TODO(#197): emit STALE once the sync engine exposes a freshness signal.
+                    isStale = false,
+                )
+            }
+        }
+            .onEach { map -> _state.update { it.copy(syncStatusByItemId = map) } }
             .launchIn(viewModelScope)
     }
 

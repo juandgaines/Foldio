@@ -13,6 +13,8 @@ import com.plcoding.foldio.core.domain.util.onFailure
 import com.plcoding.foldio.core.domain.util.onSuccess
 import com.plcoding.foldio.core.presentation.filepicker.PickResult
 import com.plcoding.foldio.core.presentation.filepicker.PickedFile
+import com.plcoding.foldio.core.designsystem.components.ItemSyncFacet
+import com.plcoding.foldio.core.designsystem.components.resolveItemSyncStatus
 import com.plcoding.foldio.downloads.domain.DownloadRepository
 import com.plcoding.foldio.auth.domain.ChooserActivityCoordinator
 import com.plcoding.foldio.downloads.domain.DownloadState
@@ -28,6 +30,7 @@ import com.plcoding.foldio.filemanagement.domain.SortBy
 import com.plcoding.foldio.filemanagement.domain.SortOrder
 import com.plcoding.foldio.core.presentation.util.UiText
 import com.plcoding.foldio.filemanagement.presentation.util.toDispatchedUiText
+import com.plcoding.foldio.filemanagement.presentation.util.toDownloadFacet
 import com.plcoding.foldio.sync.domain.SyncEvent
 import com.plcoding.foldio.sync.domain.SyncRepository
 import com.plcoding.foldio.sync.domain.SyncStatus
@@ -1615,14 +1618,32 @@ class FileBrowserViewModel(
     private fun observeDownloadedFiles() {
         downloadRepository.observeDownloads()
             .map { statuses ->
-                statuses.asSequence()
+                val completedIds = statuses.asSequence()
                     .filter { it.state == DownloadState.COMPLETED }
                     .map { it.fileId }
                     .toSet()
+                // #197 — resolve one badge per tracked download (Activity →
+                // Freshness → Offline readiness). A COMPLETED download is
+                // offline-ready (AVAILABLE); an in-flight one shows its activity
+                // badge. Items with no download row get no badge.
+                val syncStatusByItemId = statuses.associate { status ->
+                    status.fileId to resolveItemSyncStatus(
+                        downloadFacet = status.state.toDownloadFacet(),
+                        syncFacet = ItemSyncFacet.NONE,
+                        // TODO(#197): emit STALE once the sync engine exposes a freshness signal.
+                        isStale = false,
+                    )
+                }
+                completedIds to syncStatusByItemId
             }
             .distinctUntilChanged()
-            .onEach { ids ->
-                _state.update { it.copy(downloadedFileIds = ids) }
+            .onEach { (ids, syncStatusByItemId) ->
+                _state.update {
+                    it.copy(
+                        downloadedFileIds = ids,
+                        syncStatusByItemId = syncStatusByItemId,
+                    )
+                }
             }
             .launchIn(viewModelScope)
     }

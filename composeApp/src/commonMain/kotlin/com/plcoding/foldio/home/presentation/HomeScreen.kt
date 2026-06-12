@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.dp
 import com.plcoding.foldio.core.designsystem.components.EmptyStateDensity
 import com.plcoding.foldio.core.designsystem.components.ErrorIconPlate
 import com.plcoding.foldio.core.designsystem.components.FileItemRow
+import com.plcoding.foldio.core.designsystem.components.ItemSyncStatus
 import com.plcoding.foldio.core.designsystem.components.FileTypeIcon
 import com.plcoding.foldio.core.designsystem.components.FoldioAvatar
 import com.plcoding.foldio.core.designsystem.components.FoldioBrandTopBar
@@ -211,9 +212,8 @@ private fun HomeItemActionsSheet(
         onCopy = { onAction(HomeAction.OnItemCopyClick(item)) },
         onDownload = { onAction(HomeAction.OnItemDownloadClick(item)) },
         onAvailableOffline = { onAction(HomeAction.OnItemAvailableOfflineClick(item)) },
-        // Share is "future wave" everywhere; surface the not-yet snackbar
-        // instead of leaving the row inert (which would look broken to QA).
-        onShare = { onAction(HomeAction.OnItemShareClick(item)) },
+        // #196 — Edit opens the file in Files (where download-gating lives).
+        onEdit = { onAction(HomeAction.OnItemEditClick(item)) },
         onDelete = { onAction(HomeAction.OnItemDeleteClick(item)) },
         onShowVersions = { onAction(HomeAction.OnItemShowVersionsClick(item)) },
         onDismiss = { onAction(HomeAction.DismissItemActionsSheet) },
@@ -566,7 +566,11 @@ private fun androidx.compose.foundation.lazy.LazyListScope.recentsItems(
             items = rows,
             key = { it.id },
         ) { item ->
-            HomeFileRow(item = item, onAction = onAction)
+            HomeFileRow(
+                item = item,
+                syncStatus = state.syncStatusByItemId[item.id],
+                onAction = onAction,
+            )
         }
     }
 }
@@ -596,7 +600,11 @@ private fun androidx.compose.foundation.lazy.grid.LazyGridScope.recentsGridItems
             items = rows,
             key = { it.id },
         ) { item ->
-            HomeFileRow(item = item, onAction = onAction)
+            HomeFileRow(
+                item = item,
+                syncStatus = state.syncStatusByItemId[item.id],
+                onAction = onAction,
+            )
         }
     }
 }
@@ -609,7 +617,11 @@ private fun androidx.compose.foundation.lazy.grid.LazyGridScope.recentsGridItems
  * overflow (`OnItemOverflowClick` → actions sheet) wiring as online rows.
  */
 @Composable
-private fun HomeFileRow(item: Item, onAction: (HomeAction) -> Unit) {
+private fun HomeFileRow(
+    item: Item,
+    syncStatus: ItemSyncStatus?,
+    onAction: (HomeAction) -> Unit,
+) {
     FileItemRow(
         icon = {
             FileTypeIcon(
@@ -619,6 +631,8 @@ private fun HomeFileRow(item: Item, onAction: (HomeAction) -> Unit) {
         },
         name = item.name,
         metadata = formatRelativeTime(item.updatedAt),
+        isFolder = item.type == FileType.FOLDER,
+        syncStatus = syncStatus,
         onClick = { onAction(HomeAction.OnFileClick(item)) },
         onOverflowClick = { onAction(HomeAction.OnItemOverflowClick(item)) },
         onLongPress = { onAction(HomeAction.OnItemLongPress(item)) },

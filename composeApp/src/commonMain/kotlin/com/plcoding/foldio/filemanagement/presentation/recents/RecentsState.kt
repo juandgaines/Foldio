@@ -1,5 +1,6 @@
 package com.plcoding.foldio.filemanagement.presentation.recents
 
+import com.plcoding.foldio.core.designsystem.components.ItemSyncStatus
 import com.plcoding.foldio.filemanagement.domain.Item
 
 /**
@@ -22,4 +23,11 @@ data class RecentsState(
      * sheet auto-dismisses.
      */
     val selectedItemForActions: Item? = null,
+    /**
+     * #197 — per-item sync badge state, keyed by item id. Computed in
+     * [RecentsViewModel] from the download/offline-readiness flows via
+     * `resolveItemSyncStatus`. Items absent from the map get no badge. STALE is
+     * forward-compat (no freshness signal yet — TODO(#197)).
+     */
+    val syncStatusByItemId: Map<String, ItemSyncStatus> = emptyMap(),
 )
