@@ -30,7 +30,7 @@ import com.plcoding.foldio.core.designsystem.theme.FoldioTheme
 /**
  * 170x170 grid tile per Figma `grid-card` (1120:1608).
  *
- * Layout per Figma:
+ * Layout per Figma — grid **item** `2587:15136` / grid **folder** `2565:14418`:
  *  - icon (top-left, 48dp tile)
  *  - sync badge (top-right corner) when [syncStatus] != null
  *  - kebab affordance (bottom-right corner) — only rendered when
@@ -41,8 +41,11 @@ import com.plcoding.foldio.core.designsystem.theme.FoldioTheme
  * top-left (overlapping the icon). The container background does NOT change
  * to a solid fill — that masked Selected state in the prior visual audit.
  *
- * Wave 2 ships list view only — defer consumer migration. Component lands
- * now so the grid step in the next wave doesn't churn DS.
+ * #277-A: the sync badge + kebab mirror [FileItemRow]'s API so the grid view
+ * reaches badge/overflow parity with the list view. As in the list row, a
+ * **Synced folder draws NO badge** ([isFolder] && [syncStatus] == SYNCED) —
+ * Synced is the clean folder default — while a Synced file still shows the
+ * green check.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -55,8 +58,16 @@ fun FoldioGridCard(
     modifier: Modifier = Modifier,
     isSelected: Boolean = false,
     syncStatus: ItemSyncStatus? = null,
+    isFolder: Boolean = false,
     onOverflowClick: (() -> Unit)? = null,
 ) {
+    // #277-A folder-Synced suppress: mirror FileItemRow — a Synced folder draws
+    // no badge; every other state (and all files) renders the badge.
+    val effectiveSyncStatus: ItemSyncStatus? = when {
+        syncStatus == null -> null
+        isFolder && syncStatus == ItemSyncStatus.SYNCED -> null
+        else -> syncStatus
+    }
     Box(
         modifier = modifier
             .size(170.dp)
@@ -110,13 +121,13 @@ fun FoldioGridCard(
         }
 
         // Sync badge anchored top-right.
-        if (syncStatus != null) {
+        if (effectiveSyncStatus != null) {
             Box(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .padding(2.dp),
             ) {
-                SyncStatusIndicator(syncStatus = syncStatus)
+                SyncStatusIndicator(syncStatus = effectiveSyncStatus)
             }
         }
 

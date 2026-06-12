@@ -228,6 +228,58 @@ The badge is a **projection of whichever lifecycle is active**, resolved by the 
 
 ---
 
+## Grid card (#277-A — grid view badge + kebab parity)
+Figma: grid **item** `2587:15136`, grid **folder** `2565:14418`. The grid tile
+(`FoldioGridCard`, 170×170 dp) reaches list-view parity for the Sync axis +
+overflow:
+
+| Element | Placement | Token / spec | Notes |
+|---|---|---|---|
+| **Sync badge** | top-right corner of the card | same 20 dp filled-plate `SyncStatusIndicator` as the list row | `Box.align(TopEnd).padding(2.dp)` |
+| **Kebab (⋮)** | bottom-right corner | `MoreVert` 18 dp glyph in `onSurfaceVariant`, 28 dp `IconButton` | only drawn when `onOverflowClick != null` |
+| **Selection check** | top-left, overlapping icon | 20 dp `primary` circle + `Check` glyph | unchanged from prior grid scope |
+
+Badge state semantics are identical to the list row:
+- **Folder-Synced draws NO badge** (`isFolder && syncStatus == SYNCED → null`) —
+  same suppression as `FileItemRow`. A Synced **file** shows the green
+  `check_circle`.
+- Every other state renders the same badge the list row would.
+
+API (mirrors `FileItemRow`): `FoldioGridCard` gains `syncStatus: ItemSyncStatus?`,
+`isFolder: Boolean`, and `onOverflowClick: (() -> Unit)?`. The `FileBrowserScreen`
+grid call site feeds the **same** `syncStatusByItemId` map (via the shared
+`resolveRowSyncStatus` offline-unreachable resolver) and the **same**
+`OnItemOverflowClick` handler the list rows use. Home/Recents have no grid mode,
+so the grid wiring is FileBrowser-only.
+
+> Figma insets for the badge/kebab corners were taken from the list-row badge
+> tokens (20 dp plate) + standard corner insets (`padding(2.dp)` badge,
+> bottom-right `IconButton`); the two grid nodes above were not re-fetched live
+> (no MCP call needed — the badge atom is shared with the list row).
+
+---
+
+## #277-B badge-state semantics (facet wiring)
+| # | Rule | Status | Source |
+|---|---|---|---|
+| 1 | Offline + not pinned/cached → **UNAVAILABLE** | **DONE** | `resolveItemSyncStatus(isOfflineUnreachable=…)` + per-row `resolveRowSyncStatus(isOffline, isDownloaded)` |
+| 2 | New-version upload of an existing/cached file → **SYNCING** | **GAP** | no observable per-`fileId` upload feed (see below) — `TODO(#277-B items 2 & 3)` in `FileBrowserViewModel.observeDownloadedFiles` |
+| 3 | Failed **download** → DOWNLOAD_FAILED (done); failed **upload** of an existing file → ERROR | **PARTIAL** | download half wired via `toDownloadFacet`; upload half blocked by same gap as item 2 |
+| 4 | Existing file in conflict → **CONFLICT** | **DONE** | `ConflictRepository.observeConflicts()` → `ItemSyncFacet.CONFLICT` (Files/Home/Recents) |
+
+**Items 2 & 3 (upload-side) gap:** the only observable upload feeds
+(`UploadProgressObserver.observeActivity()` / `observe()` / `UploadTerminalEvent`)
+are keyed by `uploadId` + `displayName` and carry **no `fileId`**. The only place
+holding the `fileId`↔`baseVersionId` linkage that distinguishes a brand-new-file
+upload from a new-version upload — `PendingUpload` via `PendingUploadQuery` —
+exposes only non-reactive `suspend` lookups. A displayName-based join would be
+unreliable (two files can share a name), so these two facets are intentionally
+left at `NONE` until a durable `Flow<List<PendingUpload>>` (keyed by `fileId`,
+carrying `baseVersionId` + activity status) lands. **Needs a shared-dev domain
+addition** to the upload feature.
+
+---
+
 ## Open Questions (need product/design decision)
 - **Q1 — `STALE` confirmed in scope?** It's a genuine Figma state missing from code. Adding it is the cleanest fix, but it needs a freshness signal from the sync engine (cloud-version-newer). Confirm the engine exposes "stale" before the dev wires it; otherwise the enum value lands but is never emitted (acceptable as forward-compat, flag it).
 - **Q2 — Error/DownloadFailed red:** Figma `#FF5A5A` vs code `colorScheme.error` `#F24D4D`. Keep code token (recommended) or retune `FoldioError` to `#FF5A5A`? Pure design call; not blocking #197.
