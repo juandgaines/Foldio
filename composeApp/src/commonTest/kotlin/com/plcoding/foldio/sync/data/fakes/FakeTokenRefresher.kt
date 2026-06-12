@@ -25,8 +25,18 @@ internal class FakeTokenRefresher : TokenRefresher(
     var tryRefreshCallCount: Int = 0
         private set
 
+    /**
+     * The `failedAccessToken` argument of the most recent [tryRefresh] call.
+     * Pins the #144 fix: the SSE call site MUST pass the session's current
+     * access token (so the real refresher's "already rotated?" guard works),
+     * never `null` (which short-circuits to AlreadyRotated without refreshing).
+     */
+    var lastFailedAccessToken: String? = null
+        private set
+
     override suspend fun tryRefresh(failedAccessToken: String?): Outcome {
         tryRefreshCallCount++
+        lastFailedAccessToken = failedAccessToken
         return nextOutcome
     }
 }

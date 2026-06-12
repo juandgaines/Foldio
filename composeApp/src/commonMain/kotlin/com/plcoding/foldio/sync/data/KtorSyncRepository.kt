@@ -1,6 +1,7 @@
 package com.plcoding.foldio.sync.data
 
 import com.plcoding.foldio.auth.data.token.TokenRefresher
+import com.plcoding.foldio.auth.data.token.invalidateBearerCache
 import com.plcoding.foldio.auth.domain.SessionEvent
 import com.plcoding.foldio.auth.domain.SessionEventBus
 import com.plcoding.foldio.auth.domain.SessionManager
@@ -411,9 +412,25 @@ internal class KtorSyncRepository(
                 "SSE auth failure (status=$sseStatus) — refreshing token",
                 cause,
             )
-            return when (tokenRefresher.tryRefresh()) {
+            // Pass the access token that the failing socket carried so
+            // TokenRefresher's "already rotated?" guard evaluates correctly.
+            // Passing null (the old behaviour) made the guard short-circuit to
+            // AlreadyRotated for ANY present session — so the real
+            // POST /auth/refresh never fired, the reconnect re-used the same
+            // expired token, the 2nd 401 tripped the terminal branch above, and
+            // the user was force-logged-out on the first post-expiry SSE 401
+            // (#144). The Auth plugin reads the bearer from this same
+            // SessionManager, so this is the token that was attached.
+            val failedAccessToken = sessionManager.getAccessToken()
+            return when (tokenRefresher.tryRefresh(failedAccessToken)) {
                 is TokenRefresher.Outcome.Refreshed,
                 is TokenRefresher.Outcome.AlreadyRotated -> {
+                    // tryRefresh persists the new pair to SessionManager but —
+                    // unlike the REST refreshTokens path — does NOT update the
+                    // BearerAuthProvider cache (it only re-reads loadTokens after
+                    // clearToken). Without this the reconnect re-attaches the
+                    // stale cached token → 401 → terminal → logout (#144).
+                    httpClient.invalidateBearerCache()
                     justRefreshed = true
                     attempt = 0
                     _status.value = SyncStatus.CONNECTING

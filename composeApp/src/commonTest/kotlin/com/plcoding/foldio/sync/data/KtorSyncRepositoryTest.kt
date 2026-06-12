@@ -88,6 +88,40 @@ class KtorSyncRepositoryTest {
     }
 
     @Test
+    fun `SSE 401 passes the session's current access token to TokenRefresher not null`() = runTest {
+        // #144 regression. The SSE call site previously called tryRefresh() with
+        // no argument → failedAccessToken=null → the real TokenRefresher's
+        // "already rotated?" guard short-circuited to AlreadyRotated for ANY
+        // present session, so POST /auth/refresh NEVER fired and the user was
+        // force-logged-out on the first post-expiry SSE 401. The fix passes the
+        // session's current access token; this pins that contract.
+        val refresher = FakeTokenRefresher().apply {
+            nextOutcome = TokenRefresher.Outcome.Refreshed(
+                BearerTokens(accessToken = "fresh-access", refreshToken = "fresh-refresh"),
+            )
+        }
+        val sessionManager = FakeSessionManager(loggedIn = true)
+        val repository = buildRepository(
+            tokenRefresher = refresher,
+            sessionManager = sessionManager,
+            sessionEventBus = SessionEventBus(),
+            scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler)),
+        )
+
+        repository.shouldRetry(buildSseException(status = 401))
+
+        assertEquals(
+            sessionManager.getAccessToken(),
+            refresher.lastFailedAccessToken,
+            "SSE refresh must pass the session's current access token, not null (#144)",
+        )
+        assertTrue(
+            refresher.lastFailedAccessToken != null,
+            "failedAccessToken must be non-null while a session is present (#144)",
+        )
+    }
+
+    @Test
     fun `SSE 403 with refresh Failed returns false and refresher already cleared session`() = runTest {
         // Failed outcome means TokenRefresher.tryRefresh has ALREADY called
         // sessionManager.clearSession() + emitted the appropriate SessionEvent
