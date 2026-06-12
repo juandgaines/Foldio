@@ -19,6 +19,5 @@ sealed interface OfflineFilesAction {
     /** Row kebab tapped — opens the actions sheet for that row. (#146) */
     data class OnOverflowClick(val fileId: String) : OfflineFilesAction
 
-    /** Dismiss the actions sheet. */
     data object DismissActionsSheet : OfflineFilesAction
 }
