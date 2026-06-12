@@ -31,6 +31,7 @@ import com.plcoding.foldio.core.presentation.util.UiText
 import com.plcoding.foldio.core.presentation.util.buildItemSyncStatusMap
 import com.plcoding.foldio.core.presentation.util.toDownloadFacet
 import com.plcoding.foldio.filemanagement.presentation.util.toDispatchedUiText
+import com.plcoding.foldio.settings.domain.SettingsPreferences
 import com.plcoding.foldio.sync.domain.SyncEvent
 import com.plcoding.foldio.sync.domain.SyncRepository
 import com.plcoding.foldio.sync.domain.SyncStatus
@@ -134,6 +135,12 @@ class FileBrowserViewModel(
      * the affected row surfaces the amber conflict badge. Domain interface only.
      */
     private val conflictRepository: ConflictRepository,
+    /**
+     * #289: durable Files layout preference (grid vs list). Observed on screen
+     * entry so a returning user sees their last choice; the view-mode toggle
+     * persists through it. Domain interface only (DataStore impl in Settings).
+     */
+    private val settingsPreferences: SettingsPreferences,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(FileBrowserState())
@@ -199,6 +206,10 @@ class FileBrowserViewModel(
             // uploaded file. ITEM_CREATED is the authoritative server-side
             // signal that doesn't depend on Worker liveness.
             observeItemCreatedSyncEvents()
+            // #289: restore the persisted grid/list layout on screen entry so
+            // it survives app return. The toggle writes through DataStore; this
+            // collector reflects the stored value back into state.
+            observeViewModePreference()
             // Issue #190 follow-up: track which files are downloaded so the
             // offline-Edit gate in FileContextMenu can let the user edit a
             // downloaded file while offline. Save-back goes through the
@@ -1059,14 +1070,24 @@ class FileBrowserViewModel(
     }
 
     private fun toggleViewMode() {
-        _state.update {
-            it.copy(
-                viewMode = when (it.viewMode) {
-                    ViewMode.LIST -> ViewMode.GRID
-                    ViewMode.GRID -> ViewMode.LIST
-                },
-            )
+        val next = when (_state.value.viewMode) {
+            ViewMode.LIST -> ViewMode.GRID
+            ViewMode.GRID -> ViewMode.LIST
         }
+        // Optimistic flip for an instant response; persist so it survives app
+        // return. The observeViewModePreference collector re-emits the same
+        // value (no-op). (#289)
+        _state.update { it.copy(viewMode = next) }
+        viewModelScope.launch { settingsPreferences.setFilesGridView(next == ViewMode.GRID) }
+    }
+
+    /** #289: reflect the persisted grid/list layout into state on screen entry. */
+    private fun observeViewModePreference() {
+        settingsPreferences.filesGridView
+            .onEach { grid ->
+                _state.update { it.copy(viewMode = if (grid) ViewMode.GRID else ViewMode.LIST) }
+            }
+            .launchIn(viewModelScope)
     }
 
     private fun refresh() {

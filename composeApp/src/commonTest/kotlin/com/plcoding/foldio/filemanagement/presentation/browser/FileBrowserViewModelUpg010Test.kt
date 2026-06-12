@@ -90,6 +90,7 @@ class FileBrowserViewModelUpg010Test {
         copyClipboard = com.plcoding.foldio.filemanagement.domain.clipboard.InMemoryCopyClipboard(),
         chooserActivityCoordinator = com.plcoding.foldio.auth.domain.ChooserActivityCoordinator(),
         conflictRepository = com.plcoding.foldio.conflicts.presentation.fakes.FakeConflictRepository(),
+        settingsPreferences = com.plcoding.foldio.settings.fakes.FakeSettingsPreferences(),
     )
 
     // -------------------------------------------------------------------------
