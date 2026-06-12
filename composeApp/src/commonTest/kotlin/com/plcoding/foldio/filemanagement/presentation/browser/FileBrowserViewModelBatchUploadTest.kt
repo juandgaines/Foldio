@@ -86,6 +86,7 @@ class FileBrowserViewModelBatchUploadTest {
             downloadRepository = FakeDownloadRepository(),
             externalEditor = FakeExternalEditor(),
             copyClipboard = com.plcoding.foldio.filemanagement.domain.clipboard.InMemoryCopyClipboard(),
+            chooserActivityCoordinator = com.plcoding.foldio.auth.domain.ChooserActivityCoordinator(),
         ),
         aggregator = aggregator,
     )
