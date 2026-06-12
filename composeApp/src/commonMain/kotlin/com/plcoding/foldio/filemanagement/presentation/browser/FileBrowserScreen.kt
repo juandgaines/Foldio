@@ -128,6 +128,8 @@ import androidx.paging.compose.collectAsLazyPagingItems
 import androidx.paging.compose.itemKey
 import com.plcoding.foldio.core.designsystem.components.BottomSheetAction
 import com.plcoding.foldio.core.designsystem.components.BreadcrumbItem
+import com.plcoding.foldio.core.designsystem.util.DeviceConfiguration
+import com.plcoding.foldio.core.designsystem.util.currentDeviceConfiguration
 import com.plcoding.foldio.core.designsystem.components.FileItemRow
 import com.plcoding.foldio.core.designsystem.components.FileItemRowDragState
 import com.plcoding.foldio.core.designsystem.components.FileItemRowSelection
@@ -1003,7 +1005,7 @@ private fun FileBrowserInitialLoadingSkeleton(
             }
         }
         ViewMode.GRID -> LazyVerticalGrid(
-            columns = GridCells.Fixed(2),
+            columns = GridCells.Fixed(fileBrowserGridColumns(currentDeviceConfiguration())),
             modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -1683,7 +1685,7 @@ private fun FileGridContent(
     onAction: (FileBrowserAction) -> Unit,
 ) {
     LazyVerticalGrid(
-        columns = GridCells.Fixed(2),
+        columns = GridCells.Fixed(fileBrowserGridColumns(currentDeviceConfiguration())),
         modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -2101,3 +2103,13 @@ private val KindFilterSaver: Saver<FileKind?, String> = Saver(
     save = { it?.name.orEmpty() },
     restore = { name -> if (name.isEmpty()) null else FileKind.valueOf(name) },
 )
+
+// #148 grid column count by window size: phone 2, foldable/tablet-portrait 3,
+// tablet-landscape + desktop 4. Replaces the old fixed-2 + tablet two-pane rail.
+private fun fileBrowserGridColumns(config: DeviceConfiguration): Int = when (config) {
+    DeviceConfiguration.MOBILE_PORTRAIT,
+    DeviceConfiguration.MOBILE_LANDSCAPE -> 2
+    DeviceConfiguration.TABLET_PORTRAIT -> 3
+    DeviceConfiguration.TABLET_LANDSCAPE,
+    DeviceConfiguration.DESKTOP -> 4
+}
