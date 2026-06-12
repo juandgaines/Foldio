@@ -133,6 +133,33 @@ class FileBrowserViewModelTest {
         stateJob.cancel()
     }
 
+    @Test
+    fun `offline navigation skips the breadcrumb fetch leaving the folderStack fallback`() = runTest {
+        val folder = sampleItems(1).first()
+            .copy(id = "deep", name = "Q2", type = FileType.FOLDER, currentVersionId = null)
+        val repo = FakeFileRepository().apply {
+            breadcrumbByParent = mapOf(
+                "deep" to listOf(FolderCrumb("a", "Projects"), FolderCrumb("deep", "Q2")),
+            )
+        }
+        val viewModel = createViewModel(
+            fileRepository = repo,
+            networkObserver = FakeNetworkObserver(initial = false),
+        )
+        val stateJob = launch { viewModel.state.collect {} }
+        runCurrent()
+        assertTrue(viewModel.state.value.isOffline)
+
+        viewModel.onAction(FileBrowserAction.RailNavigateInto(folder))
+        runCurrent()
+
+        assertTrue(
+            viewModel.state.value.serverBreadcrumb.isEmpty(),
+            "offline must skip the fetch so the renderer falls back to folderStack",
+        )
+        stateJob.cancel()
+    }
+
     // --- #289: Files grid/list view-mode persistence -------------------------
 
     @Test

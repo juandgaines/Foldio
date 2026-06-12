@@ -25,6 +25,7 @@ import com.plcoding.foldio.filemanagement.domain.FileRepository
 import com.plcoding.foldio.filemanagement.domain.clipboard.CopyClipboard
 import com.plcoding.foldio.filemanagement.domain.Item
 import com.plcoding.foldio.filemanagement.domain.FileType
+import com.plcoding.foldio.filemanagement.domain.FolderCrumb
 import com.plcoding.foldio.filemanagement.domain.SortBy
 import com.plcoding.foldio.filemanagement.domain.SortOrder
 import com.plcoding.foldio.core.presentation.util.UiText
@@ -1098,16 +1099,19 @@ class FileBrowserViewModel(
         parentIdFlow
             .flatMapLatest { parentId ->
                 flow {
-                    emit(
-                        if (parentId == null) {
-                            emptyList()
-                        } else {
-                            when (val r = fileRepository.getItems(parentId = parentId, cursor = null, limit = 1)) {
-                                is Result.Success -> r.data.breadcrumb
-                                is Result.Failure -> emptyList()
-                            }
-                        },
-                    )
+                    // Clear eagerly so the renderer falls back to the (already
+                    // updated) folderStack on folder change — no previous-folder
+                    // flash while the fetch is in flight (review #301).
+                    emit(emptyList<FolderCrumb>())
+                    // Skip the network when offline: getItems has no cache
+                    // fallback, so an offline call would hold the stale trail
+                    // until the full request timeout (review #301).
+                    if (parentId != null && !_state.value.isOffline) {
+                        when (val r = fileRepository.getItems(parentId = parentId, cursor = null, limit = 1)) {
+                            is Result.Success -> emit(r.data.breadcrumb)
+                            is Result.Failure -> Unit // keep the folderStack fallback
+                        }
+                    }
                 }
             }
             .onEach { crumbs -> _state.update { it.copy(serverBreadcrumb = crumbs) } }
