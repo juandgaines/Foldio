@@ -1,9 +1,12 @@
 package com.plcoding.foldio.downloads.presentation.offline
 
 import app.cash.turbine.test
+import com.plcoding.foldio.auth.domain.ChooserActivityCoordinator
 import com.plcoding.foldio.downloads.domain.DownloadState
 import com.plcoding.foldio.downloads.domain.DownloadStatus
 import com.plcoding.foldio.downloads.presentation.fakes.FakeDownloadRepository
+import com.plcoding.foldio.externaledit.domain.EditLaunchResult
+import com.plcoding.foldio.externaledit.fakes.FakeExternalEditor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -33,7 +36,9 @@ class OfflineFilesViewModelTest {
 
     private fun viewModel(
         downloadRepository: FakeDownloadRepository = FakeDownloadRepository(),
-    ) = OfflineFilesViewModel(downloadRepository)
+        externalEditor: FakeExternalEditor = FakeExternalEditor(),
+        chooserActivityCoordinator: ChooserActivityCoordinator = ChooserActivityCoordinator(),
+    ) = OfflineFilesViewModel(downloadRepository, externalEditor, chooserActivityCoordinator)
 
     @Test
     fun `only completed downloads surface on the offline files screen`() = runTest {
@@ -82,6 +87,47 @@ class OfflineFilesViewModelTest {
             cancelAndIgnoreRemainingEvents()
         }
         assertEquals(listOf("f1"), downloads.evicted)
+    }
+
+    @Test
+    fun `OnEditClick launches the editor with the downloaded version`() = runTest {
+        val downloads = FakeDownloadRepository()
+        val editor = FakeExternalEditor()
+        val vm = viewModel(downloadRepository = downloads, externalEditor = editor)
+
+        vm.state.test {
+            awaitItem()
+            downloads.emit(listOf(status("done1", DownloadState.COMPLETED)))
+            expectMostRecentItem()
+            vm.onAction(OfflineFilesAction.OnEditClick("done1"))
+            cancelAndIgnoreRemainingEvents()
+        }
+        assertEquals(1, editor.edited.size)
+        val call = editor.edited.single()
+        assertEquals("done1", call.fileId)
+        assertEquals("v-done1", call.versionId)
+        assertEquals("done1.pdf", call.displayName)
+    }
+
+    @Test
+    fun `OnEditClick with no installed editor surfaces an error`() = runTest {
+        val downloads = FakeDownloadRepository()
+        val editor = FakeExternalEditor().apply { result = EditLaunchResult.NO_APP }
+        val vm = viewModel(downloadRepository = downloads, externalEditor = editor)
+
+        // Populate state.files first; _state (a StateFlow) retains the value
+        // after the collector stops, so OnEditClick can resolve the row.
+        vm.state.test {
+            awaitItem()
+            downloads.emit(listOf(status("done1", DownloadState.COMPLETED)))
+            expectMostRecentItem()
+            cancelAndIgnoreRemainingEvents()
+        }
+        vm.events.test {
+            vm.onAction(OfflineFilesAction.OnEditClick("done1"))
+            assertTrue(awaitItem() is OfflineFilesEvent.ShowError)
+            cancelAndIgnoreRemainingEvents()
+        }
     }
 
     @Test
