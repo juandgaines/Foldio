@@ -624,6 +624,33 @@ class HomeViewModelTest {
     }
 
     @Test
+    fun `OnFileClick navigates to the file's parent folder in Files`() = runTest {
+        // #181 — tap navigates to where the file lives instead of opening it
+        // externally.
+        val item = sampleItem()  // parentId = "p1"
+        val vm = homeVm(
+            homeRepository = FakeHomeRepository(
+                storageResult = Result.Success(sampleStorage()),
+                recentsResult = Result.Success(listOf(item)),
+            ),
+            networkObserver = FakeNetworkObserver(connected = true),
+            syncRepository = FakeSyncRepository(SyncStatus.SYNCED),
+            sessionManager = FakeSessionManager(email = "jane@example.com"),
+        )
+        val job = subscribe(vm, this)
+        advanceUntilIdle()
+
+        vm.onAction(HomeAction.OnFileClick(item))
+        advanceUntilIdle()
+
+        val event = vm.events.first()
+        assertTrue(event is HomeEvent.NavigateToFile)
+        assertEquals(item.id, event.itemId)
+        assertEquals(item.parentId, event.parentId)
+        job.cancel()
+    }
+
+    @Test
     fun `OnItemRenameClick emits OpenInFilesForRename with parent`() = runTest {
         val item = sampleItem()  // parentId = "p1"
         val vm = homeVm(

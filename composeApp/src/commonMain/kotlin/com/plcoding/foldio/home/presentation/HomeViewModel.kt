@@ -43,8 +43,6 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlin.time.Duration.Companion.milliseconds
 import foldio.composeapp.generated.resources.Res
-import foldio.composeapp.generated.resources.external_view_failed
-import foldio.composeapp.generated.resources.external_view_no_app
 
 class HomeViewModel(
     private val homeRepository: HomeRepository,
@@ -381,88 +379,12 @@ class HomeViewModel(
     }
 
     /**
-     * W5' single-tap pivot (#179) — tapping a Recents row routes the file to
-     * the platform handler via [ExternalEditor.view]. Folders never appear
-     * in Recents in practice; if one does, we fall back to the legacy
-     * navigation event so the user still has a path forward. Per
-     * AC-W5p-A-008: `LAUNCHED` shows no UI; `NO_APP` / `FAILED` surface
-     * snackbar messages identical to the FileBrowser path.
+     * #181: tapping a Home (recent-section) row navigates to where the item
+     * lives in Files (its parent folder) instead of opening it in an external
+     * app. External Edit stays reachable from the long-press actions sheet.
      */
     private fun launchExternalView(item: Item) {
-        if (item.type == FileType.FOLDER) {
-            dispatch(HomeEvent.NavigateToFile(itemId = item.id, parentId = item.parentId))
-            return
-        }
-        // EXT-002: a file with no `currentVersionId` has nothing viewable —
-        // there is no version on disk OR on the server to open. Previously the
-        // call site coerced this to `""` and dispatched anyway; the SAF docId
-        // then carried an empty version suffix that misrouted as a past-version
-        // open and 404'd silently. Surface the same FAILED snackbar the editor
-        // would have raised, without ever entering the launch path.
-        val currentVersionId = item.currentVersionId
-        if (currentVersionId == null) {
-            dispatch(
-                HomeEvent.ShowError(
-                    com.plcoding.foldio.core.presentation.util.UiText.Resource(
-                        Res.string.external_view_failed,
-                        arrayOf(item.name),
-                    ),
-                ),
-            )
-            return
-        }
-        viewModelScope.launch {
-            try {
-                // Issue #275: external View hands off to another app and
-                // backgrounds Foldio. Suppress the auto-lock re-lock for this
-                // app-initiated round-trip (one-shot clear on return).
-                chooserActivityCoordinator.onChooserLaunched()
-                val result = externalEditor.view(
-                    fileId = item.id,
-                    versionId = currentVersionId,
-                    displayName = item.name,
-                    mimeType = item.mimeType ?: HOME_DEFAULT_VIEW_MIME_TYPE,
-                    plaintextSize = item.sizeBytes ?: 0L,
-                )
-                if (result != com.plcoding.foldio.externaledit.domain.ViewLaunchResult.LAUNCHED) {
-                    // No hand-off happened (NO_APP/FAILED) — the app never
-                    // backgrounded, so the one-shot onForeground clear will never
-                    // fire. Lower the flag now so a later real background still
-                    // re-locks the vault (#279 review).
-                    chooserActivityCoordinator.onChooserResultConsumed()
-                }
-                when (result) {
-                    com.plcoding.foldio.externaledit.domain.ViewLaunchResult.LAUNCHED -> Unit
-                    com.plcoding.foldio.externaledit.domain.ViewLaunchResult.NO_APP ->
-                        dispatch(
-                            HomeEvent.ShowError(
-                                com.plcoding.foldio.core.presentation.util.UiText.Resource(
-                                    Res.string.external_view_no_app,
-                                ),
-                            ),
-                        )
-                    com.plcoding.foldio.externaledit.domain.ViewLaunchResult.FAILED ->
-                        dispatch(
-                            HomeEvent.ShowError(
-                                com.plcoding.foldio.core.presentation.util.UiText.Resource(
-                                    Res.string.external_view_failed,
-                                    arrayOf(item.name),
-                                ),
-                            ),
-                        )
-                }
-            } catch (e: Throwable) {
-                if (e is kotlinx.coroutines.CancellationException) throw e
-                dispatch(
-                    HomeEvent.ShowError(
-                        com.plcoding.foldio.core.presentation.util.UiText.Resource(
-                            Res.string.external_view_failed,
-                            arrayOf(item.name),
-                        ),
-                    ),
-                )
-            }
-        }
+        dispatch(HomeEvent.NavigateToFile(itemId = item.id, parentId = item.parentId))
     }
 
     private fun observeNetworkStatus() {

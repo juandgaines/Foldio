@@ -113,14 +113,12 @@ class RecentsViewModelTest {
     }
 
     @Test
-    fun `OnItemClick on a file invokes ExternalEditor view`() = runTest(dispatcher) {
-        // W5' single-tap pivot (#179) — file taps route to ExternalEditor.view
-        // rather than emitting NavigateToItem. Folders still navigate (covered
-        // by `OnItemClick on a folder still emits NavigateToItem`).
+    fun `OnItemClick on a file navigates to its parent folder in Files`() = runTest(dispatcher) {
+        // #181 — file taps navigate to where the file lives (its parent folder)
+        // via NavigateToItem instead of opening ExternalEditor.view.
         val fakeEditor = com.plcoding.foldio.externaledit.fakes.FakeExternalEditor()
-        val repo = RecordingFileRepository()
         val vm = RecentsViewModel(
-            fileRepository = repo,
+            fileRepository = RecordingFileRepository(),
             networkObserver = FakeNetworkObserver(initial = true),
             downloadRepository = FakeDownloadRepositoryForRecents(),
             copyClipboard = com.plcoding.foldio.filemanagement.domain.clipboard.InMemoryCopyClipboard(),
@@ -130,12 +128,18 @@ class RecentsViewModelTest {
         )
         val item = sampleItem(id = "id-1", parentId = "folder-abc")
 
+        val eventDeferred = launch {
+            val event = vm.events.first()
+            assertTrue(event is RecentsEvent.NavigateToItem)
+            assertEquals("id-1", (event as RecentsEvent.NavigateToItem).itemId)
+            assertEquals("folder-abc", event.parentId)
+        }
+
         vm.onAction(RecentsAction.OnItemClick(item))
         dispatcher.scheduler.advanceUntilIdle()
+        eventDeferred.join()
 
-        assertEquals(1, fakeEditor.viewed.size, "view() invoked exactly once")
-        val call = fakeEditor.viewed.first()
-        assertEquals("id-1", call.fileId)
+        assertEquals(0, fakeEditor.viewed.size, "tap must not invoke ExternalEditor.view")
     }
 
     @Test
