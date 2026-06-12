@@ -410,6 +410,7 @@ class FileBrowserViewModel(
             // surfaces in the unified Sync feed (this VM does not track it).
             is FileBrowserAction.OnDownloadClick -> onDownloadClick(action.item)
             is FileBrowserAction.OnAvailableOfflineClick -> onAvailableOfflineClick(action.item)
+            is FileBrowserAction.OnRemoveOfflineClick -> onRemoveOfflineClick(action.item)
             // Track D (ADR-020): download-gated SAF external-edit round-trip.
             is FileBrowserAction.OnEditClick -> onEditClick(action.item)
             // AC-005-003: open the per-file Version History screen.
@@ -1373,6 +1374,25 @@ class FileBrowserViewModel(
                 throw e
             } catch (_: Throwable) {
                 // Best-effort — the Sync feed surfaces a failed download row.
+            }
+        }
+    }
+
+    /**
+     * #288 — "Remove from offline" counter-action: evict the cached ciphertext
+     * (frees space; the offline badge drops on the next download-feed emission,
+     * which flips the kebab row back to "Available offline"). Best-effort +
+     * idempotent, mirroring `OfflineFilesViewModel.evict`.
+     */
+    private fun onRemoveOfflineClick(item: Item) {
+        dismissDialogs()
+        viewModelScope.launch {
+            try {
+                downloadRepository.evictDownload(item.id)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                // Best-effort — the feed reconciles on the next emission.
             }
         }
     }

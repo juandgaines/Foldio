@@ -804,6 +804,20 @@ class FileBrowserViewModelTest {
         assertTrue(coordinator.isChooserInFlight, "LAUNCHED hand-off must keep the chooser flag raised")
     }
 
+    // --- #288: Remove-from-offline toggle ------------------------------------
+
+    @Test
+    fun `OnRemoveOfflineClick evicts the cached download`() = runTest {
+        val item = sampleItems(1).first() // FileType.REGULAR
+        val downloads = FakeDownloadRepository()
+        val viewModel = createViewModel(downloadRepository = downloads)
+
+        viewModel.onAction(FileBrowserAction.OnRemoveOfflineClick(item))
+        runCurrent()
+
+        assertEquals(listOf(item.id), downloads.evicted)
+    }
+
     // --- AC-005-003: Versions entry routes through the browser VM ------------
 
     @Test

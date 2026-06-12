@@ -175,7 +175,13 @@ fun HomeScreen(
             // the gate is non-null, so the initial-loading / full-error
             // branches are unaffected).
             state.selectedItemForActions?.let { item ->
-                HomeItemActionsSheet(item = item, onAction = onAction)
+                HomeItemActionsSheet(
+                    item = item,
+                    // #288: AVAILABLE = pinned + downloaded → the sheet shows
+                    // "Remove from offline" instead of "Available offline".
+                    isAvailableOffline = state.syncStatusByItemId[item.id] == ItemSyncStatus.AVAILABLE,
+                    onAction = onAction,
+                )
             }
         }
     }
@@ -185,6 +191,7 @@ fun HomeScreen(
 @Composable
 private fun HomeItemActionsSheet(
     item: Item,
+    isAvailableOffline: Boolean,
     onAction: (HomeAction) -> Unit,
 ) {
     val kind: ItemActionsKind = if (item.type == FileType.FOLDER) {
@@ -213,6 +220,8 @@ private fun HomeItemActionsSheet(
         onCopy = { onAction(HomeAction.OnItemCopyClick(item)) },
         onDownload = { onAction(HomeAction.OnItemDownloadClick(item)) },
         onAvailableOffline = { onAction(HomeAction.OnItemAvailableOfflineClick(item)) },
+        onRemoveOffline = { onAction(HomeAction.OnItemRemoveOfflineClick(item)) },
+        isAvailableOffline = isAvailableOffline,
         // #196 — Edit opens the file in Files (where download-gating lives).
         onEdit = { onAction(HomeAction.OnItemEditClick(item)) },
         onDelete = { onAction(HomeAction.OnItemDeleteClick(item)) },

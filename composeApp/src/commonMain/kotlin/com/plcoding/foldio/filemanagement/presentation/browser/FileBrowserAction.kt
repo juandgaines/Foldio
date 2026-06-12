@@ -140,6 +140,14 @@ sealed interface FileBrowserAction {
     data class OnAvailableOfflineClick(val item: Item) : FileBrowserAction
 
     /**
+     * #288 — counter-action to [OnAvailableOfflineClick]: when [item] is already
+     * pinned (downloaded), the kebab shows "Remove from offline" which evicts the
+     * cached ciphertext via
+     * [com.plcoding.foldio.downloads.domain.DownloadRepository.evictDownload].
+     */
+    data class OnRemoveOfflineClick(val item: Item) : FileBrowserAction
+
+    /**
      * Edit [item] with an external app (ADR-020). Filled by the External-Edit
      * feature: download-gate (download first if not offline-available) then
      * fire the SAF edit round-trip; the edited result returns as a new version.

@@ -84,6 +84,7 @@ import foldio.composeapp.generated.resources.cd_upload_fab
 import foldio.composeapp.generated.resources.delete_file_body
 import foldio.composeapp.generated.resources.external_edit_preparing
 import foldio.composeapp.generated.resources.file_action_edit
+import foldio.composeapp.generated.resources.offline_files_remove_action
 import foldio.composeapp.generated.resources.delete_folder_body
 import foldio.composeapp.generated.resources.delete_folder_empty_body
 import foldio.composeapp.generated.resources.ds_filter_chip_all
@@ -529,6 +530,7 @@ fun FileBrowserScreen(
             onDelete = { onAction(FileBrowserAction.ShowDeleteDialog(state.selectedItem)) },
             onDownload = { onAction(FileBrowserAction.OnDownloadClick(state.selectedItem)) },
             onAvailableOffline = { onAction(FileBrowserAction.OnAvailableOfflineClick(state.selectedItem)) },
+            onRemoveOffline = { onAction(FileBrowserAction.OnRemoveOfflineClick(state.selectedItem)) },
             onEdit = { onAction(FileBrowserAction.OnEditClick(state.selectedItem)) },
             onShowVersions = { onAction(FileBrowserAction.OnShowVersionsClick(state.selectedItem)) },
         )
@@ -1826,6 +1828,7 @@ private fun FileContextMenu(
     onDelete: () -> Unit,
     onDownload: () -> Unit,
     onAvailableOffline: () -> Unit,
+    onRemoveOffline: () -> Unit,
     onEdit: () -> Unit,
     onShowVersions: () -> Unit,
 ) {
@@ -1905,16 +1908,28 @@ private fun FileContextMenu(
                     onClick = onDownload,
                 ),
             )
-            add(
-                BottomSheetAction(
-                    icon = Icons.Default.OfflinePin,
-                    // W5' preview pivot — "Available offline" pins to the internal
-                    // download_cipher_cache/. Distinct from Download (SAF export).
-                    label = "Available offline",
-                    enabled = item.type != FileType.FOLDER && item.currentVersionId != null,
-                    onClick = onAvailableOffline,
-                ),
-            )
+            // W5' preview pivot — "Available offline" pins to the internal
+            // download_cipher_cache/. Distinct from Download (SAF export).
+            // #288: a pinned (downloaded) file flips this to "Remove from
+            // offline" (evict) so one row toggles both directions.
+            if (isDownloaded) {
+                add(
+                    BottomSheetAction(
+                        icon = Icons.Default.CloudOff,
+                        label = stringResource(Res.string.offline_files_remove_action),
+                        onClick = onRemoveOffline,
+                    ),
+                )
+            } else {
+                add(
+                    BottomSheetAction(
+                        icon = Icons.Default.OfflinePin,
+                        label = "Available offline",
+                        enabled = item.type != FileType.FOLDER && item.currentVersionId != null,
+                        onClick = onAvailableOffline,
+                    ),
+                )
+            }
             add(
                 BottomSheetAction(
                     icon = Icons.Default.EditNote,

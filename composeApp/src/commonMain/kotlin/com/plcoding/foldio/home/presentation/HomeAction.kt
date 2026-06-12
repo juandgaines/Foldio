@@ -43,6 +43,8 @@ sealed interface HomeAction {
      * Visible from Settings → Offline Files. Files only.
      */
     data class OnItemAvailableOfflineClick(val item: Item) : HomeAction
+    /** #288 — sheet "Remove from offline" row (shown when pinned): evicts the cached copy. */
+    data class OnItemRemoveOfflineClick(val item: Item) : HomeAction
     /** Sheet "Delete" row — calls `FileRepository.deleteItem`. */
     data class OnItemDeleteClick(val item: Item) : HomeAction
     /** Sheet "Versions" row — navigates to the Versions screen. Files only. */
