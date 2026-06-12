@@ -42,6 +42,10 @@ data class MovePickerState(
     val isLoading: Boolean = false,
     val isConfirming: Boolean = false,
     val error: UiText? = null,
+    // #287: in-picker "New folder" creation dialog.
+    val showCreateFolderDialog: Boolean = false,
+    val isCreatingFolder: Boolean = false,
+    val createFolderError: UiText? = null,
 )
 
 // UPG-014: legacy `FolderNode` (expand-tree node) removed — the picker is
