@@ -75,12 +75,7 @@ class RecentsViewModel(
      * destination); the user navigates to Files to consume the clipboard.
      */
     private val copyClipboard: CopyClipboard,
-    /**
-     * W5' preview pivot (#179) — single-tap on a Recents row launches the
-     * platform handler via [com.plcoding.foldio.externaledit.domain.ExternalEditor.view].
-     * Folders are not surfaced in Recents in practice; if encountered the
-     * tap falls through to the legacy `NavigateToItem` event.
-     */
+    /** Kebab SAF Download hands the file to the OS picker via [ExternalEditor.download]. */
     private val externalEditor: com.plcoding.foldio.externaledit.domain.ExternalEditor,
     /**
  * #277-B item 4: live conflict feed. Mapped to [ItemSyncFacet.CONFLICT] for
@@ -176,7 +171,7 @@ class RecentsViewModel(
 
     fun onAction(action: RecentsAction) {
         when (action) {
-            is RecentsAction.OnItemClick -> launchExternalView(action.item)
+            is RecentsAction.OnItemClick -> navigateToParentFolder(action.item)
             RecentsAction.Refresh -> {
                 // Emit a refresh tick; the screen's LaunchedEffect calls
                 // `items.refresh()` on receipt. Calling `items.refresh()`
@@ -231,7 +226,7 @@ class RecentsViewModel(
      * (its parent folder) instead of opening it in an external app. External
      * Edit stays reachable from the long-press actions sheet.
      */
-    private fun launchExternalView(item: Item) {
+    private fun navigateToParentFolder(item: Item) {
         viewModelScope.launch {
             eventChannel.send(
                 RecentsEvent.NavigateToItem(itemId = item.id, parentId = item.parentId),

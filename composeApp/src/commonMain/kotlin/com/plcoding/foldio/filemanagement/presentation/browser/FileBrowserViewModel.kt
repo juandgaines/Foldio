@@ -1061,14 +1061,16 @@ class FileBrowserViewModel(
      */
     private fun openFolder(folderId: String) {
         if (_state.value.currentFolder?.id == folderId) return
+        // #181: drive paging + the breadcrumb fetch for the target NOW (reset to
+        // root first so the ancestor path doesn't pile on) so they run in
+        // parallel with the folder lookup instead of being gated behind it —
+        // otherwise a deep-link / Recents-tap costs two sequential round-trips
+        // before the breadcrumb appears.
+        _state.update { it.copy(currentFolder = null, folderStack = emptyList()) }
+        parentIdFlow.value = folderId
         viewModelScope.launch {
             fileRepository.getItem(folderId)
-                .onSuccess { item ->
-                    // Reset stack to root first so the target folder's ancestor
-                    // path doesn't get piled on top of whatever was showing.
-                    _state.update { it.copy(currentFolder = null, folderStack = emptyList()) }
-                    navigateToFolder(item)
-                }
+                .onSuccess { item -> navigateToFolder(item) }
                 .onFailure { error ->
                     eventChannel.send(FileBrowserEvent.ShowError(error.toDispatchedUiText()))
                 }

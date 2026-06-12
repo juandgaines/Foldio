@@ -64,12 +64,7 @@ class HomeViewModel(
      * navigates to Files to consume the clipboard.
      */
     private val copyClipboard: CopyClipboard,
-    /**
-     * W5' preview pivot (#179) — single-tap on a Recents file row delegates
-     * to the platform handler via [ExternalEditor.view]. Folders are not
-     * present on Home; if encountered the handler falls through to the
-     * legacy navigation behavior.
-     */
+    /** Kebab SAF Download hands the file to the OS picker via [ExternalEditor.download]. */
     private val externalEditor: com.plcoding.foldio.externaledit.domain.ExternalEditor,
     /**
  * #277-B item 4: live conflict feed. Mapped to [ItemSyncFacet.CONFLICT] for
@@ -167,7 +162,7 @@ class HomeViewModel(
             HomeAction.OnAccountClick -> dispatch(HomeEvent.NavigateToAccount)
             HomeAction.OnGoToOfflineFiles -> dispatch(HomeEvent.NavigateToOfflineFiles)
             HomeAction.OnCreateFileClick -> dispatch(HomeEvent.NavigateToFiles)
-            is HomeAction.OnFileClick -> launchExternalView(action.item)
+            is HomeAction.OnFileClick -> navigateToParentFolder(action.item)
             // Issue #182 — item-actions sheet wiring.
             is HomeAction.OnItemLongPress ->
                 _state.update { it.copy(selectedItemForActions = action.item) }
@@ -383,7 +378,7 @@ class HomeViewModel(
      * lives in Files (its parent folder) instead of opening it in an external
      * app. External Edit stays reachable from the long-press actions sheet.
      */
-    private fun launchExternalView(item: Item) {
+    private fun navigateToParentFolder(item: Item) {
         dispatch(HomeEvent.NavigateToFile(itemId = item.id, parentId = item.parentId))
     }
 
