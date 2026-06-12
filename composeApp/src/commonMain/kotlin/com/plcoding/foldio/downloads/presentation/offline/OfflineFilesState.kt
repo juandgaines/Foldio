@@ -16,6 +16,7 @@ package com.plcoding.foldio.downloads.presentation.offline
 data class OfflineFilesState(
     val files: List<OfflineFileRow> = emptyList(),
     val isLoading: Boolean = true,
+    val selectedRowForActions: OfflineFileRow? = null,
 )
 
 /**

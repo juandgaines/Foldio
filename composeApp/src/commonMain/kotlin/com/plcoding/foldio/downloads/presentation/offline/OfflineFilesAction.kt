@@ -10,10 +10,13 @@ sealed interface OfflineFilesAction {
     data object OnBackClick : OfflineFilesAction
 
     /**
-     * User tapped a row's remove/evict affordance. ADDED on top of the Figma
-     * frame (which has no remove control — see `docs/pending/figma-impl-gaps.md`).
-     * Evicts the cached ciphertext via `DownloadRepository.evictDownload`; the row
-     * disappears from the next `observeDownloads()` emission.
+     * "Remove from offline" — evicts the cached ciphertext via
+     * `DownloadRepository.evictDownload`; the row leaves on the next
+     * `observeDownloads()` emission. (#261)
      */
     data class OnRemoveClick(val fileId: String) : OfflineFilesAction
+
+    data class OnOverflowClick(val fileId: String) : OfflineFilesAction
+
+    data object DismissActionsSheet : OfflineFilesAction
 }
