@@ -33,6 +33,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -647,27 +648,10 @@ class HomeViewModelTest {
         job.cancel()
     }
 
-    @Test
-    fun `OnItemShareClick emits ShowShareNotYetSnackbar`() = runTest {
-        val item = sampleItem()
-        val vm = homeVm(
-            homeRepository = FakeHomeRepository(
-                storageResult = Result.Success(sampleStorage()),
-                recentsResult = Result.Success(listOf(item)),
-            ),
-            networkObserver = FakeNetworkObserver(connected = true),
-            syncRepository = FakeSyncRepository(SyncStatus.SYNCED),
-            sessionManager = FakeSessionManager(email = "jane@example.com"),
-        )
-        val job = subscribe(vm, this)
-        advanceUntilIdle()
-
-        vm.onAction(HomeAction.OnItemShareClick(item))
-        advanceUntilIdle()
-
-        assertEquals(HomeEvent.ShowShareNotYetSnackbar, vm.events.first())
-        job.cancel()
-    }
+    // #262 — the Share row + OnItemShareClick action were removed from the
+    // Home action sheet (future-wave no-op everywhere; not in the Figma sheet).
+    // The previous `OnItemShareClick emits ShowShareNotYetSnackbar` test was
+    // deleted along with the action.
 
     // --- Phase 6c device triage — issue #3 ----------------------------------
     //
@@ -1196,6 +1180,12 @@ internal class FakeDownloadRepositoryForHome(
     override suspend fun evictDownload(fileId: String) = Unit
 
     override fun observeDownloads() = flowOf(emptyList<com.plcoding.foldio.downloads.domain.DownloadStatus>())
+
+    /** #281 — in-flight pinned-refresh fileIds; tests drive via [emitRefreshing]. */
+    private val refreshingIds =
+        kotlinx.coroutines.flow.MutableStateFlow<Set<String>>(emptySet())
+    fun emitRefreshing(fileIds: Set<String>) { refreshingIds.value = fileIds }
+    override fun observeRefreshingFileIds() = refreshingIds.asStateFlow()
 }
 
 /**
@@ -1215,6 +1205,8 @@ internal fun homeVm(
         com.plcoding.foldio.filemanagement.domain.clipboard.InMemoryCopyClipboard(),
     externalEditor: com.plcoding.foldio.externaledit.domain.ExternalEditor =
         com.plcoding.foldio.externaledit.fakes.FakeExternalEditor(),
+    conflictRepository: com.plcoding.foldio.conflicts.domain.ConflictRepository =
+        com.plcoding.foldio.conflicts.presentation.fakes.FakeConflictRepository(),
     chooserActivityCoordinator: com.plcoding.foldio.auth.domain.ChooserActivityCoordinator =
         com.plcoding.foldio.auth.domain.ChooserActivityCoordinator(),
 ): HomeViewModel = HomeViewModel(
@@ -1226,5 +1218,6 @@ internal fun homeVm(
     downloadRepository = downloadRepository,
     copyClipboard = copyClipboard,
     externalEditor = externalEditor,
+    conflictRepository = conflictRepository,
     chooserActivityCoordinator = chooserActivityCoordinator,
 )

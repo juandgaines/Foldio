@@ -8,6 +8,8 @@ import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.Result
 import com.plcoding.foldio.core.domain.util.onFailure
 import com.plcoding.foldio.core.domain.util.onSuccess
+import com.plcoding.foldio.core.presentation.util.buildItemSyncStatusMap
+import com.plcoding.foldio.core.presentation.util.toDownloadFacet
 import com.plcoding.foldio.core.presentation.util.toUiText
 import com.plcoding.foldio.downloads.domain.DownloadRepository
 import com.plcoding.foldio.externaledit.domain.DownloadLaunchResult
@@ -30,6 +32,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
@@ -70,6 +73,11 @@ class HomeViewModel(
      * legacy navigation behavior.
      */
     private val externalEditor: com.plcoding.foldio.externaledit.domain.ExternalEditor,
+    /**
+ * #277-B item 4: live conflict feed. Mapped to [ItemSyncFacet.CONFLICT] for
+     * the affected fileId so the Home row surfaces the amber conflict badge.
+     */
+    private val conflictRepository: com.plcoding.foldio.conflicts.domain.ConflictRepository,
     /**
      * Issue #275 — external View (single-tap open) and SAF Download both hand
      * off to another app / the SAF picker, backgrounding Foldio. Raising
@@ -124,6 +132,7 @@ class HomeViewModel(
             observeSyncStatus()
             observeSyncEventsForRefresh()
             observeOfflineFiles()
+            observeItemSyncStatuses()
             hydrateUserInitial()
             loadAll()
         }
@@ -185,10 +194,6 @@ class HomeViewModel(
                 action.item,
                 HomeEvent::OpenInFilesForEdit,
             )
-            is HomeAction.OnItemShareClick -> {
-                _state.update { it.copy(selectedItemForActions = null) }
-                dispatch(HomeEvent.ShowShareNotYetSnackbar)
-            }
         }
     }
 
@@ -531,6 +536,43 @@ class HomeViewModel(
     private fun observeOfflineFiles() {
         fileRepository.observeOfflineAvailableItems(HomeRepository.DEFAULT_RECENT_LIMIT)
             .onEach { items -> _state.update { it.copy(offlineFiles = items) } }
+            .launchIn(viewModelScope)
+    }
+
+    /**
+     * #197 — keeps [HomeState.syncStatusByItemId] fresh from the download
+     * lifecycle so each row renders the correct per-item badge. Combines two
+     * durable flows:
+     *  - [FileRepository.observeOfflineAvailableItems] — pinned + COMPLETED items
+     *    (offline readiness → AVAILABLE).
+     *  - [DownloadRepository.observeDownloads] — in-flight / queued / failed
+     *    downloads (activity → DOWNLOADING / DOWNLOAD_QUEUED / DOWNLOAD_FAILED),
+     *    which take priority over offline readiness per the Activity → Freshness
+     *    → Offline-readiness model.
+     *
+     * The badge is resolved by [resolveItemSyncStatus]. Freshness (STALE) is
+     * forward-compat — the sync engine exposes no cloud-version-newer signal
+     * yet, so `isStale` is always `false` here (TODO(#197)).
+     */
+    private fun observeItemSyncStatuses() {
+        combine(
+            fileRepository.observeOfflineAvailableItems(HomeRepository.DEFAULT_RECENT_LIMIT),
+            downloadRepository.observeDownloads(),
+            conflictRepository.observeConflicts(),
+            // #281: pinned files refreshing to a new version — their `downloads`
+            // row stays COMPLETED, so this is the only source that sees the refresh.
+            downloadRepository.observeRefreshingFileIds(),
+        ) { offlineItems, downloads, conflicts, refreshingIds ->
+            // #274 review — the badge-priority projection lives in ONE place
+            // ([buildItemSyncStatusMap]); this VM keeps only the thin repo wiring.
+            buildItemSyncStatusMap(
+                offlineAvailableIds = offlineItems.map { it.id }.toSet(),
+                downloadFacetById = downloads.associate { it.fileId to it.state.toDownloadFacet() },
+                conflictFileIds = conflicts.map { it.fileId }.toSet(),
+                refreshingFileIds = refreshingIds,
+            )
+        }
+            .onEach { map -> _state.update { it.copy(syncStatusByItemId = map) } }
             .launchIn(viewModelScope)
     }
 

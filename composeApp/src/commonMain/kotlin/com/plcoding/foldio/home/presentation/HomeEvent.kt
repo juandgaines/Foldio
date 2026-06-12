@@ -60,8 +60,6 @@ sealed interface HomeEvent {
     data class ShowDownloadFailedSnackbar(val displayName: String) : HomeEvent
     /** Per-action failure (copy / delete / download) — short, error-tinted. */
     data class ShowError(val message: UiText) : HomeEvent
-    /** Share row tap — surfaces the "future wave" info snackbar everywhere. */
-    data object ShowShareNotYetSnackbar : HomeEvent
 
     /**
      * Rename / Move / Edit on Home are deferred — they require dialogs (or

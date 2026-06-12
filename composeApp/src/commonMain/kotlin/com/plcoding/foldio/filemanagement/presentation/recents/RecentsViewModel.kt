@@ -9,6 +9,8 @@ import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.Result
 import com.plcoding.foldio.core.domain.util.onFailure
 import com.plcoding.foldio.core.domain.util.onSuccess
+import com.plcoding.foldio.core.presentation.util.buildItemSyncStatusMap
+import com.plcoding.foldio.core.presentation.util.toDownloadFacet
 import com.plcoding.foldio.downloads.domain.DownloadRepository
 import com.plcoding.foldio.filemanagement.domain.FileRepository
 import com.plcoding.foldio.filemanagement.domain.FileType
@@ -18,6 +20,7 @@ import com.plcoding.foldio.filemanagement.presentation.browser.ClipboardItem
 import com.plcoding.foldio.filemanagement.presentation.util.toDispatchedUiText
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asSharedFlow
@@ -82,6 +85,11 @@ class RecentsViewModel(
      */
     private val externalEditor: com.plcoding.foldio.externaledit.domain.ExternalEditor,
     /**
+ * #277-B item 4: live conflict feed. Mapped to [ItemSyncFacet.CONFLICT] for
+     * the affected fileId so the recents row surfaces the amber conflict badge.
+     */
+    private val conflictRepository: com.plcoding.foldio.conflicts.domain.ConflictRepository,
+    /**
      * Issue #275 — external View (single-tap open) and SAF Download both hand
      * off to another app / the SAF picker, backgrounding Foldio. Raising
      * [com.plcoding.foldio.auth.domain.ChooserActivityCoordinator] before the
@@ -133,6 +141,39 @@ class RecentsViewModel(
                 _state.update { it.copy(isOffline = !connected) }
             }
             .launchIn(viewModelScope)
+        observeItemSyncStatuses()
+    }
+
+    /**
+     * #197 — keeps [RecentsState.syncStatusByItemId] fresh from the download
+     * lifecycle so each recents row renders its per-item badge. Combines the
+     * pinned/COMPLETED items ([FileRepository.observeOfflineAvailableItems]) with
+     * the in-flight/queued/failed downloads ([DownloadRepository.observeDownloads])
+     * and resolves one [com.plcoding.foldio.core.designsystem.components.ItemSyncStatus]
+     * per item via `resolveItemSyncStatus` (Activity → Freshness → Offline
+     * readiness). Freshness (STALE) is forward-compat — no cloud-version-newer
+     * signal exists yet (TODO(#197)).
+     */
+    private fun observeItemSyncStatuses() {
+        combine(
+            fileRepository.observeOfflineAvailableItems(),
+            downloadRepository.observeDownloads(),
+            conflictRepository.observeConflicts(),
+            // #281: pinned files refreshing to a new version — their `downloads`
+            // row stays COMPLETED, so this is the only source that sees the refresh.
+            downloadRepository.observeRefreshingFileIds(),
+        ) { offlineItems, downloads, conflicts, refreshingIds ->
+            // #274 review — the badge-priority projection lives in ONE place
+            // ([buildItemSyncStatusMap]); this VM keeps only the thin repo wiring.
+            buildItemSyncStatusMap(
+                offlineAvailableIds = offlineItems.map { it.id }.toSet(),
+                downloadFacetById = downloads.associate { it.fileId to it.state.toDownloadFacet() },
+                conflictFileIds = conflicts.map { it.fileId }.toSet(),
+                refreshingFileIds = refreshingIds,
+            )
+        }
+            .onEach { map -> _state.update { it.copy(syncStatusByItemId = map) } }
+            .launchIn(viewModelScope)
     }
 
     fun onAction(action: RecentsAction) {
@@ -168,10 +209,6 @@ class RecentsViewModel(
                 action.item,
                 RecentsEvent::OpenInFilesForEdit,
             )
-            is RecentsAction.OnItemShareClick -> {
-                _state.update { it.copy(selectedItemForActions = null) }
-                viewModelScope.launch { eventChannel.send(RecentsEvent.ShowShareNotYetSnackbar) }
-            }
         }
     }
 

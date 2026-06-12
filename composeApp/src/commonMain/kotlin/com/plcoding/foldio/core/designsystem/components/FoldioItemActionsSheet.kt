@@ -9,10 +9,10 @@ import androidx.compose.material.icons.automirrored.filled.DriveFileMove
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.FileCopy
 import androidx.compose.material.icons.filled.OfflinePin
 import androidx.compose.material.icons.filled.History
-import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SheetState
@@ -33,7 +33,7 @@ import foldio.composeapp.generated.resources.action_delete
 import foldio.composeapp.generated.resources.action_download
 import foldio.composeapp.generated.resources.action_move
 import foldio.composeapp.generated.resources.action_rename
-import foldio.composeapp.generated.resources.action_share
+import foldio.composeapp.generated.resources.file_action_edit
 import foldio.composeapp.generated.resources.versions_action_versions
 import org.jetbrains.compose.resources.stringResource
 
@@ -42,19 +42,24 @@ import org.jetbrains.compose.resources.stringResource
 //
 // Figma master `1150:2627`. Two variants:
 //   - Kind=File   (390×461) — actions: Rename · Move · Copy · Download ·
-//                              Available offline · Share · Delete (destructive)
+//                              Available offline · Edit · Versions · Delete
+//                              (destructive)
 //   - Kind=Folder (390×357) — actions: Rename · Move · Copy · Delete
-//                              (no Download / Share — folders aren't a
-//                              downloadable artifact, and sharing a folder
-//                              has not yet been drawn in Figma)
+//                              (no Download / Edit / Versions — folders aren't a
+//                              downloadable, editable, or versioned artifact)
+//
+// #262: the Share row was removed (sharing was a future-wave no-op everywhere
+// and is not in the canonical Figma sheet). #196: the Edit row was added
+// (file-only) to wire the existing Edit affordance into Home / Recents.
 //
 // API shape:
 //   - [ItemActionsKind] is a sealed interface carrying the header copy
 //     (filename + subtitle for files; folder name + count/date for folders).
 //     The action list is derived internally from the kind so callers never
 //     juggle a `List<BottomSheetAction>` for what is a fixed enumeration.
-//   - Each action takes its own callback. Folder kinds ignore `onDownload` /
-//     `onShare`; the dispatch logic short-circuits accordingly.
+//   - Each action takes its own callback. Folder kinds ignore the file-only
+//     callbacks (`onDownload` / `onAvailableOffline` / `onEdit` /
+//     `onShowVersions`); the dispatch logic short-circuits accordingly.
 //
 // Stateless per DS rule (`feedback_no_remember_in_ds_components`): every
 // input is hoisted; sheet animation state is exposed via [sheetState] with a
@@ -103,7 +108,7 @@ sealed interface ItemActionsKind {
  * Per-item context-menu bottom sheet per Figma `item-actions-sheet`
  * (1150:2627). See file-level KDoc for the full action matrix.
  *
- * [onDownload] and [onShare] are ignored when [item] is a
+ * [onDownload], [onEdit] and [onShowVersions] are ignored when [item] is a
  * [ItemActionsKind.Folder] — Figma's folder variant does not surface those
  * actions. We still accept the parameter (instead of making it nullable) so
  * callers can pass the same dispatch lambda for both file and folder rows
@@ -121,7 +126,10 @@ sealed interface ItemActionsKind {
  *   offline (`DownloadRepository.queueDownload`). Visible from Settings →
  *   Offline Files. W5' preview pivot — split out from the old "Download" row
  *   which previously did this implicitly. Default no-op for back-compat.
- * @param onShare File-only — ignored for folders.
+ * @param onEdit File-only — ignored for folders (#196). Opens the file in
+ *   another app for external editing (`ExternalEditor`). On Home / Recents this
+ *   routes into Files where the download-gating lives; default no-op for callers
+ *   that don't wire editing.
  * @param onShowVersions File-only — opens the per-file Version History screen
  *   (AC-005-003). Inserted between Share and Delete in the file variant per
  *   design-cache §7 resolution. Ignored for folders (folders have no
@@ -143,10 +151,10 @@ fun FoldioItemActionsSheet(
     onMove: () -> Unit,
     onCopy: () -> Unit,
     onDownload: () -> Unit,
-    onShare: () -> Unit,
     onDelete: () -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
+    onEdit: () -> Unit = {},
     onAvailableOffline: () -> Unit = {},
     onShowVersions: () -> Unit = {},
     footerText: String? = null,
@@ -159,7 +167,7 @@ fun FoldioItemActionsSheet(
         onCopy = onCopy,
         onDownload = onDownload,
         onAvailableOffline = onAvailableOffline,
-        onShare = onShare,
+        onEdit = onEdit,
         onShowVersions = onShowVersions,
         onDelete = onDelete,
     )
@@ -230,7 +238,7 @@ private fun actionsForKind(
     onCopy: () -> Unit,
     onDownload: () -> Unit,
     onAvailableOffline: () -> Unit,
-    onShare: () -> Unit,
+    onEdit: () -> Unit,
     onShowVersions: () -> Unit,
     onDelete: () -> Unit,
 ): List<BottomSheetAction> {
@@ -239,7 +247,7 @@ private fun actionsForKind(
     val copyLabel = stringResource(Res.string.action_copy)
     val downloadLabel = stringResource(Res.string.action_download)
     val availableOfflineLabel = stringResource(Res.string.action_available_offline)
-    val shareLabel = stringResource(Res.string.action_share)
+    val editLabel = stringResource(Res.string.file_action_edit)
     val versionsLabel = stringResource(Res.string.versions_action_versions)
     val deleteLabel = stringResource(Res.string.action_delete)
 
@@ -273,9 +281,18 @@ private fun actionsForKind(
                     onClick = onAvailableOffline,
                 ),
             )
-            add(BottomSheetAction(icon = Icons.Filled.Share, label = shareLabel, onClick = onShare))
+            // #196 — "Edit" row (file-only). Opens the file in another app for
+            // external editing. #262 removed the old "Share" row that used to
+            // sit here (future-wave no-op everywhere; not in the Figma sheet).
+            add(
+                BottomSheetAction(
+                    icon = Icons.Filled.EditNote,
+                    label = editLabel,
+                    onClick = onEdit,
+                ),
+            )
             // AC-005-003 / design-cache §7 — "Versions" entry inserted between
-            // Share and Delete. Folder variant intentionally omits this row
+            // Edit and Delete. Folder variant intentionally omits this row
             // (folders have no version history).
             add(
                 BottomSheetAction(

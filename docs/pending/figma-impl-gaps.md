@@ -41,3 +41,11 @@
 - [ ] **Background download scheduling** + concurrent-download caps. v1 downloads are foreground-only. (ADR-019)
 - [ ] **Full light-mode visual QA.** The Theme picker wires System/Light/Dark now; the light color scheme exists (`FoldioColors.kt:61`) but hasn't been visually verified across all screens since the dark-only iteration. → Dedicated light-mode QA pass.
 - [ ] **Full storage-management view (W8 / spec 009).** Settings only links/summarises; the detailed storage breakdown screen is later.
+
+## Recents / Home — "Reveal in Files" action (#276)
+
+- [ ] **Home/Recents item-actions sheet — "Reveal in Files" / go-to-location action (#276).** The sheet needs an action that navigates to the file inside the Files section (its parent folder) so the breadcrumb shows where it lives. The sheet-triggered sibling of #181 (Recents tap → folder). Depends on the deep-link breadcrumb (WT-G + the now-live backend `breadcrumb` field). → Add the action + `FileBrowserRoute(openParentId, scrollToItemId)` nav; fold into WT-G. (Device feedback 2026-06-12.)
+
+## Sync section — surface silent pinned-refresh downloads (#282)
+
+- [ ] **SSE-triggered pinned-refresh downloads run silently — not shown in the Sync feed (#282).** When the pinned-refresh worker re-downloads a new version (after SSE `ITEM_UPDATED`), it keeps the `downloads` row at COMPLETED (no-break-offline, ADR-026 §5) and temp-swaps, so it never surfaces in `observeDownloads()` → invisible in the Sync section. The only indicator is the badge (#281). → Have `SyncViewModel` also observe `DownloadRepository.observeRefreshingFileIds()` (added in #281) and render an "Updating <name>…" transfer row (indeterminate, or determinate % if the refresh worker reports bytes), disappearing on completion. (Device-confirmed 2026-06-12.)

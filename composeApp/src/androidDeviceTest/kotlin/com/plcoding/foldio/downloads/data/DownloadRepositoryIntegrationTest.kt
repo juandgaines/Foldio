@@ -67,6 +67,9 @@ class DownloadRepositoryIntegrationTest {
     private fun repository(api: DownloadApiService) = DownloadRepositoryImpl(
         apiService = api,
         downloadDao = db.downloadDao(),
+        // #281 — backs observeRefreshingFileIds; unused by these download/resume
+        // integration cases (no refresh rows are seeded), but required by the ctor.
+        refreshBudgetDao = db.refreshBudgetDao(),
         cacheStore = cacheStore,
         // ADR-026 Phase E — `queueDownload` now also reads/writes the
         // warm-cache row to pin-elevate an already-warm envelope onto

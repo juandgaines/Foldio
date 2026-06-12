@@ -13,6 +13,7 @@ import com.plcoding.foldio.filemanagement.domain.CopyOutcome
 import com.plcoding.foldio.filemanagement.domain.FileKind
 import com.plcoding.foldio.filemanagement.domain.FileRepository
 import com.plcoding.foldio.filemanagement.domain.FileType
+import com.plcoding.foldio.core.designsystem.components.ItemSyncStatus
 import com.plcoding.foldio.filemanagement.domain.Item
 import com.plcoding.foldio.filemanagement.domain.PaginatedItems
 import com.plcoding.foldio.filemanagement.domain.SortBy
@@ -21,6 +22,8 @@ import com.plcoding.foldio.core.domain.storage.StorageUsage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.toList
@@ -80,6 +83,7 @@ class RecentsViewModelTest {
             downloadRepository = downloadRepository,
             copyClipboard = copyClipboard,
             externalEditor = externalEditor,
+            conflictRepository = com.plcoding.foldio.conflicts.presentation.fakes.FakeConflictRepository(),
             chooserActivityCoordinator = com.plcoding.foldio.auth.domain.ChooserActivityCoordinator(),
         )
         return Triple(vm, repository, downloadRepository)
@@ -121,6 +125,7 @@ class RecentsViewModelTest {
             downloadRepository = FakeDownloadRepositoryForRecents(),
             copyClipboard = com.plcoding.foldio.filemanagement.domain.clipboard.InMemoryCopyClipboard(),
             externalEditor = fakeEditor,
+            conflictRepository = com.plcoding.foldio.conflicts.presentation.fakes.FakeConflictRepository(),
             chooserActivityCoordinator = com.plcoding.foldio.auth.domain.ChooserActivityCoordinator(),
         )
         val item = sampleItem(id = "id-1", parentId = "folder-abc")
@@ -145,6 +150,7 @@ class RecentsViewModelTest {
             downloadRepository = FakeDownloadRepositoryForRecents(),
             copyClipboard = com.plcoding.foldio.filemanagement.domain.clipboard.InMemoryCopyClipboard(),
             externalEditor = fakeEditor,
+            conflictRepository = com.plcoding.foldio.conflicts.presentation.fakes.FakeConflictRepository(),
             chooserActivityCoordinator = com.plcoding.foldio.auth.domain.ChooserActivityCoordinator(),
         )
         val folder = sampleItem(
@@ -334,6 +340,30 @@ class RecentsViewModelTest {
     }
 
     @Test
+    fun `a pending pinned refresh maps the item to a SYNCING badge`() = runTest(dispatcher) {
+        // #281 — a pinned file refreshing to a new version keeps its downloads row
+        // COMPLETED (old version readable offline) and tracks the refresh in
+        // refresh_budget. observeRefreshingFileIds surfaces that window so the VM
+        // resolves SYNCING (Activity-tier), winning over COMPLETED→AVAILABLE.
+        val downloadRepo = FakeDownloadRepositoryForRecents()
+        val (vm, _, _) = viewModel(downloadRepository = downloadRepo)
+        vm.onStart()
+        dispatcher.scheduler.advanceUntilIdle()
+
+        // Initially no refresh in flight → no badge for the file.
+        assertEquals(null, vm.state.value.syncStatusByItemId["i1"])
+
+        downloadRepo.emitRefreshing(setOf("i1"))
+        dispatcher.scheduler.advanceUntilIdle()
+        assertEquals(ItemSyncStatus.SYNCING, vm.state.value.syncStatusByItemId["i1"])
+
+        // Refresh completes → drops out of the refreshing set → SYNCING clears.
+        downloadRepo.emitRefreshing(emptySet())
+        dispatcher.scheduler.advanceUntilIdle()
+        assertEquals(null, vm.state.value.syncStatusByItemId["i1"])
+    }
+
+    @Test
     fun `OnItemShowVersionsClick emits NavigateToVersions for a file`() = runTest(dispatcher) {
         val item = sampleItem(id = "i1", parentId = "p1")
         val (vm, _, _) = viewModel()
@@ -365,19 +395,10 @@ class RecentsViewModelTest {
         eventDeferred.join()
     }
 
-    @Test
-    fun `OnItemShareClick emits ShowShareNotYetSnackbar`() = runTest(dispatcher) {
-        val item = sampleItem(id = "i1", parentId = "p1")
-        val (vm, _, _) = viewModel()
-
-        val eventDeferred = launch {
-            val event = vm.events.first()
-            assertEquals(RecentsEvent.ShowShareNotYetSnackbar, event)
-        }
-        vm.onAction(RecentsAction.OnItemShareClick(item))
-        dispatcher.scheduler.advanceUntilIdle()
-        eventDeferred.join()
-    }
+    // #262 — the Share row + OnItemShareClick action were removed from the
+    // Recents action sheet (future-wave no-op everywhere; not in the Figma
+    // sheet). The previous `OnItemShareClick emits ShowShareNotYetSnackbar`
+    // test was deleted along with the action.
 
     @Test
     fun `isOffline mirrors network observer transitions`() = runTest(dispatcher) {
@@ -552,6 +573,11 @@ internal class FakeDownloadRepositoryForRecents(
     override suspend fun cancelDownload(fileId: String) = Unit
     override suspend fun evictDownload(fileId: String) = Unit
     override fun observeDownloads(): Flow<List<DownloadStatus>> = flowOf(emptyList())
+
+    /** #281 — in-flight pinned-refresh fileIds; tests drive via [emitRefreshing]. */
+    private val refreshingIds = MutableStateFlow<Set<String>>(emptySet())
+    fun emitRefreshing(fileIds: Set<String>) { refreshingIds.value = fileIds }
+    override fun observeRefreshingFileIds(): Flow<Set<String>> = refreshingIds.asStateFlow()
 }
 
 // endregion

@@ -1,5 +1,6 @@
 package com.plcoding.foldio.filemanagement.presentation.browser
 
+import com.plcoding.foldio.core.designsystem.components.ItemSyncStatus
 import com.plcoding.foldio.core.presentation.filepicker.PickedFile
 import com.plcoding.foldio.core.presentation.util.UiText
 import com.plcoding.foldio.filemanagement.domain.FileKind
@@ -34,6 +35,13 @@ data class FileBrowserState(
      * observation tick.
      */
     val downloadedFileIds: Set<String> = emptySet(),
+    /**
+     * #197 — per-item sync badge state, keyed by item id, computed from the
+     * downloads feed via `resolveItemSyncStatus` (Activity → Freshness →
+     * Offline readiness). Items absent from the map get no badge. STALE is
+     * forward-compat — no freshness signal exists yet (TODO(#197)).
+     */
+    val syncStatusByItemId: Map<String, ItemSyncStatus> = emptyMap(),
     val selectedItem: Item? = null,
     val showCreateFolderDialog: Boolean = false,
     val showRenameDialog: Boolean = false,
