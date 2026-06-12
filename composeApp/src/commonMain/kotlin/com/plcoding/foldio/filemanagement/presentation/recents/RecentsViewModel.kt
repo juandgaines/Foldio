@@ -195,6 +195,7 @@ class RecentsViewModel(
             is RecentsAction.OnItemCopyClick -> onItemCopyClick(action.item)
             is RecentsAction.OnItemDownloadClick -> onItemDownloadClick(action.item)
             is RecentsAction.OnItemAvailableOfflineClick -> onItemAvailableOfflineClick(action.item)
+            is RecentsAction.OnItemRemoveOfflineClick -> onItemRemoveOfflineClick(action.item)
             is RecentsAction.OnItemDeleteClick -> onItemDeleteClick(action.item)
             is RecentsAction.OnItemShowVersionsClick -> onItemShowVersionsClick(action.item)
             is RecentsAction.OnItemRenameClick -> openInFilesFor(
@@ -400,6 +401,24 @@ class RecentsViewModel(
                 throw e
             } catch (_: Throwable) {
                 // Best-effort — the Sync feed surfaces a failed download row.
+            }
+        }
+    }
+
+    /**
+     * #288 — "Remove from offline": evict the cached ciphertext. Best-effort +
+     * idempotent; the offline badge drops on the next download-feed emission,
+     * flipping the kebab row back to "Available offline".
+     */
+    private fun onItemRemoveOfflineClick(item: Item) {
+        _state.update { it.copy(selectedItemForActions = null) }
+        viewModelScope.launch {
+            try {
+                downloadRepository.evictDownload(item.id)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                // Best-effort — the feed reconciles on the next emission.
             }
         }
     }

@@ -19,6 +19,8 @@ sealed interface RecentsAction {
     data class OnItemDownloadClick(val item: Item) : RecentsAction
     /** Sheet "Available offline" row — pin to internal cache via [DownloadRepository.queueDownload]. */
     data class OnItemAvailableOfflineClick(val item: Item) : RecentsAction
+    /** #288 — sheet "Remove from offline" row (shown when pinned): evicts the cached copy. */
+    data class OnItemRemoveOfflineClick(val item: Item) : RecentsAction
     data class OnItemDeleteClick(val item: Item) : RecentsAction
     data class OnItemShowVersionsClick(val item: Item) : RecentsAction
     data class OnItemRenameClick(val item: Item) : RecentsAction

@@ -180,6 +180,7 @@ class HomeViewModel(
             is HomeAction.OnItemCopyClick -> onItemCopyClick(action.item)
             is HomeAction.OnItemDownloadClick -> onItemDownloadClick(action.item)
             is HomeAction.OnItemAvailableOfflineClick -> onItemAvailableOfflineClick(action.item)
+            is HomeAction.OnItemRemoveOfflineClick -> onItemRemoveOfflineClick(action.item)
             is HomeAction.OnItemDeleteClick -> onItemDeleteClick(action.item)
             is HomeAction.OnItemShowVersionsClick -> onItemShowVersionsClick(action.item)
             is HomeAction.OnItemRenameClick -> openInFilesFor(
@@ -302,6 +303,24 @@ class HomeViewModel(
                 throw e
             } catch (_: Throwable) {
                 // Best-effort — the Sync feed surfaces a failed download row.
+            }
+        }
+    }
+
+    /**
+     * #288 — "Remove from offline": evict the cached ciphertext. Best-effort +
+     * idempotent; the offline badge drops on the next download-feed emission,
+     * flipping the kebab row back to "Available offline".
+     */
+    private fun onItemRemoveOfflineClick(item: Item) {
+        _state.update { it.copy(selectedItemForActions = null) }
+        viewModelScope.launch {
+            try {
+                downloadRepository.evictDownload(item.id)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                // Best-effort — the feed reconciles on the next emission.
             }
         }
     }

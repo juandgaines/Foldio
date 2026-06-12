@@ -134,7 +134,13 @@ fun RecentsScreen(
             // Renders over the list body when the user has long-pressed /
             // opened the overflow on a row. Same shape as Home.
             state.selectedItemForActions?.let { item ->
-                RecentsItemActionsSheet(item = item, onAction = onAction)
+                RecentsItemActionsSheet(
+                    item = item,
+                    // #288: AVAILABLE = pinned + downloaded → sheet shows "Remove
+                    // from offline" instead of "Available offline".
+                    isAvailableOffline = state.syncStatusByItemId[item.id] == ItemSyncStatus.AVAILABLE,
+                    onAction = onAction,
+                )
             }
         }
     }
@@ -144,6 +150,7 @@ fun RecentsScreen(
 @Composable
 private fun RecentsItemActionsSheet(
     item: Item,
+    isAvailableOffline: Boolean,
     onAction: (RecentsAction) -> Unit,
 ) {
     val kind: com.plcoding.foldio.core.designsystem.components.ItemActionsKind =
@@ -169,6 +176,8 @@ private fun RecentsItemActionsSheet(
         onCopy = { onAction(RecentsAction.OnItemCopyClick(item)) },
         onDownload = { onAction(RecentsAction.OnItemDownloadClick(item)) },
         onAvailableOffline = { onAction(RecentsAction.OnItemAvailableOfflineClick(item)) },
+        onRemoveOffline = { onAction(RecentsAction.OnItemRemoveOfflineClick(item)) },
+        isAvailableOffline = isAvailableOffline,
         // #196 — Edit opens the file in Files (where download-gating lives).
         onEdit = { onAction(RecentsAction.OnItemEditClick(item)) },
         onDelete = { onAction(RecentsAction.OnItemDeleteClick(item)) },

@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.DriveFileMove
+import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
@@ -28,6 +29,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import foldio.composeapp.generated.resources.Res
 import foldio.composeapp.generated.resources.action_available_offline
+import foldio.composeapp.generated.resources.offline_files_remove_action
 import foldio.composeapp.generated.resources.action_copy
 import foldio.composeapp.generated.resources.action_delete
 import foldio.composeapp.generated.resources.action_download
@@ -156,6 +158,8 @@ fun FoldioItemActionsSheet(
     modifier: Modifier = Modifier,
     onEdit: () -> Unit = {},
     onAvailableOffline: () -> Unit = {},
+    onRemoveOffline: () -> Unit = {},
+    isAvailableOffline: Boolean = false,
     onShowVersions: () -> Unit = {},
     footerText: String? = null,
     sheetState: SheetState = rememberModalBottomSheetState(),
@@ -167,6 +171,8 @@ fun FoldioItemActionsSheet(
         onCopy = onCopy,
         onDownload = onDownload,
         onAvailableOffline = onAvailableOffline,
+        onRemoveOffline = onRemoveOffline,
+        isAvailableOffline = isAvailableOffline,
         onEdit = onEdit,
         onShowVersions = onShowVersions,
         onDelete = onDelete,
@@ -238,6 +244,8 @@ private fun actionsForKind(
     onCopy: () -> Unit,
     onDownload: () -> Unit,
     onAvailableOffline: () -> Unit,
+    onRemoveOffline: () -> Unit,
+    isAvailableOffline: Boolean,
     onEdit: () -> Unit,
     onShowVersions: () -> Unit,
     onDelete: () -> Unit,
@@ -247,6 +255,7 @@ private fun actionsForKind(
     val copyLabel = stringResource(Res.string.action_copy)
     val downloadLabel = stringResource(Res.string.action_download)
     val availableOfflineLabel = stringResource(Res.string.action_available_offline)
+    val removeOfflineLabel = stringResource(Res.string.offline_files_remove_action)
     val editLabel = stringResource(Res.string.file_action_edit)
     val versionsLabel = stringResource(Res.string.versions_action_versions)
     val deleteLabel = stringResource(Res.string.action_delete)
@@ -269,18 +278,26 @@ private fun actionsForKind(
                     onClick = onDownload,
                 ),
             )
-            // W5' preview pivot — "Available offline" is the pin-to-cache
-            // affordance. Inserted between Download (SAF export) and Share so
-            // the two storage-side actions are visually grouped. Icon
-            // `OfflinePin` reads as "pinned to device" — matches the mental
-            // model of `download_cipher_cache/` being a per-device pin.
-            add(
-                BottomSheetAction(
-                    icon = Icons.Filled.OfflinePin,
-                    label = availableOfflineLabel,
-                    onClick = onAvailableOffline,
-                ),
-            )
+            // W5' preview pivot — the pin-to-cache affordance. #288: when the
+            // file is already pinned (available offline) it flips to "Remove
+            // from offline" (evict) so a single row toggles both directions.
+            if (isAvailableOffline) {
+                add(
+                    BottomSheetAction(
+                        icon = Icons.Filled.CloudOff,
+                        label = removeOfflineLabel,
+                        onClick = onRemoveOffline,
+                    ),
+                )
+            } else {
+                add(
+                    BottomSheetAction(
+                        icon = Icons.Filled.OfflinePin,
+                        label = availableOfflineLabel,
+                        onClick = onAvailableOffline,
+                    ),
+                )
+            }
             // #196 — "Edit" row (file-only). Opens the file in another app for
             // external editing. #262 removed the old "Share" row that used to
             // sit here (future-wave no-op everywhere; not in the Figma sheet).
