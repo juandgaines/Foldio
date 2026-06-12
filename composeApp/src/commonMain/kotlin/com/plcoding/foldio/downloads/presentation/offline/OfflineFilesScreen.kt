@@ -215,7 +215,7 @@ private fun OfflineFileItem(
         HorizontalSpacer(width = 8.dp)
         // Green cloud-check badge (Figma 1650:10319) — STATUS only, no tap.
         OfflineBadge()
-        // #146: row kebab → actions sheet (replaces the bare trash icon).
+        // #146: row kebab → actions sheet.
         IconButton(
             onClick = { onAction(OfflineFilesAction.OnOverflowClick(row.fileId)) },
             modifier = Modifier.size(24.dp),

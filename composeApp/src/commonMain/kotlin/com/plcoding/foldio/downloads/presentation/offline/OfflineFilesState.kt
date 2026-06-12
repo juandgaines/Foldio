@@ -16,7 +16,6 @@ package com.plcoding.foldio.downloads.presentation.offline
 data class OfflineFilesState(
     val files: List<OfflineFileRow> = emptyList(),
     val isLoading: Boolean = true,
-    // #146: the row whose kebab actions sheet is open, or null.
     val selectedRowForActions: OfflineFileRow? = null,
 )
 
