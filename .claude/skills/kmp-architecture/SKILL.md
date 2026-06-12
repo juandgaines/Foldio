@@ -25,6 +25,10 @@ feature/<name>/
   database/     # Room entities, DAOs (shared AppDatabase)
 ```
 
+## Code style — comments
+
+Comment the **why** (intent, invariant, gotcha, issue/ADR ref), not the what. Default to **1–2 lines**; if a comment is longer than the code it explains, cut it. KDoc = one-line summary + only non-obvious params. No line-by-line narration or multi-paragraph essays. Link issues/ADRs by number, don't transcribe them. (Constitution §I.)
+
 ## Dependency Direction
 
 Dependencies flow **inward only** — outer layers depend on inner layers, never the reverse.
