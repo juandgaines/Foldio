@@ -52,6 +52,11 @@ internal class DataStoreSettingsPreferences(
             prefs[BIOMETRIC_OPTED_OUT_KEY] ?: DEFAULT_BIOMETRIC_OPTED_OUT
         }
 
+    override val filesGridView: Flow<Boolean> =
+        dataStore.data.map { prefs ->
+            prefs[FILES_GRID_VIEW_KEY] ?: DEFAULT_FILES_GRID_VIEW
+        }
+
     override suspend fun setThemeMode(mode: ThemeMode) {
         dataStore.edit { prefs -> prefs[THEME_MODE_KEY] = mode.name }
     }
@@ -64,6 +69,10 @@ internal class DataStoreSettingsPreferences(
         dataStore.edit { prefs -> prefs[BIOMETRIC_OPTED_OUT_KEY] = optedOut }
     }
 
+    override suspend fun setFilesGridView(enabled: Boolean) {
+        dataStore.edit { prefs -> prefs[FILES_GRID_VIEW_KEY] = enabled }
+    }
+
     private fun String?.toThemeModeOrDefault(): ThemeMode =
         ThemeMode.entries.firstOrNull { it.name == this } ?: ThemeMode.SYSTEM
 
@@ -72,10 +81,12 @@ internal class DataStoreSettingsPreferences(
 
     private companion object {
         const val DEFAULT_BIOMETRIC_OPTED_OUT = false
+        const val DEFAULT_FILES_GRID_VIEW = false
 
         val THEME_MODE_KEY = stringPreferencesKey("settings_theme_mode")
         val AUTO_LOCK_KEY = stringPreferencesKey("settings_auto_lock_timeout")
         val BIOMETRIC_OPTED_OUT_KEY = booleanPreferencesKey("settings_user_opted_out_of_biometric")
+        val FILES_GRID_VIEW_KEY = booleanPreferencesKey("settings_files_grid_view")
         // Removed in Phase 6c (issue #6):
         //   - DEFAULT_BACKGROUND_SYNC + BACKGROUND_SYNC_KEY
     }

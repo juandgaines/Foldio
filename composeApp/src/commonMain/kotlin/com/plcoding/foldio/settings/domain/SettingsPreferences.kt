@@ -1,6 +1,7 @@
 package com.plcoding.foldio.settings.domain
 
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 
 /**
  * Durable, user-facing app preferences owned by the Settings feature (Wave 6,
@@ -51,6 +52,15 @@ interface SettingsPreferences {
      */
     val userOptedOutOfBiometric: Flow<Boolean>
 
+    /**
+     * #289: Files browser layout preference — `true` = grid, `false` = list.
+     * Defaults to `false` (list) when unset. Reactive so a returning user sees
+     * their last-chosen layout. Defaulted here so test fakes that don't care
+     * about it inherit a no-op; the DataStore impl overrides both.
+     */
+    val filesGridView: Flow<Boolean>
+        get() = flowOf(false)
+
     /** Persists the appearance preference. */
     suspend fun setThemeMode(mode: ThemeMode)
 
@@ -59,4 +69,7 @@ interface SettingsPreferences {
 
     /** Persists the user's explicit biometric opt-out flag. See [userOptedOutOfBiometric]. */
     suspend fun setUserOptedOutOfBiometric(optedOut: Boolean)
+
+    /** Persists the Files browser layout preference (#289). No-op by default. */
+    suspend fun setFilesGridView(enabled: Boolean) = Unit
 }

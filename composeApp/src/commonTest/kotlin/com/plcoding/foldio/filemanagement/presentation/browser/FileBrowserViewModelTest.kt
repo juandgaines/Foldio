@@ -89,6 +89,8 @@ class FileBrowserViewModelTest {
             com.plcoding.foldio.auth.domain.ChooserActivityCoordinator(),
         conflictRepository: com.plcoding.foldio.conflicts.presentation.fakes.FakeConflictRepository =
             com.plcoding.foldio.conflicts.presentation.fakes.FakeConflictRepository(),
+        settingsPreferences: com.plcoding.foldio.settings.fakes.FakeSettingsPreferences =
+            com.plcoding.foldio.settings.fakes.FakeSettingsPreferences(),
     ) = FileBrowserViewModel(
         fileRepository = fileRepository,
         networkObserver = networkObserver,
@@ -102,7 +104,40 @@ class FileBrowserViewModelTest {
         copyClipboard = copyClipboard,
         chooserActivityCoordinator = chooserActivityCoordinator,
         conflictRepository = conflictRepository,
+        settingsPreferences = settingsPreferences,
     )
+
+    // --- #289: Files grid/list view-mode persistence -------------------------
+
+    @Test
+    fun `ToggleViewMode flips the layout and persists it`() = runTest {
+        val prefs = com.plcoding.foldio.settings.fakes.FakeSettingsPreferences(initialFilesGridView = false)
+        val viewModel = createViewModel(settingsPreferences = prefs)
+        // Subscribe so the WhileSubscribed state reflects _state updates.
+        val stateJob = launch { viewModel.state.collect {} }
+        runCurrent()
+        assertEquals(ViewMode.LIST, viewModel.state.value.viewMode)
+
+        viewModel.onAction(FileBrowserAction.ToggleViewMode)
+        runCurrent()
+
+        assertEquals(ViewMode.GRID, viewModel.state.value.viewMode)
+        assertTrue(prefs.filesGridView.value)
+        stateJob.cancel()
+    }
+
+    @Test
+    fun `persisted grid layout is restored on screen entry`() = runTest {
+        val prefs = com.plcoding.foldio.settings.fakes.FakeSettingsPreferences(initialFilesGridView = true)
+        val viewModel = createViewModel(settingsPreferences = prefs)
+
+        // Subscribing fires the .onStart observers, incl. the view-mode restore.
+        val stateJob = launch { viewModel.state.collect {} }
+        runCurrent()
+
+        assertEquals(ViewMode.GRID, viewModel.state.value.viewMode)
+        stateJob.cancel()
+    }
 
     // --- UPG-002-015 / UPG-002-016: Sort state transitions -------------------
 
