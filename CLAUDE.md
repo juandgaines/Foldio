@@ -62,6 +62,8 @@ Clean Architecture with feature modules organized by layer (`domain/`, `data/`, 
 
 **For full architecture rules, layer constraints, naming conventions, and patterns** → load the `kmp-architecture` skill.
 
+**Project principles** (incl. concise-comment rule — document the *why* in 1–2 lines, no narration) live in `.specify/memory/constitution.md`.
+
 ## Spec Documents — Requirements & Acceptance Criteria
 
 Load the relevant spec document based on the feature being implemented:
