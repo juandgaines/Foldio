@@ -705,6 +705,70 @@ class FileBrowserViewModelTest {
         job.cancel()
     }
 
+    @Test
+    fun `edit that does not hand off lowers the chooser-in-flight flag`() = runTest {
+        // #279 review: the call site raises the chooser flag BEFORE externalEditor
+        // .edit, but a NO_APP launch never backgrounds the app — so the one-shot
+        // onForeground clear never fires. The call site must lower the flag itself
+        // on any non-LAUNCHED result, or a later real background bypasses the lock.
+        val item = sampleItems(1).first()
+        val downloads = FakeDownloadRepository(
+            initial = listOf(
+                DownloadStatus(
+                    fileId = item.id,
+                    versionId = item.currentVersionId!!,
+                    displayName = item.name,
+                    state = DownloadState.COMPLETED,
+                ),
+            ),
+        )
+        val editor = FakeExternalEditor().apply { result = EditLaunchResult.NO_APP }
+        val coordinator = com.plcoding.foldio.auth.domain.ChooserActivityCoordinator()
+        val viewModel = createViewModel(
+            downloadRepository = downloads,
+            externalEditor = editor,
+            chooserActivityCoordinator = coordinator,
+        )
+
+        viewModel.onAction(FileBrowserAction.OnEditClick(item))
+        runCurrent()
+
+        assertEquals(1, editor.edited.size)
+        // The flag was raised then lowered — no stale flag left to bypass the lock.
+        assertFalse(coordinator.isChooserInFlight, "NO_APP launch must lower the chooser flag")
+    }
+
+    @Test
+    fun `edit that hands off keeps the chooser-in-flight flag raised for the real background`() = runTest {
+        // #279 review: a genuine LAUNCHED hand-off DOES background the app, so the
+        // flag must stay raised — the one-shot onForeground clear lowers it on
+        // return. Lowering it prematurely here would re-lock and drop the round-trip.
+        val item = sampleItems(1).first()
+        val downloads = FakeDownloadRepository(
+            initial = listOf(
+                DownloadStatus(
+                    fileId = item.id,
+                    versionId = item.currentVersionId!!,
+                    displayName = item.name,
+                    state = DownloadState.COMPLETED,
+                ),
+            ),
+        )
+        val editor = FakeExternalEditor().apply { result = EditLaunchResult.LAUNCHED }
+        val coordinator = com.plcoding.foldio.auth.domain.ChooserActivityCoordinator()
+        val viewModel = createViewModel(
+            downloadRepository = downloads,
+            externalEditor = editor,
+            chooserActivityCoordinator = coordinator,
+        )
+
+        viewModel.onAction(FileBrowserAction.OnEditClick(item))
+        runCurrent()
+
+        assertEquals(1, editor.edited.size)
+        assertTrue(coordinator.isChooserInFlight, "LAUNCHED hand-off must keep the chooser flag raised")
+    }
+
     // --- AC-005-003: Versions entry routes through the browser VM ------------
 
     @Test

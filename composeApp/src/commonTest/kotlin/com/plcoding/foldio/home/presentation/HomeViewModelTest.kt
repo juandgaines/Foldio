@@ -1207,6 +1207,8 @@ internal fun homeVm(
         com.plcoding.foldio.externaledit.fakes.FakeExternalEditor(),
     conflictRepository: com.plcoding.foldio.conflicts.domain.ConflictRepository =
         com.plcoding.foldio.conflicts.presentation.fakes.FakeConflictRepository(),
+    chooserActivityCoordinator: com.plcoding.foldio.auth.domain.ChooserActivityCoordinator =
+        com.plcoding.foldio.auth.domain.ChooserActivityCoordinator(),
 ): HomeViewModel = HomeViewModel(
     homeRepository = homeRepository,
     networkObserver = networkObserver,
@@ -1217,4 +1219,5 @@ internal fun homeVm(
     copyClipboard = copyClipboard,
     externalEditor = externalEditor,
     conflictRepository = conflictRepository,
+    chooserActivityCoordinator = chooserActivityCoordinator,
 )

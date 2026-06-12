@@ -84,6 +84,7 @@ class FileVersionsViewModelTest {
             networkObserver = FakeNetworkObserver(initial = true),
             externalEditor = FakeExternalEditor(),
             fileRepository = FakeFileVersionsFileRepository(),
+            chooserActivityCoordinator = com.plcoding.foldio.auth.domain.ChooserActivityCoordinator(),
         )
 
         // No subscriber yet -> initial value of the underlying flow.
@@ -113,6 +114,7 @@ class FileVersionsViewModelTest {
             networkObserver = FakeNetworkObserver(initial = true),
             externalEditor = FakeExternalEditor(),
             fileRepository = FakeFileVersionsFileRepository(),
+            chooserActivityCoordinator = com.plcoding.foldio.auth.domain.ChooserActivityCoordinator(),
         )
 
         val first = subscribe(vm, this)
@@ -150,6 +152,7 @@ class FileVersionsViewModelTest {
             networkObserver = FakeNetworkObserver(initial = true),
             externalEditor = FakeExternalEditor(),
             fileRepository = FakeFileVersionsFileRepository(),
+            chooserActivityCoordinator = com.plcoding.foldio.auth.domain.ChooserActivityCoordinator(),
         )
 
         val job = subscribe(vm, this)
@@ -176,6 +179,7 @@ class FileVersionsViewModelTest {
             networkObserver = FakeNetworkObserver(initial = true),
             externalEditor = FakeExternalEditor(),
             fileRepository = FakeFileVersionsFileRepository(),
+            chooserActivityCoordinator = com.plcoding.foldio.auth.domain.ChooserActivityCoordinator(),
         )
 
         val job = subscribe(vm, this)
@@ -214,6 +218,7 @@ class FileVersionsViewModelTest {
             networkObserver = FakeNetworkObserver(initial = true),
             externalEditor = FakeExternalEditor(),
             fileRepository = FakeFileVersionsFileRepository(),
+            chooserActivityCoordinator = com.plcoding.foldio.auth.domain.ChooserActivityCoordinator(),
         )
 
         val job = subscribe(vm, this)
@@ -246,6 +251,7 @@ class FileVersionsViewModelTest {
             networkObserver = FakeNetworkObserver(initial = true),
             externalEditor = FakeExternalEditor(),
             fileRepository = FakeFileVersionsFileRepository(),
+            chooserActivityCoordinator = com.plcoding.foldio.auth.domain.ChooserActivityCoordinator(),
         )
 
         val job = subscribe(vm, this)
@@ -289,6 +295,7 @@ class FileVersionsViewModelTest {
             networkObserver = FakeNetworkObserver(initial = true),
             externalEditor = FakeExternalEditor(),
             fileRepository = FakeFileVersionsFileRepository(),
+            chooserActivityCoordinator = com.plcoding.foldio.auth.domain.ChooserActivityCoordinator(),
         )
 
         val job = subscribe(vm, this)
@@ -331,6 +338,7 @@ class FileVersionsViewModelTest {
             networkObserver = FakeNetworkObserver(initial = true),
             externalEditor = FakeExternalEditor(),
             fileRepository = FakeFileVersionsFileRepository(),
+            chooserActivityCoordinator = com.plcoding.foldio.auth.domain.ChooserActivityCoordinator(),
         )
 
         val job = subscribe(vm, this)
@@ -361,6 +369,7 @@ class FileVersionsViewModelTest {
             networkObserver = FakeNetworkObserver(initial = true),
             externalEditor = FakeExternalEditor(),
             fileRepository = FakeFileVersionsFileRepository(),
+            chooserActivityCoordinator = com.plcoding.foldio.auth.domain.ChooserActivityCoordinator(),
         )
 
         val job = subscribe(vm, this)
@@ -393,6 +402,7 @@ class FileVersionsViewModelTest {
             networkObserver = FakeNetworkObserver(initial = true),
             externalEditor = FakeExternalEditor(),
             fileRepository = FakeFileVersionsFileRepository(),
+            chooserActivityCoordinator = com.plcoding.foldio.auth.domain.ChooserActivityCoordinator(),
         )
 
         val job = subscribe(vm, this)
@@ -424,6 +434,7 @@ class FileVersionsViewModelTest {
             networkObserver = FakeNetworkObserver(initial = true),
             externalEditor = FakeExternalEditor(),
             fileRepository = FakeFileVersionsFileRepository(),
+            chooserActivityCoordinator = com.plcoding.foldio.auth.domain.ChooserActivityCoordinator(),
         )
 
         val job = subscribe(vm, this)
@@ -453,6 +464,7 @@ class FileVersionsViewModelTest {
             networkObserver = FakeNetworkObserver(initial = true),
             externalEditor = FakeExternalEditor(),
             fileRepository = FakeFileVersionsFileRepository(),
+            chooserActivityCoordinator = com.plcoding.foldio.auth.domain.ChooserActivityCoordinator(),
         )
 
         val job = subscribe(vm, this)
@@ -484,6 +496,7 @@ class FileVersionsViewModelTest {
             networkObserver = FakeNetworkObserver(initial = true),
             externalEditor = FakeExternalEditor(),
             fileRepository = FakeFileVersionsFileRepository(),
+            chooserActivityCoordinator = com.plcoding.foldio.auth.domain.ChooserActivityCoordinator(),
         )
 
         val job = subscribe(vm, this)
@@ -518,6 +531,7 @@ class FileVersionsViewModelTest {
             networkObserver = FakeNetworkObserver(initial = true),
             externalEditor = FakeExternalEditor(),
             fileRepository = FakeFileVersionsFileRepository(),
+            chooserActivityCoordinator = com.plcoding.foldio.auth.domain.ChooserActivityCoordinator(),
         )
 
         val job = subscribe(vm, this)
@@ -545,6 +559,7 @@ class FileVersionsViewModelTest {
             networkObserver = FakeNetworkObserver(initial = true),
             externalEditor = FakeExternalEditor(),
             fileRepository = FakeFileVersionsFileRepository(),
+            chooserActivityCoordinator = com.plcoding.foldio.auth.domain.ChooserActivityCoordinator(),
         )
 
         val job = subscribe(vm, this)
@@ -578,6 +593,7 @@ class FileVersionsViewModelTest {
             networkObserver = FakeNetworkObserver(initial = true),
             externalEditor = FakeExternalEditor(),
             fileRepository = FakeFileVersionsFileRepository(),
+            chooserActivityCoordinator = com.plcoding.foldio.auth.domain.ChooserActivityCoordinator(),
         )
 
         val job = subscribe(vm, this)
@@ -609,6 +625,7 @@ class FileVersionsViewModelTest {
             networkObserver = FakeNetworkObserver(initial = true),
             externalEditor = FakeExternalEditor(),
             fileRepository = FakeFileVersionsFileRepository(),
+            chooserActivityCoordinator = com.plcoding.foldio.auth.domain.ChooserActivityCoordinator(),
         )
 
         val job = subscribe(vm, this)
@@ -645,6 +662,7 @@ class FileVersionsViewModelTest {
             networkObserver = FakeNetworkObserver(initial = true),
             externalEditor = FakeExternalEditor(),
             fileRepository = FakeFileVersionsFileRepository(),
+            chooserActivityCoordinator = com.plcoding.foldio.auth.domain.ChooserActivityCoordinator(),
         )
 
         val job = subscribe(vm, this)
@@ -677,6 +695,7 @@ class FileVersionsViewModelTest {
             networkObserver = networkObserver,
             externalEditor = FakeExternalEditor(),
             fileRepository = FakeFileVersionsFileRepository(),
+            chooserActivityCoordinator = com.plcoding.foldio.auth.domain.ChooserActivityCoordinator(),
         )
 
         val job = subscribe(vm, this)
@@ -717,6 +736,7 @@ class FileVersionsViewModelTest {
             networkObserver = FakeNetworkObserver(initial = true),
             externalEditor = fakeEditor,
             fileRepository = FakeFileVersionsFileRepository(),
+            chooserActivityCoordinator = com.plcoding.foldio.auth.domain.ChooserActivityCoordinator(),
         )
 
         val job = subscribe(vm, this)
@@ -748,6 +768,7 @@ class FileVersionsViewModelTest {
             networkObserver = FakeNetworkObserver(initial = true),
             externalEditor = fakeEditor,
             fileRepository = FakeFileVersionsFileRepository(),
+            chooserActivityCoordinator = com.plcoding.foldio.auth.domain.ChooserActivityCoordinator(),
         )
 
         val job = subscribe(vm, this)
@@ -803,6 +824,7 @@ class FileVersionsViewModelTest {
             networkObserver = FakeNetworkObserver(initial = true),
             externalEditor = fakeEditor,
             fileRepository = FakeFileVersionsFileRepository(),
+            chooserActivityCoordinator = com.plcoding.foldio.auth.domain.ChooserActivityCoordinator(),
         )
 
         val job = subscribe(vm, this)
@@ -834,6 +856,7 @@ class FileVersionsViewModelTest {
             networkObserver = FakeNetworkObserver(initial = false),
             externalEditor = fakeEditor,
             fileRepository = FakeFileVersionsFileRepository(),
+            chooserActivityCoordinator = com.plcoding.foldio.auth.domain.ChooserActivityCoordinator(),
         )
 
         val job = subscribe(vm, this)
@@ -873,6 +896,7 @@ class FileVersionsViewModelTest {
             networkObserver = FakeNetworkObserver(initial = true),
             externalEditor = FakeExternalEditor(),
             fileRepository = FakeFileVersionsFileRepository(),
+            chooserActivityCoordinator = com.plcoding.foldio.auth.domain.ChooserActivityCoordinator(),
         )
 
         val job = subscribe(vm, this)
@@ -915,6 +939,7 @@ class FileVersionsViewModelTest {
             networkObserver = FakeNetworkObserver(initial = true),
             externalEditor = FakeExternalEditor(),
             fileRepository = FakeFileVersionsFileRepository(),
+            chooserActivityCoordinator = com.plcoding.foldio.auth.domain.ChooserActivityCoordinator(),
         )
 
         val job = subscribe(vm, this)
@@ -954,6 +979,7 @@ class FileVersionsViewModelTest {
             networkObserver = FakeNetworkObserver(initial = true),
             externalEditor = FakeExternalEditor(),
             fileRepository = FakeFileVersionsFileRepository(),
+            chooserActivityCoordinator = com.plcoding.foldio.auth.domain.ChooserActivityCoordinator(),
         )
 
         val job = subscribe(vm, this)
@@ -984,6 +1010,7 @@ class FileVersionsViewModelTest {
             networkObserver = FakeNetworkObserver(initial = true),
             externalEditor = FakeExternalEditor(),
             fileRepository = FakeFileVersionsFileRepository(),
+            chooserActivityCoordinator = com.plcoding.foldio.auth.domain.ChooserActivityCoordinator(),
         )
 
         val job = subscribe(vm, this)
@@ -1015,6 +1042,7 @@ class FileVersionsViewModelTest {
             networkObserver = FakeNetworkObserver(initial = true),
             externalEditor = FakeExternalEditor(),
             fileRepository = FakeFileVersionsFileRepository(),
+            chooserActivityCoordinator = com.plcoding.foldio.auth.domain.ChooserActivityCoordinator(),
         )
 
         val job = subscribe(vm, this)
@@ -1045,6 +1073,7 @@ class FileVersionsViewModelTest {
             networkObserver = FakeNetworkObserver(initial = false),
             externalEditor = FakeExternalEditor(),
             fileRepository = FakeFileVersionsFileRepository(),
+            chooserActivityCoordinator = com.plcoding.foldio.auth.domain.ChooserActivityCoordinator(),
         )
 
         val job = subscribe(vm, this)
@@ -1073,6 +1102,7 @@ class FileVersionsViewModelTest {
             networkObserver = FakeNetworkObserver(initial = true),
             externalEditor = FakeExternalEditor(),
             fileRepository = FakeFileVersionsFileRepository(),
+            chooserActivityCoordinator = com.plcoding.foldio.auth.domain.ChooserActivityCoordinator(),
         )
 
         val job = subscribe(vm, this)

@@ -21,12 +21,15 @@ class AutoLockController(
     private val masterKeyVault: MasterKeyVault,
     private val timeProvider: TimeProvider,
     /**
-     * Issue #260: when the app itself launched an OS chooser/picker (upload
-     * file picker, SAF save-as), the resulting background→foreground round-trip
-     * must NOT re-lock the vault, or the in-flight pick result / upload is
-     * dropped on return. While [ChooserActivityCoordinator.isChooserInFlight]
-     * is `true` we skip both arming a pending lock on background and applying a
-     * lock on foreground.
+     * Issue #260 / #275: when the app itself launched an OS chooser/picker OR a
+     * fire-and-forget external Intent (upload file picker, SAF save-as/download,
+     * external Edit/View, Share), the resulting background→foreground round-trip
+     * must NOT re-lock the vault, or the in-flight operation is dropped on
+     * return. While [ChooserActivityCoordinator.isChooserInFlight] is `true` we
+     * skip both arming a pending lock on background and applying a lock on
+     * foreground. The picker lowers the flag via its result callback; the
+     * fire-and-forget launches have no callback, so [onForeground] does a
+     * one-shot clear of the flag on return (see there).
      */
     private val chooserActivityCoordinator: ChooserActivityCoordinator,
     scope: CoroutineScope,
@@ -46,7 +49,11 @@ class AutoLockController(
             .distinctUntilChanged()
             .onEach { inForeground ->
                 if (inForeground) {
-                    onForeground()
+                    // `seenForeground` is still false on the cold-start `true`
+                    // emission; pass that through so onForeground treats only
+                    // genuine background→foreground RETURNS as chooser round-trip
+                    // returns (the one-shot flag clear must not fire at launch).
+                    onForeground(isReturn = seenForeground)
                     seenForeground = true
                 } else if (seenForeground) {
                     onBackground()
@@ -73,12 +80,31 @@ class AutoLockController(
         }
     }
 
-    private fun onForeground() {
+    private fun onForeground(isReturn: Boolean) {
         // Issue #260: returning from an app-initiated chooser must not lock.
-        // The coordinator's flag is cleared by the picker result handler once
-        // the pick has been consumed; until then, suppress the lock so the
-        // upload the pick kicks off survives.
-        if (chooserActivityCoordinator.isChooserInFlight) return
+        // Issue #275: this also covers fire-and-forget external launches —
+        // external Edit/View (ACTION_EDIT/VIEW), SAF "Save as" download/export,
+        // and Share. Those are Intents with NO result callback, so unlike the
+        // upload picker (which lowers the flag in its onPickerResult), there is
+        // nothing to lower the flag on return. We therefore do a ONE-SHOT clear
+        // here: skip the lock for this round-trip AND consume the flag, so the
+        // NEXT real background re-locks normally.
+        //
+        // The one-shot clear only fires on a genuine background→foreground
+        // RETURN ([isReturn]); the cold-start `true` emission must not consume a
+        // flag (it would prematurely lower a chooser raised just before launch,
+        // and there is no real background to skip a lock for yet).
+        //
+        // This is harmless/idempotent for the picker path: the picker's result
+        // handler already lowered the flag early, so by the time we get here the
+        // flag is usually already false and onChooserResultConsumed() is a no-op.
+        // If the user returns from the picker before the result is delivered
+        // (rare), clearing here just means the subsequent picker result lower is
+        // also a no-op — the pick result itself is unaffected.
+        if (chooserActivityCoordinator.isChooserInFlight) {
+            if (isReturn) chooserActivityCoordinator.onChooserResultConsumed()
+            return
+        }
         val pending = pendingLock ?: return
         pendingLock = null
         val elapsed = (timeProvider.nowMillis() - pending.backgroundedAtMillis).milliseconds

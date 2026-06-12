@@ -47,6 +47,7 @@ val versioningModule = module {
             networkObserver = get(),
             externalEditor = get(),
             fileRepository = get(),
+            chooserActivityCoordinator = get(),
         )
     }
 }

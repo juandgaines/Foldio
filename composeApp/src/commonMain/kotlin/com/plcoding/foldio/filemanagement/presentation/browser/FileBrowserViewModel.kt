@@ -1279,15 +1279,26 @@ class FileBrowserViewModel(
         val plaintextSize = item.sizeBytes ?: 0L
         viewModelScope.launch {
             try {
-                when (
-                    externalEditor.download(
-                        fileId = item.id,
-                        versionId = versionId,
-                        displayName = item.name,
-                        mimeType = mimeType,
-                        plaintextSize = plaintextSize,
-                    )
-                ) {
+                // Issue #275: SAF "Save as" export backgrounds the app for an
+                // app-initiated operation. Raise the chooser-in-flight flag so
+                // AutoLockController suppresses the re-lock; the one-shot clear
+                // in onForeground lowers it on return (no result callback here).
+                chooserActivityCoordinator.onChooserLaunched()
+                val result = externalEditor.download(
+                    fileId = item.id,
+                    versionId = versionId,
+                    displayName = item.name,
+                    mimeType = mimeType,
+                    plaintextSize = plaintextSize,
+                )
+                if (result != com.plcoding.foldio.externaledit.domain.DownloadLaunchResult.LAUNCHED) {
+                    // No hand-off happened (CANCELLED/FAILED) — the app never
+                    // backgrounded, so the one-shot onForeground clear will never
+                    // fire. Lower the flag now so a later real background still
+                    // re-locks the vault (#279 review).
+                    chooserActivityCoordinator.onChooserResultConsumed()
+                }
+                when (result) {
                     com.plcoding.foldio.externaledit.domain.DownloadLaunchResult.LAUNCHED -> Unit
                     com.plcoding.foldio.externaledit.domain.DownloadLaunchResult.CANCELLED -> Unit
                     com.plcoding.foldio.externaledit.domain.DownloadLaunchResult.FAILED ->
@@ -1560,15 +1571,27 @@ class FileBrowserViewModel(
                 // Review S2: react to the launch result — a missing editor app
                 // (NO_APP) or any other launch failure (FAILED) gets a snackbar
                 // instead of silently clearing the gating.
-                when (
-                    externalEditor.edit(
-                        fileId = item.id,
-                        versionId = versionId,
-                        displayName = item.name,
-                        mimeType = item.mimeType ?: DEFAULT_EDIT_MIME_TYPE,
-                        plaintextSize = item.sizeBytes ?: 0L,
-                    )
-                ) {
+                // Issue #275: external Edit (ACTION_EDIT) hands off to another
+                // app and backgrounds Foldio. Raise the chooser-in-flight flag
+                // immediately before the launch so AutoLockController skips the
+                // re-lock on return; the one-shot clear in onForeground lowers
+                // it (this is a fire-and-forget Intent with no result callback).
+                chooserActivityCoordinator.onChooserLaunched()
+                val result = externalEditor.edit(
+                    fileId = item.id,
+                    versionId = versionId,
+                    displayName = item.name,
+                    mimeType = item.mimeType ?: DEFAULT_EDIT_MIME_TYPE,
+                    plaintextSize = item.sizeBytes ?: 0L,
+                )
+                if (result != EditLaunchResult.LAUNCHED) {
+                    // No hand-off happened (NO_APP/FAILED) — the app never
+                    // backgrounded, so the one-shot onForeground clear will never
+                    // fire. Lower the flag now so a later real background still
+                    // re-locks the vault (#279 review).
+                    chooserActivityCoordinator.onChooserResultConsumed()
+                }
+                when (result) {
                     EditLaunchResult.LAUNCHED -> Unit // editor opened; nothing to show.
                     EditLaunchResult.NO_APP -> eventChannel.send(
                         FileBrowserEvent.ShowError(

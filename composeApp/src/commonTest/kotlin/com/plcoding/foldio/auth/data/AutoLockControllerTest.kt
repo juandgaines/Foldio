@@ -154,6 +154,102 @@ class AutoLockControllerTest {
     }
 
     @Test
+    fun `fire-and-forget external launch clears the flag on return without a result callback`() = runTest {
+        // Issue #275: external Edit/View, SAF download, Share are fire-and-forget
+        // Intents with NO result callback to lower the flag. The one-shot clear
+        // in onForeground must lower the flag on return so the NEXT real
+        // background re-locks — WITHOUT the caller ever invoking
+        // onChooserResultConsumed().
+        val lifecycle = FakeAppLifecycleObserver(initial = true)
+        val vault = FakeMasterKeyVault().apply { set(masterKey()) }
+        val coordinator = ChooserActivityCoordinator()
+        controller(lifecycle, vault, AutoLockTimeout.IMMEDIATE, now = { 0L }, coordinator = coordinator)
+        runCurrent()
+
+        // App-initiated external launch raises the flag (e.g. externalEditor.edit).
+        coordinator.onChooserLaunched()
+        lifecycle.setInForeground(false) // external app takes foreground → suppressed
+        runCurrent()
+        lifecycle.setInForeground(true) // user returns to Foldio → one-shot clear
+        runCurrent()
+        assertEquals(0, vault.clearCallCount) // the handoff round-trip did NOT lock
+        assertEquals(false, coordinator.isChooserInFlight) // flag lowered without a callback
+
+        // A subsequent REAL background (Home button) re-locks under IMMEDIATE.
+        lifecycle.setInForeground(false)
+        runCurrent()
+        assertEquals(1, vault.clearCallCount)
+    }
+
+    @Test
+    fun `external launch that does not hand off clears the flag so a later real background still locks`() = runTest {
+        // #279 review: at every external-launch site the flag is raised BEFORE
+        // the call. When the launch returns NO_APP/FAILED (no installed app to
+        // handle the Intent), NO Intent launches and the app never backgrounds —
+        // so neither the picker result callback nor the one-shot onForeground
+        // clear ever fires. The call site must lower the flag itself on a
+        // non-LAUNCHED outcome, otherwise the flag stays raised forever and the
+        // NEXT real background/foreground cycle silently bypasses the auto-lock.
+        val lifecycle = FakeAppLifecycleObserver(initial = true)
+        val vault = FakeMasterKeyVault().apply { set(masterKey()) }
+        val coordinator = ChooserActivityCoordinator()
+        controller(lifecycle, vault, AutoLockTimeout.IMMEDIATE, now = { 0L }, coordinator = coordinator)
+        runCurrent()
+
+        // App raises the flag before launching, but the launch returns NO_APP:
+        // the app never backgrounds, and the call site lowers the flag itself.
+        coordinator.onChooserLaunched()
+        coordinator.onChooserResultConsumed() // the #279 fix at the call site
+        assertEquals(false, coordinator.isChooserInFlight)
+        runCurrent()
+
+        // No background ever happened from the failed launch, so nothing locked.
+        assertEquals(0, vault.clearCallCount)
+
+        // Now a REAL background/foreground cycle (Home press then return) must
+        // re-lock under IMMEDIATE — the stale flag would have suppressed this.
+        lifecycle.setInForeground(false)
+        runCurrent()
+        assertEquals(1, vault.clearCallCount)
+
+        lifecycle.setInForeground(true)
+        runCurrent()
+        // Return after a genuine lock does not double-clear; the invariant held.
+        assertEquals(1, vault.clearCallCount)
+    }
+
+    @Test
+    fun `without the fix a stale chooser flag bypasses the lock for one full cycle`() = runTest {
+        // Documents the bug the #279 fix prevents: if the call site does NOT
+        // lower the flag after a NO_APP/FAILED launch, the next real background
+        // is suppressed (onBackground early-returns) and the return consumes the
+        // stale flag without locking — one full cycle bypasses auto-lock.
+        val lifecycle = FakeAppLifecycleObserver(initial = true)
+        val vault = FakeMasterKeyVault().apply { set(masterKey()) }
+        val coordinator = ChooserActivityCoordinator()
+        controller(lifecycle, vault, AutoLockTimeout.IMMEDIATE, now = { 0L }, coordinator = coordinator)
+        runCurrent()
+
+        // Flag raised, launch fails, but the (buggy) call site never lowers it.
+        coordinator.onChooserLaunched()
+        runCurrent()
+
+        // A real background/foreground cycle is now incorrectly treated as the
+        // chooser round-trip: no lock fires, and the one-shot clear consumes it.
+        lifecycle.setInForeground(false)
+        runCurrent()
+        lifecycle.setInForeground(true)
+        runCurrent()
+        assertEquals(0, vault.clearCallCount) // the bypassed cycle
+        assertEquals(false, coordinator.isChooserInFlight) // flag finally cleared here
+
+        // The cycle AFTER the bypass locks normally again.
+        lifecycle.setInForeground(false)
+        runCurrent()
+        assertEquals(1, vault.clearCallCount)
+    }
+
+    @Test
     fun `cold-start initial background does not lock before any foreground`() = runTest {
         // Lifecycle starts backgrounded (no scene shown yet). The seenForeground
         // guard must prevent treating process launch as a background even under

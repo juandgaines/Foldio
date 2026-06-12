@@ -84,6 +84,7 @@ class RecentsViewModelTest {
             copyClipboard = copyClipboard,
             externalEditor = externalEditor,
             conflictRepository = com.plcoding.foldio.conflicts.presentation.fakes.FakeConflictRepository(),
+            chooserActivityCoordinator = com.plcoding.foldio.auth.domain.ChooserActivityCoordinator(),
         )
         return Triple(vm, repository, downloadRepository)
     }
@@ -125,6 +126,7 @@ class RecentsViewModelTest {
             copyClipboard = com.plcoding.foldio.filemanagement.domain.clipboard.InMemoryCopyClipboard(),
             externalEditor = fakeEditor,
             conflictRepository = com.plcoding.foldio.conflicts.presentation.fakes.FakeConflictRepository(),
+            chooserActivityCoordinator = com.plcoding.foldio.auth.domain.ChooserActivityCoordinator(),
         )
         val item = sampleItem(id = "id-1", parentId = "folder-abc")
 
@@ -149,6 +151,7 @@ class RecentsViewModelTest {
             copyClipboard = com.plcoding.foldio.filemanagement.domain.clipboard.InMemoryCopyClipboard(),
             externalEditor = fakeEditor,
             conflictRepository = com.plcoding.foldio.conflicts.presentation.fakes.FakeConflictRepository(),
+            chooserActivityCoordinator = com.plcoding.foldio.auth.domain.ChooserActivityCoordinator(),
         )
         val folder = sampleItem(
             id = "folder-1",
