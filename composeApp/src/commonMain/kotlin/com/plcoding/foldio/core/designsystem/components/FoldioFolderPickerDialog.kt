@@ -102,12 +102,12 @@ sealed interface FolderPickerState {
     data class Invalid(val message: String) : FolderPickerState
 }
 
-// UPG-016 (revised 2026-05-15) — dialog is now responsive instead of fixed
-// at 340dp. On phones the card fills 92% of available width minus 16dp side
-// margins; on tablets/landscape it caps at 480dp so the inner content has
-// room to breathe without spanning the whole window. The empty/loading
-// states still pick their fixed-height drawer sizes from below.
-private val OuterCardMaxWidth = 480.dp
+// UPG-016 (revised 2026-05-15) — dialog is responsive instead of fixed at
+// 340dp. On phones the card fills 92% of available width minus 16dp side
+// margins; on tablets/landscape it caps below so it doesn't span the window.
+// #287: capped at 360dp (was 480) — a folder list needs no more width and the
+// previous cap looked stretched on tablets.
+private val OuterCardMaxWidth = 360.dp
 private val OuterCardMinWidth = 300.dp
 private val OuterCardSideMargin = 16.dp
 private val OuterCardWidthFraction = 0.92f

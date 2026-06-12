@@ -63,6 +63,11 @@ class MovePickerViewModel(
             is MovePickerAction.DrillInto -> drillInto(action.folderId)
             is MovePickerAction.DrillUp -> drillUp(action.crumbIndex)
             MovePickerAction.ConfirmMove -> confirmMove()
+            MovePickerAction.ShowCreateFolder ->
+                _state.update { it.copy(showCreateFolderDialog = true, createFolderError = null) }
+            is MovePickerAction.SubmitCreateFolder -> createFolder(action.name)
+            MovePickerAction.DismissCreateFolder ->
+                _state.update { it.copy(showCreateFolderDialog = false, createFolderError = null) }
             MovePickerAction.Cancel -> {
                 viewModelScope.launch { eventChannel.send(MovePickerEvent.Cancelled) }
             }
@@ -133,6 +138,31 @@ class MovePickerViewModel(
         val newStack = current.drillStack.take(stackIdx)
         _state.update { it.copy(drillStack = newStack) }
         loadEntries(parent = newParent)
+    }
+
+    /**
+     * #287: create a folder at the current drill level ([currentParent], null =
+     * root). On success closes the input dialog and reloads the level so the new
+     * folder appears; on failure keeps the dialog open with an inline error.
+     */
+    private fun createFolder(rawName: String) {
+        val name = rawName.trim()
+        if (name.isBlank() || _state.value.isCreatingFolder) return
+        viewModelScope.launch {
+            _state.update { it.copy(isCreatingFolder = true, createFolderError = null) }
+            fileRepository.createFolder(name = name, parentId = _state.value.currentParent?.id)
+                .onSuccess {
+                    _state.update {
+                        it.copy(isCreatingFolder = false, showCreateFolderDialog = false)
+                    }
+                    loadEntries(parent = _state.value.currentParent)
+                }
+                .onFailure { error ->
+                    _state.update {
+                        it.copy(isCreatingFolder = false, createFolderError = error.toDispatchedUiText())
+                    }
+                }
+        }
     }
 
     /**

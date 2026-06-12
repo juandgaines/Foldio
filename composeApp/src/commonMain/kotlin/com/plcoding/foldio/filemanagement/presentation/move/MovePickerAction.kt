@@ -22,6 +22,15 @@ sealed interface MovePickerAction {
     /** Confirm the move into the current drill level ([MovePickerState.currentParent]). */
     data object ConfirmMove : MovePickerAction
 
+    /** #287: open the "New folder" input dialog to create a folder at the current level. */
+    data object ShowCreateFolder : MovePickerAction
+
+    /** #287: submit the new-folder name; creates it under [MovePickerState.currentParent]. */
+    data class SubmitCreateFolder(val name: String) : MovePickerAction
+
+    /** #287: dismiss the "New folder" input dialog without creating. */
+    data object DismissCreateFolder : MovePickerAction
+
     /** Dismiss the picker without confirming (cancel button, outside tap, system back). */
     data object Cancel : MovePickerAction
 }

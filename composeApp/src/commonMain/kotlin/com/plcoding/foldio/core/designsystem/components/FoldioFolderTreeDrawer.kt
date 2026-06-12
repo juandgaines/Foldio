@@ -136,6 +136,10 @@ private val RowMinTouchTarget = 48.dp
 private val RowCornerRadius = 10.dp
 private val RowGap = 4.dp
 
+// #287: fraction of the drawer viewport the centered empty-state box fills (the
+// header sits above it, so <1 keeps the box within bounds and vertically centred).
+private const val EMPTY_STATE_HEIGHT_FRACTION = 0.85f
+
 /**
  * Renders the folder-tree panel for the current drill-down level.
  *
@@ -226,13 +230,22 @@ fun FoldioFolderTreeDrawer(
                         }
                     }
                     is FolderTreeState.Empty -> {
+                        // #287: center the empty state in the drawer body (below
+                        // the header) instead of pinning it to the top.
                         item(key = "__empty__") {
-                            FoldioEmptyState(
-                                message = stringResource(Res.string.folder_tree_empty_title),
-                                icon = Icons.Outlined.FolderOpen,
-                                subtitle = stringResource(Res.string.folder_tree_empty_subtitle),
-                                density = EmptyStateDensity.CARD,
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .fillParentMaxHeight(EMPTY_STATE_HEIGHT_FRACTION),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                FoldioEmptyState(
+                                    message = stringResource(Res.string.folder_tree_empty_title),
+                                    icon = Icons.Outlined.FolderOpen,
+                                    subtitle = stringResource(Res.string.folder_tree_empty_subtitle),
+                                    density = EmptyStateDensity.CARD,
+                                )
+                            }
                         }
                     }
                 }

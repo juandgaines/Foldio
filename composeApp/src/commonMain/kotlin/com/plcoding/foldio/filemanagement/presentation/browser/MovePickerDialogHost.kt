@@ -4,6 +4,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.plcoding.foldio.core.designsystem.components.BreadcrumbItem
 import com.plcoding.foldio.core.designsystem.components.FolderEntry
@@ -11,11 +14,20 @@ import com.plcoding.foldio.core.designsystem.components.FolderPickerMode
 import com.plcoding.foldio.core.designsystem.components.FolderPickerState
 import com.plcoding.foldio.core.designsystem.components.FolderTreeHeader
 import com.plcoding.foldio.core.designsystem.components.FolderTreeState
+import com.plcoding.foldio.core.designsystem.components.FoldioDialog
 import com.plcoding.foldio.core.designsystem.components.FoldioFolderPickerDialog
+import com.plcoding.foldio.core.designsystem.components.FoldioTextField
 import com.plcoding.foldio.core.presentation.util.ObserveAsEvents
 import com.plcoding.foldio.filemanagement.presentation.move.MovePickerAction
 import com.plcoding.foldio.filemanagement.presentation.move.MovePickerEvent
 import com.plcoding.foldio.filemanagement.presentation.move.MovePickerViewModel
+import foldio.composeapp.generated.resources.Res
+import foldio.composeapp.generated.resources.cancel_button
+import foldio.composeapp.generated.resources.create_button
+import foldio.composeapp.generated.resources.folder_name_label
+import foldio.composeapp.generated.resources.folder_name_placeholder
+import foldio.composeapp.generated.resources.new_folder_title
+import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.viewmodel.koinViewModel
 import org.koin.core.parameter.parametersOf
 
@@ -105,10 +117,7 @@ fun MovePickerDialogHost(
                 viewModel.onAction(MovePickerAction.DrillUp(crumbIndex))
             },
             onCreateFolder = {
-                // UPG-014: "Create folder here" inside the picker dialog is
-                // out of scope. The icon-button stays visible per the DS
-                // contract but is a no-op for the migration; tracked as
-                // follow-up if needed.
+                viewModel.onAction(MovePickerAction.ShowCreateFolder)
             },
             onPrimaryAction = {
                 viewModel.onAction(MovePickerAction.ConfirmMove)
@@ -121,5 +130,45 @@ fun MovePickerDialogHost(
             },
             primaryEnabledOverride = primaryEnabled,
         )
+
+        // #287: in-picker "New folder" creation. Rendered above the picker so
+        // the user can add a destination folder without leaving the dialog.
+        if (state.showCreateFolderDialog) {
+            MoveCreateFolderDialog(
+                isLoading = state.isCreatingFolder,
+                error = state.createFolderError?.asString(),
+                onConfirm = { name -> viewModel.onAction(MovePickerAction.SubmitCreateFolder(name)) },
+                onCancel = { viewModel.onAction(MovePickerAction.DismissCreateFolder) },
+            )
+        }
     }
+}
+
+/** #287: "New folder" name-input dialog for the Move picker. */
+@Composable
+private fun MoveCreateFolderDialog(
+    isLoading: Boolean,
+    error: String?,
+    onConfirm: (String) -> Unit,
+    onCancel: () -> Unit,
+) {
+    var folderName by rememberSaveable { mutableStateOf("") }
+    FoldioDialog(
+        title = stringResource(Res.string.new_folder_title),
+        confirmText = stringResource(Res.string.create_button),
+        cancelText = stringResource(Res.string.cancel_button),
+        onConfirm = { onConfirm(folderName) },
+        onCancel = onCancel,
+        isConfirmLoading = isLoading,
+        isConfirmEnabled = folderName.isNotBlank() && !isLoading,
+        content = {
+            FoldioTextField(
+                value = folderName,
+                onValueChange = { folderName = it },
+                label = stringResource(Res.string.folder_name_label),
+                placeholder = stringResource(Res.string.folder_name_placeholder),
+                error = error,
+            )
+        },
+    )
 }
