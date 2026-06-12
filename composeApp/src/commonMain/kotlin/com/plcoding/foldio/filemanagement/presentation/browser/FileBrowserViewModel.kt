@@ -1096,17 +1096,22 @@ class FileBrowserViewModel(
      * renderer falls back to the locally-walked [FileBrowserState.folderStack].
      */
     private fun observeBreadcrumb() {
-        parentIdFlow
-            .flatMapLatest { parentId ->
+        // Key on folder AND connectivity (distinct) so the offline→online edge
+        // re-fetches the trail for the current folder, not just on navigation
+        // (review #301).
+        combine(
+            parentIdFlow,
+            _state.map { it.isOffline }.distinctUntilChanged(),
+        ) { parentId, offline -> parentId to offline }
+            .flatMapLatest { (parentId, offline) ->
                 flow {
                     // Clear eagerly so the renderer falls back to the (already
-                    // updated) folderStack on folder change — no previous-folder
-                    // flash while the fetch is in flight (review #301).
+                    // updated) folderStack — no previous-folder flash while the
+                    // fetch is in flight (review #301).
                     emit(emptyList<FolderCrumb>())
-                    // Skip the network when offline: getItems has no cache
-                    // fallback, so an offline call would hold the stale trail
-                    // until the full request timeout (review #301).
-                    if (parentId != null && !_state.value.isOffline) {
+                    // getItems has no cache fallback, so skip it offline to avoid
+                    // holding the stale trail until the request timeout.
+                    if (parentId != null && !offline) {
                         when (val r = fileRepository.getItems(parentId = parentId, cursor = null, limit = 1)) {
                             is Result.Success -> emit(r.data.breadcrumb)
                             is Result.Failure -> Unit // keep the folderStack fallback

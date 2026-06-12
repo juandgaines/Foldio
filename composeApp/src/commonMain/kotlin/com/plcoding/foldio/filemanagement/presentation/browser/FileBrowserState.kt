@@ -20,12 +20,7 @@ import com.plcoding.foldio.sync.domain.SyncStatus
 data class FileBrowserState(
     val currentFolder: Item? = null,
     val folderStack: List<Item> = emptyList(),
-    /**
-     * #106: authoritative root→current folder trail from the server (the
-     * `breadcrumb` on the listing response). When non-empty the breadcrumb
-     * renders from this — correct regardless of how the user reached the folder
-     * (drill / deep-link / Recents-tap). Empty → fall back to [folderStack].
-     */
+    /** #106: authoritative server trail; preferred over [folderStack] when non-empty (correct on any arrival path). */
     val serverBreadcrumb: List<FolderCrumb> = emptyList(),
     val viewMode: ViewMode = ViewMode.LIST,
     val storageUsage: StorageUsage? = null,

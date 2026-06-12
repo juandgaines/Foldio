@@ -160,6 +160,35 @@ class FileBrowserViewModelTest {
         stateJob.cancel()
     }
 
+    @Test
+    fun `reconnecting while staying in a folder fetches the server breadcrumb`() = runTest {
+        val folder = sampleItems(1).first()
+            .copy(id = "deep", name = "Q2", type = FileType.FOLDER, currentVersionId = null)
+        val repo = FakeFileRepository().apply {
+            breadcrumbByParent = mapOf(
+                "deep" to listOf(FolderCrumb("a", "Projects"), FolderCrumb("deep", "Q2")),
+            )
+        }
+        val network = FakeNetworkObserver(initial = false)
+        val viewModel = createViewModel(fileRepository = repo, networkObserver = network)
+        val stateJob = launch { viewModel.state.collect {} }
+        runCurrent()
+
+        viewModel.onAction(FileBrowserAction.RailNavigateInto(folder))
+        runCurrent()
+        assertTrue(viewModel.state.value.serverBreadcrumb.isEmpty(), "offline → no trail yet")
+
+        // Reconnect without changing folder — the online edge must re-fetch.
+        network.setConnected(true)
+        runCurrent()
+
+        assertEquals(
+            listOf("Projects", "Q2"),
+            viewModel.state.value.serverBreadcrumb.map { it.name },
+        )
+        stateJob.cancel()
+    }
+
     // --- #289: Files grid/list view-mode persistence -------------------------
 
     @Test
