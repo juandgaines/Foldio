@@ -135,12 +135,12 @@ fun FileItemRow(
     // token swap (onSurface → onSurfaceVariant), not a whole-row alpha.
     val isOfflineDimmed = syncStatus == ItemSyncStatus.UNAVAILABLE
 
-    // #197 folder-Synced suppress: a Synced folder draws NO badge (clean default);
-    // a Synced FILE still shows the green check. Every other state renders the
-    // badge for both kinds.
+    // #197: folders never show a sync badge (product decision 2026-06-12) — a
+    // folder is a container, its sync state is ambiguous, so the badge is
+    // file-only. Files render the badge for every state.
     val effectiveSyncStatus: ItemSyncStatus? = when {
         syncStatus == null -> null
-        isFolder && syncStatus == ItemSyncStatus.SYNCED -> null
+        isFolder -> null
         else -> syncStatus
     }
 

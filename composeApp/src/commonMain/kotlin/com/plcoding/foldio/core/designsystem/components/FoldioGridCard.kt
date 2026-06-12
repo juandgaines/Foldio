@@ -61,11 +61,11 @@ fun FoldioGridCard(
     isFolder: Boolean = false,
     onOverflowClick: (() -> Unit)? = null,
 ) {
-    // #277-A folder-Synced suppress: mirror FileItemRow — a Synced folder draws
-    // no badge; every other state (and all files) renders the badge.
+    // #277-A: folders never show a sync badge (product decision 2026-06-12) —
+    // mirror FileItemRow; the badge is file-only.
     val effectiveSyncStatus: ItemSyncStatus? = when {
         syncStatus == null -> null
-        isFolder && syncStatus == ItemSyncStatus.SYNCED -> null
+        isFolder -> null
         else -> syncStatus
     }
     Box(
