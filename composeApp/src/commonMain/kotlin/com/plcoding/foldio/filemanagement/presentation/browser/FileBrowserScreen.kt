@@ -1898,10 +1898,7 @@ private fun FileContextMenu(
                     onClick = onCopy,
                 ),
             )
-            // Download = SAF export of the plaintext, which only exists once the
-            // file is pinned/downloaded. For a non-offline file there are no
-            // local bytes to export (the row was a silent no-op), so only surface
-            // Download when the file is available offline.
+            // SAF export needs local plaintext — only available once pinned.
             if (isDownloaded) {
                 add(
                     BottomSheetAction(
