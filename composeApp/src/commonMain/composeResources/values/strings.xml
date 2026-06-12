@@ -227,7 +227,7 @@
     <string name="sync_status_downloading">Downloading</string>
     <string name="sync_status_download_failed">Download failed</string>
     <string name="sync_status_download_queued">Download queued</string>
-    <string name="sync_status_partially_offline">Partially offline</string>
+    <string name="sync_status_stale">Update available</string>
 
     <!-- Wave 3: multi-device sync status indicator (AC-006-100..107). -->
     <string name="sync_status_connecting">Connecting…</string>
