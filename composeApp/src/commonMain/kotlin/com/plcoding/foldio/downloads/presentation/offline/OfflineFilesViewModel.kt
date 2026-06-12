@@ -71,7 +71,16 @@ class OfflineFilesViewModel(
             OfflineFilesAction.OnBackClick -> viewModelScope.launch {
                 eventChannel.send(OfflineFilesEvent.NavigateBack)
             }
-            is OfflineFilesAction.OnRemoveClick -> evict(action.fileId)
+            is OfflineFilesAction.OnRemoveClick -> {
+                _state.update { it.copy(selectedRowForActions = null) }
+                evict(action.fileId)
+            }
+            is OfflineFilesAction.OnOverflowClick ->
+                _state.update { s ->
+                    s.copy(selectedRowForActions = s.files.firstOrNull { it.fileId == action.fileId })
+                }
+            OfflineFilesAction.DismissActionsSheet ->
+                _state.update { it.copy(selectedRowForActions = null) }
         }
     }
 

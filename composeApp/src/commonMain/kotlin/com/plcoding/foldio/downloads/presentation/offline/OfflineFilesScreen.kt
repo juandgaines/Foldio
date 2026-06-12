@@ -17,9 +17,13 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.DriveFileMove
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -34,8 +38,10 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.plcoding.foldio.core.designsystem.components.BottomSheetAction
 import com.plcoding.foldio.core.designsystem.components.BrowseTopBarVariant
 import com.plcoding.foldio.core.designsystem.components.FileTypeIcon
+import com.plcoding.foldio.core.designsystem.components.FoldioBottomSheet
 import com.plcoding.foldio.core.designsystem.components.FoldioBrowseTopBar
 import com.plcoding.foldio.core.designsystem.components.FoldioEmptyState
 import com.plcoding.foldio.core.designsystem.components.FoldioScaffold
@@ -44,11 +50,12 @@ import com.plcoding.foldio.core.designsystem.components.HorizontalSpacer
 import com.plcoding.foldio.core.designsystem.theme.extended
 import com.plcoding.foldio.core.presentation.util.formatFileSize
 import foldio.composeapp.generated.resources.Res
+import foldio.composeapp.generated.resources.offline_files_actions_a11y
 import foldio.composeapp.generated.resources.offline_files_available
 import foldio.composeapp.generated.resources.offline_files_badge_a11y
 import foldio.composeapp.generated.resources.offline_files_empty_subtitle
 import foldio.composeapp.generated.resources.offline_files_empty_title
-import foldio.composeapp.generated.resources.offline_files_remove_a11y
+import foldio.composeapp.generated.resources.offline_files_remove_action
 import foldio.composeapp.generated.resources.offline_files_row_a11y
 import foldio.composeapp.generated.resources.offline_files_title
 import org.jetbrains.compose.resources.stringResource
@@ -113,7 +120,58 @@ fun OfflineFilesScreen(
                 }
             }
         }
+
+        state.selectedRowForActions?.let { row ->
+            OfflineFileActionsSheet(row = row, onAction = onAction)
+        }
     }
+}
+
+/**
+ * #146/#261: kebab actions sheet for an offline row. Only "Remove from offline"
+ * applies to a local cached copy — the server-side actions are shown disabled.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun OfflineFileActionsSheet(
+    row: OfflineFileRow,
+    onAction: (OfflineFilesAction) -> Unit,
+) {
+    val actions = listOf(
+        BottomSheetAction(
+            icon = Icons.Default.CloudOff,
+            label = stringResource(Res.string.offline_files_remove_action),
+            onClick = { onAction(OfflineFilesAction.OnRemoveClick(row.fileId)) },
+        ),
+        BottomSheetAction(icon = Icons.Default.Edit, label = "Rename", enabled = false, onClick = {}),
+        BottomSheetAction(
+            icon = Icons.AutoMirrored.Filled.DriveFileMove,
+            label = "Move",
+            enabled = false,
+            onClick = {},
+        ),
+        BottomSheetAction(
+            icon = Icons.Default.Delete,
+            label = "Delete",
+            isDestructive = true,
+            enabled = false,
+            onClick = {},
+        ),
+    )
+    FoldioBottomSheet(
+        onDismiss = { onAction(OfflineFilesAction.DismissActionsSheet) },
+        actions = actions,
+        header = {
+            Text(
+                text = row.displayName,
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+            )
+        },
+    )
 }
 
 /** Three placeholder rows while the first feed emission lands (no layout shift). */
@@ -145,8 +203,8 @@ private fun OfflineFileItem(
         row.displayName,
         metadata,
     )
-    val removeDescription =
-        stringResource(Res.string.offline_files_remove_a11y, row.displayName)
+    val actionsDescription =
+        stringResource(Res.string.offline_files_actions_a11y, row.displayName)
 
     Row(
         modifier = Modifier
@@ -176,14 +234,14 @@ private fun OfflineFileItem(
         HorizontalSpacer(width = 8.dp)
         // Green cloud-check badge (Figma 1650:10319) — STATUS only, no tap.
         OfflineBadge()
-        // ADDED: per-row evict/delete affordance (Figma is missing it).
+        // #146: row kebab → actions sheet (replaces the bare trash icon).
         IconButton(
-            onClick = { onAction(OfflineFilesAction.OnRemoveClick(row.fileId)) },
+            onClick = { onAction(OfflineFilesAction.OnOverflowClick(row.fileId)) },
             modifier = Modifier.size(24.dp),
         ) {
             Icon(
-                imageVector = Icons.Default.Delete,
-                contentDescription = removeDescription,
+                imageVector = Icons.Default.MoreVert,
+                contentDescription = actionsDescription,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(18.dp),
             )

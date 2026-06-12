@@ -717,6 +717,8 @@
     <string name="offline_files_row_a11y">%1$s, %2$s, available offline</string>
     <string name="offline_files_remove">Remove download</string>
     <string name="offline_files_remove_a11y">Remove offline copy of %1$s</string>
+    <string name="offline_files_actions_a11y">Actions for %1$s</string>
+    <string name="offline_files_remove_action">Remove from offline</string>
     <!-- Phase 6c (PR #126-4): feed-level failure snackbar so the screen doesn't
          silently hang on the loading skeleton when the downloads flow throws. -->
     <string name="offline_files_feed_error">Couldn't load offline files. Please try again.</string>
