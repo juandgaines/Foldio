@@ -249,15 +249,21 @@ class HomeViewModel(
                 // Issue #275: SAF save-as export backgrounds the app. Suppress
                 // the auto-lock re-lock for this app-initiated round-trip.
                 chooserActivityCoordinator.onChooserLaunched()
-                when (
-                    externalEditor.download(
-                        fileId = item.id,
-                        versionId = versionId,
-                        displayName = item.name,
-                        mimeType = mimeType,
-                        plaintextSize = plaintextSize,
-                    )
-                ) {
+                val result = externalEditor.download(
+                    fileId = item.id,
+                    versionId = versionId,
+                    displayName = item.name,
+                    mimeType = mimeType,
+                    plaintextSize = plaintextSize,
+                )
+                if (result != DownloadLaunchResult.LAUNCHED) {
+                    // No hand-off happened (CANCELLED/FAILED) — the app never
+                    // backgrounded, so the one-shot onForeground clear will never
+                    // fire. Lower the flag now so a later real background still
+                    // re-locks the vault (#279 review).
+                    chooserActivityCoordinator.onChooserResultConsumed()
+                }
+                when (result) {
                     DownloadLaunchResult.LAUNCHED -> Unit
                     DownloadLaunchResult.CANCELLED -> Unit
                     DownloadLaunchResult.FAILED ->
@@ -387,15 +393,21 @@ class HomeViewModel(
                 // backgrounds Foldio. Suppress the auto-lock re-lock for this
                 // app-initiated round-trip (one-shot clear on return).
                 chooserActivityCoordinator.onChooserLaunched()
-                when (
-                    externalEditor.view(
-                        fileId = item.id,
-                        versionId = currentVersionId,
-                        displayName = item.name,
-                        mimeType = item.mimeType ?: HOME_DEFAULT_VIEW_MIME_TYPE,
-                        plaintextSize = item.sizeBytes ?: 0L,
-                    )
-                ) {
+                val result = externalEditor.view(
+                    fileId = item.id,
+                    versionId = currentVersionId,
+                    displayName = item.name,
+                    mimeType = item.mimeType ?: HOME_DEFAULT_VIEW_MIME_TYPE,
+                    plaintextSize = item.sizeBytes ?: 0L,
+                )
+                if (result != com.plcoding.foldio.externaledit.domain.ViewLaunchResult.LAUNCHED) {
+                    // No hand-off happened (NO_APP/FAILED) — the app never
+                    // backgrounded, so the one-shot onForeground clear will never
+                    // fire. Lower the flag now so a later real background still
+                    // re-locks the vault (#279 review).
+                    chooserActivityCoordinator.onChooserResultConsumed()
+                }
+                when (result) {
                     com.plcoding.foldio.externaledit.domain.ViewLaunchResult.LAUNCHED -> Unit
                     com.plcoding.foldio.externaledit.domain.ViewLaunchResult.NO_APP ->
                         dispatch(

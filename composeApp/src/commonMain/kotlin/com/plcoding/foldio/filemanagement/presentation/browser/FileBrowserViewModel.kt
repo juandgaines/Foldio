@@ -1274,15 +1274,21 @@ class FileBrowserViewModel(
                 // AutoLockController suppresses the re-lock; the one-shot clear
                 // in onForeground lowers it on return (no result callback here).
                 chooserActivityCoordinator.onChooserLaunched()
-                when (
-                    externalEditor.download(
-                        fileId = item.id,
-                        versionId = versionId,
-                        displayName = item.name,
-                        mimeType = mimeType,
-                        plaintextSize = plaintextSize,
-                    )
-                ) {
+                val result = externalEditor.download(
+                    fileId = item.id,
+                    versionId = versionId,
+                    displayName = item.name,
+                    mimeType = mimeType,
+                    plaintextSize = plaintextSize,
+                )
+                if (result != com.plcoding.foldio.externaledit.domain.DownloadLaunchResult.LAUNCHED) {
+                    // No hand-off happened (CANCELLED/FAILED) — the app never
+                    // backgrounded, so the one-shot onForeground clear will never
+                    // fire. Lower the flag now so a later real background still
+                    // re-locks the vault (#279 review).
+                    chooserActivityCoordinator.onChooserResultConsumed()
+                }
+                when (result) {
                     com.plcoding.foldio.externaledit.domain.DownloadLaunchResult.LAUNCHED -> Unit
                     com.plcoding.foldio.externaledit.domain.DownloadLaunchResult.CANCELLED -> Unit
                     com.plcoding.foldio.externaledit.domain.DownloadLaunchResult.FAILED ->
@@ -1561,15 +1567,21 @@ class FileBrowserViewModel(
                 // re-lock on return; the one-shot clear in onForeground lowers
                 // it (this is a fire-and-forget Intent with no result callback).
                 chooserActivityCoordinator.onChooserLaunched()
-                when (
-                    externalEditor.edit(
-                        fileId = item.id,
-                        versionId = versionId,
-                        displayName = item.name,
-                        mimeType = item.mimeType ?: DEFAULT_EDIT_MIME_TYPE,
-                        plaintextSize = item.sizeBytes ?: 0L,
-                    )
-                ) {
+                val result = externalEditor.edit(
+                    fileId = item.id,
+                    versionId = versionId,
+                    displayName = item.name,
+                    mimeType = item.mimeType ?: DEFAULT_EDIT_MIME_TYPE,
+                    plaintextSize = item.sizeBytes ?: 0L,
+                )
+                if (result != EditLaunchResult.LAUNCHED) {
+                    // No hand-off happened (NO_APP/FAILED) — the app never
+                    // backgrounded, so the one-shot onForeground clear will never
+                    // fire. Lower the flag now so a later real background still
+                    // re-locks the vault (#279 review).
+                    chooserActivityCoordinator.onChooserResultConsumed()
+                }
+                when (result) {
                     EditLaunchResult.LAUNCHED -> Unit // editor opened; nothing to show.
                     EditLaunchResult.NO_APP -> eventChannel.send(
                         FileBrowserEvent.ShowError(
