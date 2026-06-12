@@ -1,6 +1,6 @@
 # Deviation 004 — File preview delegated to third-party apps
 
-**Status:** Active (since 2026-06-02)
+**Status:** Active (since 2026-06-02; scope narrowed 2026-06-12 — see Decision)
 **Supersedes:** `docs/spec-sections/004-file-preview-spec.md`
 **Related ADRs:** ADR-020 (External Edit via SAF DocumentsProvider), ADR-022 (Download vs View cache)
 **Filed by:** W5' Preview pivot + Conflict UI work (PR #198)
@@ -14,7 +14,9 @@ The W5' wave was the first time this surface entered active implementation. Duri
 
 ## Decision
 
-Foldio does **not** ship an in-app preview surface. All file-open actions — whether from Home/Recents/FileBrowser single-tap on a file, the Versions screen's View action, or the Versions screen's Download action — delegate to the platform handler via the `ExternalEditor` interface (now: `edit()` + `view()` + `download()`).
+Foldio does **not** ship an in-app preview surface. File-open actions delegate to the platform handler via the `ExternalEditor` interface (now: `edit()` + `view()` + `download()`).
+
+> **Scope narrowed 2026-06-12 (#181).** Home/Recents single-tap **no longer delegates** — it now navigates to the file's containing folder in **Files** (`NavigateToFile` / `NavigateToItem` → `FileBrowserRoute(openParentId)`). The delegation under this deviation now applies to: **FileBrowser single-tap** on a file, the Versions screen's **View** action, and the Versions screen's **Download** action. External Edit remains reachable on Home/Recents via the long-press actions sheet.
 
 On Android: `ACTION_VIEW` intent over a SAF DocumentsProvider URI (read-only grant, no `FLAG_SUPPORTS_WRITE`) for `view()`; SAF `ACTION_CREATE_DOCUMENT` save-as flow for `download()`. The provider streams plaintext via the cache-hit path or the R5.4 decrypt-on-download path with per-version DEK unwrap (ADR-023). Past versions use a composite doc-id `"$fileId#$versionId"` so the provider resolves the requested version, not always current.
 
