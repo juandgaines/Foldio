@@ -1215,6 +1215,8 @@ internal fun homeVm(
         com.plcoding.foldio.filemanagement.domain.clipboard.InMemoryCopyClipboard(),
     externalEditor: com.plcoding.foldio.externaledit.domain.ExternalEditor =
         com.plcoding.foldio.externaledit.fakes.FakeExternalEditor(),
+    chooserActivityCoordinator: com.plcoding.foldio.auth.domain.ChooserActivityCoordinator =
+        com.plcoding.foldio.auth.domain.ChooserActivityCoordinator(),
 ): HomeViewModel = HomeViewModel(
     homeRepository = homeRepository,
     networkObserver = networkObserver,
@@ -1224,4 +1226,5 @@ internal fun homeVm(
     downloadRepository = downloadRepository,
     copyClipboard = copyClipboard,
     externalEditor = externalEditor,
+    chooserActivityCoordinator = chooserActivityCoordinator,
 )

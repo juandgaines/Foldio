@@ -1269,6 +1269,11 @@ class FileBrowserViewModel(
         val plaintextSize = item.sizeBytes ?: 0L
         viewModelScope.launch {
             try {
+                // Issue #275: SAF "Save as" export backgrounds the app for an
+                // app-initiated operation. Raise the chooser-in-flight flag so
+                // AutoLockController suppresses the re-lock; the one-shot clear
+                // in onForeground lowers it on return (no result callback here).
+                chooserActivityCoordinator.onChooserLaunched()
                 when (
                     externalEditor.download(
                         fileId = item.id,
@@ -1550,6 +1555,12 @@ class FileBrowserViewModel(
                 // Review S2: react to the launch result — a missing editor app
                 // (NO_APP) or any other launch failure (FAILED) gets a snackbar
                 // instead of silently clearing the gating.
+                // Issue #275: external Edit (ACTION_EDIT) hands off to another
+                // app and backgrounds Foldio. Raise the chooser-in-flight flag
+                // immediately before the launch so AutoLockController skips the
+                // re-lock on return; the one-shot clear in onForeground lowers
+                // it (this is a fire-and-forget Intent with no result callback).
+                chooserActivityCoordinator.onChooserLaunched()
                 when (
                     externalEditor.edit(
                         fileId = item.id,

@@ -69,6 +69,14 @@ internal class FileVersionsViewModel(
     private val networkObserver: NetworkObserver,
     private val externalEditor: ExternalEditor,
     private val fileRepository: FileRepository,
+    /**
+     * Issue #275 — past-version View and SAF Download both hand off to another
+     * app / the SAF picker, backgrounding Foldio. Raising
+     * [com.plcoding.foldio.auth.domain.ChooserActivityCoordinator] before the
+     * launch makes [com.plcoding.foldio.auth.data.AutoLockController] suppress
+     * the auto-lock re-lock for that round-trip (one-shot clear on return).
+     */
+    private val chooserActivityCoordinator: com.plcoding.foldio.auth.domain.ChooserActivityCoordinator,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(
@@ -310,6 +318,10 @@ internal class FileVersionsViewModel(
         val mimeType = item?.mimeType ?: DEFAULT_VIEW_MIME_TYPE
         val displayName = item?.name ?: fileName
         try {
+            // Issue #275: past-version View hands off to another app and
+            // backgrounds Foldio. Suppress the auto-lock re-lock for this
+            // app-initiated round-trip (one-shot clear on return).
+            chooserActivityCoordinator.onChooserLaunched()
             when (
                 externalEditor.view(
                     fileId = fileId,
@@ -368,6 +380,9 @@ internal class FileVersionsViewModel(
         // the current version, for naming consistency across the list.
         val displayName = versionedDisplayName(originalName, version.versionNumber)
         try {
+            // Issue #275: past-version SAF save-as export backgrounds the app.
+            // Suppress the auto-lock re-lock for this app-initiated round-trip.
+            chooserActivityCoordinator.onChooserLaunched()
             when (
                 externalEditor.download(
                     fileId = fileId,

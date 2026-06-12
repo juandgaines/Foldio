@@ -154,6 +154,34 @@ class AutoLockControllerTest {
     }
 
     @Test
+    fun `fire-and-forget external launch clears the flag on return without a result callback`() = runTest {
+        // Issue #275: external Edit/View, SAF download, Share are fire-and-forget
+        // Intents with NO result callback to lower the flag. The one-shot clear
+        // in onForeground must lower the flag on return so the NEXT real
+        // background re-locks — WITHOUT the caller ever invoking
+        // onChooserResultConsumed().
+        val lifecycle = FakeAppLifecycleObserver(initial = true)
+        val vault = FakeMasterKeyVault().apply { set(masterKey()) }
+        val coordinator = ChooserActivityCoordinator()
+        controller(lifecycle, vault, AutoLockTimeout.IMMEDIATE, now = { 0L }, coordinator = coordinator)
+        runCurrent()
+
+        // App-initiated external launch raises the flag (e.g. externalEditor.edit).
+        coordinator.onChooserLaunched()
+        lifecycle.setInForeground(false) // external app takes foreground → suppressed
+        runCurrent()
+        lifecycle.setInForeground(true) // user returns to Foldio → one-shot clear
+        runCurrent()
+        assertEquals(0, vault.clearCallCount) // the handoff round-trip did NOT lock
+        assertEquals(false, coordinator.isChooserInFlight) // flag lowered without a callback
+
+        // A subsequent REAL background (Home button) re-locks under IMMEDIATE.
+        lifecycle.setInForeground(false)
+        runCurrent()
+        assertEquals(1, vault.clearCallCount)
+    }
+
+    @Test
     fun `cold-start initial background does not lock before any foreground`() = runTest {
         // Lifecycle starts backgrounded (no scene shown yet). The seenForeground
         // guard must prevent treating process launch as a background even under

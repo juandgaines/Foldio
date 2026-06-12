@@ -70,6 +70,14 @@ class HomeViewModel(
      * legacy navigation behavior.
      */
     private val externalEditor: com.plcoding.foldio.externaledit.domain.ExternalEditor,
+    /**
+     * Issue #275 — external View (single-tap open) and SAF Download both hand
+     * off to another app / the SAF picker, backgrounding Foldio. Raising
+     * [com.plcoding.foldio.auth.domain.ChooserActivityCoordinator] before the
+     * launch makes [com.plcoding.foldio.auth.data.AutoLockController] suppress
+     * the auto-lock re-lock for that round-trip (one-shot clear on return).
+     */
+    private val chooserActivityCoordinator: com.plcoding.foldio.auth.domain.ChooserActivityCoordinator,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(HomeState())
@@ -238,6 +246,9 @@ class HomeViewModel(
         val plaintextSize = item.sizeBytes ?: 0L
         viewModelScope.launch {
             try {
+                // Issue #275: SAF save-as export backgrounds the app. Suppress
+                // the auto-lock re-lock for this app-initiated round-trip.
+                chooserActivityCoordinator.onChooserLaunched()
                 when (
                     externalEditor.download(
                         fileId = item.id,
@@ -372,6 +383,10 @@ class HomeViewModel(
         }
         viewModelScope.launch {
             try {
+                // Issue #275: external View hands off to another app and
+                // backgrounds Foldio. Suppress the auto-lock re-lock for this
+                // app-initiated round-trip (one-shot clear on return).
+                chooserActivityCoordinator.onChooserLaunched()
                 when (
                     externalEditor.view(
                         fileId = item.id,

@@ -80,6 +80,7 @@ class RecentsViewModelTest {
             downloadRepository = downloadRepository,
             copyClipboard = copyClipboard,
             externalEditor = externalEditor,
+            chooserActivityCoordinator = com.plcoding.foldio.auth.domain.ChooserActivityCoordinator(),
         )
         return Triple(vm, repository, downloadRepository)
     }
@@ -120,6 +121,7 @@ class RecentsViewModelTest {
             downloadRepository = FakeDownloadRepositoryForRecents(),
             copyClipboard = com.plcoding.foldio.filemanagement.domain.clipboard.InMemoryCopyClipboard(),
             externalEditor = fakeEditor,
+            chooserActivityCoordinator = com.plcoding.foldio.auth.domain.ChooserActivityCoordinator(),
         )
         val item = sampleItem(id = "id-1", parentId = "folder-abc")
 
@@ -143,6 +145,7 @@ class RecentsViewModelTest {
             downloadRepository = FakeDownloadRepositoryForRecents(),
             copyClipboard = com.plcoding.foldio.filemanagement.domain.clipboard.InMemoryCopyClipboard(),
             externalEditor = fakeEditor,
+            chooserActivityCoordinator = com.plcoding.foldio.auth.domain.ChooserActivityCoordinator(),
         )
         val folder = sampleItem(
             id = "folder-1",
