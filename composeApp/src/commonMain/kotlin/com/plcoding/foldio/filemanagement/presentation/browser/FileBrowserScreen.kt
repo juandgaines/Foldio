@@ -170,8 +170,8 @@ import com.plcoding.foldio.filemanagement.domain.Item
 import com.plcoding.foldio.filemanagement.domain.FileType
 import com.plcoding.foldio.filemanagement.domain.SortBy
 import com.plcoding.foldio.filemanagement.domain.SortOrder
+import com.plcoding.foldio.core.presentation.util.resolveRowSyncStatus
 import com.plcoding.foldio.filemanagement.presentation.util.formatFileMetadata
-import com.plcoding.foldio.filemanagement.presentation.util.resolveRowSyncStatus
 import kotlinx.coroutines.flow.Flow
 
 /**

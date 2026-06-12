@@ -13,9 +13,6 @@ import com.plcoding.foldio.core.domain.util.onFailure
 import com.plcoding.foldio.core.domain.util.onSuccess
 import com.plcoding.foldio.core.presentation.filepicker.PickResult
 import com.plcoding.foldio.core.presentation.filepicker.PickedFile
-import com.plcoding.foldio.core.designsystem.components.ItemDownloadFacet
-import com.plcoding.foldio.core.designsystem.components.ItemSyncFacet
-import com.plcoding.foldio.core.designsystem.components.resolveItemSyncStatus
 import com.plcoding.foldio.conflicts.domain.ConflictRepository
 import com.plcoding.foldio.downloads.domain.DownloadRepository
 import com.plcoding.foldio.auth.domain.ChooserActivityCoordinator
@@ -31,8 +28,9 @@ import com.plcoding.foldio.filemanagement.domain.FileType
 import com.plcoding.foldio.filemanagement.domain.SortBy
 import com.plcoding.foldio.filemanagement.domain.SortOrder
 import com.plcoding.foldio.core.presentation.util.UiText
+import com.plcoding.foldio.core.presentation.util.buildItemSyncStatusMap
+import com.plcoding.foldio.core.presentation.util.toDownloadFacet
 import com.plcoding.foldio.filemanagement.presentation.util.toDispatchedUiText
-import com.plcoding.foldio.filemanagement.presentation.util.toDownloadFacet
 import com.plcoding.foldio.sync.domain.SyncEvent
 import com.plcoding.foldio.sync.domain.SyncRepository
 import com.plcoding.foldio.sync.domain.SyncStatus
@@ -1636,60 +1634,22 @@ class FileBrowserViewModel(
                 .filter { it.state == DownloadState.COMPLETED }
                 .map { it.fileId }
                 .toSet()
-            // #277-B item 4: every fileId with a live conflict row → CONFLICT.
-            val conflictedIds = conflicts.asSequence().map { it.fileId }.toSet()
 
-            // #197 / #277-B / #281 — resolve one badge per tracked id (Activity →
-            // Freshness → Offline readiness). The union of download-tracked,
-            // conflicted, and refreshing ids is what we can resolve here; items
-            // with none of these get their badge resolved at the row
-            // (offline-unreachable fallback).
-            val syncStatusByItemId =
-                (statuses.map { it.fileId }.toSet() + conflictedIds + refreshingIds)
-                .associateWith { fileId ->
-                    val downloadFacet = statuses
-                        .firstOrNull { it.fileId == fileId }
-                        ?.state?.toDownloadFacet()
-                        ?: ItemDownloadFacet.NONE
-                    // Sync/upload facet (Activity-tier — wins over the download
-                    // facet per the priority walk):
-                    //  - a live conflict row maps to CONFLICT (the sync engine's
-                    //    authoritative per-item conflict signal, #277-B item 4);
-                    //  - #281: a pinned file refreshing to a NEW version maps to
-                    //    SYNCING. Its `downloads` row stays COMPLETED (old version
-                    //    readable offline), so without `observeRefreshingFileIds`
-                    //    the badge would stay green AVAILABLE through the refresh.
-                    //    CONFLICT outranks an in-flight refresh.
-                    //
-                    // TODO(#277-B items 2 & 3 — upload side, distinct from #281):
-                    // a new-version UPLOAD of an already-cached file should surface
-                    // SYNCING and a failed upload ERROR. Both need an OBSERVABLE
-                    // per-fileId upload-activity feed. None exists today:
-                    // `UploadProgressObserver.observeActivity()` /
-                    // `UploadTerminalEvent` are keyed by `uploadId`+`displayName`
-                    // only (no `fileId`), and the only place that carries the
-                    // `fileId`↔`baseVersionId` linkage that distinguishes
-                    // new-file from new-version uploads — `PendingUpload` via
-                    // `PendingUploadQuery` — exposes only non-reactive `suspend`
-                    // lookups. Fabricating a displayName-based join would be
-                    // unreliable (two files can share a name), so these two
-                    // upload-side facets are intentionally left at NONE until a
-                    // durable `Flow<List<PendingUpload>>` (keyed by fileId,
-                    // carrying baseVersionId + activity status) lands (#280). The
-                    // download-side half of item 3 (failed DOWNLOAD →
-                    // DOWNLOAD_FAILED) is already wired via `toDownloadFacet`.
-                    val syncFacet = when {
-                        fileId in conflictedIds -> ItemSyncFacet.CONFLICT
-                        fileId in refreshingIds -> ItemSyncFacet.SYNCING
-                        else -> ItemSyncFacet.NONE
-                    }
-                    resolveItemSyncStatus(
-                        downloadFacet = downloadFacet,
-                        syncFacet = syncFacet,
-                        // TODO(#197): emit STALE once the sync engine exposes a freshness signal.
-                        isStale = false,
-                    )
-                }
+            // #197 / #277-B / #281 — #274 review: the badge-priority projection
+            // lives in ONE place ([buildItemSyncStatusMap]); this VM keeps only
+            // the thin repo wiring. Files does NOT observe
+            // `observeOfflineAvailableItems`, so `offlineAvailableIds` is empty
+            // here — offline readiness already flows through the COMPLETED
+            // download rows in `downloadFacetById`. The resolved key set is the
+            // union of download-tracked + conflicted + refreshing ids; items with
+            // none of these get their badge resolved at the row instead
+            // (offline-unreachable fallback via `resolveRowSyncStatus`).
+            val syncStatusByItemId = buildItemSyncStatusMap(
+                offlineAvailableIds = emptySet(),
+                downloadFacetById = statuses.associate { it.fileId to it.state.toDownloadFacet() },
+                conflictFileIds = conflicts.map { it.fileId }.toSet(),
+                refreshingFileIds = refreshingIds,
+            )
             completedIds to syncStatusByItemId
         }
             .distinctUntilChanged()

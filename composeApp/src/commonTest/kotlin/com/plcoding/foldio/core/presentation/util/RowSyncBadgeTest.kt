@@ -1,4 +1,4 @@
-package com.plcoding.foldio.filemanagement.presentation.util
+package com.plcoding.foldio.core.presentation.util
 
 import com.plcoding.foldio.core.designsystem.components.ItemSyncStatus
 import kotlin.test.Test

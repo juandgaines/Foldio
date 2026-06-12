@@ -5,13 +5,12 @@ import androidx.lifecycle.viewModelScope
 import androidx.paging.PagingData
 import androidx.paging.cachedIn
 import com.plcoding.foldio.core.data.network.NetworkObserver
-import com.plcoding.foldio.core.designsystem.components.ItemDownloadFacet
-import com.plcoding.foldio.core.designsystem.components.ItemSyncFacet
-import com.plcoding.foldio.core.designsystem.components.resolveItemSyncStatus
 import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.Result
 import com.plcoding.foldio.core.domain.util.onFailure
 import com.plcoding.foldio.core.domain.util.onSuccess
+import com.plcoding.foldio.core.presentation.util.buildItemSyncStatusMap
+import com.plcoding.foldio.core.presentation.util.toDownloadFacet
 import com.plcoding.foldio.downloads.domain.DownloadRepository
 import com.plcoding.foldio.filemanagement.domain.FileRepository
 import com.plcoding.foldio.filemanagement.domain.FileType
@@ -19,7 +18,6 @@ import com.plcoding.foldio.filemanagement.domain.Item
 import com.plcoding.foldio.filemanagement.domain.clipboard.CopyClipboard
 import com.plcoding.foldio.filemanagement.presentation.browser.ClipboardItem
 import com.plcoding.foldio.filemanagement.presentation.util.toDispatchedUiText
-import com.plcoding.foldio.filemanagement.presentation.util.toDownloadFacet
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
@@ -157,35 +155,14 @@ class RecentsViewModel(
             // row stays COMPLETED, so this is the only source that sees the refresh.
             downloadRepository.observeRefreshingFileIds(),
         ) { offlineItems, downloads, conflicts, refreshingIds ->
-            val downloadFacetById: Map<String, ItemDownloadFacet> = downloads
-                .associate { it.fileId to it.state.toDownloadFacet() }
-            val offlineCompletedIds: Set<String> = offlineItems.map { it.id }.toSet()
-            // #277-B item 4: every fileId with a live conflict row → CONFLICT.
-            val conflictedIds: Set<String> = conflicts.map { it.fileId }.toSet()
-
-            (downloadFacetById.keys + offlineCompletedIds + conflictedIds + refreshingIds)
-                .associateWith { id ->
-                    val facet = downloadFacetById[id]
-                        ?: if (id in offlineCompletedIds) {
-                            ItemDownloadFacet.COMPLETED
-                        } else {
-                            ItemDownloadFacet.NONE
-                        }
-                    resolveItemSyncStatus(
-                        downloadFacet = facet,
-                        // Activity-tier sync facet. CONFLICT outranks an in-flight
-                        // refresh; #281: a pinned file refreshing to a new version
-                        // → SYNCING, which wins over its COMPLETED→AVAILABLE
-                        // offline readiness so the row shows Syncing for the refresh.
-                        syncFacet = when {
-                            id in conflictedIds -> ItemSyncFacet.CONFLICT
-                            id in refreshingIds -> ItemSyncFacet.SYNCING
-                            else -> ItemSyncFacet.NONE
-                        },
-                        // TODO(#197): emit STALE once the sync engine exposes a freshness signal.
-                        isStale = false,
-                    )
-                }
+            // #274 review — the badge-priority projection lives in ONE place
+            // ([buildItemSyncStatusMap]); this VM keeps only the thin repo wiring.
+            buildItemSyncStatusMap(
+                offlineAvailableIds = offlineItems.map { it.id }.toSet(),
+                downloadFacetById = downloads.associate { it.fileId to it.state.toDownloadFacet() },
+                conflictFileIds = conflicts.map { it.fileId }.toSet(),
+                refreshingFileIds = refreshingIds,
+            )
         }
             .onEach { map -> _state.update { it.copy(syncStatusByItemId = map) } }
             .launchIn(viewModelScope)

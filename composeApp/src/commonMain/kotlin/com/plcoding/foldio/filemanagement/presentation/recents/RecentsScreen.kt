@@ -49,9 +49,9 @@ import com.plcoding.foldio.core.designsystem.components.PaginationFooterState
 import com.plcoding.foldio.filemanagement.domain.FileType
 import com.plcoding.foldio.filemanagement.domain.Item
 import com.plcoding.foldio.core.presentation.util.formatRelativeTime
+import com.plcoding.foldio.core.presentation.util.resolveRowSyncStatus
 import com.plcoding.foldio.filemanagement.presentation.util.RecentSection
 import com.plcoding.foldio.filemanagement.presentation.util.categorizeByTime
-import com.plcoding.foldio.filemanagement.presentation.util.resolveRowSyncStatus
 import foldio.composeapp.generated.resources.Res
 import foldio.composeapp.generated.resources.recents_empty_message
 import foldio.composeapp.generated.resources.recents_error_message
