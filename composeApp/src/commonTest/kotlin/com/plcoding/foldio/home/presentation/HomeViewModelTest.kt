@@ -647,27 +647,10 @@ class HomeViewModelTest {
         job.cancel()
     }
 
-    @Test
-    fun `OnItemShareClick emits ShowShareNotYetSnackbar`() = runTest {
-        val item = sampleItem()
-        val vm = homeVm(
-            homeRepository = FakeHomeRepository(
-                storageResult = Result.Success(sampleStorage()),
-                recentsResult = Result.Success(listOf(item)),
-            ),
-            networkObserver = FakeNetworkObserver(connected = true),
-            syncRepository = FakeSyncRepository(SyncStatus.SYNCED),
-            sessionManager = FakeSessionManager(email = "jane@example.com"),
-        )
-        val job = subscribe(vm, this)
-        advanceUntilIdle()
-
-        vm.onAction(HomeAction.OnItemShareClick(item))
-        advanceUntilIdle()
-
-        assertEquals(HomeEvent.ShowShareNotYetSnackbar, vm.events.first())
-        job.cancel()
-    }
+    // #262 — the Share row + OnItemShareClick action were removed from the
+    // Home action sheet (future-wave no-op everywhere; not in the Figma sheet).
+    // The previous `OnItemShareClick emits ShowShareNotYetSnackbar` test was
+    // deleted along with the action.
 
     // --- Phase 6c device triage — issue #3 ----------------------------------
     //

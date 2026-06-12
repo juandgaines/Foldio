@@ -362,19 +362,10 @@ class RecentsViewModelTest {
         eventDeferred.join()
     }
 
-    @Test
-    fun `OnItemShareClick emits ShowShareNotYetSnackbar`() = runTest(dispatcher) {
-        val item = sampleItem(id = "i1", parentId = "p1")
-        val (vm, _, _) = viewModel()
-
-        val eventDeferred = launch {
-            val event = vm.events.first()
-            assertEquals(RecentsEvent.ShowShareNotYetSnackbar, event)
-        }
-        vm.onAction(RecentsAction.OnItemShareClick(item))
-        dispatcher.scheduler.advanceUntilIdle()
-        eventDeferred.join()
-    }
+    // #262 — the Share row + OnItemShareClick action were removed from the
+    // Recents action sheet (future-wave no-op everywhere; not in the Figma
+    // sheet). The previous `OnItemShareClick emits ShowShareNotYetSnackbar`
+    // test was deleted along with the action.
 
     @Test
     fun `isOffline mirrors network observer transitions`() = runTest(dispatcher) {

@@ -58,8 +58,6 @@ sealed interface HomeAction {
     data class OnItemMoveClick(val item: Item) : HomeAction
     /** Sheet "Edit" row — deferred on Home (External-Edit download-gating lives in FileBrowser). */
     data class OnItemEditClick(val item: Item) : HomeAction
-    /** Sheet "Share" row — future wave everywhere; surfaces an info snackbar. */
-    data class OnItemShareClick(val item: Item) : HomeAction
 
     // PR #63 fix-loop-2 additions
     /** Tap on the top-bar avatar — opens the account / settings surface. */
