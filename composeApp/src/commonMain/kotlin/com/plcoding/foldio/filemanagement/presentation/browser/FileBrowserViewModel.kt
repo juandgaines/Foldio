@@ -269,8 +269,10 @@ class FileBrowserViewModel(
         sortOrderFlow,
         kindFilterFlow,
         _isTwoPane,
-    ) { parentId, sortBy, sortOrder, kindFilter, isTwoPane ->
-        PagedQuery(parentId, sortBy, sortOrder, kindFilter, filesOnly = isTwoPane)
+    ) { parentId, sortBy, sortOrder, kindFilter, _ ->
+        // #148: single-pane everywhere — folders are always shown in the mixed
+        // list, never filtered out (the tablet folders-only content pane is gone).
+        PagedQuery(parentId, sortBy, sortOrder, kindFilter, filesOnly = false)
     }
         .distinctUntilChanged()
         .flatMapLatest { query ->
