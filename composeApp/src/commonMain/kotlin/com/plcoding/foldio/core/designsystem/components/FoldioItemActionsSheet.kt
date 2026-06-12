@@ -271,13 +271,16 @@ private fun actionsForKind(
         )
         add(BottomSheetAction(icon = Icons.Filled.FileCopy, label = copyLabel, onClick = onCopy))
         if (kind is ItemActionsKind.File) {
-            add(
-                BottomSheetAction(
-                    icon = Icons.Filled.Download,
-                    label = downloadLabel,
-                    onClick = onDownload,
-                ),
-            )
+            // SAF export needs local plaintext — only available once pinned.
+            if (isAvailableOffline) {
+                add(
+                    BottomSheetAction(
+                        icon = Icons.Filled.Download,
+                        label = downloadLabel,
+                        onClick = onDownload,
+                    ),
+                )
+            }
             // W5' preview pivot — the pin-to-cache affordance. #288: when the
             // file is already pinned (available offline) it flips to "Remove
             // from offline" (evict) so a single row toggles both directions.

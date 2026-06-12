@@ -1898,16 +1898,16 @@ private fun FileContextMenu(
                     onClick = onCopy,
                 ),
             )
-            add(
-                BottomSheetAction(
-                    icon = Icons.Default.Download,
-                    label = "Download",
-                    // W5' preview pivot — kebab Download is SAF export. Folder rows and
-                    // version-less files (offline-only stubs) aren't downloadable.
-                    enabled = item.type != FileType.FOLDER && item.currentVersionId != null,
-                    onClick = onDownload,
-                ),
-            )
+            // SAF export needs local plaintext — only available once pinned.
+            if (isDownloaded) {
+                add(
+                    BottomSheetAction(
+                        icon = Icons.Default.Download,
+                        label = "Download",
+                        onClick = onDownload,
+                    ),
+                )
+            }
             // W5' preview pivot — "Available offline" pins to the internal
             // download_cipher_cache/. Distinct from Download (SAF export).
             // #288: a pinned (downloaded) file flips this to "Remove from
