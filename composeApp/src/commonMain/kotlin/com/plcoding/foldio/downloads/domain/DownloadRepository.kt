@@ -23,6 +23,26 @@ interface DownloadRepository {
     fun observeDownloads(): Flow<List<DownloadStatus>>
 
     /**
+     * Reactive set of `fileId`s with an in-flight *pinned refresh* (issue #281).
+     *
+     * A pinned-for-offline file that is refreshing to a newer server version
+     * keeps its `downloads` row at COMPLETED (the OLD version stays readable
+     * offline) and tracks the in-flight refresh in a SEPARATE `refresh_budget`
+     * table. [observeDownloads] therefore never sees the refresh — the row never
+     * leaves COMPLETED — so the badge would stay green "Available" the whole time.
+     *
+     * This flow exposes that otherwise-invisible window: a `fileId` is in the set
+     * while its proactive refresh is PENDING (queued/running) and drops out when
+     * the refresh completes (the row is marked DONE / removed). The Files / Home /
+     * Recents ViewModels fold this into their per-item facet map and map any
+     * member to [com.plcoding.foldio.core.designsystem.components.ItemSyncFacet.SYNCING]
+     * — an Activity-tier facet that wins over the COMPLETED→AVAILABLE offline
+     * readiness, so the row shows Syncing for the duration of the refresh:
+     * Available → (refresh enqueued) Syncing → (done) Available.
+     */
+    fun observeRefreshingFileIds(): Flow<Set<String>>
+
+    /**
      * Queue [fileId] (at [versionId]) for offline download. Idempotent: a file
      * already queued/downloading/completed is a no-op success. Fetches
      * ciphertext and stores it at rest (ADR-019); progress surfaces in the

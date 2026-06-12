@@ -21,6 +21,9 @@ class FakeDownloadRepository(
 
     private val downloads = MutableStateFlow(initial)
 
+    /** #281 — set of fileIds with an in-flight pinned refresh; tests drive via [emitRefreshing]. */
+    private val refreshingIds = MutableStateFlow<Set<String>>(emptySet())
+
     /** Args of every [queueDownload] call, in order: (fileId, versionId, displayName). */
     val queued = mutableListOf<Triple<String, String, String>>()
 
@@ -53,7 +56,14 @@ class FakeDownloadRepository(
         downloads.value = statuses
     }
 
+    /** #281 — push a new in-flight-refresh fileId set to all collectors. */
+    fun emitRefreshing(fileIds: Set<String>) {
+        refreshingIds.value = fileIds
+    }
+
     override fun observeDownloads(): Flow<List<DownloadStatus>> = downloads.asStateFlow()
+
+    override fun observeRefreshingFileIds(): Flow<Set<String>> = refreshingIds.asStateFlow()
 
     override suspend fun queueDownload(
         fileId: String,

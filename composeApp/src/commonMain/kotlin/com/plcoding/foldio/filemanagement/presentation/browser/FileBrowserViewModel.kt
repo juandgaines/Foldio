@@ -1628,7 +1628,10 @@ class FileBrowserViewModel(
         combine(
             downloadRepository.observeDownloads(),
             conflictRepository.observeConflicts(),
-        ) { statuses, conflicts ->
+            // #281: pinned files refreshing to a new version — their `downloads`
+            // row stays COMPLETED, so this is the only source that sees the refresh.
+            downloadRepository.observeRefreshingFileIds(),
+        ) { statuses, conflicts, refreshingIds ->
             val completedIds = statuses.asSequence()
                 .filter { it.state == DownloadState.COMPLETED }
                 .map { it.fileId }
@@ -1636,26 +1639,33 @@ class FileBrowserViewModel(
             // #277-B item 4: every fileId with a live conflict row → CONFLICT.
             val conflictedIds = conflicts.asSequence().map { it.fileId }.toSet()
 
-            // #197 / #277-B — resolve one badge per tracked id (Activity →
-            // Freshness → Offline readiness). The union of download-tracked and
-            // conflicted ids is what we can resolve here; items with neither get
-            // their badge resolved at the row (offline-unreachable fallback).
-            val syncStatusByItemId = (statuses.map { it.fileId }.toSet() + conflictedIds)
+            // #197 / #277-B / #281 — resolve one badge per tracked id (Activity →
+            // Freshness → Offline readiness). The union of download-tracked,
+            // conflicted, and refreshing ids is what we can resolve here; items
+            // with none of these get their badge resolved at the row
+            // (offline-unreachable fallback).
+            val syncStatusByItemId =
+                (statuses.map { it.fileId }.toSet() + conflictedIds + refreshingIds)
                 .associateWith { fileId ->
                     val downloadFacet = statuses
                         .firstOrNull { it.fileId == fileId }
                         ?.state?.toDownloadFacet()
                         ?: ItemDownloadFacet.NONE
-                    // Sync/upload facet: a live conflict row maps to CONFLICT
-                    // (the sync engine's authoritative per-item conflict signal,
-                    // #277-B item 4). CONFLICT is an Activity-tier facet, so it
-                    // wins over the download facet per the priority walk.
+                    // Sync/upload facet (Activity-tier — wins over the download
+                    // facet per the priority walk):
+                    //  - a live conflict row maps to CONFLICT (the sync engine's
+                    //    authoritative per-item conflict signal, #277-B item 4);
+                    //  - #281: a pinned file refreshing to a NEW version maps to
+                    //    SYNCING. Its `downloads` row stays COMPLETED (old version
+                    //    readable offline), so without `observeRefreshingFileIds`
+                    //    the badge would stay green AVAILABLE through the refresh.
+                    //    CONFLICT outranks an in-flight refresh.
                     //
-                    // TODO(#277-B items 2 & 3): a new-version upload of an
-                    // already-cached file should surface SYNCING, and a failed
-                    // upload of an existing file should surface ERROR. Both need
-                    // an OBSERVABLE per-fileId upload-activity feed. None exists
-                    // today: `UploadProgressObserver.observeActivity()` /
+                    // TODO(#277-B items 2 & 3 — upload side, distinct from #281):
+                    // a new-version UPLOAD of an already-cached file should surface
+                    // SYNCING and a failed upload ERROR. Both need an OBSERVABLE
+                    // per-fileId upload-activity feed. None exists today:
+                    // `UploadProgressObserver.observeActivity()` /
                     // `UploadTerminalEvent` are keyed by `uploadId`+`displayName`
                     // only (no `fileId`), and the only place that carries the
                     // `fileId`↔`baseVersionId` linkage that distinguishes
@@ -1663,15 +1673,15 @@ class FileBrowserViewModel(
                     // `PendingUploadQuery` — exposes only non-reactive `suspend`
                     // lookups. Fabricating a displayName-based join would be
                     // unreliable (two files can share a name), so these two
-                    // facets are intentionally left at NONE until a durable
-                    // `Flow<List<PendingUpload>>` (keyed by fileId, carrying
-                    // baseVersionId + activity status) lands. See the handoff gap
-                    // report. The download-side half of item 3 (failed DOWNLOAD →
+                    // upload-side facets are intentionally left at NONE until a
+                    // durable `Flow<List<PendingUpload>>` (keyed by fileId,
+                    // carrying baseVersionId + activity status) lands (#280). The
+                    // download-side half of item 3 (failed DOWNLOAD →
                     // DOWNLOAD_FAILED) is already wired via `toDownloadFacet`.
-                    val syncFacet = if (fileId in conflictedIds) {
-                        ItemSyncFacet.CONFLICT
-                    } else {
-                        ItemSyncFacet.NONE
+                    val syncFacet = when {
+                        fileId in conflictedIds -> ItemSyncFacet.CONFLICT
+                        fileId in refreshingIds -> ItemSyncFacet.SYNCING
+                        else -> ItemSyncFacet.NONE
                     }
                     resolveItemSyncStatus(
                         downloadFacet = downloadFacet,

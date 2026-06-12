@@ -8,6 +8,7 @@ import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.Result
 import com.plcoding.foldio.core.database.DownloadDao
 import com.plcoding.foldio.core.database.DownloadEntity
+import com.plcoding.foldio.core.database.RefreshBudgetDao
 import com.plcoding.foldio.downloads.domain.BackgroundDownloadScheduler
 import com.plcoding.foldio.downloads.domain.DownloadCacheStore
 import com.plcoding.foldio.downloads.domain.DownloadRepository
@@ -18,6 +19,7 @@ import com.plcoding.foldio.externaledit.domain.EditEnvelopeCacheStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlin.time.Clock
 import kotlin.uuid.ExperimentalUuidApi
@@ -54,6 +56,7 @@ import kotlin.uuid.Uuid
 internal class DownloadRepositoryImpl(
     private val apiService: DownloadApiService,
     private val downloadDao: DownloadDao,
+    private val refreshBudgetDao: RefreshBudgetDao,
     private val cacheStore: DownloadCacheStore,
     private val editEnvelopeCacheStore: EditEnvelopeCacheStore,
     private val editEnvelopeDao: EditEnvelopeDao,
@@ -65,6 +68,22 @@ internal class DownloadRepositoryImpl(
 
     override fun observeDownloads(): Flow<List<DownloadStatus>> =
         downloadDao.observeAll().map { rows -> rows.map { it.toDomain() } }
+
+    /**
+     * Issue #281 — the in-flight pinned-refresh window the `downloads` feed can't
+     * see. `RefreshBudgetDao.observePending()` is a reactive view of every
+     * `refresh_budget` row still at `PENDING` (queued/running); a row exists for
+     * the file from refresh-enqueue until [refreshDownload] (via the Slice 2/3/4
+     * runners) marks it DONE. Project to the bare `fileId` set the VMs need for
+     * the badge — `distinctUntilChanged` so a no-op re-emit (an unrelated column
+     * churn that leaves the PENDING fileId set unchanged) doesn't ripple a fresh
+     * map down the long-lived `combine` (this repo's combine→flatMapLatest
+     * teardown pitfall).
+     */
+    override fun observeRefreshingFileIds(): Flow<Set<String>> =
+        refreshBudgetDao.observePending()
+            .map { rows -> rows.map { it.fileId }.toSet() }
+            .distinctUntilChanged()
 
     @OptIn(ExperimentalUuidApi::class)
     override suspend fun queueDownload(

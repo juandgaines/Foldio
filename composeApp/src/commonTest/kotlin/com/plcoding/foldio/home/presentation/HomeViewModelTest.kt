@@ -33,6 +33,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -1179,6 +1180,12 @@ internal class FakeDownloadRepositoryForHome(
     override suspend fun evictDownload(fileId: String) = Unit
 
     override fun observeDownloads() = flowOf(emptyList<com.plcoding.foldio.downloads.domain.DownloadStatus>())
+
+    /** #281 — in-flight pinned-refresh fileIds; tests drive via [emitRefreshing]. */
+    private val refreshingIds =
+        kotlinx.coroutines.flow.MutableStateFlow<Set<String>>(emptySet())
+    fun emitRefreshing(fileIds: Set<String>) { refreshingIds.value = fileIds }
+    override fun observeRefreshingFileIds() = refreshingIds.asStateFlow()
 }
 
 /**

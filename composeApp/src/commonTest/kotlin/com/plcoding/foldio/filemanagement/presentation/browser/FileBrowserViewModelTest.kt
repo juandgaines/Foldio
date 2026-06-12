@@ -490,6 +490,41 @@ class FileBrowserViewModelTest {
     }
 
     @Test
+    fun `a pending pinned refresh maps the fileId to a SYNCING badge`() = runTest {
+        // #281: a pinned file refreshing to a new version keeps its downloads row
+        // COMPLETED (old version readable offline) and tracks the refresh in
+        // refresh_budget. observeRefreshingFileIds surfaces that otherwise-invisible
+        // window so the VM resolves a SYNCING (Activity-tier) badge that wins over
+        // COMPLETED→AVAILABLE: Available → (refresh enqueued) Syncing → (done) Available.
+        val items = sampleItems(2)
+        val downloads = FakeDownloadRepository()
+        val viewModel = createViewModel(downloadRepository = downloads)
+
+        val collector = launch { viewModel.state.toList(mutableListOf()) }
+        runCurrent()
+
+        // No refresh in flight — no SYNCING badge.
+        assertNull(viewModel.state.value.syncStatusByItemId[items[0].id])
+
+        downloads.emitRefreshing(setOf(items[0].id))
+        runCurrent()
+
+        assertEquals(
+            com.plcoding.foldio.core.designsystem.components.ItemSyncStatus.SYNCING,
+            viewModel.state.value.syncStatusByItemId[items[0].id],
+        )
+        // The other item is unaffected.
+        assertNull(viewModel.state.value.syncStatusByItemId[items[1].id])
+
+        // Refresh completes → drops out of the set → badge clears.
+        downloads.emitRefreshing(emptySet())
+        runCurrent()
+        assertNull(viewModel.state.value.syncStatusByItemId[items[0].id])
+
+        collector.cancel()
+    }
+
+    @Test
     fun `edit aborts and clears gating when the queued download fails`() = runTest {
         val item = sampleItems(1).first()
         val downloads = FakeDownloadRepository()

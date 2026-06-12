@@ -534,34 +534,41 @@ class HomeViewModel(
             fileRepository.observeOfflineAvailableItems(HomeRepository.DEFAULT_RECENT_LIMIT),
             downloadRepository.observeDownloads(),
             conflictRepository.observeConflicts(),
-        ) { offlineItems, downloads, conflicts ->
+            // #281: pinned files refreshing to a new version — their `downloads`
+            // row stays COMPLETED, so this is the only source that sees the refresh.
+            downloadRepository.observeRefreshingFileIds(),
+        ) { offlineItems, downloads, conflicts, refreshingIds ->
             val downloadFacetById: Map<String, ItemDownloadFacet> = downloads
                 .associate { it.fileId to it.state.toDownloadFacet() }
             val offlineCompletedIds: Set<String> = offlineItems.map { it.id }.toSet()
             // #277-B item 4: every fileId with a live conflict row → CONFLICT.
             val conflictedIds: Set<String> = conflicts.map { it.fileId }.toSet()
 
-            // Union of every id that has an offline pin, a tracked download, or a
-            // live conflict.
-            (downloadFacetById.keys + offlineCompletedIds + conflictedIds).associateWith { id ->
-                val facet = downloadFacetById[id]
-                    ?: if (id in offlineCompletedIds) {
-                        ItemDownloadFacet.COMPLETED
-                    } else {
-                        ItemDownloadFacet.NONE
-                    }
-                resolveItemSyncStatus(
-                    downloadFacet = facet,
-                    // CONFLICT is Activity-tier and wins over the download facet.
-                    syncFacet = if (id in conflictedIds) {
-                        ItemSyncFacet.CONFLICT
-                    } else {
-                        ItemSyncFacet.NONE
-                    },
-                    // TODO(#197): emit STALE once the sync engine exposes a freshness signal.
-                    isStale = false,
-                )
-            }
+            // Union of every id that has an offline pin, a tracked download, a
+            // live conflict, or an in-flight pinned refresh.
+            (downloadFacetById.keys + offlineCompletedIds + conflictedIds + refreshingIds)
+                .associateWith { id ->
+                    val facet = downloadFacetById[id]
+                        ?: if (id in offlineCompletedIds) {
+                            ItemDownloadFacet.COMPLETED
+                        } else {
+                            ItemDownloadFacet.NONE
+                        }
+                    resolveItemSyncStatus(
+                        downloadFacet = facet,
+                        // Activity-tier sync facet. CONFLICT outranks an in-flight
+                        // refresh; #281: a pinned file refreshing to a new version
+                        // → SYNCING, which wins over its COMPLETED→AVAILABLE
+                        // offline readiness so the row shows Syncing for the refresh.
+                        syncFacet = when {
+                            id in conflictedIds -> ItemSyncFacet.CONFLICT
+                            id in refreshingIds -> ItemSyncFacet.SYNCING
+                            else -> ItemSyncFacet.NONE
+                        },
+                        // TODO(#197): emit STALE once the sync engine exposes a freshness signal.
+                        isStale = false,
+                    )
+                }
         }
             .onEach { map -> _state.update { it.copy(syncStatusByItemId = map) } }
             .launchIn(viewModelScope)
