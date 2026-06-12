@@ -1198,6 +1198,8 @@ internal fun homeVm(
         com.plcoding.foldio.filemanagement.domain.clipboard.InMemoryCopyClipboard(),
     externalEditor: com.plcoding.foldio.externaledit.domain.ExternalEditor =
         com.plcoding.foldio.externaledit.fakes.FakeExternalEditor(),
+    conflictRepository: com.plcoding.foldio.conflicts.domain.ConflictRepository =
+        com.plcoding.foldio.conflicts.presentation.fakes.FakeConflictRepository(),
 ): HomeViewModel = HomeViewModel(
     homeRepository = homeRepository,
     networkObserver = networkObserver,
@@ -1207,4 +1209,5 @@ internal fun homeVm(
     downloadRepository = downloadRepository,
     copyClipboard = copyClipboard,
     externalEditor = externalEditor,
+    conflictRepository = conflictRepository,
 )

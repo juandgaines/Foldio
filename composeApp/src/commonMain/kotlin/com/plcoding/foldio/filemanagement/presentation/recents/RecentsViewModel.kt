@@ -86,6 +86,11 @@ class RecentsViewModel(
      * tap falls through to the legacy `NavigateToItem` event.
      */
     private val externalEditor: com.plcoding.foldio.externaledit.domain.ExternalEditor,
+    /**
+     * #277-B item 4: live conflict feed. Mapped to [ItemSyncFacet.CONFLICT] for
+     * the affected fileId so the recents row surfaces the amber conflict badge.
+     */
+    private val conflictRepository: com.plcoding.foldio.conflicts.domain.ConflictRepository,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(RecentsState())
@@ -147,12 +152,15 @@ class RecentsViewModel(
         combine(
             fileRepository.observeOfflineAvailableItems(),
             downloadRepository.observeDownloads(),
-        ) { offlineItems, downloads ->
+            conflictRepository.observeConflicts(),
+        ) { offlineItems, downloads, conflicts ->
             val downloadFacetById: Map<String, ItemDownloadFacet> = downloads
                 .associate { it.fileId to it.state.toDownloadFacet() }
             val offlineCompletedIds: Set<String> = offlineItems.map { it.id }.toSet()
+            // #277-B item 4: every fileId with a live conflict row → CONFLICT.
+            val conflictedIds: Set<String> = conflicts.map { it.fileId }.toSet()
 
-            (downloadFacetById.keys + offlineCompletedIds).associateWith { id ->
+            (downloadFacetById.keys + offlineCompletedIds + conflictedIds).associateWith { id ->
                 val facet = downloadFacetById[id]
                     ?: if (id in offlineCompletedIds) {
                         ItemDownloadFacet.COMPLETED
@@ -161,7 +169,12 @@ class RecentsViewModel(
                     }
                 resolveItemSyncStatus(
                     downloadFacet = facet,
-                    syncFacet = ItemSyncFacet.NONE,
+                    // CONFLICT is Activity-tier and wins over the download facet.
+                    syncFacet = if (id in conflictedIds) {
+                        ItemSyncFacet.CONFLICT
+                    } else {
+                        ItemSyncFacet.NONE
+                    },
                     // TODO(#197): emit STALE once the sync engine exposes a freshness signal.
                     isStale = false,
                 )

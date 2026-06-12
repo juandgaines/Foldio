@@ -171,6 +171,7 @@ import com.plcoding.foldio.filemanagement.domain.FileType
 import com.plcoding.foldio.filemanagement.domain.SortBy
 import com.plcoding.foldio.filemanagement.domain.SortOrder
 import com.plcoding.foldio.filemanagement.presentation.util.formatFileMetadata
+import com.plcoding.foldio.filemanagement.presentation.util.resolveRowSyncStatus
 import kotlinx.coroutines.flow.Flow
 
 /**
@@ -1579,7 +1580,11 @@ private fun FileItemRowWithDrag(
         name = item.name,
         metadata = formatFileMetadata(item),
         isFolder = item.type == FileType.FOLDER,
-        syncStatus = state.syncStatusByItemId[item.id],
+        syncStatus = resolveRowSyncStatus(
+            precomputed = state.syncStatusByItemId[item.id],
+            isOffline = state.isOffline,
+            isDownloaded = item.id in state.downloadedFileIds,
+        ),
         onClick = { onAction(FileBrowserAction.OnItemClick(item)) },
         onOverflowClick = { onAction(FileBrowserAction.OnItemOverflowClick(item)) },
         // UPG-010 BUG FIX: the unified gesture handler on the outer modifier
@@ -1706,6 +1711,16 @@ private fun FileGridContent(
                 onClick = { onAction(FileBrowserAction.OnItemClick(item)) },
                 onLongPress = { onAction(FileBrowserAction.OnItemLongPress(item)) },
                 isSelected = item.id in state.selectedIds,
+                // #277-A: grid badge + kebab reach list-view parity. Same per-row
+                // resolver (offline-unreachable fallback) and same overflow
+                // handler the list rows use, fed the same syncStatusByItemId map.
+                isFolder = item.type == FileType.FOLDER,
+                syncStatus = resolveRowSyncStatus(
+                    precomputed = state.syncStatusByItemId[item.id],
+                    isOffline = state.isOffline,
+                    isDownloaded = item.id in state.downloadedFileIds,
+                ),
+                onOverflowClick = { onAction(FileBrowserAction.OnItemOverflowClick(item)) },
             )
         }
         // UPG-012-014/015: pagination footer spanning the full grid width.

@@ -89,6 +89,7 @@ class FileBrowserViewModelUpg010Test {
         externalEditor = FakeExternalEditor(),
         copyClipboard = com.plcoding.foldio.filemanagement.domain.clipboard.InMemoryCopyClipboard(),
         chooserActivityCoordinator = com.plcoding.foldio.auth.domain.ChooserActivityCoordinator(),
+        conflictRepository = com.plcoding.foldio.conflicts.presentation.fakes.FakeConflictRepository(),
     )
 
     // -------------------------------------------------------------------------

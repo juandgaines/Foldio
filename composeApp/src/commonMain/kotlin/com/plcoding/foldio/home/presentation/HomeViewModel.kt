@@ -75,6 +75,11 @@ class HomeViewModel(
      * legacy navigation behavior.
      */
     private val externalEditor: com.plcoding.foldio.externaledit.domain.ExternalEditor,
+    /**
+     * #277-B item 4: live conflict feed. Mapped to [ItemSyncFacet.CONFLICT] for
+     * the affected fileId so the Home row surfaces the amber conflict badge.
+     */
+    private val conflictRepository: com.plcoding.foldio.conflicts.domain.ConflictRepository,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(HomeState())
@@ -528,13 +533,17 @@ class HomeViewModel(
         combine(
             fileRepository.observeOfflineAvailableItems(HomeRepository.DEFAULT_RECENT_LIMIT),
             downloadRepository.observeDownloads(),
-        ) { offlineItems, downloads ->
+            conflictRepository.observeConflicts(),
+        ) { offlineItems, downloads, conflicts ->
             val downloadFacetById: Map<String, ItemDownloadFacet> = downloads
                 .associate { it.fileId to it.state.toDownloadFacet() }
             val offlineCompletedIds: Set<String> = offlineItems.map { it.id }.toSet()
+            // #277-B item 4: every fileId with a live conflict row → CONFLICT.
+            val conflictedIds: Set<String> = conflicts.map { it.fileId }.toSet()
 
-            // Union of every id that has either an offline pin or a tracked download.
-            (downloadFacetById.keys + offlineCompletedIds).associateWith { id ->
+            // Union of every id that has an offline pin, a tracked download, or a
+            // live conflict.
+            (downloadFacetById.keys + offlineCompletedIds + conflictedIds).associateWith { id ->
                 val facet = downloadFacetById[id]
                     ?: if (id in offlineCompletedIds) {
                         ItemDownloadFacet.COMPLETED
@@ -543,7 +552,12 @@ class HomeViewModel(
                     }
                 resolveItemSyncStatus(
                     downloadFacet = facet,
-                    syncFacet = ItemSyncFacet.NONE,
+                    // CONFLICT is Activity-tier and wins over the download facet.
+                    syncFacet = if (id in conflictedIds) {
+                        ItemSyncFacet.CONFLICT
+                    } else {
+                        ItemSyncFacet.NONE
+                    },
                     // TODO(#197): emit STALE once the sync engine exposes a freshness signal.
                     isStale = false,
                 )

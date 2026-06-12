@@ -13,8 +13,10 @@ import com.plcoding.foldio.core.domain.util.onFailure
 import com.plcoding.foldio.core.domain.util.onSuccess
 import com.plcoding.foldio.core.presentation.filepicker.PickResult
 import com.plcoding.foldio.core.presentation.filepicker.PickedFile
+import com.plcoding.foldio.core.designsystem.components.ItemDownloadFacet
 import com.plcoding.foldio.core.designsystem.components.ItemSyncFacet
 import com.plcoding.foldio.core.designsystem.components.resolveItemSyncStatus
+import com.plcoding.foldio.conflicts.domain.ConflictRepository
 import com.plcoding.foldio.downloads.domain.DownloadRepository
 import com.plcoding.foldio.auth.domain.ChooserActivityCoordinator
 import com.plcoding.foldio.downloads.domain.DownloadState
@@ -127,6 +129,13 @@ class FileBrowserViewModel(
      * and lowered in [onPickerResult] once the result is consumed.
      */
     private val chooserActivityCoordinator: ChooserActivityCoordinator,
+    /**
+     * #277-B item 4: the durable conflict store (ADR-025). Its
+     * [ConflictRepository.observeConflicts] feed lists every `fileId` currently
+     * in conflict; the badge resolver maps those to [ItemSyncFacet.CONFLICT] so
+     * the affected row surfaces the amber conflict badge. Domain interface only.
+     */
+    private val conflictRepository: ConflictRepository,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(FileBrowserState())
@@ -1616,26 +1625,63 @@ class FileBrowserViewModel(
      * COMPLETED.
      */
     private fun observeDownloadedFiles() {
-        downloadRepository.observeDownloads()
-            .map { statuses ->
-                val completedIds = statuses.asSequence()
-                    .filter { it.state == DownloadState.COMPLETED }
-                    .map { it.fileId }
-                    .toSet()
-                // #197 — resolve one badge per tracked download (Activity →
-                // Freshness → Offline readiness). A COMPLETED download is
-                // offline-ready (AVAILABLE); an in-flight one shows its activity
-                // badge. Items with no download row get no badge.
-                val syncStatusByItemId = statuses.associate { status ->
-                    status.fileId to resolveItemSyncStatus(
-                        downloadFacet = status.state.toDownloadFacet(),
-                        syncFacet = ItemSyncFacet.NONE,
+        combine(
+            downloadRepository.observeDownloads(),
+            conflictRepository.observeConflicts(),
+        ) { statuses, conflicts ->
+            val completedIds = statuses.asSequence()
+                .filter { it.state == DownloadState.COMPLETED }
+                .map { it.fileId }
+                .toSet()
+            // #277-B item 4: every fileId with a live conflict row → CONFLICT.
+            val conflictedIds = conflicts.asSequence().map { it.fileId }.toSet()
+
+            // #197 / #277-B — resolve one badge per tracked id (Activity →
+            // Freshness → Offline readiness). The union of download-tracked and
+            // conflicted ids is what we can resolve here; items with neither get
+            // their badge resolved at the row (offline-unreachable fallback).
+            val syncStatusByItemId = (statuses.map { it.fileId }.toSet() + conflictedIds)
+                .associateWith { fileId ->
+                    val downloadFacet = statuses
+                        .firstOrNull { it.fileId == fileId }
+                        ?.state?.toDownloadFacet()
+                        ?: ItemDownloadFacet.NONE
+                    // Sync/upload facet: a live conflict row maps to CONFLICT
+                    // (the sync engine's authoritative per-item conflict signal,
+                    // #277-B item 4). CONFLICT is an Activity-tier facet, so it
+                    // wins over the download facet per the priority walk.
+                    //
+                    // TODO(#277-B items 2 & 3): a new-version upload of an
+                    // already-cached file should surface SYNCING, and a failed
+                    // upload of an existing file should surface ERROR. Both need
+                    // an OBSERVABLE per-fileId upload-activity feed. None exists
+                    // today: `UploadProgressObserver.observeActivity()` /
+                    // `UploadTerminalEvent` are keyed by `uploadId`+`displayName`
+                    // only (no `fileId`), and the only place that carries the
+                    // `fileId`↔`baseVersionId` linkage that distinguishes
+                    // new-file from new-version uploads — `PendingUpload` via
+                    // `PendingUploadQuery` — exposes only non-reactive `suspend`
+                    // lookups. Fabricating a displayName-based join would be
+                    // unreliable (two files can share a name), so these two
+                    // facets are intentionally left at NONE until a durable
+                    // `Flow<List<PendingUpload>>` (keyed by fileId, carrying
+                    // baseVersionId + activity status) lands. See the handoff gap
+                    // report. The download-side half of item 3 (failed DOWNLOAD →
+                    // DOWNLOAD_FAILED) is already wired via `toDownloadFacet`.
+                    val syncFacet = if (fileId in conflictedIds) {
+                        ItemSyncFacet.CONFLICT
+                    } else {
+                        ItemSyncFacet.NONE
+                    }
+                    resolveItemSyncStatus(
+                        downloadFacet = downloadFacet,
+                        syncFacet = syncFacet,
                         // TODO(#197): emit STALE once the sync engine exposes a freshness signal.
                         isStale = false,
                     )
                 }
-                completedIds to syncStatusByItemId
-            }
+            completedIds to syncStatusByItemId
+        }
             .distinctUntilChanged()
             .onEach { (ids, syncStatusByItemId) ->
                 _state.update {

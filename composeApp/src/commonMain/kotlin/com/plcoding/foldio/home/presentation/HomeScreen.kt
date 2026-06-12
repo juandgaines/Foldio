@@ -68,6 +68,7 @@ import com.plcoding.foldio.core.designsystem.util.currentDeviceConfiguration
 import com.plcoding.foldio.filemanagement.domain.FileKind
 import com.plcoding.foldio.filemanagement.domain.FileType
 import com.plcoding.foldio.filemanagement.domain.Item
+import com.plcoding.foldio.filemanagement.presentation.util.resolveRowSyncStatus
 import com.plcoding.foldio.core.domain.storage.StorageUsage
 import com.plcoding.foldio.core.presentation.util.formatRelativeTime
 import com.plcoding.foldio.home.presentation.components.HomeSkeleton
@@ -568,7 +569,11 @@ private fun androidx.compose.foundation.lazy.LazyListScope.recentsItems(
         ) { item ->
             HomeFileRow(
                 item = item,
-                syncStatus = state.syncStatusByItemId[item.id],
+                syncStatus = resolveRowSyncStatus(
+                    precomputed = state.syncStatusByItemId[item.id],
+                    isOffline = state.isOffline,
+                    isDownloaded = false,
+                ),
                 onAction = onAction,
             )
         }
@@ -602,7 +607,11 @@ private fun androidx.compose.foundation.lazy.grid.LazyGridScope.recentsGridItems
         ) { item ->
             HomeFileRow(
                 item = item,
-                syncStatus = state.syncStatusByItemId[item.id],
+                syncStatus = resolveRowSyncStatus(
+                    precomputed = state.syncStatusByItemId[item.id],
+                    isOffline = state.isOffline,
+                    isDownloaded = false,
+                ),
                 onAction = onAction,
             )
         }
