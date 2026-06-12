@@ -18,5 +18,11 @@ sealed interface OfflineFilesAction {
 
     data class OnOverflowClick(val fileId: String) : OfflineFilesAction
 
+    /**
+     * "Edit" — opens the cached offline copy in an external editor via
+     * `ExternalEditor.edit`; a save mints a new version (#290).
+     */
+    data class OnEditClick(val fileId: String) : OfflineFilesAction
+
     data object DismissActionsSheet : OfflineFilesAction
 }

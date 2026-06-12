@@ -25,12 +25,16 @@ data class OfflineFilesState(
  *
  *  - [fileId] — the downloaded item's id; the row key + the id passed to
  *    `DownloadRepository.evictDownload`.
+ *  - [versionId] — the downloaded (pinned) version id; passed to
+ *    `ExternalEditor.edit` as the base version + SAF doc-id suffix so the
+ *    on-disk copy opens (#290).
  *  - [displayName] — file name for the row label + the file-type icon's extension.
  *  - [sizeBytes] — plaintext byte size for the "{size} · Available offline" line;
  *    `null` → the size segment is omitted.
  */
 data class OfflineFileRow(
     val fileId: String,
+    val versionId: String,
     val displayName: String,
     val sizeBytes: Long?,
 )

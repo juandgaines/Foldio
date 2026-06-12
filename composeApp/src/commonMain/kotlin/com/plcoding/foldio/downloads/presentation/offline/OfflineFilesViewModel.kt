@@ -2,11 +2,16 @@ package com.plcoding.foldio.downloads.presentation.offline
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.plcoding.foldio.auth.domain.ChooserActivityCoordinator
 import com.plcoding.foldio.core.presentation.util.UiText
 import com.plcoding.foldio.downloads.domain.DownloadRepository
 import com.plcoding.foldio.downloads.domain.DownloadState
 import com.plcoding.foldio.downloads.domain.DownloadStatus
+import com.plcoding.foldio.externaledit.domain.EditLaunchResult
+import com.plcoding.foldio.externaledit.domain.ExternalEditor
 import foldio.composeapp.generated.resources.Res
+import foldio.composeapp.generated.resources.external_edit_failed
+import foldio.composeapp.generated.resources.external_edit_no_app
 import foldio.composeapp.generated.resources.offline_files_feed_error
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -43,6 +48,11 @@ import kotlin.coroutines.coroutineContext
  */
 class OfflineFilesViewModel(
     private val downloadRepository: DownloadRepository,
+    // #290: "Edit" on an offline row hands the cached copy to an external
+    // editor; a save mints a new version (same path as the Files screen).
+    private val externalEditor: ExternalEditor,
+    // #275/#290: suppress the auto-lock re-lock for this app-initiated handoff.
+    private val chooserActivityCoordinator: ChooserActivityCoordinator,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(OfflineFilesState())
@@ -79,8 +89,60 @@ class OfflineFilesViewModel(
                 _state.update { s ->
                     s.copy(selectedRowForActions = s.files.firstOrNull { it.fileId == action.fileId })
                 }
+            is OfflineFilesAction.OnEditClick -> {
+                val row = _state.value.files.firstOrNull { it.fileId == action.fileId }
+                _state.update { it.copy(selectedRowForActions = null) }
+                if (row != null) launchEdit(row)
+            }
             OfflineFilesAction.DismissActionsSheet ->
                 _state.update { it.copy(selectedRowForActions = null) }
+        }
+    }
+
+    /**
+     * #290: open [row]'s cached offline copy in an external editor. Edits the
+     * *downloaded* version on disk ([OfflineFileRow.versionId]) so it works
+     * offline; a save mints a new version via the upload pipeline (async).
+     * Mirrors the Files-screen edit path: raise the chooser-in-flight flag
+     * (#275), lower it again if no hand-off happened, snackbar on NO_APP/FAILED.
+     * `mimeType` is left generic — the Android editor derives the real type from
+     * the file extension.
+     */
+    private fun launchEdit(row: OfflineFileRow) {
+        viewModelScope.launch {
+            try {
+                chooserActivityCoordinator.onChooserLaunched()
+                val result = externalEditor.edit(
+                    fileId = row.fileId,
+                    versionId = row.versionId,
+                    displayName = row.displayName,
+                    mimeType = DEFAULT_EDIT_MIME_TYPE,
+                    plaintextSize = row.sizeBytes ?: 0L,
+                )
+                if (result != EditLaunchResult.LAUNCHED) {
+                    chooserActivityCoordinator.onChooserResultConsumed()
+                }
+                when (result) {
+                    EditLaunchResult.LAUNCHED -> Unit
+                    EditLaunchResult.NO_APP -> eventChannel.send(
+                        OfflineFilesEvent.ShowError(UiText.Resource(Res.string.external_edit_no_app)),
+                    )
+                    EditLaunchResult.FAILED -> eventChannel.send(
+                        OfflineFilesEvent.ShowError(
+                            UiText.Resource(Res.string.external_edit_failed, arrayOf(row.displayName)),
+                        ),
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                chooserActivityCoordinator.onChooserResultConsumed()
+                eventChannel.send(
+                    OfflineFilesEvent.ShowError(
+                        UiText.Resource(Res.string.external_edit_failed, arrayOf(row.displayName)),
+                    ),
+                )
+            }
         }
     }
 
@@ -135,11 +197,15 @@ class OfflineFilesViewModel(
 
     companion object {
         const val SUBSCRIPTION_TIMEOUT_MS = 5_000L
+
+        /** Generic type — the editor derives the real MIME from the extension. */
+        const val DEFAULT_EDIT_MIME_TYPE = "application/octet-stream"
     }
 }
 
 private fun DownloadStatus.toOfflineFileRow(): OfflineFileRow = OfflineFileRow(
     fileId = fileId,
+    versionId = versionId,
     displayName = displayName,
     sizeBytes = sizeBytes,
 )
