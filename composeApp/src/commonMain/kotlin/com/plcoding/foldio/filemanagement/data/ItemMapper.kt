@@ -18,6 +18,7 @@ import com.plcoding.foldio.filemanagement.domain.BatchStatus
 import com.plcoding.foldio.filemanagement.domain.FileKind
 import com.plcoding.foldio.filemanagement.domain.FileType
 import com.plcoding.foldio.filemanagement.domain.FolderCopyStatus
+import com.plcoding.foldio.filemanagement.domain.FolderCrumb
 import com.plcoding.foldio.filemanagement.domain.Item
 import com.plcoding.foldio.filemanagement.domain.PaginatedItems
 import kotlin.time.Instant
@@ -38,6 +39,7 @@ internal fun PaginatedItemsDto.toDomain(): PaginatedItems = PaginatedItems(
     items = items.map { it.toDomain() },
     nextCursor = nextCursor,
     hasMore = hasMore,
+    breadcrumb = breadcrumb.map { FolderCrumb(id = it.id, name = it.name) },
 )
 
 internal fun Item.toEntity(): ItemEntity = ItemEntity(
