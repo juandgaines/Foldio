@@ -1107,26 +1107,24 @@ class FileBrowserViewModel(
             parentIdFlow,
             _state.map { it.isOffline }.distinctUntilChanged(),
         ) { parentId, offline -> parentId to offline }
-            .flatMapLatest { (parentId, offline) ->
-                flow {
-                    // Local-first: render the trail walked from Room's cached
-                    // parent chain so previously-browsed folders show the full
-                    // path with no network wait. Empty if the chain isn't fully
-                    // cached → renderer falls back to folderStack.
-                    emit(buildLocalBreadcrumb(parentId))
-                    // getItems has no cache fallback, so skip it offline to avoid
-                    // holding a stale trail until the request timeout.
-                    if (parentId != null && !offline) {
-                        when (val r = fileRepository.getItems(parentId = parentId, cursor = null, limit = 1)) {
-                            // Don't let an unexpected empty response wipe the local trail.
-                            is Result.Success -> if (r.data.breadcrumb.isNotEmpty()) emit(r.data.breadcrumb)
-                            is Result.Failure -> Unit // keep the local/folderStack trail
-                        }
-                    }
-                }
-            }
+            .flatMapLatest { (parentId, offline) -> breadcrumbTrail(parentId, offline) }
             .onEach { crumbs -> _state.update { it.copy(serverBreadcrumb = crumbs) } }
             .launchIn(viewModelScope)
+    }
+
+    /**
+     * Emits the breadcrumb for [parentId]: first the local trail walked from
+     * Room's cached parent chain (instant), then the authoritative server trail
+     * when online. An empty/failed server response keeps the local trail.
+     */
+    private fun breadcrumbTrail(parentId: String?, offline: Boolean): Flow<List<FolderCrumb>> = flow {
+        emit(buildLocalBreadcrumb(parentId))
+        if (parentId != null && !offline) {
+            when (val r = fileRepository.getItems(parentId = parentId, cursor = null, limit = 1)) {
+                is Result.Success -> if (r.data.breadcrumb.isNotEmpty()) emit(r.data.breadcrumb)
+                is Result.Failure -> Unit
+            }
+        }
     }
 
     /**
