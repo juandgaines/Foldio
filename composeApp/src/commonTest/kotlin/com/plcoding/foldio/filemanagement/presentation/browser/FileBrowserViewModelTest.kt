@@ -18,6 +18,7 @@ import com.plcoding.foldio.filemanagement.domain.FileKind
 import com.plcoding.foldio.filemanagement.domain.FileRepository
 import com.plcoding.foldio.filemanagement.domain.Item
 import com.plcoding.foldio.filemanagement.domain.FileType
+import com.plcoding.foldio.filemanagement.domain.FolderCrumb
 import com.plcoding.foldio.filemanagement.domain.PaginatedItems
 import com.plcoding.foldio.filemanagement.domain.SortBy
 import com.plcoding.foldio.filemanagement.domain.SortOrder
@@ -106,6 +107,87 @@ class FileBrowserViewModelTest {
         conflictRepository = conflictRepository,
         settingsPreferences = settingsPreferences,
     )
+
+    // --- #106: server breadcrumb mirrored into state -------------------------
+
+    @Test
+    fun `navigating into a folder mirrors the server breadcrumb into state`() = runTest {
+        val folder = sampleItems(1).first()
+            .copy(id = "deep", name = "Q2", type = FileType.FOLDER, currentVersionId = null)
+        val repo = FakeFileRepository().apply {
+            breadcrumbByParent = mapOf(
+                "deep" to listOf(FolderCrumb("a", "Projects"), FolderCrumb("deep", "Q2")),
+            )
+        }
+        val viewModel = createViewModel(fileRepository = repo)
+        val stateJob = launch { viewModel.state.collect {} }
+        runCurrent()
+
+        viewModel.onAction(FileBrowserAction.RailNavigateInto(folder))
+        runCurrent()
+
+        assertEquals(
+            listOf("Projects", "Q2"),
+            viewModel.state.value.serverBreadcrumb.map { it.name },
+        )
+        stateJob.cancel()
+    }
+
+    @Test
+    fun `offline navigation skips the breadcrumb fetch leaving the folderStack fallback`() = runTest {
+        val folder = sampleItems(1).first()
+            .copy(id = "deep", name = "Q2", type = FileType.FOLDER, currentVersionId = null)
+        val repo = FakeFileRepository().apply {
+            breadcrumbByParent = mapOf(
+                "deep" to listOf(FolderCrumb("a", "Projects"), FolderCrumb("deep", "Q2")),
+            )
+        }
+        val viewModel = createViewModel(
+            fileRepository = repo,
+            networkObserver = FakeNetworkObserver(initial = false),
+        )
+        val stateJob = launch { viewModel.state.collect {} }
+        runCurrent()
+        assertTrue(viewModel.state.value.isOffline)
+
+        viewModel.onAction(FileBrowserAction.RailNavigateInto(folder))
+        runCurrent()
+
+        assertTrue(
+            viewModel.state.value.serverBreadcrumb.isEmpty(),
+            "offline must skip the fetch so the renderer falls back to folderStack",
+        )
+        stateJob.cancel()
+    }
+
+    @Test
+    fun `reconnecting while staying in a folder fetches the server breadcrumb`() = runTest {
+        val folder = sampleItems(1).first()
+            .copy(id = "deep", name = "Q2", type = FileType.FOLDER, currentVersionId = null)
+        val repo = FakeFileRepository().apply {
+            breadcrumbByParent = mapOf(
+                "deep" to listOf(FolderCrumb("a", "Projects"), FolderCrumb("deep", "Q2")),
+            )
+        }
+        val network = FakeNetworkObserver(initial = false)
+        val viewModel = createViewModel(fileRepository = repo, networkObserver = network)
+        val stateJob = launch { viewModel.state.collect {} }
+        runCurrent()
+
+        viewModel.onAction(FileBrowserAction.RailNavigateInto(folder))
+        runCurrent()
+        assertTrue(viewModel.state.value.serverBreadcrumb.isEmpty(), "offline → no trail yet")
+
+        // Reconnect without changing folder — the online edge must re-fetch.
+        network.setConnected(true)
+        runCurrent()
+
+        assertEquals(
+            listOf("Projects", "Q2"),
+            viewModel.state.value.serverBreadcrumb.map { it.name },
+        )
+        stateJob.cancel()
+    }
 
     // --- #289: Files grid/list view-mode persistence -------------------------
 
@@ -1413,12 +1495,22 @@ internal class FakeFileRepository : FileRepository {
     override fun pagedRecents(): Flow<PagingData<Item>> = flowOf(PagingData.empty())
     override fun observeFolderChildren(parentId: String?): Flow<List<Item>> = flowOf(emptyList())
 
+    // #106: per-parent breadcrumb trail the fake returns from getItems.
+    var breadcrumbByParent: Map<String, List<FolderCrumb>> = emptyMap()
+
     override suspend fun getItems(
         parentId: String?,
         cursor: String?,
         limit: Int,
     ): Result<PaginatedItems, DataError> =
-        Result.Success(PaginatedItems(emptyList(), null, hasMore = false))
+        Result.Success(
+            PaginatedItems(
+                items = emptyList(),
+                nextCursor = null,
+                hasMore = false,
+                breadcrumb = parentId?.let { breadcrumbByParent[it] }.orEmpty(),
+            ),
+        )
 
     override suspend fun getItem(id: String): Result<Item, DataError> =
         Result.Failure(DataError.Remote.NOT_FOUND)
