@@ -1061,15 +1061,19 @@ class FileBrowserViewModel(
      */
     private fun openFolder(folderId: String) {
         if (_state.value.currentFolder?.id == folderId) return
+        // Reset + prime parentIdFlow eagerly so paging/breadcrumb run parallel
+        // to the folder lookup (else a deep-link costs 2 sequential round-trips).
+        val prevFolder = _state.value.currentFolder
+        val prevStack = _state.value.folderStack
+        _state.update { it.copy(currentFolder = null, folderStack = emptyList()) }
+        parentIdFlow.value = folderId
         viewModelScope.launch {
             fileRepository.getItem(folderId)
-                .onSuccess { item ->
-                    // Reset stack to root first so the target folder's ancestor
-                    // path doesn't get piled on top of whatever was showing.
-                    _state.update { it.copy(currentFolder = null, folderStack = emptyList()) }
-                    navigateToFolder(item)
-                }
+                .onSuccess { item -> navigateToFolder(item) }
                 .onFailure { error ->
+                    // Restore the prior location so a failed open never blanks the view.
+                    _state.update { it.copy(currentFolder = prevFolder, folderStack = prevStack) }
+                    parentIdFlow.value = prevFolder?.id
                     eventChannel.send(FileBrowserEvent.ShowError(error.toDispatchedUiText()))
                 }
         }
@@ -1103,24 +1107,43 @@ class FileBrowserViewModel(
             parentIdFlow,
             _state.map { it.isOffline }.distinctUntilChanged(),
         ) { parentId, offline -> parentId to offline }
-            .flatMapLatest { (parentId, offline) ->
-                flow {
-                    // Clear eagerly so the renderer falls back to the (already
-                    // updated) folderStack — no previous-folder flash while the
-                    // fetch is in flight (review #301).
-                    emit(emptyList<FolderCrumb>())
-                    // getItems has no cache fallback, so skip it offline to avoid
-                    // holding the stale trail until the request timeout.
-                    if (parentId != null && !offline) {
-                        when (val r = fileRepository.getItems(parentId = parentId, cursor = null, limit = 1)) {
-                            is Result.Success -> emit(r.data.breadcrumb)
-                            is Result.Failure -> Unit // keep the folderStack fallback
-                        }
-                    }
-                }
-            }
+            .flatMapLatest { (parentId, offline) -> breadcrumbTrail(parentId, offline) }
             .onEach { crumbs -> _state.update { it.copy(serverBreadcrumb = crumbs) } }
             .launchIn(viewModelScope)
+    }
+
+    /**
+     * Emits the breadcrumb for [parentId]: first the local trail walked from
+     * Room's cached parent chain (instant), then the authoritative server trail
+     * when online. An empty/failed server response keeps the local trail.
+     */
+    private fun breadcrumbTrail(parentId: String?, offline: Boolean): Flow<List<FolderCrumb>> = flow {
+        emit(buildLocalBreadcrumb(parentId))
+        if (parentId != null && !offline) {
+            when (val r = fileRepository.getItems(parentId = parentId, cursor = null, limit = 1)) {
+                is Result.Success -> if (r.data.breadcrumb.isNotEmpty()) emit(r.data.breadcrumb)
+                is Result.Failure -> Unit
+            }
+        }
+    }
+
+    /**
+     * Walk Room's cached parent chain (folder → … → root) to render the
+     * breadcrumb instantly. Returns the full trail only if EVERY ancestor up to
+     * a root-level folder is cached; a gap returns empty (no misleading partial).
+     */
+    private suspend fun buildLocalBreadcrumb(folderId: String?): List<FolderCrumb> {
+        if (folderId == null) return emptyList()
+        val crumbs = ArrayDeque<FolderCrumb>()
+        var current: String? = folderId
+        var guard = 0
+        while (current != null) {
+            if (guard++ >= MAX_BREADCRUMB_DEPTH) return emptyList()
+            val item = fileRepository.getCachedItem(current) ?: return emptyList()
+            crumbs.addFirst(FolderCrumb(item.id, item.name))
+            current = item.parentId
+        }
+        return crumbs.toList()
     }
 
     /** #289: reflect the persisted grid/list layout into state on screen entry. */
@@ -2408,6 +2431,9 @@ class FileBrowserViewModel(
         // (e.g. an item synced before metadata was populated). The OS resolves
         // an ACTION_EDIT chooser against this opaque binary type.
         const val DEFAULT_EDIT_MIME_TYPE = "application/octet-stream"
+
+        // Cycle/runaway guard for the local breadcrumb parent-chain walk.
+        const val MAX_BREADCRUMB_DEPTH = 64
     }
 }
 

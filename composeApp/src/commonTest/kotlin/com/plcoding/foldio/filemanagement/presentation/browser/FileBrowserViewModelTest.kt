@@ -134,6 +134,54 @@ class FileBrowserViewModelTest {
     }
 
     @Test
+    fun `breadcrumb renders instantly from the cached parent chain`() = runTest {
+        // Cached chain root(a) > b > deep, but NO server breadcrumb seeded —
+        // the local walk alone must produce the full trail.
+        fun folder(id: String, name: String, parent: String?) = sampleItems(1).first()
+            .copy(id = id, name = name, type = FileType.FOLDER, parentId = parent, currentVersionId = null)
+        val repo = FakeFileRepository().apply {
+            cachedItems = mapOf(
+                "a" to folder("a", "Projects", null),
+                "b" to folder("b", "2026", "a"),
+                "deep" to folder("deep", "Q2", "b"),
+            )
+            // breadcrumbByParent intentionally empty → server returns no trail.
+        }
+        val viewModel = createViewModel(fileRepository = repo)
+        val stateJob = launch { viewModel.state.collect {} }
+        runCurrent()
+
+        viewModel.onAction(FileBrowserAction.RailNavigateInto(repo.cachedItems.getValue("deep")))
+        runCurrent()
+
+        assertEquals(
+            listOf("Projects", "2026", "Q2"),
+            viewModel.state.value.serverBreadcrumb.map { it.name },
+        )
+        stateJob.cancel()
+    }
+
+    @Test
+    fun `openFolder failure restores the previous folder view`() = runTest {
+        // getItem fails (FakeFileRepository returns NOT_FOUND) → the eager reset
+        // must be rolled back so the user's current folder isn't blanked.
+        val current = sampleItems(1).first()
+            .copy(id = "cur", name = "Current", type = FileType.FOLDER, currentVersionId = null)
+        val viewModel = createViewModel(fileRepository = FakeFileRepository())
+        val stateJob = launch { viewModel.state.collect {} }
+        runCurrent()
+        viewModel.onAction(FileBrowserAction.RailNavigateInto(current))
+        runCurrent()
+        assertEquals("cur", viewModel.state.value.currentFolder?.id)
+
+        viewModel.onAction(FileBrowserAction.OpenFolder("missing"))
+        runCurrent()
+
+        assertEquals("cur", viewModel.state.value.currentFolder?.id)
+        stateJob.cancel()
+    }
+
+    @Test
     fun `offline navigation skips the breadcrumb fetch leaving the folderStack fallback`() = runTest {
         val folder = sampleItems(1).first()
             .copy(id = "deep", name = "Q2", type = FileType.FOLDER, currentVersionId = null)
@@ -1515,7 +1563,9 @@ internal class FakeFileRepository : FileRepository {
     override suspend fun getItem(id: String): Result<Item, DataError> =
         Result.Failure(DataError.Remote.NOT_FOUND)
 
-    override suspend fun getCachedItem(id: String): Item? = null
+    // #181: Room cache for the local breadcrumb parent-chain walk.
+    var cachedItems: Map<String, Item> = emptyMap()
+    override suspend fun getCachedItem(id: String): Item? = cachedItems[id]
 
     override suspend fun getRecents(limit: Int): Result<List<Item>, DataError> =
         Result.Success(emptyList())
