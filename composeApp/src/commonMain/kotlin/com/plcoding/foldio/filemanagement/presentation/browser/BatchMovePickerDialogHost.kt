@@ -16,6 +16,9 @@ import com.plcoding.foldio.core.presentation.util.ObserveAsEvents
 import com.plcoding.foldio.filemanagement.presentation.picker.BatchMovePickerAction
 import com.plcoding.foldio.filemanagement.presentation.picker.BatchMovePickerEvent
 import com.plcoding.foldio.filemanagement.presentation.picker.BatchMovePickerViewModel
+import foldio.composeapp.generated.resources.Res
+import foldio.composeapp.generated.resources.move_picker_offline_hint
+import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.viewmodel.koinViewModel
 import org.koin.core.parameter.parametersOf
 
@@ -82,12 +85,17 @@ fun BatchMovePickerDialogHost(
             )
         }
         val pickerState: FolderPickerState = when {
+            // #295: offline → explain why the CTA is disabled (writes blocked).
+            state.isOffline -> FolderPickerState.Invalid(
+                stringResource(Res.string.move_picker_offline_hint),
+            )
             state.isLoading -> FolderPickerState.Loading
             else -> FolderPickerState.Default
         }
         // Batch picker allows root as a destination — `batchMove(null)` is a
-        // legal RPC. CTA is enabled as long as the entries are loaded.
-        val primaryEnabled = !state.isLoading && !state.isConfirming
+        // legal RPC. CTA is enabled as long as the entries are loaded — and not
+        // offline (#295).
+        val primaryEnabled = !state.isLoading && !state.isConfirming && !state.isOffline
 
         FoldioFolderPickerDialog(
             mode = mode,

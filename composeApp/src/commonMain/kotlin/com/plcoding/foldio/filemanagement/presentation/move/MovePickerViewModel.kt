@@ -2,6 +2,7 @@ package com.plcoding.foldio.filemanagement.presentation.move
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.plcoding.foldio.core.data.network.NetworkObserver
 import com.plcoding.foldio.core.domain.util.onFailure
 import com.plcoding.foldio.core.domain.util.onSuccess
 import com.plcoding.foldio.filemanagement.domain.FileRepository
@@ -11,6 +12,8 @@ import com.plcoding.foldio.filemanagement.presentation.util.toDispatchedUiText
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -36,6 +39,7 @@ import kotlinx.coroutines.launch
 class MovePickerViewModel(
     private val itemId: String,
     private val fileRepository: FileRepository,
+    private val networkObserver: NetworkObserver,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(MovePickerState(itemToMoveId = itemId))
@@ -54,6 +58,12 @@ class MovePickerViewModel(
     fun onStart() {
         if (started) return
         started = true
+        // #295: mirror connectivity into state so the host can proactively
+        // disable the Move / Create-folder CTAs offline (writes are blocked
+        // offline app-wide) instead of letting the PATCH/POST fail.
+        networkObserver.isConnected
+            .onEach { connected -> _state.update { it.copy(isOffline = !connected) } }
+            .launchIn(viewModelScope)
         loadItemToMove()
         loadEntries(parent = null)
     }
@@ -147,7 +157,7 @@ class MovePickerViewModel(
      */
     private fun createFolder(rawName: String) {
         val name = rawName.trim()
-        if (name.isBlank() || _state.value.isCreatingFolder) return
+        if (name.isBlank() || _state.value.isCreatingFolder || _state.value.isOffline) return
         viewModelScope.launch {
             _state.update { it.copy(isCreatingFolder = true, createFolderError = null) }
             fileRepository.createFolder(name = name, parentId = _state.value.currentParent?.id)
@@ -173,7 +183,7 @@ class MovePickerViewModel(
     private fun confirmMove() {
         val target = _state.value.currentParent ?: return
         val item = _state.value.itemToMove ?: return
-        if (_state.value.isConfirming) return
+        if (_state.value.isConfirming || _state.value.isOffline) return
 
         viewModelScope.launch {
             _state.update { it.copy(isConfirming = true, error = null) }

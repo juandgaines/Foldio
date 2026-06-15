@@ -14,3 +14,4 @@
 - [AC-DEK-Migration](ac_dek_migration.md) — 48 additive ACs + 25 REGs + 7 OOS; contradiction resolved 2026-06-01 (wrap AAD = empty); output at /tmp/foldio-wave-v/docs/reviews/dek-migration-acceptance.md
 - [AC-W5'-Conflicts+Preview](ac_w5_prime_conflicts_preview.md) — 73 ACs (Part A=28 preview pivot closes #165/#172/#179; Part B=45 conflict UI D1/D2+3 resolve flows); 2 ambiguous; 7 OOS; output at docs/acceptance-criteria/AC-W5-prime-conflicts-preview.md
 - [AC-299 Quota Recovery Delta](ac_299_quota_recovery.md) — 67 additive ACs + 6 REGs + 7 OOS; 2 BLOCKER backend-doc gaps (GET /uploads absent, 409 details absent); output at docs/pending/299-quota-recovery-delta.md
+- [AC Versions History Polish](ac_versions_history_polish.md) — ~57 additive ACs (8 fix sections) + 12 REGs; worktree Foldio-versions-history; output at docs/acceptance-criteria/AC-versions-history-polish.md

@@ -2,6 +2,7 @@ package com.plcoding.foldio.filemanagement.presentation.picker
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.plcoding.foldio.core.data.network.NetworkObserver
 import com.plcoding.foldio.core.domain.util.onFailure
 import com.plcoding.foldio.core.domain.util.onSuccess
 import com.plcoding.foldio.filemanagement.domain.FileRepository
@@ -11,6 +12,8 @@ import com.plcoding.foldio.filemanagement.presentation.util.toDispatchedUiText
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -33,6 +36,7 @@ import kotlinx.coroutines.launch
 class BatchMovePickerViewModel(
     private val itemIds: List<String>,
     private val fileRepository: FileRepository,
+    private val networkObserver: NetworkObserver,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(BatchMovePickerState(itemIds = itemIds))
@@ -47,6 +51,10 @@ class BatchMovePickerViewModel(
     fun onStart() {
         if (started) return
         started = true
+        // #295: mirror connectivity so the host disables the Move CTA offline.
+        networkObserver.isConnected
+            .onEach { connected -> _state.update { it.copy(isOffline = !connected) } }
+            .launchIn(viewModelScope)
         loadEntries(parent = null)
     }
 
@@ -121,7 +129,7 @@ class BatchMovePickerViewModel(
      * if for any reason the host dismiss is delayed.
      */
     private fun confirmMove() {
-        if (_state.value.isConfirming) return
+        if (_state.value.isConfirming || _state.value.isOffline) return
         val targetId = _state.value.currentParent?.id // null = root
 
         _state.update { it.copy(isConfirming = true, error = null) }

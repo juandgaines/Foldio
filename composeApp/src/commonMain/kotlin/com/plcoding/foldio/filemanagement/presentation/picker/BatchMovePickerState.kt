@@ -35,5 +35,7 @@ data class BatchMovePickerState(
     val entries: List<Item> = emptyList(),
     val isLoading: Boolean = false,
     val isConfirming: Boolean = false,
+    /** #295: offline → the Move CTA is disabled (writes blocked offline). */
+    val isOffline: Boolean = false,
     val error: UiText? = null,
 )

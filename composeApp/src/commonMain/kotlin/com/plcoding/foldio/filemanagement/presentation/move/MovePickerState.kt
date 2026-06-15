@@ -41,6 +41,8 @@ data class MovePickerState(
     val entries: List<Item> = emptyList(),
     val isLoading: Boolean = false,
     val isConfirming: Boolean = false,
+    /** #295: offline → Move + Create-folder CTAs disabled (writes blocked offline). */
+    val isOffline: Boolean = false,
     val error: UiText? = null,
     // #287: in-picker "New folder" creation dialog.
     val showCreateFolderDialog: Boolean = false,
