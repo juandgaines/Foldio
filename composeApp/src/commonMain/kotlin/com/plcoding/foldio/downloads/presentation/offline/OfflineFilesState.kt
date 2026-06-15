@@ -37,4 +37,10 @@ data class OfflineFileRow(
     val versionId: String,
     val displayName: String,
     val sizeBytes: Long?,
+    /**
+     * #163 — true when the pinned offline copy ([versionId]) is behind the
+     * file's current version. Drives the trailing "Older version" chip so the
+     * user knows the cached bytes are stale.
+     */
+    val isStale: Boolean = false,
 )

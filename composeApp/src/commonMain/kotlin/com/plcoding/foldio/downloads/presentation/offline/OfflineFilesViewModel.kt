@@ -9,6 +9,7 @@ import com.plcoding.foldio.downloads.domain.DownloadState
 import com.plcoding.foldio.downloads.domain.DownloadStatus
 import com.plcoding.foldio.externaledit.domain.EditLaunchResult
 import com.plcoding.foldio.externaledit.domain.ExternalEditor
+import com.plcoding.foldio.filemanagement.domain.FileRepository
 import foldio.composeapp.generated.resources.Res
 import foldio.composeapp.generated.resources.external_edit_failed
 import foldio.composeapp.generated.resources.external_edit_no_app
@@ -43,11 +44,13 @@ import kotlin.coroutines.coroutineContext
  * collector is rooted in `viewModelScope`, not the `stateIn` upstream). Pattern
  * per the `SyncViewModel` reference.
  *
- * Depends only on the [DownloadRepository] domain interface — no navigation Route
- * type, no data-layer class.
+ * Depends only on the [DownloadRepository] and [FileRepository] domain interfaces
+ * — no navigation Route type, no data-layer class.
  */
 class OfflineFilesViewModel(
     private val downloadRepository: DownloadRepository,
+    // #163: cached-Item lookup to detect a stale (non-current) pinned version.
+    private val fileRepository: FileRepository,
     // #290: "Edit" on an offline row hands the cached copy to an external
     // editor; a save mints a new version (same path as the Files screen).
     private val externalEditor: ExternalEditor,
@@ -171,9 +174,15 @@ class OfflineFilesViewModel(
                 )
             }
             .onEach { statuses ->
+                // #163: flag a pinned copy as stale when its versionId is behind
+                // the file's current version (cached Item lookup, offline-safe).
                 val rows = statuses
                     .filter { it.state == DownloadState.COMPLETED }
-                    .map { it.toOfflineFileRow() }
+                    .map { status ->
+                        val currentVersionId = fileRepository.getCachedItem(status.fileId)?.currentVersionId
+                        val isStale = currentVersionId != null && currentVersionId != status.versionId
+                        status.toOfflineFileRow(isStale = isStale)
+                    }
                 _state.update { it.copy(files = rows, isLoading = false) }
             }
             .launchIn(viewModelScope)
@@ -203,9 +212,10 @@ class OfflineFilesViewModel(
     }
 }
 
-private fun DownloadStatus.toOfflineFileRow(): OfflineFileRow = OfflineFileRow(
+private fun DownloadStatus.toOfflineFileRow(isStale: Boolean): OfflineFileRow = OfflineFileRow(
     fileId = fileId,
     versionId = versionId,
     displayName = displayName,
     sizeBytes = sizeBytes,
+    isStale = isStale,
 )

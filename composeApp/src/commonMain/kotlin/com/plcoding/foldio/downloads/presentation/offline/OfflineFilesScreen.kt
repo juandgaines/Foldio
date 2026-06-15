@@ -44,6 +44,7 @@ import com.plcoding.foldio.core.designsystem.components.FoldioBrowseTopBar
 import com.plcoding.foldio.core.designsystem.components.FoldioEmptyState
 import com.plcoding.foldio.core.designsystem.components.FoldioScaffold
 import com.plcoding.foldio.core.designsystem.components.FoldioSkeletonRow
+import com.plcoding.foldio.core.designsystem.components.FoldioVersionChip
 import com.plcoding.foldio.core.designsystem.components.HorizontalSpacer
 import com.plcoding.foldio.core.designsystem.theme.extended
 import com.plcoding.foldio.core.presentation.util.formatFileSize
@@ -51,6 +52,7 @@ import foldio.composeapp.generated.resources.Res
 import foldio.composeapp.generated.resources.file_action_edit
 import foldio.composeapp.generated.resources.offline_files_actions_a11y
 import foldio.composeapp.generated.resources.offline_files_available
+import foldio.composeapp.generated.resources.offline_files_older_version
 import foldio.composeapp.generated.resources.offline_files_badge_a11y
 import foldio.composeapp.generated.resources.offline_files_empty_subtitle
 import foldio.composeapp.generated.resources.offline_files_empty_title
@@ -184,13 +186,17 @@ private fun OfflineFileItem(
     onAction: (OfflineFilesAction) -> Unit,
 ) {
     val available = stringResource(Res.string.offline_files_available)
+    val olderVersion = stringResource(Res.string.offline_files_older_version)
     val metadata = row.sizeBytes
         ?.let { "${formatFileSize(it)} · $available" }
         ?: available
+    // #163: fold the stale flag into the a11y line — the Row sets one
+    // contentDescription, so the chip's own text isn't read separately.
+    val a11yMetadata = if (row.isStale) "$metadata · $olderVersion" else metadata
     val rowDescription = stringResource(
         Res.string.offline_files_row_a11y,
         row.displayName,
-        metadata,
+        a11yMetadata,
     )
     val actionsDescription =
         stringResource(Res.string.offline_files_actions_a11y, row.displayName)
@@ -221,6 +227,11 @@ private fun OfflineFileItem(
             modifier = Modifier.weight(1f),
         )
         HorizontalSpacer(width = 8.dp)
+        // #163: trailing "Older version" chip when the pinned copy is stale.
+        if (row.isStale) {
+            FoldioVersionChip(label = olderVersion)
+            HorizontalSpacer(width = 8.dp)
+        }
         // Green cloud-check badge (Figma 1650:10319) — STATUS only, no tap.
         OfflineBadge()
         // #146: row kebab → actions sheet.

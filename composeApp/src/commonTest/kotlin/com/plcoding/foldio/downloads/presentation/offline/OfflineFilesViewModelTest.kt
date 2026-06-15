@@ -7,6 +7,10 @@ import com.plcoding.foldio.downloads.domain.DownloadStatus
 import com.plcoding.foldio.downloads.presentation.fakes.FakeDownloadRepository
 import com.plcoding.foldio.externaledit.domain.EditLaunchResult
 import com.plcoding.foldio.externaledit.fakes.FakeExternalEditor
+import com.plcoding.foldio.filemanagement.domain.FileRepository
+import com.plcoding.foldio.filemanagement.domain.FileType
+import com.plcoding.foldio.filemanagement.domain.Item
+import kotlin.time.Instant
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -36,9 +40,10 @@ class OfflineFilesViewModelTest {
 
     private fun viewModel(
         downloadRepository: FakeDownloadRepository = FakeDownloadRepository(),
+        fileRepository: FileRepository = FakeFileRepository(),
         externalEditor: FakeExternalEditor = FakeExternalEditor(),
         chooserActivityCoordinator: ChooserActivityCoordinator = ChooserActivityCoordinator(),
-    ) = OfflineFilesViewModel(downloadRepository, externalEditor, chooserActivityCoordinator)
+    ) = OfflineFilesViewModel(downloadRepository, fileRepository, externalEditor, chooserActivityCoordinator)
 
     @Test
     fun `only completed downloads surface on the offline files screen`() = runTest {
@@ -165,4 +170,55 @@ class OfflineFilesViewModelTest {
         progressFraction = if (state == DownloadState.COMPLETED) 1f else 0f,
         sizeBytes = 2_048L,
     )
+
+    // #163: a cached Item whose currentVersionId drives the stale-flag check.
+    private fun item(id: String, currentVersionId: String?) = Item(
+        id = id,
+        name = "$id.pdf",
+        type = FileType.REGULAR,
+        parentId = null,
+        mimeType = "application/pdf",
+        sizeBytes = 2_048L,
+        currentVersionId = currentVersionId,
+        createdAt = Instant.fromEpochSeconds(0),
+        updatedAt = Instant.fromEpochSeconds(0),
+    )
+
+    @Test
+    fun `pinned copy behind current version is flagged stale`() = runTest {
+        val downloads = FakeDownloadRepository()
+        // status("f1") pins versionId "v-f1"; current is "v-current" → stale.
+        val vm = viewModel(
+            downloadRepository = downloads,
+            fileRepository = FakeFileRepository(
+                cachedItem = item(id = "f1", currentVersionId = "v-current"),
+            ),
+        )
+
+        vm.state.test {
+            awaitItem()
+            downloads.emit(listOf(status("f1", DownloadState.COMPLETED)))
+            val row = expectMostRecentItem().files.single()
+            assertTrue(row.isStale)
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `pinned copy at current version is not stale`() = runTest {
+        val downloads = FakeDownloadRepository()
+        val vm = viewModel(
+            downloadRepository = downloads,
+            fileRepository = FakeFileRepository(
+                cachedItem = item(id = "f1", currentVersionId = "v-f1"),
+            ),
+        )
+
+        vm.state.test {
+            awaitItem()
+            downloads.emit(listOf(status("f1", DownloadState.COMPLETED)))
+            assertTrue(!expectMostRecentItem().files.single().isStale)
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
 }
