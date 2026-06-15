@@ -268,6 +268,10 @@ fun NavGraphBuilder.homeNavGraph(navController: NavController) {
             // (network gate, sync status, storage usage) on first collection.
             val state by viewModel.state.collectAsStateWithLifecycle()
             val snackbarHostState = remember { SnackbarHostState() }
+            // Route-scoped scope (survives the quota overlay unmounting) so the
+            // quota cancel snackbar can be shown without blocking the overlay's
+            // event collector — lets the sheet/dialog close first (#299).
+            val quotaSnackbarScope = rememberCoroutineScope()
 
             // AC-002-057 / AC-002-063: deep-link into a folder when arriving
             // from a Search result or a Recents entry. Keyed on the id so a
@@ -594,6 +598,7 @@ fun NavGraphBuilder.homeNavGraph(navController: NavController) {
                 QuotaRecoveryOverlay(
                     request = request,
                     snackbarHostState = snackbarHostState,
+                    snackbarScope = quotaSnackbarScope,
                     onAction = viewModel::onAction,
                 )
             }

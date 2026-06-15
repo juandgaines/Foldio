@@ -54,6 +54,8 @@ import foldio.composeapp.generated.resources.quota_storage_full_title
 import foldio.composeapp.generated.resources.quota_storage_full_usage
 import foldio.composeapp.generated.resources.quota_unknown_device
 import kotlin.math.roundToInt
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.viewmodel.koinViewModel
 import org.koin.core.parameter.parametersOf
@@ -73,6 +75,10 @@ import org.koin.core.parameter.parametersOf
  *
  * @param request The pending overlay request (quota details + open token).
  * @param snackbarHostState Shared host for the cancel success/error snackbars.
+ * @param snackbarScope A scope that OUTLIVES this overlay (the route's scope) —
+ *   the cancel snackbar is launched on it so showing it does NOT block the
+ *   event collector, letting the `Close` event dismiss the sheet/dialog first
+ *   before the snackbar appears (#299 device-test fix).
  * @param onAction Surrounding FileBrowser dispatcher — receives
  *   [FileBrowserAction.NavigateToRoot] / [FileBrowserAction.DismissQuotaRecovery].
  */
@@ -81,6 +87,7 @@ import org.koin.core.parameter.parametersOf
 fun QuotaRecoveryOverlay(
     request: QuotaRecoveryRequest,
     snackbarHostState: SnackbarHostState,
+    snackbarScope: CoroutineScope,
     onAction: (FileBrowserAction) -> Unit,
 ) {
     key(request.token) {
@@ -92,13 +99,20 @@ fun QuotaRecoveryOverlay(
         ObserveAsEvents(viewModel.events) { event ->
             when (event) {
                 is QuotaRecoveryEvent.ShowSnackbar -> {
-                    snackbarHostState.currentSnackbarData?.dismiss()
-                    snackbarHostState.showSnackbar(
-                        FoldioSnackbarVisuals(
-                            message = event.message.asStringAsync(),
-                            kind = event.kind,
-                        ),
-                    )
+                    // Launch on the route scope (NOT the collector): showSnackbar
+                    // suspends until dismissed, so running it inline would block
+                    // the next event (Close) and keep the sheet open over the
+                    // snackbar. Off-collector, Close is processed immediately and
+                    // the snackbar surfaces on top of the dismissed sheet.
+                    snackbarScope.launch {
+                        snackbarHostState.currentSnackbarData?.dismiss()
+                        snackbarHostState.showSnackbar(
+                            FoldioSnackbarVisuals(
+                                message = event.message.asStringAsync(),
+                                kind = event.kind,
+                            ),
+                        )
+                    }
                 }
                 QuotaRecoveryEvent.NavigateToFilesRoot -> {
                     onAction(FileBrowserAction.NavigateToRoot)
@@ -306,12 +320,10 @@ private fun ConfirmDialog(
 private fun deviceSubtitle(group: DeviceUploadGroup): String {
     val size = formatFileSize(group.totalBytes)
     return if (group.progress != null) {
-        stringResource(
-            Res.string.quota_session_subtitle_progress,
-            group.fileCount,
-            size,
-            (group.progress * 100).roundToInt(),
-        )
+        // Build "60%" in code — the literal '%' must not be in the format
+        // string (composeResources renders "%%" verbatim, not as one '%').
+        val percent = "${(group.progress * 100).roundToInt()}%"
+        stringResource(Res.string.quota_session_subtitle_progress, group.fileCount, size, percent)
     } else {
         stringResource(Res.string.quota_session_subtitle_queued, group.fileCount, size)
     }

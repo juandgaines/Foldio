@@ -872,8 +872,10 @@
     <string name="quota_active_uploads_error">Couldn't load active uploads.</string>
     <string name="quota_session_row_cancel_a11y">Cancel upload on %1$s</string>
     <string name="quota_session_row_queued">Queued</string>
-    <!-- Row subtitle: "{count} files · {size} · 60%" / "… · Queued". `%%` renders one literal percent. -->
-    <string name="quota_session_subtitle_progress">%1$d files · %2$s · %3$d%%</string>
+    <!-- Row subtitle: "{count} files · {size} · 60%" / "… · Queued". The percent
+         arg (%3$s) is pre-built in code with a literal '%' — composeResources
+         does not collapse '%%', so it must not appear in the format string. -->
+    <string name="quota_session_subtitle_progress">%1$d files · %2$s · %3$s</string>
     <string name="quota_session_subtitle_queued">%1$d files · %2$s · Queued</string>
     <!-- Fallback label for sessions the server has no device name for. -->
     <string name="quota_unknown_device">Other device</string>
