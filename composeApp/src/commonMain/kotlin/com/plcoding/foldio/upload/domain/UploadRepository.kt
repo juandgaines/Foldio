@@ -5,6 +5,7 @@ import com.plcoding.foldio.upload.domain.UploadTerminalEvent
 import com.plcoding.foldio.upload.domain.BackgroundUploadScheduler
 
 import com.plcoding.foldio.core.domain.crypto.MasterKey
+import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.Result
 import com.plcoding.foldio.filemanagement.domain.Item
 import kotlinx.coroutines.flow.Flow
@@ -263,6 +264,23 @@ interface UploadRepository {
 
     /** Cancel an in-progress session (server-side) and clear local state. */
     suspend fun cancel(uploadId: String): Result<Unit, UploadError>
+
+    /**
+     * #299 — list the caller's in-flight upload sessions across all their
+     * devices (`GET /uploads`). Drives the quota-recovery sheet so the user
+     * can reclaim reserved quota when an initiate hits
+     * `409 STORAGE_QUOTA_EXCEEDED` with `reclaimableBytes > 0`.
+     */
+    suspend fun listActiveUploads(): Result<List<ActiveUpload>, DataError>
+
+    /**
+     * #299 — cancel a REMOTE upload session (one belonging to another device)
+     * via `DELETE /uploads/{id}`. Unlike [cancel], this does NOT touch any
+     * local WorkManager / BGTask state or temp-cipher blob — the session is
+     * owned by a different device, so there is no local Worker to tear down
+     * (REG-004 / SEC-Q001). Used by the cancel-one / cancel-all recovery loop.
+     */
+    suspend fun cancelRemote(uploadId: String): Result<Unit, UploadError>
 
     /**
      * Cancel every in-flight upload Worker / BGTask. Called by session-loss

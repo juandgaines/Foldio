@@ -208,6 +208,7 @@ class SyncEventDispatcherFullSyncReconcileTest {
         editEnvelopeAligner = com.plcoding.foldio.externaledit.data.noopEditEnvelopeAligner(NoOpLogger),
         versionRepository = NoOpVersionRepository,
         pendingUploads = pendingUploads,
+        backgroundUploadScheduler = RecordingBackgroundUploadScheduler(),
         applicationScope = scope,
         dispatchers = TestDispatcherProvider(),
         logger = NoOpLogger,
@@ -223,6 +224,7 @@ private class StubReconcilePendingUploadQuery(
 ) : PendingUploadQuery {
     override suspend fun findByFileId(fileId: String): PendingUpload? = null
     override suspend fun findAllWithBaseVersionId(): List<PendingUpload> = updates
+    override suspend fun findByUploadId(uploadId: String): PendingUpload? = null
 }
 
 /** Recording ConflictRepository that captures `synthesizeDeletedElsewhere`

@@ -9,12 +9,16 @@ import com.plcoding.foldio.core.data.network.responseToResult
 import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.EmptyResult
 import com.plcoding.foldio.core.domain.util.Result
+import com.plcoding.foldio.core.domain.util.map
+import com.plcoding.foldio.upload.data.dto.ActiveUploadDto
 import com.plcoding.foldio.upload.data.dto.ChunkDto
 import com.plcoding.foldio.upload.data.dto.CompleteUploadDto
 import com.plcoding.foldio.upload.data.dto.CompleteUploadRequest
 import com.plcoding.foldio.upload.data.dto.InitiateUploadRequest
 import com.plcoding.foldio.upload.data.dto.InitiateUploadResponse
 import com.plcoding.foldio.upload.data.dto.UploadStatusDto
+import com.plcoding.foldio.upload.domain.ActiveUpload
+import com.plcoding.foldio.upload.domain.QuotaDetails
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
 import io.ktor.client.plugins.timeout
@@ -283,6 +287,15 @@ internal open class UploadApiService(
         httpClient.deleteEmpty(route = "/uploads/$uploadId")
 
     /**
+     * #299 — `GET /uploads`: the caller's in-flight sessions across all their
+     * devices. Drives the quota-recovery sheet (group by deviceName → cancel
+     * to free reserved quota). Reuses the shared `httpClient.get<…>` helper.
+     */
+    open suspend fun listActiveUploads(): Result<List<ActiveUpload>, DataError> =
+        httpClient.get<List<ActiveUploadDto>>(route = "/uploads")
+            .map { dtos -> dtos.map { it.toDomain() } }
+
+    /**
      * Parses a non-2xx body for the typed UPLOAD_* error codes
      * documented in `docs/backend-api/09-errors.md`. Mirrors
      * `FilesApiService.parseConflictError` in shape; kept local because the
@@ -325,7 +338,15 @@ internal open class UploadApiService(
                 "FILE_CHECKSUM_MISMATCH" -> Result.Failure(UploadErrorCode.ChecksumMismatch)
                 "KEEP_BOTH_TOKEN_INVALID" -> Result.Failure(UploadErrorCode.KeepBothTokenInvalid)
                 "FILE_TOO_LARGE" -> Result.Failure(UploadErrorCode.FileTooLarge)
-                "STORAGE_QUOTA_EXCEEDED" -> Result.Failure(UploadErrorCode.StorageQuotaExceeded)
+                "STORAGE_QUOTA_EXCEEDED" -> Result.Failure(
+                    // #299 — parse the 5-field quota breakdown so the recovery
+                    // dialog can branch full-vs-reclaimable. Missing/partial
+                    // details → null (defensive; never crash on a malformed
+                    // body). Mirrors the FILE_VERSION_CONFLICT extraction above.
+                    UploadErrorCode.StorageQuotaExceeded(
+                        details = errorBody.details?.let(::parseQuotaDetails),
+                    ),
+                )
                 "CHUNK_CHECKSUM_MISMATCH" -> Result.Failure(UploadErrorCode.ChunkChecksumMismatch)
                 "INVALID_CHUNK_SIZE" -> Result.Failure(UploadErrorCode.InvalidChunkSize)
                 "WRONG_CHUNK_INDEX" -> Result.Failure(UploadErrorCode.WrongChunkIndex)
@@ -387,7 +408,16 @@ internal sealed interface UploadErrorCode : com.plcoding.foldio.core.domain.util
     data object ChecksumMismatch : UploadErrorCode
     data object KeepBothTokenInvalid : UploadErrorCode
     data object FileTooLarge : UploadErrorCode
-    data object StorageQuotaExceeded : UploadErrorCode
+
+    /**
+     * 409 `STORAGE_QUOTA_EXCEEDED` (#299). [details] carries the parsed quota
+     * breakdown from `errorBody.details`; `null` when the body omitted it or
+     * it was malformed. The repository maps this to
+     * [com.plcoding.foldio.upload.domain.UploadError.StorageQuotaExceeded].
+     */
+    data class StorageQuotaExceeded(
+        val details: QuotaDetails? = null,
+    ) : UploadErrorCode
     data object ChunkChecksumMismatch : UploadErrorCode
     data object InvalidChunkSize : UploadErrorCode
     data object WrongChunkIndex : UploadErrorCode
@@ -429,6 +459,23 @@ private fun parseVersionConflictDetected(payload: JsonObject): VersionConflictDe
         theirsSizeBytes = theirs["sizeBytes"]?.jsonPrimitive?.longOrNull,
     )
 }
+
+/**
+ * #299 — parse the `details` object from a `409 STORAGE_QUOTA_EXCEEDED` body
+ * into the domain [QuotaDetails]. Missing/non-numeric fields default to `0`
+ * (AC-Q001) so a partial body never crashes; the caller decides whether the
+ * whole `details` object was absent (→ `StorageQuotaExceeded(null)`).
+ */
+private fun parseQuotaDetails(details: JsonObject): QuotaDetails = QuotaDetails(
+    quotaBytes = details.quotaLong("quotaBytes"),
+    storedBytes = details.quotaLong("storedBytes"),
+    reservedBytes = details.quotaLong("reservedBytes"),
+    requestedBytes = details.quotaLong("requestedBytes"),
+    reclaimableBytes = details.quotaLong("reclaimableBytes"),
+)
+
+private fun JsonObject.quotaLong(key: String): Long =
+    this[key]?.jsonPrimitive?.longOrNull ?: 0L
 
 /**
  * Extract a non-null, non-blank string from a JSON object field. Filters out

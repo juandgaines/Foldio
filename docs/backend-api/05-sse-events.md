@@ -287,7 +287,7 @@ A conflict was detected — either at upload-initiate, upload-complete, or while
 
 ### UPLOAD_CANCELLED
 
-The server cancelled an in-flight upload session because its destination folder was deleted. Without this event the uploader would only see a generic 404 on their next `POST /uploads/{id}/complete` and have no way to tell apart "session expired" from "your destination is gone."
+The server cancelled an in-flight upload session. Either its destination folder was deleted (`PARENT_DELETED`), or the user cancelled it from another device via `DELETE /uploads/{id}` (`USER_CANCELLED`). Without this event the uploader would only see a generic 404 on their next `POST /uploads/{id}/complete` and have no way to tell apart "session expired" from "your destination is gone" / "I cancelled this elsewhere."
 
 - `itemId` — the cancelled upload session's `uploadId` (NOT a `content_items` id).
 - `operationId` — `null`.
@@ -297,13 +297,13 @@ The server cancelled an in-flight upload session because its destination folder 
 {
   "_type": "UploadCancelled",
   "uploadId": "uuid",
-  "parentId": "uuid",
+  "parentId": "uuid-or-null",
   "fileName": "report.pdf",
-  "reason": "PARENT_DELETED"
+  "reason": "USER_CANCELLED"
 }
 ```
 
-`reason` is currently always `PARENT_DELETED`. The field is an enum, so additional causes (e.g. `SESSION_EXPIRED`) can be added later without breaking the wire contract.
+`reason` is an enum: `PARENT_DELETED` (destination folder deleted) \| `USER_CANCELLED` (cancelled from another device via `DELETE /uploads/{id}`). Additional causes can be added later without breaking the wire contract — clients must tolerate an unknown value. `parentId` is **nullable** (root-level uploads have `null`).
 
 **Triggered by:**
 

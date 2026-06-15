@@ -320,6 +320,10 @@ internal class UploadRepositoryImpl(
             // skips OCC and advances `currentVersionId` unconditionally on
             // complete. Every other caller passes false (or default).
             overwrite = overwrite,
+            // #299 — attribute reserved quota per device so `GET /uploads`
+            // groups in-flight uploads by device. Same source as `/complete`
+            // (DeviceInfoProvider); blank → null so the field is elided.
+            deviceName = deviceInfoProvider.getDeviceInfo().deviceName.takeIf { it.isNotBlank() },
         )
 
         // Pre-session phase: key on the client-generated fileId. See
@@ -613,6 +617,26 @@ internal class UploadRepositoryImpl(
             record?.let { tempCipherStore.delete(it.temporaryCipherFilePath) }
             pendingUploadDao.delete(uploadId)
             Result.Success(Unit)
+        }
+
+    override suspend fun listActiveUploads(): Result<List<com.plcoding.foldio.upload.domain.ActiveUpload>, DataError> =
+        withContext(dispatchers.io) {
+            // Ktor + JSON are main-safe; io keeps the network round-trip off
+            // any caller's main thread (PERF-Q001). The service already maps
+            // DTOs → domain.
+            apiService.listActiveUploads()
+        }
+
+    override suspend fun cancelRemote(uploadId: String): Result<Unit, UploadError> =
+        withContext(dispatchers.io) {
+            // #299 — remote-only cancel (another device's session). Thin wrapper
+            // over DELETE /uploads/{id}; deliberately NO backgroundUploadScheduler
+            // / tempCipherStore / pendingUploadDao touch (REG-004, SEC-Q001) —
+            // there is no local Worker for a remote upload id.
+            when (val r = apiService.cancel(uploadId)) {
+                is Result.Success -> Result.Success(Unit)
+                is Result.Failure -> Result.Failure(r.error.toUploadError())
+            }
         }
 
     override suspend fun cancelAllUploads() {

@@ -51,6 +51,14 @@ internal data class InitiateUploadRequest(
      * identically — see `docs/backend-api/04-upload-flow.md:101`).
      */
     val overwrite: Boolean? = null,
+    /**
+     * #299 — friendly device label (same value sent on `/complete`). The
+     * server stores it on the `upload_sessions` row so `GET /uploads` can
+     * attribute reserved quota per device in the quota-recovery flow. Omitted
+     * on the wire when `null` (`encodeDefaults = false`). Sourced from
+     * `DeviceInfoProvider`, never a user-editable field (SEC-Q002).
+     */
+    val deviceName: String? = null,
 ) {
     companion object {
         /**
@@ -71,6 +79,7 @@ internal data class InitiateUploadRequest(
             baseVersionId: String? = null,
             keepBothToken: String? = null,
             overwrite: Boolean? = null,
+            deviceName: String? = null,
         ): InitiateUploadRequest {
             require(plaintextSize >= 1) { "plaintextSize must be >= 1, was $plaintextSize" }
             require(chunkSize == ChunkCipher.CHUNK_SIZE_BYTES) {
@@ -104,6 +113,7 @@ internal data class InitiateUploadRequest(
                 // common case (`encodeDefaults = false` on the shared Ktor
                 // Json plugin). Only Keep Mine resolution sets `true`.
                 overwrite = overwrite.takeIf { it == true },
+                deviceName = deviceName,
             )
         }
     }

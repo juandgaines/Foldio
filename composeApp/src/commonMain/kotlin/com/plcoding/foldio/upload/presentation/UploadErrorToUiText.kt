@@ -44,7 +44,9 @@ fun UploadError.toUploadUiText(): UiText? = when (this) {
         UiText.Resource(Res.string.upload_error_source_unreadable)
     UploadError.FileTooLarge -> UiText.Resource(Res.string.upload_error_file_too_large)
     UploadError.PayloadOverflow -> UiText.Resource(Res.string.upload_error_payload_overflow)
-    UploadError.StorageQuotaExceeded ->
+    // #299 — `is` (now a data class). The snackbar keeps the generic copy;
+    // the rich full-vs-reclaimable dialog (later slice) owns the quota UX.
+    is UploadError.StorageQuotaExceeded ->
         UiText.Resource(Res.string.upload_error_storage_quota_exceeded)
     is UploadError.VersionConflict ->
         UiText.Resource(Res.string.upload_error_version_conflict)

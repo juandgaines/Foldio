@@ -2,6 +2,7 @@ package com.plcoding.foldio.sync.data
 
 import com.plcoding.foldio.conflicts.domain.ConflictKind
 import com.plcoding.foldio.sync.domain.SyncEvent
+import com.plcoding.foldio.sync.domain.UploadCancellationReason
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -56,6 +57,9 @@ internal fun SyncEventDto.toDomain(): SyncEvent {
         // Wave 4 — consumers deferred but must parse cleanly (AC-006-062).
         SyncEventType.UPLOAD_PROGRESS -> parseUploadProgress(id)
 
+        // #299 — prefer typedPayload; fall back to legacy payload string.
+        SyncEventType.UPLOAD_CANCELLED -> parseUploadCancelled(id)
+
         // Wave 4 — consumers deferred but must parse cleanly (AC-006-073).
         SyncEventType.OPERATION_PROGRESS -> parseOperationProgress(id)
 
@@ -94,6 +98,28 @@ private fun SyncEventDto.parseUploadProgress(id: String): SyncEvent {
     } else {
         SyncEvent.Unknown(raw = "UPLOAD_PROGRESS", eventId = id)
     }
+}
+
+/**
+ * #299 — decode `UPLOAD_CANCELLED`. Prefers `typedPayload`, falls back to the
+ * legacy `payload` string. An unknown `reason` value (forward-compat per the
+ * doc) folds to [SyncEvent.Unknown] rather than crashing.
+ */
+private fun SyncEventDto.parseUploadCancelled(id: String): SyncEvent {
+    val parsed = decodePayload(UploadCancelledPayload.serializer())
+        ?: return SyncEvent.Unknown("UPLOAD_CANCELLED", id)
+    val reason = when (parsed.reason) {
+        "PARENT_DELETED" -> UploadCancellationReason.PARENT_DELETED
+        "USER_CANCELLED" -> UploadCancellationReason.USER_CANCELLED
+        else -> return SyncEvent.Unknown("UPLOAD_CANCELLED", id)
+    }
+    return SyncEvent.UploadCancelled(
+        uploadId = parsed.uploadId,
+        parentId = parsed.parentId,
+        fileName = parsed.fileName,
+        reason = reason,
+        eventId = id,
+    )
 }
 
 private fun SyncEventDto.parseOperationProgress(id: String): SyncEvent {

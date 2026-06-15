@@ -106,6 +106,66 @@ class SyncEventDispatcherTest {
         )
     }
 
+    // --- #299 UPLOAD_CANCELLED (REL-Q001 / AC-Q047) -------------------------
+
+    @Test
+    fun `UploadCancelled for a LOCAL upload cancels the Worker`() = runTest {
+        val scheduler = RecordingBackgroundUploadScheduler()
+        val pending = SingleRowPendingUploadQuery(uploadId = "u-local")
+        val events = MutableSharedFlow<SyncEvent>(extraBufferCapacity = 8)
+        buildDispatcher(
+            events = events,
+            conflictRepository = FakeConflictRepository(),
+            pendingUploads = pending,
+            backgroundUploadScheduler = scheduler,
+            scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler)),
+        )
+
+        events.emit(
+            SyncEvent.UploadCancelled(
+                uploadId = "u-local",
+                parentId = null,
+                fileName = "report.pdf",
+                reason = com.plcoding.foldio.sync.domain.UploadCancellationReason.USER_CANCELLED,
+                eventId = "30",
+            ),
+        )
+
+        assertEquals(
+            listOf("u-local"),
+            scheduler.cancelUploadIds,
+            "UPLOAD_CANCELLED for a local upload must cancel its Worker",
+        )
+    }
+
+    @Test
+    fun `UploadCancelled for a REMOTE-only upload does not cancel any Worker`() = runTest {
+        val scheduler = RecordingBackgroundUploadScheduler()
+        val events = MutableSharedFlow<SyncEvent>(extraBufferCapacity = 8)
+        buildDispatcher(
+            events = events,
+            conflictRepository = FakeConflictRepository(),
+            // NoOpPendingUploadQuery (default) → findByUploadId returns null.
+            backgroundUploadScheduler = scheduler,
+            scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler)),
+        )
+
+        events.emit(
+            SyncEvent.UploadCancelled(
+                uploadId = "u-remote",
+                parentId = "p-1",
+                fileName = "other.pdf",
+                reason = com.plcoding.foldio.sync.domain.UploadCancellationReason.PARENT_DELETED,
+                eventId = "31",
+            ),
+        )
+
+        assertTrue(
+            scheduler.cancelUploadIds.isEmpty(),
+            "UPLOAD_CANCELLED for a remote-only upload must NOT cancel a local Worker",
+        )
+    }
+
     // --- AC-005-017 / AC-005-020 / REL-002 ----------------------------------
     //
     // ITEM_UPDATED on a file MUST also signal VersionRepository.onItemUpdated
@@ -482,6 +542,8 @@ class SyncEventDispatcherTest {
             NoOpVersionRepository,
         pendingUploads: com.plcoding.foldio.upload.domain.PendingUploadQuery =
             NoOpPendingUploadQuery,
+        backgroundUploadScheduler: com.plcoding.foldio.upload.domain.BackgroundUploadScheduler =
+            RecordingBackgroundUploadScheduler(),
         scope: CoroutineScope,
     ): SyncEventDispatcher = SyncEventDispatcher(
         syncRepository = FakeSyncRepository(events),
@@ -507,6 +569,7 @@ class SyncEventDispatcherTest {
         editEnvelopeAligner = com.plcoding.foldio.externaledit.data.noopEditEnvelopeAligner(NoOpLogger),
         versionRepository = versionRepository,
         pendingUploads = pendingUploads,
+        backgroundUploadScheduler = backgroundUploadScheduler,
         applicationScope = scope,
         dispatchers = TestDispatcherProvider(),
         logger = NoOpLogger,
@@ -791,6 +854,44 @@ internal class RecordingFileRepository : FileRepository {
 internal object NoOpPendingUploadQuery : com.plcoding.foldio.upload.domain.PendingUploadQuery {
     override suspend fun findByFileId(fileId: String): com.plcoding.foldio.upload.domain.PendingUpload? = null
     override suspend fun findAllWithBaseVersionId(): List<com.plcoding.foldio.upload.domain.PendingUpload> = emptyList()
+    override suspend fun findByUploadId(uploadId: String): com.plcoding.foldio.upload.domain.PendingUpload? = null
+}
+
+/** #299 — records cancelUpload ids; no-op for the rest. Shared across the
+ *  sync.data dispatcher tests (same package). */
+internal class RecordingBackgroundUploadScheduler :
+    com.plcoding.foldio.upload.domain.BackgroundUploadScheduler {
+    val cancelUploadIds = mutableListOf<String>()
+    override suspend fun enqueueUpload(uploadId: String) = Unit
+    override suspend fun cancelUpload(uploadId: String) { cancelUploadIds += uploadId }
+    override suspend fun cancelAllUploads() = Unit
+    override suspend fun enqueueExternalEditUpload(
+        existingFileId: String,
+        tempFilePath: String,
+        baseVersionId: String,
+    ) = Unit
+}
+
+/** #299 — returns a single pending row for [uploadId]; null otherwise. */
+internal class SingleRowPendingUploadQuery(private val uploadId: String) :
+    com.plcoding.foldio.upload.domain.PendingUploadQuery {
+    private val row = com.plcoding.foldio.upload.domain.PendingUpload(
+        uploadId = uploadId,
+        fileId = "f-1",
+        baseVersionId = null,
+        parentId = null,
+        displayName = "report.pdf",
+        mimeType = "application/pdf",
+        plaintextSize = 1024,
+        wrappedDek = "d2VsbA==",
+        temporaryCipherFilePath = "/tmp/x",
+        chunkSize = 5_242_880,
+        chunkCount = 1,
+    )
+    override suspend fun findByFileId(fileId: String): com.plcoding.foldio.upload.domain.PendingUpload? = null
+    override suspend fun findAllWithBaseVersionId(): List<com.plcoding.foldio.upload.domain.PendingUpload> = emptyList()
+    override suspend fun findByUploadId(uploadId: String): com.plcoding.foldio.upload.domain.PendingUpload? =
+        row.takeIf { uploadId == this.uploadId }
 }
 
 /** Default test [com.plcoding.foldio.core.data.network.DeviceIdProvider] for

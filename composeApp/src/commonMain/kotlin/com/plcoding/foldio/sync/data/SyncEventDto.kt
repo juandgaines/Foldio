@@ -89,6 +89,20 @@ internal data class ItemOperationFailedPayload(
 )
 
 /**
+ * #299 — `typedPayload` shape for `UPLOAD_CANCELLED` (see
+ * `docs/backend-api/05-sse-events.md#upload_cancelled`). `parentId` is nullable
+ * (root uploads); `reason` is an open enum string parsed leniently by the
+ * mapper (unknown → `SyncEvent.Unknown`).
+ */
+@Serializable
+internal data class UploadCancelledPayload(
+    val uploadId: String,
+    val parentId: String? = null,
+    val fileName: String,
+    val reason: String,
+)
+
+/**
  * Response body of `GET /sync/status`. See `docs/backend-api/05-sse-events.md#Sync
  * Status` — three fields, all mapped (AC-006-121).
  */

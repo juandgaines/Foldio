@@ -20,6 +20,9 @@ internal class PendingUploadQueryImpl(
 
     override suspend fun findAllWithBaseVersionId(): List<PendingUpload> =
         dao.findAllWithBaseVersionId().map { it.toDomain() }
+
+    override suspend fun findByUploadId(uploadId: String): PendingUpload? =
+        dao.findById(uploadId)?.toDomain()
 }
 
 private fun PendingUploadEntity.toDomain(): PendingUpload = PendingUpload(

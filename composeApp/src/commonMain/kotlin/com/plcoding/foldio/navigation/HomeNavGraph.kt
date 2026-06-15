@@ -63,6 +63,7 @@ import com.plcoding.foldio.filemanagement.presentation.browser.FileBrowserUpload
 import com.plcoding.foldio.filemanagement.presentation.browser.FileBrowserViewModel
 import com.plcoding.foldio.filemanagement.presentation.browser.BatchMovePickerDialogHost
 import com.plcoding.foldio.filemanagement.presentation.browser.MovePickerDialogHost
+import com.plcoding.foldio.quotarecovery.presentation.QuotaRecoveryOverlay
 import com.plcoding.foldio.filemanagement.presentation.recents.RecentsEvent
 import com.plcoding.foldio.filemanagement.presentation.recents.RecentsScreen
 import com.plcoding.foldio.filemanagement.presentation.recents.RecentsViewModel
@@ -267,6 +268,10 @@ fun NavGraphBuilder.homeNavGraph(navController: NavController) {
             // (network gate, sync status, storage usage) on first collection.
             val state by viewModel.state.collectAsStateWithLifecycle()
             val snackbarHostState = remember { SnackbarHostState() }
+            // Route-scoped scope (survives the quota overlay unmounting) so the
+            // quota cancel snackbar can be shown without blocking the overlay's
+            // event collector — lets the sheet/dialog close first (#299).
+            val quotaSnackbarScope = rememberCoroutineScope()
 
             // AC-002-057 / AC-002-063: deep-link into a folder when arriving
             // from a Search result or a Recents entry. Keyed on the id so a
@@ -581,6 +586,19 @@ fun NavGraphBuilder.homeNavGraph(navController: NavController) {
             state.showBatchMovePickerForIds?.let { ids ->
                 BatchMovePickerDialogHost(
                     itemIds = ids,
+                    onAction = viewModel::onAction,
+                )
+            }
+
+            // #299: quota-exceeded recovery overlay (storage-full dialog →
+            // active-uploads sheet). Mounted at the NavGraph layer like the
+            // Move hosts so its Koin-scoped VM + the shared snackbar host are
+            // available; keyed on the open token so each 409 gets a fresh VM.
+            state.quotaRecovery?.let { request ->
+                QuotaRecoveryOverlay(
+                    request = request,
+                    snackbarHostState = snackbarHostState,
+                    snackbarScope = quotaSnackbarScope,
                     onAction = viewModel::onAction,
                 )
             }

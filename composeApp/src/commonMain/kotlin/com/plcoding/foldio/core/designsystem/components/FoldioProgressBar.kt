@@ -11,6 +11,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
+import com.plcoding.foldio.core.designsystem.theme.extended
 
 /**
  * Thin DS progress bar per Figma `progress-bar` (1546:8774). 200dp wide x
@@ -19,12 +20,13 @@ import androidx.compose.ui.unit.dp
  * paints a "stop" dot at the end of the bar (Material 3 default) which
  * Figma's `progress-bar` does not include.
  *
- * Critical kind switches the indicator to `error`; track stays the same.
- * Callers can override the width via `modifier.fillMaxWidth()` or pass an
- * explicit width.
+ * Critical kind switches the indicator to `error`; Warning to amber
+ * (`extended.warning`, #F5A623); track stays the same. Callers can override
+ * the width via `modifier.fillMaxWidth()` or pass an explicit width.
  */
 enum class ProgressBarKind {
     DEFAULT,
+    WARNING,
     CRITICAL,
 }
 
@@ -62,6 +64,7 @@ private fun ProgressBarPill(
 ) {
     val indicatorColor = when (kind) {
         ProgressBarKind.DEFAULT -> MaterialTheme.colorScheme.primary
+        ProgressBarKind.WARNING -> MaterialTheme.colorScheme.extended.warning
         ProgressBarKind.CRITICAL -> MaterialTheme.colorScheme.error
     }
     val trackColor = MaterialTheme.colorScheme.surfaceVariant

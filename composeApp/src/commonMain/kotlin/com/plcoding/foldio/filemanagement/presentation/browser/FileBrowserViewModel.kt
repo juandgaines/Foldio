@@ -452,6 +452,9 @@ class FileBrowserViewModel(
             FileBrowserAction.DismissMovePicker -> {
                 _state.update { it.copy(showMovePickerFor = null) }
             }
+            FileBrowserAction.DismissQuotaRecovery -> {
+                _state.update { it.copy(quotaRecovery = null) }
+            }
             FileBrowserAction.DismissBatchMovePicker -> {
                 // Selection state intentionally preserved (R-013-003).
                 _state.update { it.copy(showBatchMovePickerForIds = null) }
@@ -2052,6 +2055,30 @@ class FileBrowserViewModel(
      * [observeUploadTerminalEvents]) so a successful upload doesn't leave
      * stale retry state behind.
      */
+    /**
+     * #299 — monotonic per-open id for the quota-recovery overlay. Bumped on
+     * every 409 so the host (`QuotaRecoveryOverlay`) keys a fresh ViewModel
+     * even when two consecutive failures carry byte-identical `details`.
+     */
+    private var quotaRecoverySeq = 0L
+
+    /**
+     * #299 — if [error] is a `409 STORAGE_QUOTA_EXCEEDED` carrying `details`,
+     * open the rich recovery overlay (storage-full dialog → active-uploads
+     * sheet) and return `true` so the caller suppresses its generic
+     * `UploadFailed` snackbar. Returns `false` for any other error — and for
+     * a quota error WITHOUT `details` (nothing to drive the dialog with), so
+     * the caller falls back to the existing snackbar copy.
+     */
+    private fun maybeShowQuotaRecovery(error: UploadError): Boolean {
+        val details = (error as? UploadError.StorageQuotaExceeded)?.details ?: return false
+        quotaRecoverySeq += 1
+        _state.update {
+            it.copy(quotaRecovery = QuotaRecoveryRequest(details = details, token = quotaRecoverySeq))
+        }
+        return true
+    }
+
     private fun startUpload(picked: PickedFile, parentId: String?) {
         _state.update {
             it.copy(lastUploadAttempt = UploadAttempt(picked = picked, parentId = parentId))
@@ -2103,13 +2130,18 @@ class FileBrowserViewModel(
                                 // replace the optimistic Started snackbar
                                 // (HomeNavGraph dismisses the current one
                                 // before showing the new visual).
-                                error.toUploadUiText()?.let { reason ->
-                                    uploadEventChannel.send(
-                                        FileBrowserUploadEvent.UploadFailed(
-                                            displayName = picked.displayName,
-                                            reason = reason,
-                                        ),
-                                    )
+                                //
+                                // #299 — a quota 409 with `details` opens the
+                                // recovery overlay instead of a snackbar.
+                                if (!maybeShowQuotaRecovery(error)) {
+                                    error.toUploadUiText()?.let { reason ->
+                                        uploadEventChannel.send(
+                                            FileBrowserUploadEvent.UploadFailed(
+                                                displayName = picked.displayName,
+                                                reason = reason,
+                                            ),
+                                        )
+                                    }
                                 }
                             }
                     } finally {
@@ -2267,14 +2299,18 @@ class FileBrowserViewModel(
                 // eagerly via beginBatch above; the snackbar carries the
                 // user-facing error instead.
                 batchUploadAggregator.dismiss()
-                val reason = result.error.toUploadUiText()
-                    ?: UiText.Resource(Res.string.snackbar_upload_failed_unknown)
-                uploadEventChannel.send(
-                    FileBrowserUploadEvent.UploadFailed(
-                        displayName = openedSources.first().picked.displayName,
-                        reason = reason,
-                    ),
-                )
+                // #299 — a quota 409 with `details` opens the recovery
+                // overlay instead of the generic snackbar.
+                if (!maybeShowQuotaRecovery(result.error)) {
+                    val reason = result.error.toUploadUiText()
+                        ?: UiText.Resource(Res.string.snackbar_upload_failed_unknown)
+                    uploadEventChannel.send(
+                        FileBrowserUploadEvent.UploadFailed(
+                            displayName = openedSources.first().picked.displayName,
+                            reason = reason,
+                        ),
+                    )
+                }
             }
         }
     }
