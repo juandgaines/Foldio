@@ -36,11 +36,10 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
-import kotlinx.coroutines.flow.launchIn
-import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
@@ -91,29 +90,56 @@ class VersionRepositoryImplTest {
     }
 
     @Test
-    fun `observeVersions triggers exactly one refresh on subscribe`() = runTest {
-        // Every subscribe lifecycle must trigger exactly one refresh, even if
-        // the cache is non-empty.
+    fun `observeVersions does NOT trigger a network refresh on subscribe`() = runTest {
+        // Issue 1 / AC-versions-history-polish Fix 1: subscribing must NOT fire
+        // an initial GET /versions on its own. The sole consumer
+        // (FileVersionsViewModel) now owns the initial fetch so it can drive
+        // the loading skeleton and surface a first-load error. This pins the
+        // "no double-fetch" fix and guards against the onStart auto-refresh
+        // regressing. Later refreshes flow through the SSE onItemUpdated path.
         val dao = FakeVersionDao().apply { upsert(entity(versionId = "v-1", versionNumber = 1)) }
         val mock = MockApiHarness()
-        mock.queueListVersionsSuccess(fileId, listOf(dtoLine(versionId = "v-2", versionNumber = 2)))
+        // Deliberately queue NOTHING: if a subscribe-time GET slipped through,
+        // MockEngine would error on an unhandled request.
 
         val repo = repository(dao = dao, mock = mock, scope = backgroundScope)
         val collector = backgroundScope.launch { repo.observeVersions(fileId).collect {} }
         advanceUntilIdle()
 
         assertEquals(
-            1,
+            0,
             mock.callCount(HttpMethod.Get, "/api/v1/content-items/$fileId/versions"),
-            "exactly one listVersions network call per subscribe",
+            "subscribing alone must not issue a listVersions network call",
         )
         collector.cancelAndJoin()
     }
 
     @Test
-    fun `observeVersions success refresh upserts canonical rows into Room`() = runTest {
+    fun `refreshVersions issues exactly one listVersions GET`() = runTest {
+        // The flip side of the new contract: the VM-owned initial fetch is an
+        // explicit refreshVersions(fileId) call, which DOES issue exactly one
+        // GET /versions. Subscribing is not a prerequisite.
+        val dao = FakeVersionDao().apply { upsert(entity(versionId = "v-1", versionNumber = 1)) }
+        val mock = MockApiHarness()
+        mock.queueListVersionsSuccess(fileId, listOf(dtoLine(versionId = "v-2", versionNumber = 2)))
+
+        val repo = repository(dao = dao, mock = mock, scope = backgroundScope)
+        val result = repo.refreshVersions(fileId)
+
+        assertIs<Result.Success<Unit>>(result)
+        assertEquals(
+            1,
+            mock.callCount(HttpMethod.Get, "/api/v1/content-items/$fileId/versions"),
+            "exactly one listVersions network call per explicit refresh",
+        )
+    }
+
+    @Test
+    fun `a refresh while observing fans the canonical rows back out to the subscriber`() = runTest {
         // The refresh's atomic replaceFor lands in the DAO and the same flow
-        // re-emits with the server-fetched list.
+        // re-emits with the server-fetched list. The refresh is now triggered
+        // explicitly (VM-owned per issue 1) rather than implicitly on subscribe,
+        // but the cache-fan-out behaviour through the Room flow is unchanged.
         val dao = FakeVersionDao().apply { upsert(entity(versionId = "v-old", versionNumber = 1)) }
         val mock = MockApiHarness()
         mock.queueListVersionsSuccess(
@@ -126,13 +152,22 @@ class VersionRepositoryImplTest {
 
         val emissions = mutableListOf<List<String>>()
         val repo = repository(dao = dao, mock = mock, scope = backgroundScope)
-        val job = repo.observeVersions(fileId)
-            .onEach { list -> emissions += list.map { it.id } }
-            .launchIn(backgroundScope)
-        advanceUntilIdle()
+        // Collect on backgroundScope + an UnconfinedTestDispatcher: unconfined
+        // so the subscriber's onStart and every StateFlow emission are
+        // delivered eagerly/inline (the repo no longer fires the unconfined
+        // revalidate that used to pump this flow on subscribe — issue 1), and
+        // on backgroundScope so runTest tears the collector down even if an
+        // assertion fails (no leaked coroutine corrupting sibling tests).
+        val job = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            repo.observeVersions(fileId).collect { list -> emissions += list.map { it.id } }
+        }
 
-        // First frame is the cached row, last frame is the post-refresh list.
+        // First frame is the cached row (no refresh fired on subscribe).
         assertEquals(listOf("v-old"), emissions.first(), "cache emits first")
+
+        // Now the VM-owned refresh runs; its replaceFor fans back out.
+        repo.refreshVersions(fileId)
+
         assertEquals(
             listOf("v-2", "v-1"),
             emissions.last(),
@@ -173,19 +208,27 @@ class VersionRepositoryImplTest {
         advanceUntilIdle()
         assertEquals(0, mock.callCount(HttpMethod.Get, "/api/v1/content-items/$fileId/versions"))
 
-        // 2) Now subscribe — first subscribe burns one call (the
-        // revalidate-on-subscribe path), then onItemUpdated adds a second.
+        // 2) Now subscribe — subscribing no longer fires its own refresh
+        // (issue 1: the VM owns the initial fetch), so onItemUpdated is the
+        // ONLY thing that burns a network call here. The refcount established
+        // on subscribe is what lets that gate pass (REG-007). Collect on an
+        // UnconfinedTestDispatcher so the subscriber's onStart refcount
+        // increment is applied eagerly before onItemUpdated runs — the repo
+        // no longer fires the unconfined revalidate that previously forced
+        // that scheduling.
         mock.queueListVersionsSuccess(fileId, emptyList())
-        mock.queueListVersionsSuccess(fileId, emptyList())
-        val collector = backgroundScope.launch { repo.observeVersions(fileId).collect {} }
-        advanceUntilIdle()
+        val collector = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            repo.observeVersions(fileId).collect {}
+        }
+        // Subscribe alone fired nothing.
+        assertEquals(0, mock.callCount(HttpMethod.Get, "/api/v1/content-items/$fileId/versions"))
         repo.onItemUpdated(fileId)
         advanceUntilIdle()
 
         assertEquals(
-            2,
+            1,
             mock.callCount(HttpMethod.Get, "/api/v1/content-items/$fileId/versions"),
-            "subscribe + onItemUpdated = exactly two calls",
+            "with a subscriber active, onItemUpdated burns exactly one call",
         )
         collector.cancelAndJoin()
     }
@@ -209,37 +252,39 @@ class VersionRepositoryImplTest {
         val mock = MockApiHarness()
         val repo = repository(dao = dao, mock = mock, scope = backgroundScope)
 
-        // Sibling B subscribes — burns one refresh on its own onStart.
-        mock.queueListVersionsSuccess(fileId, emptyList())
-        val siblingB = backgroundScope.launch {
+        // Sibling B subscribes — establishes the refcount (count = 1).
+        // Subscribing no longer fires a refresh (issue 1), so no GET yet.
+        // Unconfined so the onStart increment is applied eagerly.
+        val siblingB = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
             repo.observeVersions(fileId).collect {}
         }
-        advanceUntilIdle()
 
         // Sibling A subscribes then cancels. In the original code the
         // onStart withLock could be interrupted, but the onCompletion
         // decrement always runs — even if onStart never reached the
         // increment. The fix's `didIncrement` gate + NonCancellable cleanup
         // protects against that.
-        mock.queueListVersionsSuccess(fileId, emptyList())
-        val siblingA = backgroundScope.launch {
+        val siblingA = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
             repo.observeVersions(fileId).collect {}
         }
-        advanceUntilIdle()
         siblingA.cancelAndJoin()
         advanceUntilIdle()
 
+        // No network traffic should have occurred from the subscribe/cancel
+        // dance alone.
+        assertEquals(0, mock.callCount(HttpMethod.Get, "/api/v1/content-items/$fileId/versions"))
+
         // Sibling B is still observing — onItemUpdated MUST burn a network
-        // call for it. If the refcount got clobbered, the gate inside
-        // onItemUpdated short-circuits and the call count stays where it
-        // was after the two subscribe-time refreshes (2). With the fix the
-        // counter is intact, the gate passes, and we see the third call.
+        // call for it. If the refcount got clobbered by sibling A's
+        // onCompletion, the gate inside onItemUpdated short-circuits and the
+        // call count stays at 0. With the fix the counter is intact (still 1),
+        // the gate passes, and we see exactly one call.
         mock.queueListVersionsSuccess(fileId, emptyList())
         repo.onItemUpdated(fileId)
         advanceUntilIdle()
 
         assertEquals(
-            3,
+            1,
             mock.callCount(HttpMethod.Get, "/api/v1/content-items/$fileId/versions"),
             "onItemUpdated must still fire for the surviving sibling — a cancelled-A " +
                 "onCompletion must NOT have decremented B's refcount",
@@ -303,10 +348,10 @@ class VersionRepositoryImplTest {
         // Ext-review item K (discussion r3324894957): FileVersionDto.toEntity
         // calls Instant.parse(createdAt), which throws IllegalArgumentException
         // on a malformed ISO-8601 timestamp. Without the catch in
-        // refreshVersions the exception escapes through
-        // applicationScope.launch in observeVersions's onStart (no
-        // CoroutineExceptionHandler), and the VM stays stuck on its loading
-        // skeleton because no Result.Failure ever arrives.
+        // refreshVersions the exception would throw out of the suspend
+        // function (the VM now calls refreshVersions directly — issue 1)
+        // instead of returning a Result.Failure, leaving the VM stuck on its
+        // loading skeleton because no Result.Failure ever arrives.
         //
         // The fix catches IllegalArgumentException at the mapping boundary
         // and maps onto DataError.Remote.SERIALIZATION so the failure flows
@@ -682,14 +727,11 @@ class VersionRepositoryImplTest {
             apiService = VersionsApiService(client),
             versionDao = dao,
             fileRepository = fileRepository,
+            // applicationScope + dispatchers are retained as constructor deps
+            // for DI/test-construction stability; the initial revalidate that
+            // used to launch on them now lives in the ViewModel (issue 1), so
+            // no fire-and-forget runs inside observeVersions anymore.
             applicationScope = scope,
-            // Item J (ext-review r3324860543): TestDispatcherProvider keeps
-            // the `applicationScope.launch(dispatchers.io) { refreshVersions }`
-            // observable via `advanceUntilIdle()`. UnconfinedTestDispatcher
-            // (the provider's default) preserves the existing tests' "no
-            // pumping required between subscribe and first network call"
-            // behaviour — every `advanceUntilIdle()` already in the suite
-            // continues to work.
             dispatchers = com.plcoding.foldio.core.test.TestDispatcherProvider(),
             logger = NoOpLogger,
         )

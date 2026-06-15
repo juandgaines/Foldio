@@ -21,7 +21,6 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.flow.onStart
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -29,12 +28,13 @@ import kotlinx.coroutines.withContext
 /**
  * Cache-first implementation of [VersionRepository].
  *
- * [observeVersions] follows the Wave-2 `Room.observe + revalidate-on-subscribe`
- * pattern: the DAO flow emits the cached rows on the first frame (REL-001 /
- * AC-005-008), and an `onStart` side-effect kicks off [refreshVersions] in
- * [applicationScope] so the network call doesn't tie the collector to a
- * specific ViewModel lifecycle. A subsequent network success upserts into
- * Room, which fans out to every active subscriber.
+ * [observeVersions] emits the cached rows on the first frame (REL-001 /
+ * AC-005-008) via the DAO flow. It does NOT trigger the initial network
+ * fetch itself — the sole consumer ([FileVersionsViewModel]) owns the
+ * initial fetch lifecycle so it can drive the loading skeleton and surface
+ * a full-screen error on a first-load failure (issue 1). Later refreshes are
+ * driven by the SSE `ITEM_UPDATED` path via [onItemUpdated]. A network
+ * success upserts into Room, which fans out to every active subscriber.
  *
  * Page 1 is the only page fetched on the implicit revalidate — the version
  * list endpoint defaults to `limit=50`, which covers the overwhelming
@@ -53,14 +53,11 @@ import kotlinx.coroutines.withContext
  * server's `ITEM_UPDATED` SSE round-trip (AC-005-016).
  *
  * Ktor + Room are main-safe per project memory `feedback_data_layer_patterns`
- * — no `withContext(io)` wrapping. [dispatchers] is injected anyway because
- * the [applicationScope] fire-and-forget launches inside [observeVersions]
- * use it as their [kotlinx.coroutines.CoroutineDispatcher], which is the
- * hook tests need to advance time deterministically via
- * `kotlinx.coroutines.test.advanceUntilIdle()` (the matching project pattern
- * across every other repository — `UploadRepositoryImpl`,
- * `FileRepositoryImpl`, `DownloadRepositoryImpl` — see ext-review
- * discussion r3324860543).
+ * — no `withContext(io)` wrapping. [applicationScope] and [dispatchers] are
+ * retained as constructor dependencies for DI/test-construction stability;
+ * the initial revalidate that previously used them now lives in the
+ * ViewModel (issue 1), and SSE-driven refreshes flow through
+ * [onItemUpdated] on the caller's coroutine.
  */
 internal class VersionRepositoryImpl(
     private val apiService: VersionsApiService,
@@ -134,23 +131,14 @@ internal class VersionRepositoryImpl(
             .map { entities -> entities.map(VersionEntity::toDomain) }
             .onStart {
                 // Refcount the subscription so onItemUpdated can gate its
-                // network call (ERR-008).
+                // network call (ERR-008). No initial revalidate is kicked off
+                // here: the sole consumer (FileVersionsViewModel) owns the
+                // first fetch so it can drive the loading skeleton and report
+                // a first-load failure (issue 1). Later refreshes come via the
+                // SSE ITEM_UPDATED path → onItemUpdated.
                 subscriberMutex.withLock {
                     subscriberCounts[fileId] = (subscriberCounts[fileId] ?: 0) + 1
                     didIncrement = true
-                }
-                // Fire-and-forget revalidate on every subscribe: the cache is
-                // emitted first (the DAO flow's natural behaviour), then this
-                // background fetch updates Room which fans back out to the
-                // same collector. Launched in applicationScope so a screen
-                // teardown mid-fetch doesn't drop the cache update.
-                // Dispatched on `dispatchers.io` so tests can step the
-                // launch deterministically via `advanceUntilIdle()` rather
-                // than relying on the application scope's production-only
-                // SupervisorJob+io binding — same shape as every other
-                // repository's fire-and-forget launches.
-                applicationScope.launch(dispatchers.io) {
-                    refreshVersions(fileId)
                 }
             }
             .onCompletion {
@@ -191,11 +179,11 @@ internal class VersionRepositoryImpl(
                 // because `FileVersionDto.toEntity` calls `Instant.parse` on
                 // `createdAt`, which throws `IllegalArgumentException` on a
                 // malformed ISO-8601 timestamp. Without the catch, a single
-                // bad-timestamp row from the server escaped through
-                // `applicationScope.launch` in `observeVersions`'s onStart
-                // (no `CoroutineExceptionHandler`), and the VM never saw a
-                // `Result.Failure` — leaving the UI stuck on its loading
-                // skeleton. Map onto `DataError.Remote.SERIALIZATION` so the
+                // bad-timestamp row from the server would throw out of this
+                // suspend function instead of returning a `Result.Failure`,
+                // leaving the VM's first-load skeleton stuck (the VM now owns
+                // the initial fetch — issue 1). Map onto
+                // `DataError.Remote.SERIALIZATION` so the
                 // failure flows through the same `Result<_, DataError>`
                 // channel every other repository uses. CancellationException
                 // is rethrown so structured concurrency keeps working.

@@ -15,9 +15,11 @@ import org.koin.dsl.module
  * `com.plcoding.foldio.core.di.initKoin` alongside the other feature modules.
  *
  * The repository depends on [com.plcoding.foldio.filemanagement.domain.FileRepository]
- * for the post-restore `refreshItem` signal (AC-005-016) and on the shared
- * application scope so the cache-revalidate fire-and-forget launched from
- * `observeVersions` outlives the subscribing ViewModel.
+ * for the post-restore `refreshItem` signal (AC-005-016). The shared
+ * application scope + DispatcherProvider are retained as constructor
+ * dependencies for DI/test-construction stability; the initial cache-revalidate
+ * that previously used them now lives in the ViewModel (issue 1 — the VM owns
+ * the first fetch), and SSE-driven refreshes flow through `onItemUpdated`.
  */
 val versioningModule = module {
     singleOf(::VersionsApiService)
@@ -30,10 +32,10 @@ val versioningModule = module {
             apiService = get(),
             versionDao = get(),
             fileRepository = get(),
+            // Retained for DI/test-construction stability (issue 1 moved the
+            // initial revalidate to the ViewModel; these are no longer used by
+            // the repository body but kept to avoid churning the test ctor).
             applicationScope = get(qualifier = ApplicationScopeQualifier),
-            // Project-wide repository pattern (ext-review item J): the
-            // shared core DispatcherProvider so the fire-and-forget
-            // revalidate-on-subscribe launch is observable in tests.
             dispatchers = get(),
             logger = get(),
         )

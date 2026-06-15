@@ -13,8 +13,8 @@ import com.plcoding.foldio.core.presentation.util.formatFileSize
 import com.plcoding.foldio.core.presentation.util.formatRelativeTime
 import com.plcoding.foldio.core.presentation.util.toUiText
 import com.plcoding.foldio.externaledit.domain.DownloadLaunchResult
+import com.plcoding.foldio.externaledit.domain.EditLaunchResult
 import com.plcoding.foldio.externaledit.domain.ExternalEditor
-import com.plcoding.foldio.externaledit.domain.ViewLaunchResult
 import com.plcoding.foldio.filemanagement.domain.FileRepository
 import com.plcoding.foldio.versioning.domain.Version
 import com.plcoding.foldio.versioning.domain.VersionError
@@ -32,7 +32,6 @@ import foldio.composeapp.generated.resources.versions_snackbar_delete_current_bl
 import foldio.composeapp.generated.resources.versions_snackbar_delete_pinned_blocked
 import foldio.composeapp.generated.resources.versions_snackbar_deleted
 import foldio.composeapp.generated.resources.versions_snackbar_pinned
-import foldio.composeapp.generated.resources.versions_snackbar_preview_offline
 import foldio.composeapp.generated.resources.versions_snackbar_restored
 import foldio.composeapp.generated.resources.versions_snackbar_unpinned
 import kotlinx.coroutines.channels.Channel
@@ -96,6 +95,12 @@ internal class FileVersionsViewModel(
             observersStarted = true
             observeVersions()
             observeNetwork()
+            // Issue 1: the VM now owns the single initial GET (shared-dev-code
+            // removed the repository's onStart fire-and-forget refresh). This is
+            // how the skeleton knows when the first network fetch settles — on
+            // success/failure refresh() clears isLoading; on failure-with-no-rows
+            // it sets errorFullScreen.
+            refresh()
         }
         .stateIn(
             scope = viewModelScope,
@@ -121,7 +126,11 @@ internal class FileVersionsViewModel(
             is FileVersionsAction.OnViewVersion -> onViewVersion(action.version)
             is FileVersionsAction.OnDownloadVersion -> onDownloadVersion(action.version)
             is FileVersionsAction.OnRestoreVersion -> onRestoreVersion(action.version)
+            FileVersionsAction.ConfirmRestore -> confirmRestore()
+            FileVersionsAction.DismissRestoreConfirm -> dismissRestoreConfirm()
             is FileVersionsAction.OnDeleteVersion -> onDeleteVersion(action.version)
+            FileVersionsAction.ConfirmDelete -> confirmDelete()
+            FileVersionsAction.DismissDeleteConfirm -> dismissDeleteConfirm()
             FileVersionsAction.OnBulkCleanupClick ->
                 _state.update { it.copy(showCleanupConfirm = true) }
             FileVersionsAction.ConfirmBulkCleanup -> confirmBulkCleanup()
@@ -140,33 +149,30 @@ internal class FileVersionsViewModel(
                 _state.update { current ->
                     current.copy(
                         rows = versions.map { it.toRowState() },
-                        isLoading = false,
-                        // First successful emission with rows clears any prior
-                        // full-screen error (REL-003 → REL-001 path).
+                        // Issue 1: clear the first-load skeleton ONLY on a
+                        // non-empty emission. The DAO flow emits `[]` immediately
+                        // on a cold cache — history is never legitimately empty,
+                        // so an empty emission means "not fetched yet" and the
+                        // skeleton must stay up until refresh() (initial GET)
+                        // settles. Keeping isLoading on an empty emission avoids
+                        // the blank-list flash while the first fetch is in flight.
+                        isLoading = if (versions.isNotEmpty()) false else current.isLoading,
+                        // First emission with rows clears any prior full-screen
+                        // error (REL-003 → REL-001 path).
                         errorFullScreen = if (versions.isNotEmpty()) null else current.errorFullScreen,
                     )
                 }
             }
             .launchIn(viewModelScope)
-        // The prior code dispatched
-        // `refresh(showSnackbarOnFailure = false)` here to prime a revalidation.
-        // That call duplicates `VersionRepositoryImpl.observeVersions`'s own
-        // `onStart { applicationScope.launch { refreshVersions(fileId) } }` —
-        // every screen open fired TWO concurrent `GET /versions` requests
-        // racing the same `versionDao.replaceFor` write. The repository's
-        // onStart is the single source-of-truth for the initial fetch and
-        // remains in place.
-        //
-        // ARCHITECTURAL GAP (tracked in docs/deviations/DEV-versioning-EXT-3-repo-refresh-error-swallow.md):
-        // the repository's onStart refresh swallows errors silently, so a
-        // network failure during the initial fetch does NOT surface as a
-        // banner / full-screen-error in this VM. The clean fix is a new error
-        // surface on `VersionRepository.observeVersions` (e.g. emit a
-        // `Result<List<Version>>` or expose a sibling `refreshState`). See
-        // `docs/deviations/DEV-versioning-EXT-3-repo-refresh-error-swallow.md`.
-        // The `refresh(...)` method itself stays available for user-initiated
-        // retry (wired via [FileVersionsAction.Refresh] from the error banner
-        // / inline card).
+        // The initial network fetch is owned by refresh() (dispatched from the
+        // state onStart block) — the single source-of-truth GET now that
+        // shared-dev-code removed `VersionRepositoryImpl.observeVersions`'s own
+        // `onStart { applicationScope.launch { refreshVersions } }`. This closes
+        // the double-GET race on `versionDao.replaceFor` AND the swallowed-error
+        // gap (DEV-versioning-EXT-3): refresh()'s failure branch now surfaces a
+        // banner (cache present) or full-screen error (no cache). The SSE-driven
+        // refresh (`onItemUpdated` / SyncEventDispatcher) is a separate trigger
+        // and is untouched.
     }
 
     private fun observeNetwork() {
@@ -181,7 +187,14 @@ internal class FileVersionsViewModel(
         viewModelScope.launch {
             when (val result = versionRepository.refreshVersions(fileId)) {
                 is Result.Success -> {
-                    _state.update { it.copy(errorBanner = null, errorFullScreen = null) }
+                    // Issue 1: clear the skeleton when the initial fetch settles
+                    // successfully. The DAO emission also flips isLoading once
+                    // rows arrive, but clearing here guards the degenerate
+                    // "fetch succeeded, server returned no versions" case from
+                    // hanging on the skeleton forever.
+                    _state.update {
+                        it.copy(errorBanner = null, errorFullScreen = null, isLoading = false)
+                    }
                 }
                 is Result.Failure -> {
                     val message = result.error.toUiText()
@@ -205,25 +218,11 @@ internal class FileVersionsViewModel(
     // ------------------------------------------------------------------------
 
     private fun onRowClick(version: Version) {
-        // Tapping the current version row is a no-op (current bytes are
-        // accessible via the file browser viewer). Past versions delegate to
-        // an external viewer per W5' preview pivot (AC-W5p-A-008; closes #165).
-        if (version.isCurrent) return
-        if (_state.value.isOffline) {
-            // OFF-003: preview is only available offline if bytes are cached.
-            // The cache-presence probe is part of the viewer flow; surface the
-            // offline rationale conservatively until that lands.
-            dispatch(
-                FileVersionsEvent.ShowSnackbar(
-                    UiText.Resource(Res.string.external_view_offline_unavailable),
-                    FoldioSnackbarKind.INFO,
-                ),
-            )
-            return
-        }
-        viewModelScope.launch {
-            launchExternalView(version)
-        }
+        // Issue 3: a row-body tap now opens the per-version actions sheet (same
+        // as the kebab) for BOTH current and past versions — the old behaviour
+        // launched a read-only viewer on body tap and no-op'd on the current
+        // row. Opening the sheet lets a body tap and the kebab behave the same.
+        _state.update { it.copy(selectedVersion = version) }
     }
 
     private fun togglePin(version: Version) {
@@ -279,8 +278,24 @@ internal class FileVersionsViewModel(
     // ------------------------------------------------------------------------
 
     private fun onViewVersion(version: Version) {
+        // Issue 3: "View this version" opens the version in EDIT mode (R/W) like
+        // the file browser — works for the current version AND past versions
+        // (editing a past version mints a new version from it, baseVersionId =
+        // version.id; the existing OCC/conflict save-back path handles it).
         _state.update { it.copy(selectedVersion = null) }
-        onRowClick(version)
+        if (_state.value.isOffline) {
+            // OFF-003: editing requires the bytes + a network round-trip on save.
+            dispatch(
+                FileVersionsEvent.ShowSnackbar(
+                    UiText.Resource(Res.string.external_view_offline_unavailable),
+                    FoldioSnackbarKind.INFO,
+                ),
+            )
+            return
+        }
+        viewModelScope.launch {
+            launchExternalEdit(version)
+        }
     }
 
     private fun onDownloadVersion(version: Version) {
@@ -302,34 +317,34 @@ internal class FileVersionsViewModel(
     }
 
     /**
-     * Launch the external viewer for [version]. Resolves the mimeType from the
-     * cached `Item` (the same value the file-browser viewer / edit flow reads),
-     * defaulting to an opaque binary type when the metadata is missing — the
-     * Android impl already falls back to the wildcard MIME type when the system
-     * can't match a specific viewer (mirrors `FileBrowserViewModel.editFile`).
+     * Launch the external EDITOR (R/W) for [version] — Issue 3. Resolves the
+     * mimeType from the cached `Item` (the same value the file-browser edit flow
+     * reads), defaulting to an opaque binary type when the metadata is missing.
+     * Calling [ExternalEditor.edit] means saving back mints a new version from
+     * this one (the file-browser Edit flow's behaviour; baseVersionId =
+     * version.id).
      *
-     * Per AC-W5p-A-008: `LAUNCHED` surfaces NO snackbar (the viewer takes
+     * Per AC-VHP-3: `LAUNCHED` surfaces NO snackbar (the editor takes
      * foreground); `NO_APP` surfaces `external_view_no_app`; `FAILED` surfaces
-     * the generic `external_view_failed` template parameterised with the
-     * filename.
+     * `external_view_failed` parameterised with the filename.
      */
-    private suspend fun launchExternalView(version: Version) {
+    private suspend fun launchExternalEdit(version: Version) {
         val item = fileRepository.getCachedItem(fileId)
         val mimeType = item?.mimeType ?: DEFAULT_VIEW_MIME_TYPE
         val displayName = item?.name ?: fileName
         try {
-            // Issue #275: past-version View hands off to another app and
-            // backgrounds Foldio. Suppress the auto-lock re-lock for this
-            // app-initiated round-trip (one-shot clear on return).
+            // Issue #275: editing hands off to another app and backgrounds
+            // Foldio. Suppress the auto-lock re-lock for this app-initiated
+            // round-trip (one-shot clear on return).
             chooserActivityCoordinator.onChooserLaunched()
-            val result = externalEditor.view(
+            val result = externalEditor.edit(
                 fileId = fileId,
                 versionId = version.id,
                 displayName = displayName,
                 mimeType = mimeType,
                 plaintextSize = version.plaintextSize,
             )
-            if (result != ViewLaunchResult.LAUNCHED) {
+            if (result != EditLaunchResult.LAUNCHED) {
                 // No hand-off happened (NO_APP/FAILED) — the app never
                 // backgrounded, so the one-shot onForeground clear will never
                 // fire. Lower the flag now so a later real background still
@@ -337,14 +352,14 @@ internal class FileVersionsViewModel(
                 chooserActivityCoordinator.onChooserResultConsumed()
             }
             when (result) {
-                ViewLaunchResult.LAUNCHED -> Unit
-                ViewLaunchResult.NO_APP -> dispatch(
+                EditLaunchResult.LAUNCHED -> Unit
+                EditLaunchResult.NO_APP -> dispatch(
                     FileVersionsEvent.ShowSnackbar(
                         UiText.Resource(Res.string.external_view_no_app),
                         FoldioSnackbarKind.ERROR,
                     ),
                 )
-                ViewLaunchResult.FAILED -> dispatch(
+                EditLaunchResult.FAILED -> dispatch(
                     FileVersionsEvent.ShowSnackbar(
                         UiText.Resource(
                             Res.string.external_view_failed,
@@ -370,7 +385,7 @@ internal class FileVersionsViewModel(
 
     /**
      * Launch the SAF save-as flow for [version]. Same fallback pattern as
-     * [launchExternalView]; `LAUNCHED` and `CANCELLED` surface no snackbar
+     * [launchExternalEdit]; `LAUNCHED` and `CANCELLED` surface no snackbar
      * (success and "user dismissed picker" are both non-failures), `FAILED`
      * surfaces `external_download_failed` parameterised with the filename.
      */
@@ -431,10 +446,27 @@ internal class FileVersionsViewModel(
     }
 
     private fun onRestoreVersion(version: Version) {
+        // Issue 2: dismiss the sheet + open the confirm dialog. No network call
+        // here — the actual restore fires from [confirmRestore]. The offline
+        // guard runs BEFORE showing the dialog (REG-002).
         _state.update { it.copy(selectedVersion = null) }
         if (_state.value.isOffline) return
-        // Idempotency guard: a rapid second tap on the same row's Restore is
-        // a no-op while the first network call is in flight (mirrors the
+        _state.update { it.copy(restoreConfirmVersion = version) }
+    }
+
+    private fun dismissRestoreConfirm() {
+        _state.update { it.copy(restoreConfirmVersion = null) }
+    }
+
+    private fun confirmRestore() {
+        val version = _state.value.restoreConfirmVersion ?: return
+        // WARN-003: offline guard BEFORE dismissing the dialog. If connectivity
+        // dropped while the dialog was open, a confirm tap must not silently
+        // vanish the dialog — keep it open (the offline banner is the feedback).
+        if (_state.value.isOffline) return
+        _state.update { it.copy(restoreConfirmVersion = null) }
+        // Idempotency guard: a rapid second confirm tap on the same row's Restore
+        // is a no-op while the first network call is in flight (mirrors the
         // ERR-007 `pendingPinSwitchIds` pattern for device-test item #2).
         if (version.id in _state.value.pendingRestoreIds) return
         _state.update { it.copy(pendingRestoreIds = it.pendingRestoreIds + version.id) }
@@ -490,6 +522,20 @@ internal class FileVersionsViewModel(
             return
         }
         if (_state.value.isOffline) return
+        // Issue 7: pre-flight guards passed → open the confirm dialog. No
+        // network call here — the actual delete fires from [confirmDelete].
+        _state.update { it.copy(deleteConfirmVersion = version) }
+    }
+
+    private fun dismissDeleteConfirm() {
+        _state.update { it.copy(deleteConfirmVersion = null) }
+    }
+
+    private fun confirmDelete() {
+        val version = _state.value.deleteConfirmVersion ?: return
+        // WARN-003: offline guard BEFORE dismissing the dialog (see confirmRestore).
+        if (_state.value.isOffline) return
+        _state.update { it.copy(deleteConfirmVersion = null) }
         if (version.id in _state.value.pendingDeleteIds) return
         _state.update { it.copy(pendingDeleteIds = it.pendingDeleteIds + version.id) }
         viewModelScope.launch {

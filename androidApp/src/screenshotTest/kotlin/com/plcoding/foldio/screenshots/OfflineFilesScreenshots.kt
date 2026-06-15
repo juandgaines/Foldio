@@ -29,9 +29,9 @@ fun OfflineFilesPopulatedDarkPreview() {
             state = OfflineFilesState(
                 isLoading = false,
                 files = listOf(
-                    OfflineFileRow("f1", "quarterly_report.pdf", 6_291_456L),
-                    OfflineFileRow("f2", "team_photo.jpg", 2_202_009L),
-                    OfflineFileRow("f3", "design_assets.zip", 41_943_040L),
+                    OfflineFileRow("f1", "v1", "quarterly_report.pdf", 6_291_456L),
+                    OfflineFileRow("f2", "v1", "team_photo.jpg", 2_202_009L),
+                    OfflineFileRow("f3", "v1", "design_assets.zip", 41_943_040L),
                 ),
             ),
             onAction = {},

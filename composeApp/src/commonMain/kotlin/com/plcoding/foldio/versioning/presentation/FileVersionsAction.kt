@@ -23,9 +23,8 @@ internal sealed interface FileVersionsAction {
      */
     data object DismissErrorBanner : FileVersionsAction
 
-    /** Tap on a row body → open preview (AC-005-010). For the current version
-     *  the ViewModel suppresses the preview navigation (current bytes are
-     *  already in the main viewer path). */
+    /** Tap on a row body → open the per-version actions sheet (Issue 3), the
+     *  same as the trailing kebab. Applies to current and past versions alike. */
     data class OnRowClick(val version: Version) : FileVersionsAction
 
     /** Tap on the leading pin button on a row → optimistic toggle. */
@@ -40,8 +39,23 @@ internal sealed interface FileVersionsAction {
     // Per-version sheet actions ------------------------------------------------
     data class OnViewVersion(val version: Version) : FileVersionsAction
     data class OnDownloadVersion(val version: Version) : FileVersionsAction
+
+    /** Sheet "Restore" tap → dismiss sheet + open the restore confirm dialog
+     *  (Issue 2). No network call until [ConfirmRestore]. */
     data class OnRestoreVersion(val version: Version) : FileVersionsAction
+    /** Confirm tap inside the restore dialog → POST /restore. */
+    data object ConfirmRestore : FileVersionsAction
+    /** Cancel / dismiss the restore confirm dialog. */
+    data object DismissRestoreConfirm : FileVersionsAction
+
+    /** Sheet "Delete" tap → pre-flight (isCurrent/isPinned) then dismiss sheet +
+     *  open the delete confirm dialog (Issue 7). No network call until
+     *  [ConfirmDelete]. */
     data class OnDeleteVersion(val version: Version) : FileVersionsAction
+    /** Confirm tap inside the delete dialog → DELETE /versions/{id}. */
+    data object ConfirmDelete : FileVersionsAction
+    /** Cancel / dismiss the delete confirm dialog. */
+    data object DismissDeleteConfirm : FileVersionsAction
 
     // Bulk cleanup -------------------------------------------------------------
     /** Top-bar overflow "Delete old versions" tap → show confirmation dialog. */

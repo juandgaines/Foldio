@@ -32,6 +32,7 @@ import com.plcoding.foldio.core.designsystem.components.BreadcrumbItem
 import com.plcoding.foldio.core.designsystem.components.FileItemRow
 import com.plcoding.foldio.core.designsystem.components.FileTypeIcon
 import com.plcoding.foldio.core.designsystem.components.FoldioDialog
+import com.plcoding.foldio.core.designsystem.components.FoldioDialogCancelVariant
 import com.plcoding.foldio.core.designsystem.components.FoldioDialogKind
 import com.plcoding.foldio.core.designsystem.components.FoldioDialogLayout
 import com.plcoding.foldio.core.designsystem.components.FoldioFolderTreeDrawer
@@ -666,6 +667,32 @@ fun FoldioDialogDestructiveStackedPreview() {
                 onCancel = {},
                 kind = FoldioDialogKind.DESTRUCTIVE,
                 layout = FoldioDialogLayout.STACKED,
+            )
+        }
+    }
+}
+
+@PreviewTest
+@Preview(
+    name = "FoldioDialog - RESTORE stacked",
+    showBackground = true,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+    widthDp = PREVIEW_WIDTH_PHONE_PART2,
+)
+@Composable
+fun FoldioDialogRestoreStackedPreview() {
+    FoldioTheme(darkTheme = true) {
+        DarkSurfacePart2 {
+            FoldioDialog(
+                title = "Restore v2 as current?",
+                body = "v5 is created from v2's contents. Your existing versions stay in history — nothing is overwritten.",
+                confirmText = "Restore as v5",
+                cancelText = "Cancel",
+                onConfirm = {},
+                onCancel = {},
+                kind = FoldioDialogKind.RESTORE,
+                layout = FoldioDialogLayout.STACKED,
+                cancelButtonVariant = FoldioDialogCancelVariant.GHOST,
             )
         }
     }

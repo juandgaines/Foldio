@@ -16,6 +16,8 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -32,8 +34,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.plcoding.foldio.core.designsystem.components.BrowseTopBarVariant
 import com.plcoding.foldio.core.designsystem.components.FoldioBrowseTopBar
 import com.plcoding.foldio.core.designsystem.components.FoldioDialog
+import com.plcoding.foldio.core.designsystem.components.FoldioDialogCancelVariant
 import com.plcoding.foldio.core.designsystem.components.FoldioDialogKind
+import com.plcoding.foldio.core.designsystem.components.FoldioDialogLayout
 import com.plcoding.foldio.core.designsystem.components.FoldioInlineCard
+import com.plcoding.foldio.core.designsystem.components.FoldioListSectionHeader
 import com.plcoding.foldio.core.designsystem.components.FoldioScaffold
 import com.plcoding.foldio.core.designsystem.components.FoldioSkeletonRow
 import com.plcoding.foldio.core.designsystem.components.FoldioSnackbar
@@ -46,16 +51,26 @@ import com.plcoding.foldio.core.designsystem.components.InlineCardKind
 import com.plcoding.foldio.core.presentation.util.ObserveAsEvents
 import com.plcoding.foldio.versioning.domain.Version
 import foldio.composeapp.generated.resources.Res
+import foldio.composeapp.generated.resources.versions_all_versions_label
 import foldio.composeapp.generated.resources.versions_cleanup_dialog_body
+import foldio.composeapp.generated.resources.versions_cleanup_dialog_body_one
 import foldio.composeapp.generated.resources.versions_cleanup_dialog_cancel
 import foldio.composeapp.generated.resources.versions_cleanup_dialog_confirm
 import foldio.composeapp.generated.resources.versions_cleanup_dialog_title
+import foldio.composeapp.generated.resources.versions_delete_dialog_body
+import foldio.composeapp.generated.resources.versions_delete_dialog_cancel
+import foldio.composeapp.generated.resources.versions_delete_dialog_confirm
+import foldio.composeapp.generated.resources.versions_delete_dialog_title
 import foldio.composeapp.generated.resources.versions_error_load_failed
 import foldio.composeapp.generated.resources.versions_error_load_failed_with_cache
 import foldio.composeapp.generated.resources.versions_error_retry
 import foldio.composeapp.generated.resources.versions_label
 import foldio.composeapp.generated.resources.versions_offline_read_only_banner
 import foldio.composeapp.generated.resources.versions_overflow_cleanup
+import foldio.composeapp.generated.resources.versions_restore_dialog_body
+import foldio.composeapp.generated.resources.versions_restore_dialog_cancel
+import foldio.composeapp.generated.resources.versions_restore_dialog_confirm
+import foldio.composeapp.generated.resources.versions_restore_dialog_title
 import foldio.composeapp.generated.resources.versions_screen_title
 import foldio.composeapp.generated.resources.versions_unknown_device
 import org.jetbrains.compose.resources.stringResource
@@ -121,7 +136,6 @@ private fun FileVersionsScreen(
     FoldioScaffold(
         topBar = {
             FileVersionsTopBar(
-                fileName = state.fileName,
                 canBulkCleanup = state.canBulkCleanup,
                 onBackClick = { onAction(FileVersionsAction.OnBackClick) },
                 onBulkCleanupClick = { onAction(FileVersionsAction.OnBulkCleanupClick) },
@@ -187,9 +201,16 @@ private fun FileVersionsScreen(
     }
 
     if (state.showCleanupConfirm) {
+        // Issue 6: plural-aware body driven by the deletable count.
+        val deletableCount = state.cleanupDeletableCount
+        val cleanupBody = if (deletableCount == 1) {
+            stringResource(Res.string.versions_cleanup_dialog_body_one)
+        } else {
+            stringResource(Res.string.versions_cleanup_dialog_body, deletableCount)
+        }
         FoldioDialog(
             title = stringResource(Res.string.versions_cleanup_dialog_title),
-            body = stringResource(Res.string.versions_cleanup_dialog_body),
+            body = cleanupBody,
             confirmText = stringResource(Res.string.versions_cleanup_dialog_confirm),
             cancelText = stringResource(Res.string.versions_cleanup_dialog_cancel),
             kind = FoldioDialogKind.DESTRUCTIVE,
@@ -198,18 +219,68 @@ private fun FileVersionsScreen(
             onCancel = { onAction(FileVersionsAction.DismissCleanupConfirm) },
         )
     }
+
+    // Issue 2: restore confirmation dialog (Figma 1870:12669) — RESTORE kind
+    // (primary-blue plate + backup-restore glyph), STACKED layout, ghost Cancel.
+    val restoreConfirm = state.restoreConfirmVersion
+    if (restoreConfirm != null) {
+        val selectedVN = stringResource(Res.string.versions_label, restoreConfirm.versionNumber)
+        val nextVN = stringResource(
+            Res.string.versions_label,
+            nextVersionNumber(state.rows.map { it.version }),
+        )
+        FoldioDialog(
+            title = stringResource(Res.string.versions_restore_dialog_title, selectedVN),
+            body = stringResource(Res.string.versions_restore_dialog_body, nextVN, selectedVN),
+            confirmText = stringResource(Res.string.versions_restore_dialog_confirm, nextVN),
+            cancelText = stringResource(Res.string.versions_restore_dialog_cancel),
+            kind = FoldioDialogKind.RESTORE,
+            layout = FoldioDialogLayout.STACKED,
+            cancelButtonVariant = FoldioDialogCancelVariant.GHOST,
+            isConfirmLoading = restoreConfirm.id in state.pendingRestoreIds,
+            onConfirm = { onAction(FileVersionsAction.ConfirmRestore) },
+            onCancel = { onAction(FileVersionsAction.DismissRestoreConfirm) },
+        )
+    }
+
+    // Issue 7: delete confirmation dialog (Figma 1870:12704) — DESTRUCTIVE kind,
+    // HORIZONTAL layout, ghost Cancel. Looks up the row for its timestamp +
+    // device name (with the unknown-device fallback).
+    val deleteConfirm = state.deleteConfirmVersion
+    if (deleteConfirm != null) {
+        val unknownDeviceFallback = stringResource(Res.string.versions_unknown_device)
+        val deleteRow = state.rows.firstOrNull { it.version.id == deleteConfirm.id }
+        val selectedVN = stringResource(Res.string.versions_label, deleteConfirm.versionNumber)
+        FoldioDialog(
+            title = stringResource(Res.string.versions_delete_dialog_title, selectedVN),
+            body = stringResource(
+                Res.string.versions_delete_dialog_body,
+                selectedVN,
+                deleteRow?.timestamp.orEmpty(),
+                deleteRow?.deviceName ?: unknownDeviceFallback,
+            ),
+            confirmText = stringResource(Res.string.versions_delete_dialog_confirm),
+            cancelText = stringResource(Res.string.versions_delete_dialog_cancel),
+            kind = FoldioDialogKind.DESTRUCTIVE,
+            layout = FoldioDialogLayout.HORIZONTAL,
+            cancelButtonVariant = FoldioDialogCancelVariant.GHOST,
+            isConfirmLoading = deleteConfirm.id in state.pendingDeleteIds,
+            onConfirm = { onAction(FileVersionsAction.ConfirmDelete) },
+            onCancel = { onAction(FileVersionsAction.DismissDeleteConfirm) },
+        )
+    }
 }
 
 @Composable
 private fun FileVersionsTopBar(
-    fileName: String,
     canBulkCleanup: Boolean,
     onBackClick: () -> Unit,
     onBulkCleanupClick: () -> Unit,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
     FoldioBrowseTopBar(
-        title = stringResource(Res.string.versions_screen_title, fileName),
+        // Issue 4: static title (no file name / "· Versions" suffix).
+        title = stringResource(Res.string.versions_screen_title),
         variant = BrowseTopBarVariant.DEFAULT_LIST,
         onNavBack = onBackClick,
         actions = {
@@ -236,6 +307,12 @@ private fun FileVersionsTopBar(
                     leadingIcon = {
                         Icon(imageVector = Icons.Filled.History, contentDescription = null)
                     },
+                    // Issue 8: destructive entry — tint text + icon with
+                    // colorScheme.error (#F24D4D, dark-theme resolved).
+                    colors = MenuDefaults.itemColors(
+                        textColor = MaterialTheme.colorScheme.error,
+                        leadingIconColor = MaterialTheme.colorScheme.error,
+                    ),
                 )
             }
         },
@@ -283,14 +360,23 @@ private fun FileVersionsBody(
                         modifier = Modifier.testTag(TAG_ERROR_FULL),
                     )
                 }
-                else -> VersionsList(
-                    rows = state.rows,
-                    enabled = !state.isOffline,
-                    operatingIds = state.pendingPinSwitchIds +
-                        state.pendingRestoreIds +
-                        state.pendingDeleteIds,
-                    onAction = onAction,
-                )
+                // Issue 5: "All versions" header renders above the list ONLY in
+                // the rows-render branch — hidden during skeleton + full-screen
+                // error.
+                else -> Column(modifier = Modifier.fillMaxSize()) {
+                    FoldioListSectionHeader(
+                        label = stringResource(Res.string.versions_all_versions_label),
+                        modifier = Modifier.testTag(TAG_ALL_VERSIONS_HEADER),
+                    )
+                    VersionsList(
+                        rows = state.rows,
+                        enabled = !state.isOffline,
+                        operatingIds = state.pendingPinSwitchIds +
+                            state.pendingRestoreIds +
+                            state.pendingDeleteIds,
+                        onAction = onAction,
+                    )
+                }
             }
         }
     }
@@ -374,3 +460,4 @@ private const val TAG_ERROR_BANNER = "FileVersions-error-banner"
 private const val TAG_ERROR_FULL = "FileVersions-error-full"
 private const val TAG_LOADING = "FileVersions-loading"
 private const val TAG_VERSIONS_LIST = "FileVersions-list"
+private const val TAG_ALL_VERSIONS_HEADER = "versions_all_header"

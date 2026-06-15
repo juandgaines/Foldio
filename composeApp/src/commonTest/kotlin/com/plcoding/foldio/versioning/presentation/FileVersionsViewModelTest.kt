@@ -41,15 +41,20 @@ import kotlin.time.Instant
  *    (the `observersStarted` guard mirroring the HomeViewModel reference)
  *  - optimistic pin toggle (PERF-002) with success snackbar + failure snackbar
  *  - rapid-tap debounce on pin via `pendingPinSwitchIds` (ERR-007)
- *  - restore success / failure snackbar routing
+ *  - first-load skeleton (Issue 1): empty emission keeps isLoading; first-fetch
+ *    success populates; first-fetch failure surfaces banner (cache) /
+ *    full-screen (no cache)
+ *  - restore confirm dialog (Issue 2): OnRestoreVersion opens the dialog w/o
+ *    network; ConfirmRestore fires the call; Dismiss clears; offline suppresses
+ *  - View → edit (Issue 3): OnViewVersion calls externalEditor.edit (not view)
+ *    for current AND past; OnRowClick opens the actions sheet
  *  - delete pre-flight guards (AC-005-023 / AC-005-024) suppress the network
- *    call AND emit the right blocked-reason snackbar
- *  - delete on a deletable row emits the deleted snackbar
- *  - cleanup confirm/dismiss + deletedCount routing (AC-005-026 / AC-005-028)
+ *    call AND emit the right blocked-reason snackbar without opening the dialog
+ *  - delete confirm dialog (Issue 7): OnDeleteVersion opens the dialog w/o
+ *    network; ConfirmDelete fires the call; Dismiss clears
+ *  - cleanup confirm/dismiss + deletedCount routing + cleanupDeletableCount
  *  - offline gating (OFF-002) on every mutating action while observation
  *    still works
- *  - `OnRowClick` past version emits `OpenPreview`; current version is a
- *    no-op; offline routes to the cached-bytes rationale snackbar
  *
  * Mirrors HomeViewModelTest's subscription pattern: a child coroutine collects
  * `vm.state` so the `_state.onStart {}.stateIn(...)` chain materialises, then
@@ -163,6 +168,124 @@ class FileVersionsViewModelTest {
         assertEquals(2, state.rows.size)
         // The mapper preserves the underlying Version for action dispatch.
         assertEquals("v1", state.rows[0].version.id)
+        job.cancel()
+    }
+
+    // ----- first-load skeleton (Issue 1) -------------------------------------
+
+    @Test
+    fun emptyFirstEmissionKeepsLoadingWhileFetchInFlight() = runTest {
+        // AC-VHP-1-001 / 1-002: a cold cache emits `[]` immediately; the skeleton
+        // must stay up (isLoading=true) while the initial refresh is in flight —
+        // an empty emission must NOT flip isLoading false.
+        val repo = FakeVersionRepository(initialVersions = emptyList(), suspendRefresh = true)
+        val vm = FileVersionsViewModel(
+            fileId = FILE_ID,
+            fileName = FILE_NAME,
+            versionRepository = repo,
+            networkObserver = FakeNetworkObserver(initial = true),
+            externalEditor = FakeExternalEditor(),
+            fileRepository = FakeFileVersionsFileRepository(),
+            chooserActivityCoordinator = com.plcoding.foldio.auth.domain.ChooserActivityCoordinator(),
+        )
+
+        val job = subscribe(vm, this)
+        advanceUntilIdle()
+
+        // observeVersions emitted `[]`; refresh() is suspended → skeleton holds.
+        assertTrue(vm.state.value.isLoading, "empty emission keeps the skeleton up")
+        assertTrue(vm.state.value.rows.isEmpty())
+        assertNull(vm.state.value.errorFullScreen)
+
+        job.cancel()
+    }
+
+    @Test
+    fun firstFetchSuccessWithRowsClearsLoadingAndPopulates() = runTest {
+        // AC-VHP-1-003: once the initial fetch succeeds and the DAO emits a
+        // non-empty list, isLoading flips false and rows populate.
+        val repo = FakeVersionRepository(initialVersions = emptyList(), suspendRefresh = true)
+        val vm = FileVersionsViewModel(
+            fileId = FILE_ID,
+            fileName = FILE_NAME,
+            versionRepository = repo,
+            networkObserver = FakeNetworkObserver(initial = true),
+            externalEditor = FakeExternalEditor(),
+            fileRepository = FakeFileVersionsFileRepository(),
+            chooserActivityCoordinator = com.plcoding.foldio.auth.domain.ChooserActivityCoordinator(),
+        )
+
+        val job = subscribe(vm, this)
+        advanceUntilIdle()
+        assertTrue(vm.state.value.isLoading, "skeleton up before the fetch settles")
+
+        // Model the real ordering: the network write lands rows in the DAO, then
+        // the refresh call returns success.
+        repo.emitVersions(listOf(sampleVersion(id = "v1", versionNumber = 1)))
+        repo.releaseRefresh(Result.Success(Unit))
+        advanceUntilIdle()
+
+        assertFalse(vm.state.value.isLoading, "non-empty emission clears the skeleton")
+        assertEquals(1, vm.state.value.rows.size)
+        assertNull(vm.state.value.errorFullScreen)
+
+        job.cancel()
+    }
+
+    @Test
+    fun firstFetchFailureWithNoRowsSetsFullScreenErrorAndClearsLoading() = runTest {
+        // AC-VHP-1-004: first fetch fails with no cache → errorFullScreen is set,
+        // isLoading is false (no infinite skeleton).
+        val repo = FakeVersionRepository(initialVersions = emptyList()).apply {
+            nextRefreshResult = Result.Failure(DataError.Remote.SERVER_ERROR)
+        }
+        val vm = FileVersionsViewModel(
+            fileId = FILE_ID,
+            fileName = FILE_NAME,
+            versionRepository = repo,
+            networkObserver = FakeNetworkObserver(initial = true),
+            externalEditor = FakeExternalEditor(),
+            fileRepository = FakeFileVersionsFileRepository(),
+            chooserActivityCoordinator = com.plcoding.foldio.auth.domain.ChooserActivityCoordinator(),
+        )
+
+        val job = subscribe(vm, this)
+        advanceUntilIdle()
+
+        assertFalse(vm.state.value.isLoading, "failed first fetch clears the skeleton")
+        assertNotNull(vm.state.value.errorFullScreen, "no-cache fetch failure surfaces full-screen error")
+        assertTrue(vm.state.value.rows.isEmpty())
+
+        job.cancel()
+    }
+
+    @Test
+    fun firstFetchFailureWithCachedRowsSurfacesBannerNotSkeleton() = runTest {
+        // AC-VHP-1-005: a refresh failure when the cache already holds rows keeps
+        // the rows visible, sets errorBanner, and never re-shows the skeleton.
+        val repo = FakeVersionRepository(
+            initialVersions = listOf(sampleVersion(id = "v1", versionNumber = 1)),
+        ).apply {
+            nextRefreshResult = Result.Failure(DataError.Remote.SERVER_ERROR)
+        }
+        val vm = FileVersionsViewModel(
+            fileId = FILE_ID,
+            fileName = FILE_NAME,
+            versionRepository = repo,
+            networkObserver = FakeNetworkObserver(initial = true),
+            externalEditor = FakeExternalEditor(),
+            fileRepository = FakeFileVersionsFileRepository(),
+            chooserActivityCoordinator = com.plcoding.foldio.auth.domain.ChooserActivityCoordinator(),
+        )
+
+        val job = subscribe(vm, this)
+        advanceUntilIdle()
+
+        assertFalse(vm.state.value.isLoading)
+        assertEquals(1, vm.state.value.rows.size, "cached rows stay visible")
+        assertNotNull(vm.state.value.errorBanner, "cache-present fetch failure surfaces the banner")
+        assertNull(vm.state.value.errorFullScreen)
+
         job.cancel()
     }
 
@@ -301,7 +424,10 @@ class FileVersionsViewModelTest {
         val job = subscribe(vm, this)
         advanceUntilIdle()
 
+        // Issue 2 (NEW contract) — OnRestoreVersion opens the dialog; the
+        // network fires on ConfirmRestore where the pending-id guard lives.
         vm.onAction(FileVersionsAction.OnRestoreVersion(target))
+        vm.onAction(FileVersionsAction.ConfirmRestore)
         advanceUntilIdle()
 
         assertTrue(
@@ -309,10 +435,10 @@ class FileVersionsViewModelTest {
             "in-flight restore registers in pendingRestoreIds",
         )
 
-        // Second tap during in-flight must be debounced (no extra repo call).
-        vm.onAction(FileVersionsAction.OnRestoreVersion(target))
+        // Second confirm during in-flight must be debounced (no extra repo call).
+        vm.onAction(FileVersionsAction.ConfirmRestore)
         advanceUntilIdle()
-        assertEquals(1, repo.restoreCalls.size, "second tap during in-flight is suppressed")
+        assertEquals(1, repo.restoreCalls.size, "second confirm during in-flight is suppressed")
 
         repo.releaseRestore(Result.Success(Unit))
         advanceUntilIdle()
@@ -344,7 +470,9 @@ class FileVersionsViewModelTest {
         val job = subscribe(vm, this)
         advanceUntilIdle()
 
+        // Issue 2 (NEW contract) — confirm to fire the network call.
         vm.onAction(FileVersionsAction.OnRestoreVersion(target))
+        vm.onAction(FileVersionsAction.ConfirmRestore)
         advanceUntilIdle()
         assertTrue(target.id in vm.state.value.pendingRestoreIds)
 
@@ -377,12 +505,22 @@ class FileVersionsViewModelTest {
         val events = mutableListOf<FileVersionsEvent>()
         val eventsJob = launch { vm.events.toList(events) }
 
+        // Issue 2 (NEW contract) — OnRestoreVersion closes the sheet + opens the
+        // confirm dialog. advanceUntilIdle() so the stateIn-derived vm.state
+        // reflects the dialog-open snapshot BEFORE we confirm (the derived flow
+        // lags _state until the dispatcher runs).
         vm.onAction(FileVersionsAction.OnRestoreVersion(target))
+        advanceUntilIdle()
+        assertNull(vm.state.value.selectedVersion, "sheet must close when the dialog opens")
+        assertEquals(target, vm.state.value.restoreConfirmVersion, "restore dialog opens")
+
+        // ConfirmRestore fires the network call AND clears the dialog.
+        vm.onAction(FileVersionsAction.ConfirmRestore)
         advanceUntilIdle()
 
         assertEquals(1, repo.restoreCalls.size)
         assertEquals(target.id, repo.restoreCalls.single())
-        assertNull(vm.state.value.selectedVersion, "sheet must close on restore dispatch")
+        assertNull(vm.state.value.restoreConfirmVersion, "dialog cleared after confirm")
         assertTrue(events.any { it is FileVersionsEvent.ShowSnackbar })
 
         eventsJob.cancel()
@@ -410,12 +548,165 @@ class FileVersionsViewModelTest {
         val events = mutableListOf<FileVersionsEvent>()
         val eventsJob = launch { vm.events.toList(events) }
 
+        // Issue 2 (NEW contract) — confirm to fire the failing network call.
         vm.onAction(FileVersionsAction.OnRestoreVersion(target))
+        vm.onAction(FileVersionsAction.ConfirmRestore)
         advanceUntilIdle()
 
         assertTrue(events.any { it is FileVersionsEvent.ShowSnackbar })
 
         eventsJob.cancel()
+        job.cancel()
+    }
+
+    // ----- restore confirm dialog (Issue 2) ----------------------------------
+
+    @Test
+    fun onRestoreVersionOpensDialogWithoutNetwork() = runTest {
+        // AC-VHP-2-001: tapping Restore closes the sheet and opens the confirm
+        // dialog WITHOUT calling restoreVersion.
+        val target = sampleVersion(id = "vr", versionNumber = 3, isCurrent = false)
+        val repo = FakeVersionRepository(initialVersions = listOf(target))
+        val vm = FileVersionsViewModel(
+            fileId = FILE_ID,
+            fileName = FILE_NAME,
+            versionRepository = repo,
+            networkObserver = FakeNetworkObserver(initial = true),
+            externalEditor = FakeExternalEditor(),
+            fileRepository = FakeFileVersionsFileRepository(),
+            chooserActivityCoordinator = com.plcoding.foldio.auth.domain.ChooserActivityCoordinator(),
+        )
+
+        val job = subscribe(vm, this)
+        advanceUntilIdle()
+
+        // Open the sheet first so we can assert it closes.
+        vm.onAction(FileVersionsAction.OnOpenActions(target))
+        vm.onAction(FileVersionsAction.OnRestoreVersion(target))
+        advanceUntilIdle()
+
+        assertEquals(target, vm.state.value.restoreConfirmVersion, "dialog opens with the target")
+        assertNull(vm.state.value.selectedVersion, "sheet closes")
+        assertTrue(repo.restoreCalls.isEmpty(), "no restore network call until ConfirmRestore")
+
+        job.cancel()
+    }
+
+    @Test
+    fun dismissRestoreConfirmClearsWithoutNetwork() = runTest {
+        // AC-VHP-2-003: Cancel clears the dialog and does not call restoreVersion.
+        val target = sampleVersion(id = "vr", versionNumber = 3, isCurrent = false)
+        val repo = FakeVersionRepository(initialVersions = listOf(target))
+        val vm = FileVersionsViewModel(
+            fileId = FILE_ID,
+            fileName = FILE_NAME,
+            versionRepository = repo,
+            networkObserver = FakeNetworkObserver(initial = true),
+            externalEditor = FakeExternalEditor(),
+            fileRepository = FakeFileVersionsFileRepository(),
+            chooserActivityCoordinator = com.plcoding.foldio.auth.domain.ChooserActivityCoordinator(),
+        )
+
+        val job = subscribe(vm, this)
+        advanceUntilIdle()
+
+        vm.onAction(FileVersionsAction.OnRestoreVersion(target))
+        advanceUntilIdle()
+        assertNotNull(vm.state.value.restoreConfirmVersion)
+
+        vm.onAction(FileVersionsAction.DismissRestoreConfirm)
+        advanceUntilIdle()
+
+        assertNull(vm.state.value.restoreConfirmVersion, "dialog cleared on dismiss")
+        assertTrue(repo.restoreCalls.isEmpty(), "dismiss must not call restoreVersion")
+
+        job.cancel()
+    }
+
+    @Test
+    fun onRestoreVersionWhileOfflineDoesNotOpenDialog() = runTest {
+        // AC-VHP-2-008: the offline guard runs before showing the dialog.
+        val target = sampleVersion(id = "vr", versionNumber = 3, isCurrent = false)
+        val repo = FakeVersionRepository(initialVersions = listOf(target))
+        val vm = FileVersionsViewModel(
+            fileId = FILE_ID,
+            fileName = FILE_NAME,
+            versionRepository = repo,
+            networkObserver = FakeNetworkObserver(initial = false),
+            externalEditor = FakeExternalEditor(),
+            fileRepository = FakeFileVersionsFileRepository(),
+            chooserActivityCoordinator = com.plcoding.foldio.auth.domain.ChooserActivityCoordinator(),
+        )
+
+        val job = subscribe(vm, this)
+        advanceUntilIdle()
+
+        vm.onAction(FileVersionsAction.OnRestoreVersion(target))
+        advanceUntilIdle()
+
+        assertNull(vm.state.value.restoreConfirmVersion, "offline restore must not open the dialog")
+        assertTrue(repo.restoreCalls.isEmpty())
+
+        job.cancel()
+    }
+
+    // ----- View → edit mode (Issue 3) ----------------------------------------
+
+    @Test
+    fun onViewVersionPastVersionInvokesEditNotView() = runTest {
+        // AC-VHP-3-003: "View this version" calls externalEditor.edit (R/W), not
+        // view.
+        val past = sampleVersion(id = "past", versionNumber = 2, isCurrent = false)
+        val fakeEditor = FakeExternalEditor()
+        val vm = FileVersionsViewModel(
+            fileId = FILE_ID,
+            fileName = FILE_NAME,
+            versionRepository = FakeVersionRepository(initialVersions = listOf(past)),
+            networkObserver = FakeNetworkObserver(initial = true),
+            externalEditor = fakeEditor,
+            fileRepository = FakeFileVersionsFileRepository(),
+            chooserActivityCoordinator = com.plcoding.foldio.auth.domain.ChooserActivityCoordinator(),
+        )
+
+        val job = subscribe(vm, this)
+        advanceUntilIdle()
+
+        vm.onAction(FileVersionsAction.OnViewVersion(past))
+        advanceUntilIdle()
+
+        assertEquals(1, fakeEditor.edited.size, "edit() invoked exactly once")
+        assertEquals(past.id, fakeEditor.edited.first().versionId)
+        assertEquals(0, fakeEditor.viewed.size, "view() must not be invoked")
+
+        job.cancel()
+    }
+
+    @Test
+    fun onViewVersionCurrentVersionAlsoInvokesEdit() = runTest {
+        // AC-VHP-3-004: View on the CURRENT version still opens the editor (the
+        // old current-version early-return is gone).
+        val current = sampleVersion(id = "cur", versionNumber = 4, isCurrent = true)
+        val fakeEditor = FakeExternalEditor()
+        val vm = FileVersionsViewModel(
+            fileId = FILE_ID,
+            fileName = FILE_NAME,
+            versionRepository = FakeVersionRepository(initialVersions = listOf(current)),
+            networkObserver = FakeNetworkObserver(initial = true),
+            externalEditor = fakeEditor,
+            fileRepository = FakeFileVersionsFileRepository(),
+            chooserActivityCoordinator = com.plcoding.foldio.auth.domain.ChooserActivityCoordinator(),
+        )
+
+        val job = subscribe(vm, this)
+        advanceUntilIdle()
+
+        vm.onAction(FileVersionsAction.OnViewVersion(current))
+        advanceUntilIdle()
+
+        assertEquals(1, fakeEditor.edited.size, "edit() invoked for the current version too")
+        assertEquals(current.id, fakeEditor.edited.first().versionId)
+        assertEquals(0, fakeEditor.viewed.size)
+
         job.cancel()
     }
 
@@ -446,6 +737,8 @@ class FileVersionsViewModelTest {
         advanceUntilIdle()
 
         assertTrue(repo.deleteCalls.isEmpty(), "current version delete must not hit network")
+        // Issue 7 — the pre-flight block must NOT open the confirm dialog.
+        assertNull(vm.state.value.deleteConfirmVersion, "current pre-flight must not open the dialog")
         assertTrue(events.any { it is FileVersionsEvent.ShowSnackbar })
 
         eventsJob.cancel()
@@ -476,6 +769,8 @@ class FileVersionsViewModelTest {
         advanceUntilIdle()
 
         assertTrue(repo.deleteCalls.isEmpty(), "pinned-version delete must not hit network")
+        // Issue 7 — the pre-flight block must NOT open the confirm dialog.
+        assertNull(vm.state.value.deleteConfirmVersion, "pinned pre-flight must not open the dialog")
         assertTrue(events.any { it is FileVersionsEvent.ShowSnackbar })
 
         eventsJob.cancel()
@@ -502,14 +797,17 @@ class FileVersionsViewModelTest {
         val job = subscribe(vm, this)
         advanceUntilIdle()
 
+        // Issue 7 (NEW contract) — OnDeleteVersion opens the dialog; the network
+        // fires on ConfirmDelete where the pending-id guard lives.
         vm.onAction(FileVersionsAction.OnDeleteVersion(target))
+        vm.onAction(FileVersionsAction.ConfirmDelete)
         advanceUntilIdle()
         assertTrue(target.id in vm.state.value.pendingDeleteIds, "in-flight delete registers id")
 
-        // Debounce: second tap during in-flight must NOT fire a second call.
-        vm.onAction(FileVersionsAction.OnDeleteVersion(target))
+        // Debounce: second confirm during in-flight must NOT fire a second call.
+        vm.onAction(FileVersionsAction.ConfirmDelete)
         advanceUntilIdle()
-        assertEquals(1, repo.deleteCalls.size, "second tap during in-flight is suppressed")
+        assertEquals(1, repo.deleteCalls.size, "second confirm during in-flight is suppressed")
 
         repo.releaseDelete(Result.Success(Unit))
         advanceUntilIdle()
@@ -537,7 +835,9 @@ class FileVersionsViewModelTest {
         val job = subscribe(vm, this)
         advanceUntilIdle()
 
+        // Issue 7 (NEW contract) — confirm to fire the network call.
         vm.onAction(FileVersionsAction.OnDeleteVersion(target))
+        vm.onAction(FileVersionsAction.ConfirmDelete)
         advanceUntilIdle()
         assertTrue(target.id in vm.state.value.pendingDeleteIds)
 
@@ -567,11 +867,21 @@ class FileVersionsViewModelTest {
         val events = mutableListOf<FileVersionsEvent>()
         val eventsJob = launch { vm.events.toList(events) }
 
+        // Issue 7 (NEW contract) — OnDeleteVersion opens the dialog (no network).
+        // advanceUntilIdle() so the stateIn-derived vm.state reflects the
+        // dialog-open snapshot BEFORE we confirm.
         vm.onAction(FileVersionsAction.OnDeleteVersion(target))
+        advanceUntilIdle()
+        assertEquals(target, vm.state.value.deleteConfirmVersion, "delete dialog opens")
+        assertTrue(repo.deleteCalls.isEmpty(), "no network until ConfirmDelete")
+
+        // ConfirmDelete fires the DELETE call AND clears the dialog.
+        vm.onAction(FileVersionsAction.ConfirmDelete)
         advanceUntilIdle()
 
         assertEquals(1, repo.deleteCalls.size)
         assertEquals(target.id, repo.deleteCalls.single())
+        assertNull(vm.state.value.deleteConfirmVersion, "dialog cleared after confirm")
         assertTrue(events.any { it is FileVersionsEvent.ShowSnackbar })
 
         eventsJob.cancel()
@@ -601,7 +911,9 @@ class FileVersionsViewModelTest {
         val events = mutableListOf<FileVersionsEvent>()
         val eventsJob = launch { vm.events.toList(events) }
 
+        // Issue 7 (NEW contract) — confirm to fire the network call.
         vm.onAction(FileVersionsAction.OnDeleteVersion(target))
+        vm.onAction(FileVersionsAction.ConfirmDelete)
         advanceUntilIdle()
 
         assertEquals(1, repo.deleteCalls.size)
@@ -611,7 +923,100 @@ class FileVersionsViewModelTest {
         job.cancel()
     }
 
+    @Test
+    fun onDeleteVersionDeletableOpensDialogWithoutNetwork() = runTest {
+        // AC-VHP-7-001: a deletable version's Delete tap opens the confirm dialog
+        // and does NOT call deleteVersion.
+        val target = sampleVersion(id = "vd", versionNumber = 2, isCurrent = false, isPinned = false)
+        val repo = FakeVersionRepository(initialVersions = listOf(target))
+        val vm = FileVersionsViewModel(
+            fileId = FILE_ID,
+            fileName = FILE_NAME,
+            versionRepository = repo,
+            networkObserver = FakeNetworkObserver(initial = true),
+            externalEditor = FakeExternalEditor(),
+            fileRepository = FakeFileVersionsFileRepository(),
+            chooserActivityCoordinator = com.plcoding.foldio.auth.domain.ChooserActivityCoordinator(),
+        )
+
+        val job = subscribe(vm, this)
+        advanceUntilIdle()
+
+        vm.onAction(FileVersionsAction.OnOpenActions(target))
+        vm.onAction(FileVersionsAction.OnDeleteVersion(target))
+        advanceUntilIdle()
+
+        assertEquals(target, vm.state.value.deleteConfirmVersion, "dialog opens with the target")
+        assertNull(vm.state.value.selectedVersion, "sheet closes")
+        assertTrue(repo.deleteCalls.isEmpty(), "no delete network call until ConfirmDelete")
+
+        job.cancel()
+    }
+
+    @Test
+    fun dismissDeleteConfirmClearsWithoutNetwork() = runTest {
+        // AC-VHP-7-003: Cancel clears the dialog and does not call deleteVersion.
+        val target = sampleVersion(id = "vd", versionNumber = 2, isCurrent = false, isPinned = false)
+        val repo = FakeVersionRepository(initialVersions = listOf(target))
+        val vm = FileVersionsViewModel(
+            fileId = FILE_ID,
+            fileName = FILE_NAME,
+            versionRepository = repo,
+            networkObserver = FakeNetworkObserver(initial = true),
+            externalEditor = FakeExternalEditor(),
+            fileRepository = FakeFileVersionsFileRepository(),
+            chooserActivityCoordinator = com.plcoding.foldio.auth.domain.ChooserActivityCoordinator(),
+        )
+
+        val job = subscribe(vm, this)
+        advanceUntilIdle()
+
+        vm.onAction(FileVersionsAction.OnDeleteVersion(target))
+        advanceUntilIdle()
+        assertNotNull(vm.state.value.deleteConfirmVersion)
+
+        vm.onAction(FileVersionsAction.DismissDeleteConfirm)
+        advanceUntilIdle()
+
+        assertNull(vm.state.value.deleteConfirmVersion, "dialog cleared on dismiss")
+        assertTrue(repo.deleteCalls.isEmpty(), "dismiss must not call deleteVersion")
+
+        job.cancel()
+    }
+
     // ----- bulk cleanup -------------------------------------------------------
+
+    @Test
+    fun cleanupDeletableCountExcludesCurrentAndPinned() = runTest {
+        // AC-VHP-6-004: cleanupDeletableCount = count of non-current, non-pinned
+        // rows. Mix current + pinned + plain → only the plain ones count.
+        val rows = listOf(
+            sampleVersion(id = "cur", versionNumber = 4, isCurrent = true),
+            sampleVersion(id = "pin", versionNumber = 3, isPinned = true),
+            sampleVersion(id = "p1", versionNumber = 2),
+            sampleVersion(id = "p2", versionNumber = 1),
+        )
+        val vm = FileVersionsViewModel(
+            fileId = FILE_ID,
+            fileName = FILE_NAME,
+            versionRepository = FakeVersionRepository(initialVersions = rows),
+            networkObserver = FakeNetworkObserver(initial = true),
+            externalEditor = FakeExternalEditor(),
+            fileRepository = FakeFileVersionsFileRepository(),
+            chooserActivityCoordinator = com.plcoding.foldio.auth.domain.ChooserActivityCoordinator(),
+        )
+
+        val job = subscribe(vm, this)
+        advanceUntilIdle()
+
+        assertEquals(
+            2,
+            vm.state.value.cleanupDeletableCount,
+            "only non-current, non-pinned rows are counted",
+        )
+
+        job.cancel()
+    }
 
     @Test
     fun confirmBulkCleanupSuccessEmitsSnackbarAndCloasesDialog() = runTest {
@@ -721,12 +1126,14 @@ class FileVersionsViewModelTest {
         job.cancel()
     }
 
-    // ----- preview routing (W5' external editor) ---------------------------
+    // ----- row tap → actions sheet (Issue 3) -------------------------------
 
     @Test
-    fun onRowClickPastVersionInvokesExternalEditorView() = runTest {
-        // W5' preview pivot — past-version row click invokes ExternalEditor.view
-        // (no longer emits the deprecated OpenPreview event). Closes #165.
+    fun onRowClickPastVersionOpensActionsSheet() = runTest {
+        // Issue 3 (NEW contract) — a row-body tap opens the per-version actions
+        // sheet (sets selectedVersion), the same as the kebab. It no longer
+        // launches the external viewer. Migrated from
+        // onRowClickPastVersionInvokesExternalEditorView.
         val past = sampleVersion(id = "past", versionNumber = 2, isCurrent = false)
         val fakeEditor = FakeExternalEditor()
         val vm = FileVersionsViewModel(
@@ -745,12 +1152,10 @@ class FileVersionsViewModelTest {
         vm.onAction(FileVersionsAction.OnRowClick(past))
         advanceUntilIdle()
 
-        assertEquals(1, fakeEditor.viewed.size, "view() invoked exactly once")
-        val call = fakeEditor.viewed.first()
-        assertEquals(FILE_ID, call.fileId)
-        assertEquals(past.id, call.versionId)
-        // The deprecated OpenPreview event must NOT be emitted.
-        assertEquals(0, fakeEditor.edited.size, "edit() not invoked")
+        assertEquals(past, vm.state.value.selectedVersion, "row tap opens the actions sheet")
+        // The viewer/editor must NOT launch from a body tap.
+        assertEquals(0, fakeEditor.viewed.size, "view() not invoked from row tap")
+        assertEquals(0, fakeEditor.edited.size, "edit() not invoked from row tap")
 
         job.cancel()
     }
@@ -814,7 +1219,10 @@ class FileVersionsViewModelTest {
     }
 
     @Test
-    fun onRowClickCurrentVersionIsNoop() = runTest {
+    fun onRowClickCurrentVersionOpensActionsSheet() = runTest {
+        // Issue 3 (NEW contract) — tapping the CURRENT row is no longer a no-op;
+        // it opens the actions sheet (sets selectedVersion). Migrated from
+        // onRowClickCurrentVersionIsNoop.
         val current = sampleVersion(id = "cur", isCurrent = true)
         val fakeEditor = FakeExternalEditor()
         val vm = FileVersionsViewModel(
@@ -833,20 +1241,19 @@ class FileVersionsViewModelTest {
         vm.onAction(FileVersionsAction.OnRowClick(current))
         advanceUntilIdle()
 
-        // Tapping the current row must NOT route to the external viewer
-        // (the current bytes are accessible via the file browser's own view
-        // path, not this screen).
-        assertEquals(
-            0,
-            fakeEditor.viewed.size,
-            "tapping current row must not invoke ExternalEditor.view",
-        )
+        assertEquals(current, vm.state.value.selectedVersion, "current row tap opens the sheet")
+        assertEquals(0, fakeEditor.viewed.size, "row tap must not invoke ExternalEditor.view")
+        assertEquals(0, fakeEditor.edited.size, "row tap must not invoke ExternalEditor.edit")
 
         job.cancel()
     }
 
     @Test
-    fun onRowClickWhileOfflineSurfacesCachedBytesRationale() = runTest {
+    fun onRowClickWhileOfflineStillOpensActionsSheet() = runTest {
+        // Issue 3 (NEW contract) — the row tap merely opens the sheet (no
+        // network), so being offline does not block it. The offline gating now
+        // lives on the individual sheet write actions, not the row tap.
+        // Migrated from onRowClickWhileOfflineSurfacesCachedBytesRationale.
         val past = sampleVersion(id = "past", versionNumber = 2, isCurrent = false)
         val fakeEditor = FakeExternalEditor()
         val vm = FileVersionsViewModel(
@@ -861,19 +1268,14 @@ class FileVersionsViewModelTest {
 
         val job = subscribe(vm, this)
         advanceUntilIdle()
-        val events = mutableListOf<FileVersionsEvent>()
-        val eventsJob = launch { vm.events.toList(events) }
 
         vm.onAction(FileVersionsAction.OnRowClick(past))
         advanceUntilIdle()
 
-        // OFF-003: past-version view suppressed while offline — the external
-        // editor is NOT invoked because the cache-presence check is upstream;
-        // a snackbar surfaces the offline rationale instead.
-        assertEquals(0, fakeEditor.viewed.size, "offline tap must not launch external viewer")
-        assertTrue(events.any { it is FileVersionsEvent.ShowSnackbar })
+        assertEquals(past, vm.state.value.selectedVersion, "offline row tap still opens the sheet")
+        assertEquals(0, fakeEditor.viewed.size, "row tap must not launch the viewer")
+        assertEquals(0, fakeEditor.edited.size, "row tap must not launch the editor")
 
-        eventsJob.cancel()
         job.cancel()
     }
 
@@ -987,7 +1389,9 @@ class FileVersionsViewModelTest {
         val events = mutableListOf<FileVersionsEvent>()
         val eventsJob = launch { vm.events.toList(events) }
 
+        // Issue 2 (NEW contract) — confirm to fire the network call.
         vm.onAction(FileVersionsAction.OnRestoreVersion(target))
+        vm.onAction(FileVersionsAction.ConfirmRestore)
         advanceUntilIdle()
 
         val snackbar = events.filterIsInstance<FileVersionsEvent.ShowSnackbar>().single()
@@ -1018,7 +1422,9 @@ class FileVersionsViewModelTest {
         val events = mutableListOf<FileVersionsEvent>()
         val eventsJob = launch { vm.events.toList(events) }
 
+        // Issue 2 (NEW contract) — confirm to fire the failing network call.
         vm.onAction(FileVersionsAction.OnRestoreVersion(target))
+        vm.onAction(FileVersionsAction.ConfirmRestore)
         advanceUntilIdle()
 
         val snackbar = events.filterIsInstance<FileVersionsEvent.ShowSnackbar>().single()
@@ -1061,17 +1467,21 @@ class FileVersionsViewModelTest {
     }
 
     @Test
-    fun offlinePreviewSnackbarCarriesInfoKind() = runTest {
-        // OFF-003: offline preview rationale is informational (the bytes
-        // simply aren't cached), not a failure — Item Q classifies as INFO.
+    fun offlineViewSnackbarCarriesInfoKind() = runTest {
+        // Issue 3 (NEW contract) — "View this version" while offline surfaces an
+        // informational rationale (editing needs the network on save-back), not
+        // a failure — Item Q classifies as INFO. Migrated from
+        // offlinePreviewSnackbarCarriesInfoKind (which tested OnRowClick; the
+        // offline gate now lives on OnViewVersion).
         val past = sampleVersion(id = "vp", versionNumber = 2, isCurrent = false)
+        val fakeEditor = FakeExternalEditor()
         val repo = FakeVersionRepository(initialVersions = listOf(past))
         val vm = FileVersionsViewModel(
             fileId = FILE_ID,
             fileName = FILE_NAME,
             versionRepository = repo,
             networkObserver = FakeNetworkObserver(initial = false),
-            externalEditor = FakeExternalEditor(),
+            externalEditor = fakeEditor,
             fileRepository = FakeFileVersionsFileRepository(),
             chooserActivityCoordinator = com.plcoding.foldio.auth.domain.ChooserActivityCoordinator(),
         )
@@ -1081,9 +1491,10 @@ class FileVersionsViewModelTest {
         val events = mutableListOf<FileVersionsEvent>()
         val eventsJob = launch { vm.events.toList(events) }
 
-        vm.onAction(FileVersionsAction.OnRowClick(past))
+        vm.onAction(FileVersionsAction.OnViewVersion(past))
         advanceUntilIdle()
 
+        assertEquals(0, fakeEditor.edited.size, "offline View must not launch the editor")
         val snackbar = events.filterIsInstance<FileVersionsEvent.ShowSnackbar>().single()
         assertEquals(FoldioSnackbarKind.INFO, snackbar.kind)
 
@@ -1161,6 +1572,7 @@ private class FakeVersionRepository(
     private val suspendSetPinned: Boolean = false,
     private val suspendRestore: Boolean = false,
     private val suspendDelete: Boolean = false,
+    private val suspendRefresh: Boolean = false,
 ) : VersionRepository {
 
     data class SetPinnedCall(val versionId: String, val pinned: Boolean)
@@ -1168,6 +1580,23 @@ private class FakeVersionRepository(
     private val versionsFlow = MutableStateFlow(initialVersions)
     var observeVersionsCallCount: Int = 0
         private set
+
+    /**
+     * Push a new emission onto the observed flow — lets a loading-state test
+     * (Issue 1) start with `[]` and emit rows only once `refreshVersions`
+     * "completes", modelling the real Room cache-then-network ordering.
+     */
+    fun emitVersions(versions: List<Version>) {
+        versionsFlow.value = versions
+    }
+
+    private var refreshGate: kotlinx.coroutines.CompletableDeferred<Result<Unit, DataError>>? = null
+
+    /** Release a suspended [refreshVersions] (started with `suspendRefresh = true`). */
+    fun releaseRefresh(result: Result<Unit, DataError>) {
+        refreshGate?.complete(result)
+        refreshGate = null
+    }
 
     val setPinnedCalls = mutableListOf<SetPinnedCall>()
     val restoreCalls = mutableListOf<String>()
@@ -1211,7 +1640,13 @@ private class FakeVersionRepository(
 
     override suspend fun refreshVersions(fileId: String): Result<Unit, DataError> {
         refreshCalls++
-        return nextRefreshResult
+        return if (suspendRefresh) {
+            val gate = kotlinx.coroutines.CompletableDeferred<Result<Unit, DataError>>()
+            refreshGate = gate
+            gate.await()
+        } else {
+            nextRefreshResult
+        }
     }
 
     override suspend fun onItemUpdated(fileId: String) = Unit

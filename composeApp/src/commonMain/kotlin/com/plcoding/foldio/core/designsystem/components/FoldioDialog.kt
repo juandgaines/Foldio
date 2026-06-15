@@ -13,6 +13,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.SettingsBackupRestore
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.BasicAlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -44,14 +45,19 @@ enum class FoldioDialogKind {
     INFO,
     WARNING,
     DESTRUCTIVE,
+    // Non-destructive "restore from history" confirm — primary-blue plate with a
+    // backup-restore glyph (Figma 1870:12669 / DS 813:158). Reuses the primary
+    // confirm button (not destructive).
+    RESTORE,
     RESOLVE_EDIT_EDIT,
     RESOLVE_DELETED_ELSEWHERE,
 }
 
 /**
- * Action-button layout. `STACKED` (default) places confirm + cancel in a Column
- * with confirm on top, both `fillMaxWidth()` — avoids truncated labels. `HORIZONTAL`
- * places them in a Row aligned end (opt in for short two-word dialogs).
+ * Action-button layout. `STACKED` (default) places cancel + confirm in a Column
+ * with cancel on top, confirm on bottom, both `fillMaxWidth()` — avoids truncated
+ * labels and matches the DS `dialog` stacked order (813:158). `HORIZONTAL` places
+ * them in a Row aligned end (opt in for short two-word dialogs).
  */
 enum class FoldioDialogLayout {
     HORIZONTAL,
@@ -189,6 +195,7 @@ private fun DialogIconPlate(
 private fun kindIconAndTint(kind: FoldioDialogKind): Pair<ImageVector, Color> {
     return when (kind) {
         FoldioDialogKind.INFO -> Icons.Default.Info to MaterialTheme.colorScheme.primary
+        FoldioDialogKind.RESTORE -> Icons.Default.SettingsBackupRestore to MaterialTheme.colorScheme.primary
         FoldioDialogKind.WARNING,
         FoldioDialogKind.RESOLVE_EDIT_EDIT,
         FoldioDialogKind.RESOLVE_DELETED_ELSEWHERE -> Icons.Default.Warning to MaterialTheme.colorScheme.extended.warning
@@ -225,6 +232,7 @@ private fun DialogActions(
             // Keep-Mine / Keep-Both / Use-Server / Discard / Save-as-new buttons.
             FoldioDialogKind.WARNING,
             FoldioDialogKind.INFO,
+            FoldioDialogKind.RESTORE,
             FoldioDialogKind.RESOLVE_EDIT_EDIT,
             FoldioDialogKind.RESOLVE_DELETED_ELSEWHERE -> FoldioPrimaryButton(
                 text = confirmText,
@@ -264,12 +272,16 @@ private fun DialogActions(
             CancelButton(modifier = Modifier.width(141.dp))
             ConfirmButton(modifier = Modifier.width(141.dp))
         }
+        // Figma DS `dialog` Stacked (813:158 / 1551:8802): Cancel on TOP,
+        // Confirm (primary/destructive) on BOTTOM — for all stacked variants
+        // (Info / Warning / Destructive / Restore). The prior code rendered the
+        // reverse; corrected here to match the DS source of truth.
         FoldioDialogLayout.STACKED -> Column(
             modifier = Modifier.fillMaxWidth(),
         ) {
-            ConfirmButton(modifier = Modifier.fillMaxWidth())
-            VerticalSpacer(height = 8.dp)
             CancelButton(modifier = Modifier.fillMaxWidth())
+            VerticalSpacer(height = 8.dp)
+            ConfirmButton(modifier = Modifier.fillMaxWidth())
         }
     }
 }

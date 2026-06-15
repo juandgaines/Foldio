@@ -44,6 +44,13 @@ import com.plcoding.foldio.versioning.domain.Version
  * @property pendingDeleteIds Set of version IDs whose `deleteVersion` is
  *   in-flight. Same operating-overlay + sheet-disable contract as
  *   [pendingRestoreIds].
+ * @property restoreConfirmVersion The version awaiting a restore confirmation
+ *   dialog (Issue 2), or null when the dialog is closed. Set by
+ *   `OnRestoreVersion`; the actual restore fires on `ConfirmRestore`.
+ * @property deleteConfirmVersion The version awaiting a delete confirmation
+ *   dialog (Issue 7), or null when the dialog is closed. Set by
+ *   `OnDeleteVersion` (after the isCurrent/isPinned pre-flight guards); the
+ *   actual delete fires on `ConfirmDelete`.
  */
 internal data class FileVersionsState(
     val fileId: String,
@@ -59,6 +66,8 @@ internal data class FileVersionsState(
     val pendingPinSwitchIds: Set<String> = emptySet(),
     val pendingRestoreIds: Set<String> = emptySet(),
     val pendingDeleteIds: Set<String> = emptySet(),
+    val restoreConfirmVersion: Version? = null,
+    val deleteConfirmVersion: Version? = null,
 ) {
     /**
      * True for any [versionId] whose pin-toggle, restore, or delete network
@@ -77,6 +86,14 @@ internal data class FileVersionsState(
 
     /** Convenience: true when the overflow "Delete old versions" entry should be enabled. */
     val canBulkCleanup: Boolean get() = rows.size > 1 && !isOffline
+
+    /**
+     * Issue 6: number of versions the bulk-cleanup would permanently delete —
+     * every non-current, non-pinned row. Drives the cleanup dialog's
+     * plural-aware body copy ("{N} older versions will be permanently deleted…").
+     */
+    val cleanupDeletableCount: Int
+        get() = rows.count { !it.version.isCurrent && !it.isPinned }
 }
 
 /**

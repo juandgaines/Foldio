@@ -736,7 +736,8 @@
     <!-- ===== File Versioning (spec 005, Figma 1819:11221 / 1819:11261 / 1535:8723). =====
          AC-005 / docs/design-cache/versioning.md. Bare apostrophes only (no aapt2 escapes).
     -->
-    <string name="versions_screen_title">%1$s · Versions</string>
+    <string name="versions_screen_title">Version history</string>
+    <string name="versions_all_versions_label">All versions</string>
     <string name="versions_action_versions">Versions</string>
     <string name="versions_overflow_cleanup">Delete old versions</string>
     <string name="versions_offline_read_only_banner">Read-only — connect to restore, pin, or delete versions.</string>
@@ -767,11 +768,24 @@
     <string name="versions_action_delete">Delete %1$s</string>
     <string name="versions_action_delete_disabled_pinned_rationale">Unpin first to delete</string>
 
+    <!-- Restore-version confirmation dialog (Figma 1870:12669). Args are vN labels. -->
+    <string name="versions_restore_dialog_title">Restore %1$s as current?</string>
+    <string name="versions_restore_dialog_body">%1$s is created from %2$s's contents. Your existing versions stay in history — nothing is overwritten.</string>
+    <string name="versions_restore_dialog_confirm">Restore as %1$s</string>
+    <string name="versions_restore_dialog_cancel">Cancel</string>
+
     <!-- Bulk-cleanup confirmation dialog -->
-    <string name="versions_cleanup_dialog_title">Delete old versions of this file?</string>
-    <string name="versions_cleanup_dialog_body">All versions except the current one and any pinned versions will be permanently removed from your account. This cannot be undone.</string>
+    <string name="versions_cleanup_dialog_title">Clean up older versions?</string>
+    <string name="versions_cleanup_dialog_body">%1$d older versions will be permanently deleted. The current version and pinned versions are kept.</string>
+    <string name="versions_cleanup_dialog_body_one">1 older version will be permanently deleted. The current version and pinned versions are kept.</string>
     <string name="versions_cleanup_dialog_confirm">Delete</string>
     <string name="versions_cleanup_dialog_cancel">Cancel</string>
+
+    <!-- Delete-version confirmation dialog (Figma 1870:12704). Args: vN, timestamp, device. -->
+    <string name="versions_delete_dialog_title">Delete %1$s?</string>
+    <string name="versions_delete_dialog_body">%1$s from %2$s · %3$s will be permanently deleted. Your current version is unaffected.</string>
+    <string name="versions_delete_dialog_confirm">Delete</string>
+    <string name="versions_delete_dialog_cancel">Cancel</string>
 
     <!-- Snackbar / inline messages -->
     <string name="versions_snackbar_pinned">Version %1$s pinned.</string>
