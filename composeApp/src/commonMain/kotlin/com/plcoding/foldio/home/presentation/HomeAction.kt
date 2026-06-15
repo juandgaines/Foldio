@@ -45,19 +45,22 @@ sealed interface HomeAction {
     data class OnItemAvailableOfflineClick(val item: Item) : HomeAction
     /** #288 — sheet "Remove from offline" row (shown when pinned): evicts the cached copy. */
     data class OnItemRemoveOfflineClick(val item: Item) : HomeAction
-    /** Sheet "Delete" row — calls `FileRepository.deleteItem`. */
+    /** Sheet "Delete" row — opens the inline delete-confirmation dialog (parity with Files). */
     data class OnItemDeleteClick(val item: Item) : HomeAction
+    /** Delete dialog "Delete" — calls `FileRepository.deleteItem`. */
+    data class ConfirmDelete(val item: Item) : HomeAction
     /** Sheet "Versions" row — navigates to the Versions screen. Files only. */
     data class OnItemShowVersionsClick(val item: Item) : HomeAction
-    /**
-     * Sheet "Rename" row — deferred on Home; navigates to Files at the item's
-     * parent and surfaces a "Open in Files to rename" snackbar so the user can
-     * complete the action there. Inline rename dialog on Home is a follow-up
-     * (would duplicate the FileBrowser dialog + DataError mapping).
-     */
+    /** Sheet "Rename" row — opens the inline rename dialog (parity with Files). */
     data class OnItemRenameClick(val item: Item) : HomeAction
-    /** Sheet "Move" row — deferred on Home (same rationale as Rename). */
+    /** Rename dialog "Rename" — calls `FileRepository.renameItem`. */
+    data class ConfirmRename(val newName: String) : HomeAction
+    /** Sheet "Move" row — opens the inline move-folder picker (parity with Files). */
     data class OnItemMoveClick(val item: Item) : HomeAction
+    /** Move picker result — `moved = true` after a successful move, `false` on cancel. */
+    data class OnMovePickerResult(val moved: Boolean) : HomeAction
+    /** Cancels the rename / delete dialog and clears the active item selection. */
+    data object DismissActionDialog : HomeAction
     /** Sheet "Edit" row — deferred on Home (External-Edit download-gating lives in FileBrowser). */
     data class OnItemEditClick(val item: Item) : HomeAction
 

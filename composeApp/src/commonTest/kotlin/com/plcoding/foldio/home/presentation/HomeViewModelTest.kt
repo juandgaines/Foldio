@@ -443,7 +443,33 @@ class HomeViewModelTest {
     }
 
     @Test
-    fun `OnItemDeleteClick on Success emits ShowDeleteSuccessSnackbar`() = runTest {
+    fun `OnItemDeleteClick opens the confirm dialog without deleting`() = runTest {
+        val item = sampleItem()
+        val fileRepo = FakeFileRepositoryForHome(deleteResult = Result.Success(Unit))
+        val vm = homeVm(
+            homeRepository = FakeHomeRepository(
+                storageResult = Result.Success(sampleStorage()),
+                recentsResult = Result.Success(listOf(item)),
+            ),
+            networkObserver = FakeNetworkObserver(connected = true),
+            syncRepository = FakeSyncRepository(SyncStatus.SYNCED),
+            sessionManager = FakeSessionManager(email = "jane@example.com"),
+            fileRepository = fileRepo,
+        )
+        val job = subscribe(vm, this)
+        advanceUntilIdle()
+
+        vm.onAction(HomeAction.OnItemDeleteClick(item))
+        advanceUntilIdle()
+
+        // Parity with Files: the row tap only opens the confirmation dialog.
+        assertTrue(vm.state.value.showDeleteDialog)
+        assertEquals(0, fileRepo.deleteCallCount)
+        job.cancel()
+    }
+
+    @Test
+    fun `ConfirmDelete on Success emits ShowDeleteSuccessSnackbar`() = runTest {
         val item = sampleItem()
         val fileRepo = FakeFileRepositoryForHome(
             deleteResult = Result.Success(Unit),
@@ -462,6 +488,7 @@ class HomeViewModelTest {
         advanceUntilIdle()
 
         vm.onAction(HomeAction.OnItemDeleteClick(item))
+        vm.onAction(HomeAction.ConfirmDelete(item))
         advanceUntilIdle()
 
         assertEquals(1, fileRepo.deleteCallCount)
@@ -471,7 +498,7 @@ class HomeViewModelTest {
     }
 
     @Test
-    fun `OnItemDeleteClick on NOT_FOUND is treated as success`() = runTest {
+    fun `ConfirmDelete on NOT_FOUND is treated as success`() = runTest {
         val item = sampleItem()
         val fileRepo = FakeFileRepositoryForHome(
             deleteResult = Result.Failure(DataError.Remote.NOT_FOUND),
@@ -489,7 +516,7 @@ class HomeViewModelTest {
         val job = subscribe(vm, this)
         advanceUntilIdle()
 
-        vm.onAction(HomeAction.OnItemDeleteClick(item))
+        vm.onAction(HomeAction.ConfirmDelete(item))
         advanceUntilIdle()
 
         assertEquals(HomeEvent.ShowDeleteSuccessSnackbar, vm.events.first())
@@ -651,8 +678,10 @@ class HomeViewModelTest {
     }
 
     @Test
-    fun `OnItemRenameClick emits OpenInFilesForRename with parent`() = runTest {
-        val item = sampleItem()  // parentId = "p1"
+    fun `OnItemRenameClick opens the rename dialog then ConfirmRename renames inline`() = runTest {
+        val item = sampleItem()
+        val renamed = item.copy(name = "renamed.txt")
+        val fileRepo = FakeFileRepositoryForHome(renameResult = Result.Success(renamed))
         val vm = homeVm(
             homeRepository = FakeHomeRepository(
                 storageResult = Result.Success(sampleStorage()),
@@ -661,17 +690,25 @@ class HomeViewModelTest {
             networkObserver = FakeNetworkObserver(connected = true),
             syncRepository = FakeSyncRepository(SyncStatus.SYNCED),
             sessionManager = FakeSessionManager(email = "jane@example.com"),
+            fileRepository = fileRepo,
         )
         val job = subscribe(vm, this)
         advanceUntilIdle()
 
+        // Parity with Files: rename is now an inline dialog, not a deflect to Files.
         vm.onAction(HomeAction.OnItemRenameClick(item))
         advanceUntilIdle()
+        assertTrue(vm.state.value.showRenameDialog)
+        assertEquals(0, fileRepo.renameCallCount)
 
-        val event = vm.events.first()
-        assertTrue(event is HomeEvent.OpenInFilesForRename)
-        assertEquals(item.id, event.itemId)
-        assertEquals(item.parentId, event.parentId)
+        vm.onAction(HomeAction.ConfirmRename("renamed.txt"))
+        advanceUntilIdle()
+
+        assertEquals(1, fileRepo.renameCallCount)
+        assertEquals(item.id, fileRepo.lastRenameId)
+        assertEquals("renamed.txt", fileRepo.lastRenameName)
+        assertFalse(vm.state.value.showRenameDialog)
+        assertNull(vm.state.value.selectedItemForActions)
         job.cancel()
     }
 
@@ -1070,6 +1107,7 @@ internal class FakeFileRepositoryForHome(
             ),
         ),
     var deleteResult: EmptyResult<DataError> = Result.Success(Unit),
+    var renameResult: Result<Item, DataError> = Result.Failure(DataError.Remote.UNKNOWN),
     /** Items emitted by [observeOfflineAvailableItems] — drives the Home "Available offline" list. */
     val offlineAvailableItems: List<Item> = emptyList(),
 ) : FileRepository {
@@ -1080,6 +1118,12 @@ internal class FakeFileRepositoryForHome(
     var lastDeleteId: String? = null
         private set
     var lastCopySourceFileId: String? = null
+        private set
+    var renameCallCount: Int = 0
+        private set
+    var lastRenameId: String? = null
+        private set
+    var lastRenameName: String? = null
         private set
 
     override fun pagedItems(
@@ -1124,7 +1168,12 @@ internal class FakeFileRepositoryForHome(
         id: String,
         name: String,
         baseVersionId: String?,
-    ): Result<Item, DataError> = Result.Failure(DataError.Remote.UNKNOWN)
+    ): Result<Item, DataError> {
+        renameCallCount += 1
+        lastRenameId = id
+        lastRenameName = name
+        return renameResult
+    }
 
     override suspend fun moveItem(
         id: String,

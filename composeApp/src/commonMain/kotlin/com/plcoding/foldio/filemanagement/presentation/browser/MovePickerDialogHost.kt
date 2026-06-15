@@ -49,6 +49,29 @@ fun MovePickerDialogHost(
     itemId: String,
     onAction: (FileBrowserAction) -> Unit,
 ) {
+    // Thin FileBrowser adapter over the generic host. The picker's VM performs
+    // the move itself and emits MoveSucceeded; FileBrowser only dismisses +
+    // refreshes via its action contract.
+    ItemMovePickerHost(
+        itemId = itemId,
+        onMoved = { onAction(FileBrowserAction.OnMovePickerSucceeded) },
+        onDismiss = { onAction(FileBrowserAction.DismissMovePicker) },
+    )
+}
+
+/**
+ * Generic single-item Move picker host, reusable by any feature (Files, Home,
+ * Recents). The internal [MovePickerViewModel] is feature-agnostic — it does the
+ * actual `fileRepository.moveItem` PATCH and emits [MovePickerEvent.MoveSucceeded]
+ * — so callers only react to "moved" / "dismissed" via plain lambdas instead of
+ * a FileBrowser-specific action type.
+ */
+@Composable
+fun ItemMovePickerHost(
+    itemId: String,
+    onMoved: () -> Unit,
+    onDismiss: () -> Unit,
+) {
     key(itemId) {
         val viewModel = koinViewModel<MovePickerViewModel>(
             parameters = { parametersOf(itemId) },
@@ -60,10 +83,10 @@ fun MovePickerDialogHost(
         ObserveAsEvents(viewModel.events) { event ->
             when (event) {
                 MovePickerEvent.MoveSucceeded -> {
-                    onAction(FileBrowserAction.OnMovePickerSucceeded)
+                    onMoved()
                 }
                 MovePickerEvent.Cancelled -> {
-                    onAction(FileBrowserAction.DismissMovePicker)
+                    onDismiss()
                 }
                 is MovePickerEvent.ShowError -> {
                     // Inline-banner only; picker stays open. Future: surface

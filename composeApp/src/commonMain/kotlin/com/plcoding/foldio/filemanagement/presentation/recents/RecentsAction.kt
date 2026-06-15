@@ -7,9 +7,8 @@ sealed interface RecentsAction {
     data object Refresh : RecentsAction
 
     // Issue #182 — per-row context-menu via FoldioItemActionsSheet (mirrors
-    // HomeAction). Copy / Download / Delete / ShowVersions are handled
-    // directly in the VM; Rename / Move / Edit emit OpenInFilesFor* events
-    // (deferred — those affordances live in FileBrowser). Share is
+    // HomeAction). Copy / Download / Delete / Rename / Move / Edit are all
+    // handled inline in the VM (parity with the Files section). Share is
     // future-wave everywhere.
     data class OnItemLongPress(val item: Item) : RecentsAction
     data class OnItemOverflowClick(val item: Item) : RecentsAction
@@ -21,9 +20,21 @@ sealed interface RecentsAction {
     data class OnItemAvailableOfflineClick(val item: Item) : RecentsAction
     /** #288 — sheet "Remove from offline" row (shown when pinned): evicts the cached copy. */
     data class OnItemRemoveOfflineClick(val item: Item) : RecentsAction
+    /** Sheet "Delete" row — opens the inline delete-confirmation dialog (parity with Files). */
     data class OnItemDeleteClick(val item: Item) : RecentsAction
+    /** Delete dialog "Delete" — calls `FileRepository.deleteItem`. */
+    data class ConfirmDelete(val item: Item) : RecentsAction
     data class OnItemShowVersionsClick(val item: Item) : RecentsAction
+    /** Sheet "Rename" row — opens the inline rename dialog (parity with Files). */
     data class OnItemRenameClick(val item: Item) : RecentsAction
+    /** Rename dialog "Rename" — calls `FileRepository.renameItem`. */
+    data class ConfirmRename(val newName: String) : RecentsAction
+    /** Sheet "Move" row — opens the inline move-folder picker (parity with Files). */
     data class OnItemMoveClick(val item: Item) : RecentsAction
+    /** Move picker result — `moved = true` after a successful move, `false` on cancel. */
+    data class OnMovePickerResult(val moved: Boolean) : RecentsAction
+    /** Cancels the rename / delete dialog and clears the active item selection. */
+    data object DismissActionDialog : RecentsAction
+    /** Sheet "Edit" row — deferred on Recents (External-Edit download-gating lives in FileBrowser). */
     data class OnItemEditClick(val item: Item) : RecentsAction
 }

@@ -34,8 +34,5 @@ sealed interface RecentsEvent {
      */
     data class ShowDownloadFailedSnackbar(val displayName: String) : RecentsEvent
     data class ShowError(val message: UiText) : RecentsEvent
-    data class OpenInFilesForRename(val itemId: String, val parentId: String?) : RecentsEvent
-    data class OpenInFilesForMove(val itemId: String, val parentId: String?) : RecentsEvent
-    data class OpenInFilesForEdit(val itemId: String, val parentId: String?) : RecentsEvent
     data class NavigateToVersions(val itemId: String, val itemName: String) : RecentsEvent
 }

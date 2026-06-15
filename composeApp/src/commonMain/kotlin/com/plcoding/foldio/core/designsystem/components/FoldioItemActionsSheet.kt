@@ -161,6 +161,8 @@ fun FoldioItemActionsSheet(
     onRemoveOffline: () -> Unit = {},
     isAvailableOffline: Boolean = false,
     onShowVersions: () -> Unit = {},
+    isOffline: Boolean = false,
+    isDownloaded: Boolean = false,
     footerText: String? = null,
     sheetState: SheetState = rememberModalBottomSheetState(),
 ) {
@@ -176,6 +178,8 @@ fun FoldioItemActionsSheet(
         onEdit = onEdit,
         onShowVersions = onShowVersions,
         onDelete = onDelete,
+        isOffline = isOffline,
+        isDownloaded = isDownloaded,
     )
 
     FoldioBottomSheet(
@@ -249,7 +253,16 @@ private fun actionsForKind(
     onEdit: () -> Unit,
     onShowVersions: () -> Unit,
     onDelete: () -> Unit,
+    isOffline: Boolean,
+    isDownloaded: Boolean,
 ): List<BottomSheetAction> {
+    // Writes are blocked while offline (no offline write queue in v1), matching
+    // the Files section's FileContextMenu gating: Rename / Move / Copy / Delete
+    // disable, and "Available offline" (which must download) disables too. Edit
+    // stays enabled only when the file is already downloaded. Local-only rows —
+    // Download (SAF export of pinned plaintext), Remove-from-offline (evict),
+    // Versions (own screen handles offline) — remain enabled.
+    val writesEnabled = !isOffline
     val renameLabel = stringResource(Res.string.action_rename)
     val moveLabel = stringResource(Res.string.action_move)
     val copyLabel = stringResource(Res.string.action_copy)
@@ -261,17 +274,33 @@ private fun actionsForKind(
     val deleteLabel = stringResource(Res.string.action_delete)
 
     return buildList {
-        add(BottomSheetAction(icon = Icons.Filled.Edit, label = renameLabel, onClick = onRename))
+        add(
+            BottomSheetAction(
+                icon = Icons.Filled.Edit,
+                label = renameLabel,
+                onClick = onRename,
+                enabled = writesEnabled,
+            ),
+        )
         add(
             BottomSheetAction(
                 icon = Icons.AutoMirrored.Filled.DriveFileMove,
                 label = moveLabel,
                 onClick = onMove,
+                enabled = writesEnabled,
             ),
         )
-        add(BottomSheetAction(icon = Icons.Filled.FileCopy, label = copyLabel, onClick = onCopy))
+        add(
+            BottomSheetAction(
+                icon = Icons.Filled.FileCopy,
+                label = copyLabel,
+                onClick = onCopy,
+                enabled = writesEnabled,
+            ),
+        )
         if (kind is ItemActionsKind.File) {
-            // SAF export needs local plaintext — only available once pinned.
+            // SAF export needs local plaintext — only available once pinned, and
+            // works offline (the bytes are already cached locally).
             if (isAvailableOffline) {
                 add(
                     BottomSheetAction(
@@ -285,6 +314,7 @@ private fun actionsForKind(
             // file is already pinned (available offline) it flips to "Remove
             // from offline" (evict) so a single row toggles both directions.
             if (isAvailableOffline) {
+                // Eviction is a local op — leave it enabled offline.
                 add(
                     BottomSheetAction(
                         icon = Icons.Filled.CloudOff,
@@ -293,22 +323,25 @@ private fun actionsForKind(
                     ),
                 )
             } else {
+                // Pinning must download the ciphertext — needs a connection.
                 add(
                     BottomSheetAction(
                         icon = Icons.Filled.OfflinePin,
                         label = availableOfflineLabel,
                         onClick = onAvailableOffline,
+                        enabled = !isOffline,
                     ),
                 )
             }
             // #196 — "Edit" row (file-only). Opens the file in another app for
-            // external editing. #262 removed the old "Share" row that used to
-            // sit here (future-wave no-op everywhere; not in the Figma sheet).
+            // external editing. Offline it's only possible when the file is
+            // already downloaded (matches Files' canEdit gating).
             add(
                 BottomSheetAction(
                     icon = Icons.Filled.EditNote,
                     label = editLabel,
                     onClick = onEdit,
+                    enabled = isDownloaded || !isOffline,
                 ),
             )
             // AC-005-003 / design-cache §7 — "Versions" entry inserted between
@@ -328,6 +361,7 @@ private fun actionsForKind(
                 label = deleteLabel,
                 isDestructive = true,
                 onClick = onDelete,
+                enabled = writesEnabled,
             ),
         )
     }

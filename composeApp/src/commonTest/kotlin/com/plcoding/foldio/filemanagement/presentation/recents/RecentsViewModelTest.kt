@@ -36,6 +36,8 @@ import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Instant
 
@@ -260,7 +262,22 @@ class RecentsViewModelTest {
     }
 
     @Test
-    fun `OnItemDeleteClick on Success emits ShowDeleteSuccessSnackbar`() = runTest(dispatcher) {
+    fun `OnItemDeleteClick opens the confirm dialog without deleting`() = runTest(dispatcher) {
+        val item = sampleItem(id = "i1", parentId = "p1")
+        val repo = RecordingFileRepository().apply {
+            deleteResult = Result.Success(Unit)
+        }
+        val (vm, _, _) = viewModel(repository = repo)
+
+        vm.onAction(RecentsAction.OnItemDeleteClick(item))
+        dispatcher.scheduler.advanceUntilIdle()
+
+        assertTrue(vm.state.value.showDeleteDialog)
+        assertEquals(0, repo.deleteCallCount)
+    }
+
+    @Test
+    fun `ConfirmDelete on Success emits ShowDeleteSuccessSnackbar`() = runTest(dispatcher) {
         val item = sampleItem(id = "i1", parentId = "p1")
         val repo = RecordingFileRepository().apply {
             deleteResult = Result.Success(Unit)
@@ -271,7 +288,7 @@ class RecentsViewModelTest {
             val event = vm.events.first()
             assertEquals(RecentsEvent.ShowDeleteSuccessSnackbar, event)
         }
-        vm.onAction(RecentsAction.OnItemDeleteClick(item))
+        vm.onAction(RecentsAction.ConfirmDelete(item))
         dispatcher.scheduler.advanceUntilIdle()
         eventDeferred.join()
 
@@ -280,7 +297,7 @@ class RecentsViewModelTest {
     }
 
     @Test
-    fun `OnItemDeleteClick on NOT_FOUND is treated as success`() = runTest(dispatcher) {
+    fun `ConfirmDelete on NOT_FOUND is treated as success`() = runTest(dispatcher) {
         val item = sampleItem(id = "i1", parentId = "p1")
         val repo = RecordingFileRepository().apply {
             deleteResult = Result.Failure(DataError.Remote.NOT_FOUND)
@@ -291,7 +308,7 @@ class RecentsViewModelTest {
             val event = vm.events.first()
             assertEquals(RecentsEvent.ShowDeleteSuccessSnackbar, event)
         }
-        vm.onAction(RecentsAction.OnItemDeleteClick(item))
+        vm.onAction(RecentsAction.ConfirmDelete(item))
         dispatcher.scheduler.advanceUntilIdle()
         eventDeferred.join()
     }
@@ -384,19 +401,27 @@ class RecentsViewModelTest {
     }
 
     @Test
-    fun `OnItemRenameClick emits OpenInFilesForRename with parent`() = runTest(dispatcher) {
+    fun `OnItemRenameClick opens the rename dialog then ConfirmRename renames inline`() = runTest(dispatcher) {
         val item = sampleItem(id = "i1", parentId = "p1")
-        val (vm, _, _) = viewModel()
-
-        val eventDeferred = launch {
-            val event = vm.events.first()
-            assertTrue(event is RecentsEvent.OpenInFilesForRename)
-            assertEquals(item.id, event.itemId)
-            assertEquals(item.parentId, event.parentId)
+        val repo = RecordingFileRepository().apply {
+            renameResult = Result.Success(item.copy(name = "renamed.txt"))
         }
+        val (vm, _, _) = viewModel(repository = repo)
+
+        // Parity with Files: rename is an inline dialog, not a deflect to Files.
         vm.onAction(RecentsAction.OnItemRenameClick(item))
         dispatcher.scheduler.advanceUntilIdle()
-        eventDeferred.join()
+        assertTrue(vm.state.value.showRenameDialog)
+        assertEquals(0, repo.renameCallCount)
+
+        vm.onAction(RecentsAction.ConfirmRename("renamed.txt"))
+        dispatcher.scheduler.advanceUntilIdle()
+
+        assertEquals(1, repo.renameCallCount)
+        assertEquals(item.id, repo.lastRenameId)
+        assertEquals("renamed.txt", repo.lastRenameName)
+        assertFalse(vm.state.value.showRenameDialog)
+        assertNull(vm.state.value.selectedItemForActions)
     }
 
     // #262 — the Share row + OnItemShareClick action were removed from the
@@ -448,6 +473,7 @@ private class RecordingFileRepository : FileRepository {
     // mutable result vars + call recorders so tests can drive both branches.
     var copyResult: Result<CopyOutcome, DataError> = Result.Failure(DataError.Remote.UNKNOWN)
     var deleteResult: EmptyResult<DataError> = Result.Success(Unit)
+    var renameResult: Result<Item, DataError> = Result.Failure(DataError.Remote.UNKNOWN)
     var copyCallCount: Int = 0
         private set
     var deleteCallCount: Int = 0
@@ -455,6 +481,12 @@ private class RecordingFileRepository : FileRepository {
     var lastCopySourceFileId: String? = null
         private set
     var lastDeleteId: String? = null
+        private set
+    var renameCallCount: Int = 0
+        private set
+    var lastRenameId: String? = null
+        private set
+    var lastRenameName: String? = null
         private set
 
     override fun pagedItems(
@@ -500,7 +532,12 @@ private class RecordingFileRepository : FileRepository {
         id: String,
         name: String,
         baseVersionId: String?,
-    ): Result<Item, DataError> = Result.Failure(DataError.Remote.UNKNOWN)
+    ): Result<Item, DataError> {
+        renameCallCount += 1
+        lastRenameId = id
+        lastRenameName = name
+        return renameResult
+    }
 
     override suspend fun moveItem(
         id: String,

@@ -62,18 +62,6 @@ sealed interface HomeEvent {
     data class ShowError(val message: UiText) : HomeEvent
 
     /**
-     * Rename / Move / Edit on Home are deferred — they require dialogs (or
-     * the External-Edit gating pipeline) that live in FileBrowser. Tapping
-     * those rows on the Home action sheet navigates to FileBrowser at the
-     * item's parent and surfaces a short "Open in Files to <action>" toast.
-     * Mirrors the existing NavigateToFile path so the routing rules stay
-     * consistent — the only difference is the snackbar copy.
-     */
-    data class OpenInFilesForRename(val itemId: String, val parentId: String?) : HomeEvent
-    data class OpenInFilesForMove(val itemId: String, val parentId: String?) : HomeEvent
-    data class OpenInFilesForEdit(val itemId: String, val parentId: String?) : HomeEvent
-
-    /**
      * AC-005-003 — open the per-file Version History screen. The host
      * NavGraph navigates to `FileVersionsRoute(itemId, itemName)` (same
      * route the FileBrowser uses).

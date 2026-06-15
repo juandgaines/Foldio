@@ -12,7 +12,10 @@ import com.plcoding.foldio.core.presentation.util.buildItemSyncStatusMap
 import com.plcoding.foldio.core.presentation.util.toDownloadFacet
 import com.plcoding.foldio.core.presentation.util.toUiText
 import com.plcoding.foldio.downloads.domain.DownloadRepository
+import com.plcoding.foldio.downloads.domain.DownloadState
 import com.plcoding.foldio.externaledit.domain.DownloadLaunchResult
+import com.plcoding.foldio.externaledit.domain.EditLaunchResult
+import com.plcoding.foldio.core.presentation.util.UiText
 import com.plcoding.foldio.filemanagement.domain.FileRepository
 import com.plcoding.foldio.filemanagement.domain.FileType
 import com.plcoding.foldio.filemanagement.domain.Item
@@ -34,7 +37,9 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.receiveAsFlow
@@ -43,6 +48,10 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlin.time.Duration.Companion.milliseconds
 import foldio.composeapp.generated.resources.Res
+import foldio.composeapp.generated.resources.external_edit_download_failed
+import foldio.composeapp.generated.resources.external_edit_failed
+import foldio.composeapp.generated.resources.external_edit_no_app
+import foldio.composeapp.generated.resources.external_edit_offline_unavailable
 
 class HomeViewModel(
     private val homeRepository: HomeRepository,
@@ -108,6 +117,9 @@ class HomeViewModel(
      */
     private var observersStarted = false
 
+    /** Guards [onItemEditClick] against a double-tap launching two gating coroutines. */
+    private var editGatingItemId: String? = null
+
     /**
      * State exposed to the UI. PR #63 fix-loop-2 — supersedes the imperative
      * `fun onStart()` pattern: subscription itself bootstraps the network
@@ -126,6 +138,7 @@ class HomeViewModel(
             observeSyncEventsForRefresh()
             observeOfflineFiles()
             observeItemSyncStatuses()
+            observeRefreshingPinnedFiles()
             hydrateUserInitial()
             loadAll()
         }
@@ -174,20 +187,15 @@ class HomeViewModel(
             is HomeAction.OnItemDownloadClick -> onItemDownloadClick(action.item)
             is HomeAction.OnItemAvailableOfflineClick -> onItemAvailableOfflineClick(action.item)
             is HomeAction.OnItemRemoveOfflineClick -> onItemRemoveOfflineClick(action.item)
-            is HomeAction.OnItemDeleteClick -> onItemDeleteClick(action.item)
+            is HomeAction.OnItemDeleteClick -> showDeleteDialog(action.item)
+            is HomeAction.ConfirmDelete -> deleteItem(action.item)
             is HomeAction.OnItemShowVersionsClick -> onItemShowVersionsClick(action.item)
-            is HomeAction.OnItemRenameClick -> openInFilesFor(
-                action.item,
-                HomeEvent::OpenInFilesForRename,
-            )
-            is HomeAction.OnItemMoveClick -> openInFilesFor(
-                action.item,
-                HomeEvent::OpenInFilesForMove,
-            )
-            is HomeAction.OnItemEditClick -> openInFilesFor(
-                action.item,
-                HomeEvent::OpenInFilesForEdit,
-            )
+            is HomeAction.OnItemRenameClick -> showRenameDialog(action.item)
+            is HomeAction.ConfirmRename -> renameItem(action.newName)
+            is HomeAction.OnItemMoveClick -> showMovePicker(action.item)
+            is HomeAction.OnMovePickerResult -> onMovePickerResult(action.moved)
+            HomeAction.DismissActionDialog -> dismissActionDialogs()
+            is HomeAction.OnItemEditClick -> onItemEditClick(action.item)
         }
     }
 
@@ -301,6 +309,103 @@ class HomeViewModel(
     }
 
     /**
+     * Inline "Edit" — full parity with FileBrowserViewModel.onEditClick: offline
+     * gate (only downloaded files are editable offline), download-gate (queue +
+     * await a terminal download for not-yet-cached files), then hand off to the
+     * external editor with the auto-lock chooser guard. Strict-scope (download +
+     * external-edit + crypto). Dismisses the sheet up front; the downloads feed
+     * (ADR-018) surfaces fetch progress, snackbars carry the launch outcome.
+     */
+    private fun onItemEditClick(item: Item) {
+        _state.update { it.copy(selectedItemForActions = null) }
+        if (item.type == FileType.FOLDER) return
+        val versionId = item.currentVersionId ?: return
+        // Guard against a double-tap firing two concurrent gating coroutines.
+        if (editGatingItemId == item.id) return
+        editGatingItemId = item.id
+        viewModelScope.launch {
+            try {
+                val downloadedNow = isDownloaded(item.id)
+                // Offline edit is allowed only on an already-downloaded file; the
+                // download-gate below needs the network to fetch the envelope.
+                if (_state.value.isOffline && !downloadedNow) {
+                    dispatch(
+                        HomeEvent.ShowError(
+                            UiText.Resource(Res.string.external_edit_offline_unavailable),
+                        ),
+                    )
+                    return@launch
+                }
+                if (!downloadedNow) {
+                    val queued = downloadRepository.queueDownload(item.id, versionId, item.name)
+                    if (queued is Result.Failure || !awaitDownloadTerminal(item.id)) {
+                        dispatch(
+                            HomeEvent.ShowError(
+                                UiText.Resource(
+                                    Res.string.external_edit_download_failed,
+                                    arrayOf(item.name),
+                                ),
+                            ),
+                        )
+                        return@launch
+                    }
+                }
+                // Edit (ACTION_EDIT) backgrounds the app — raise the chooser flag
+                // so AutoLockController skips the re-lock on return.
+                chooserActivityCoordinator.onChooserLaunched()
+                val result = externalEditor.edit(
+                    fileId = item.id,
+                    versionId = versionId,
+                    displayName = item.name,
+                    mimeType = item.mimeType ?: HOME_DEFAULT_VIEW_MIME_TYPE,
+                    plaintextSize = item.sizeBytes ?: 0L,
+                )
+                if (result != EditLaunchResult.LAUNCHED) {
+                    chooserActivityCoordinator.onChooserResultConsumed()
+                }
+                when (result) {
+                    EditLaunchResult.LAUNCHED -> Unit
+                    EditLaunchResult.NO_APP -> dispatch(
+                        HomeEvent.ShowError(UiText.Resource(Res.string.external_edit_no_app)),
+                    )
+                    EditLaunchResult.FAILED -> dispatch(
+                        HomeEvent.ShowError(
+                            UiText.Resource(Res.string.external_edit_failed, arrayOf(item.name)),
+                        ),
+                    )
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                dispatch(
+                    HomeEvent.ShowError(
+                        UiText.Resource(Res.string.external_edit_failed, arrayOf(item.name)),
+                    ),
+                )
+            } finally {
+                if (editGatingItemId == item.id) editGatingItemId = null
+            }
+        }
+    }
+
+    /** True when [fileId] currently has a COMPLETED download row (offline-ready). */
+    private suspend fun isDownloaded(fileId: String): Boolean =
+        downloadRepository.observeDownloads().first()
+            .any { it.fileId == fileId && it.state == DownloadState.COMPLETED }
+
+    /** Suspends until [fileId] reaches a terminal download state — true=COMPLETED, false=FAILED. */
+    private suspend fun awaitDownloadTerminal(fileId: String): Boolean =
+        downloadRepository.observeDownloads()
+            .mapNotNull { statuses ->
+                when (statuses.firstOrNull { it.fileId == fileId }?.state) {
+                    DownloadState.COMPLETED -> true
+                    DownloadState.FAILED -> false
+                    else -> null
+                }
+            }
+            .first()
+
+    /**
      * #288 — "Remove from offline": evict the cached ciphertext. Best-effort +
      * idempotent; the offline badge drops on the next download-feed emission,
      * flipping the kebab row back to "Available offline".
@@ -318,15 +423,89 @@ class HomeViewModel(
         }
     }
 
+    // ---- Inline rename / move / delete (parity with the Files section) -----
+    //
+    // Each "show*" handler swaps the actions sheet for its dialog/picker while
+    // keeping `selectedItemForActions` as the target. The sheet is gated off
+    // whenever any of the dialog flags is set (see HomeScreen). Mirrors
+    // FileBrowserViewModel's renameItem / showDeleteDialog / deleteItem.
+
+    private fun showRenameDialog(item: Item) {
+        _state.update {
+            it.copy(
+                selectedItemForActions = item,
+                showRenameDialog = true,
+                dialogError = null,
+                isDialogLoading = false,
+            )
+        }
+    }
+
+    private fun renameItem(newName: String) {
+        val item = _state.value.selectedItemForActions ?: return
+        if (newName.isBlank()) return
+        viewModelScope.launch {
+            _state.update { it.copy(isDialogLoading = true, dialogError = null) }
+            fileRepository.renameItem(
+                id = item.id,
+                name = newName.trim(),
+                baseVersionId = item.currentVersionId,
+            ).onSuccess {
+                _state.update {
+                    it.copy(
+                        showRenameDialog = false,
+                        selectedItemForActions = null,
+                        isDialogLoading = false,
+                        dialogError = null,
+                    )
+                }
+                loadAll()
+            }.onFailure { error ->
+                _state.update {
+                    it.copy(isDialogLoading = false, dialogError = error.toDispatchedUiText())
+                }
+            }
+        }
+    }
+
+    private fun showMovePicker(item: Item) {
+        _state.update { it.copy(selectedItemForActions = item, showMovePicker = true) }
+    }
+
+    /** Move picker host result — the picker VM performs the move; we refresh on success. */
+    private fun onMovePickerResult(moved: Boolean) {
+        _state.update { it.copy(showMovePicker = false, selectedItemForActions = null) }
+        if (moved) loadAll()
+    }
+
+    private fun showDeleteDialog(item: Item) {
+        _state.update {
+            it.copy(
+                selectedItemForActions = item,
+                showDeleteDialog = true,
+                deleteTargetChildCount = null,
+            )
+        }
+        if (item.type == FileType.FOLDER) {
+            viewModelScope.launch {
+                val count = fileRepository.countChildren(item.id)
+                _state.update { current ->
+                    if (current.selectedItemForActions?.id == item.id) {
+                        current.copy(deleteTargetChildCount = count)
+                    } else current
+                }
+            }
+        }
+    }
+
     /**
-     * Tap-through delete (no confirmation dialog) — matches the "single tap
-     * is the whole flow" contract the action sheet promises. If the user
-     * wants confirmation they can use FileBrowser, which has the full
-     * dialog. NOT_FOUND is treated as success per `FileBrowserViewModel`
-     * (AC-002-044 — item already gone server-side).
+     * Confirmed delete. NOT_FOUND is treated as success per
+     * `FileBrowserViewModel` (AC-002-044 — item already gone server-side).
      */
-    private fun onItemDeleteClick(item: Item) {
-        _state.update { it.copy(selectedItemForActions = null) }
+    private fun deleteItem(item: Item) {
+        _state.update {
+            it.copy(showDeleteDialog = false, selectedItemForActions = null, deleteTargetChildCount = null)
+        }
         viewModelScope.launch {
             fileRepository.deleteItem(item.id)
                 .onSuccess {
@@ -344,6 +523,20 @@ class HomeViewModel(
         }
     }
 
+    /** Cancels the rename / delete dialog (move picker dismiss goes through onMovePickerResult). */
+    private fun dismissActionDialogs() {
+        _state.update {
+            it.copy(
+                showRenameDialog = false,
+                showDeleteDialog = false,
+                selectedItemForActions = null,
+                deleteTargetChildCount = null,
+                dialogError = null,
+                isDialogLoading = false,
+            )
+        }
+    }
+
     private fun onItemShowVersionsClick(item: Item) {
         if (item.type == FileType.FOLDER) {
             // The sheet hides the row for folders, but defend against an
@@ -353,20 +546,6 @@ class HomeViewModel(
         }
         _state.update { it.copy(selectedItemForActions = null) }
         dispatch(HomeEvent.NavigateToVersions(itemId = item.id, itemName = item.name))
-    }
-
-    /**
-     * Deferred Rename / Move / Edit. Closes the sheet, then emits the
-     * matching OpenInFilesFor* event; HomeNavGraph navigates to FileBrowser
-     * at the item's parent and shows a short "Open in Files to <action>"
-     * snackbar so the user knows where to find the affordance.
-     */
-    private fun openInFilesFor(
-        item: Item,
-        eventFactory: (String, String?) -> HomeEvent,
-    ) {
-        _state.update { it.copy(selectedItemForActions = null) }
-        dispatch(eventFactory(item.id, item.parentId))
     }
 
     private fun dispatch(event: HomeEvent) {
@@ -504,6 +683,22 @@ class HomeViewModel(
             )
         }
             .onEach { map -> _state.update { it.copy(syncStatusByItemId = map) } }
+            .launchIn(viewModelScope)
+    }
+
+    /**
+     * Drives the storage-card "Syncing" badge from REAL pinned-content sync
+     * activity rather than SSE connection health. A pinned (offline-available)
+     * file whose server version advances is re-downloaded in the background;
+     * while that refresh is queued/in-flight its id sits in
+     * [DownloadRepository.observeRefreshingFileIds]. Any non-empty set means
+     * "a pinned file is being updated right now" → the card shows SYNCING (see
+     * `syncCardState` in HomeScreen). When empty the card rests on SYNCED (when
+     * online), regardless of the SSE stream's connect/reconnect state.
+     */
+    private fun observeRefreshingPinnedFiles() {
+        downloadRepository.observeRefreshingFileIds()
+            .onEach { ids -> _state.update { it.copy(isPinnedSyncing = ids.isNotEmpty()) } }
             .launchIn(viewModelScope)
     }
 

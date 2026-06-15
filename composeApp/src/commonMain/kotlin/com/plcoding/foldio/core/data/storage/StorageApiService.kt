@@ -36,6 +36,11 @@ internal data class StorageUsageDto(
     // no UI surface renders it today, so we accept-and-drop rather than couple
     // this core layer to the feature-side FileKind enum. See [StorageUsage].
     val breakdown: Map<String, Long> = emptyMap(),
+    // Additive in-flight upload reservation fields. Defaulted so payloads from
+    // an older server (or fixtures) still deserialize.
+    val reservedBytes: Long = 0L,
+    val availableBytes: Long = 0L,
+    val activeUploadCount: Int = 0,
 )
 
 internal fun StorageUsageDto.toDomain(): StorageUsage = StorageUsage(
@@ -46,4 +51,7 @@ internal fun StorageUsageDto.toDomain(): StorageUsage = StorageUsage(
     // that need typed keys decode them locally — keeps this core layer free of
     // the file-management FileKind enum.
     breakdown = breakdown,
+    reservedBytes = reservedBytes,
+    availableBytes = availableBytes,
+    activeUploadCount = activeUploadCount,
 )

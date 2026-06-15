@@ -61,6 +61,7 @@ fun FoldioStorageBreakdownCard(
     breakdown: List<FoldioStorageBreakdownItem>,
     modifier: Modifier = Modifier,
     versionHistory: FoldioStorageBreakdownItem? = null,
+    reserved: FoldioStorageBreakdownItem? = null,
     layout: StorageBreakdownLayout = StorageBreakdownLayout.PHONE,
 ) {
     Column(
@@ -80,6 +81,13 @@ fun FoldioStorageBreakdownCard(
         if (versionHistory != null) {
             BreakdownDivider()
             LegendRow(item = versionHistory, kind = LegendRowKind.VersionHistory)
+        }
+        // Reserved (in-flight upload reservations) renders below Version history
+        // as its own footer row — quota held by uploads that haven't finalized,
+        // surfaced from GET /storage/usage → reservedBytes.
+        if (reserved != null) {
+            BreakdownDivider()
+            LegendRow(item = reserved, kind = LegendRowKind.Reserved)
         }
     }
 }
@@ -161,7 +169,7 @@ private fun BreakdownDivider() {
 
 // ---------------- LegendRow sub-component ----------------
 
-private enum class LegendRowKind { Default, Empty, VersionHistory }
+private enum class LegendRowKind { Default, Empty, VersionHistory, Reserved }
 
 @Composable
 private fun LegendRow(
@@ -173,10 +181,15 @@ private fun LegendRow(
         LegendRowKind.Default -> fileKindDotColor(item.kind, ext)
         LegendRowKind.Empty -> ext.fileKindOther
         LegendRowKind.VersionHistory -> ext.fileKindVersionHistory
+        // Reserved = active uploads holding quota. Amber dot #F5A623 per Figma
+        // 2688:14610 (the `extended.warning` token), reading as a live,
+        // transient state distinct from the stored categories.
+        LegendRowKind.Reserved -> ext.warning
     }
     val resolvedKind = when (kind) {
         LegendRowKind.Empty -> FoldioFileKind.OTHER
         LegendRowKind.VersionHistory -> FoldioFileKind.VERSION_HISTORY
+        LegendRowKind.Reserved -> FoldioFileKind.RESERVED
         LegendRowKind.Default -> item.kind
     }
     val label = resolvedKind.label()
@@ -194,10 +207,11 @@ private fun LegendRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        // Default + Empty use an 8dp circular dot; VersionHistory replaces it with
-        // an 8×8 rounded-2dp square so it reads as a distinct footer marker.
+        // Default + Empty use an 8dp circular dot; the footer rows (VersionHistory,
+        // Reserved) use an 8×8 rounded-2dp square so they read as distinct markers.
         when (kind) {
-            LegendRowKind.VersionHistory -> Box(
+            LegendRowKind.VersionHistory,
+            LegendRowKind.Reserved -> Box(
                 modifier = Modifier
                     .size(8.dp)
                     .clip(RoundedCornerShape(2.dp))
@@ -242,4 +256,8 @@ private fun fileKindDotColor(
     FoldioFileKind.ARCHIVES -> ext.fileKindArchives
     FoldioFileKind.OTHER -> ext.fileKindOther
     FoldioFileKind.VERSION_HISTORY -> ext.fileKindVersionHistory
+    // Reserved isn't a stored category; its tint is supplied by the LegendRow
+    // (primary) rather than an extended file-kind token. Fall back to OTHER if
+    // ever rendered through this grid-dot path.
+    FoldioFileKind.RESERVED -> ext.fileKindOther
 }

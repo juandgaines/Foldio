@@ -42,7 +42,9 @@ import com.plcoding.foldio.core.designsystem.components.ItemSyncStatus
 import com.plcoding.foldio.core.designsystem.components.FileTypeIcon
 import com.plcoding.foldio.core.designsystem.components.FoldioAvatar
 import com.plcoding.foldio.core.designsystem.components.FoldioBrandTopBar
+import com.plcoding.foldio.core.designsystem.components.FoldioDeleteConfirmationDialog
 import com.plcoding.foldio.core.designsystem.components.FoldioEmptyState
+import com.plcoding.foldio.core.designsystem.components.FoldioItemRenameDialog
 import com.plcoding.foldio.core.designsystem.components.FoldioErrorState
 import com.plcoding.foldio.core.designsystem.components.FoldioFileKind
 import com.plcoding.foldio.core.designsystem.components.FoldioInlineCard
@@ -52,6 +54,10 @@ import com.plcoding.foldio.core.designsystem.components.FoldioListSectionHeader
 import com.plcoding.foldio.core.designsystem.components.FoldioOperationsPill
 import com.plcoding.foldio.core.designsystem.components.FoldioPullToRefresh
 import com.plcoding.foldio.core.designsystem.components.FoldioScaffold
+import com.plcoding.foldio.core.designsystem.components.FoldioSnackbar
+import com.plcoding.foldio.core.designsystem.components.FoldioSnackbarKind
+import com.plcoding.foldio.core.designsystem.components.FoldioSnackbarVisuals
+import com.plcoding.foldio.core.designsystem.components.SnackbarAction
 import com.plcoding.foldio.core.designsystem.components.FoldioStorageBreakdownCard
 import com.plcoding.foldio.core.designsystem.components.FoldioStorageBreakdownItem
 import com.plcoding.foldio.core.designsystem.components.FoldioStorageCard
@@ -113,6 +119,24 @@ fun HomeScreen(
     FoldioScaffold(
         modifier = modifier,
         snackbarHostState = snackbarHostState,
+        // Issue #182 follow-up — render Home snackbars through the branded
+        // `FoldioSnackbar` (icon + semantic colour) so Home/Recents match the
+        // Files section. Call sites emit `FoldioSnackbarVisuals(message, kind)`;
+        // any legacy plain `showSnackbar(message)` falls through to INFO.
+        snackbarContent = { data ->
+            val visuals = data.visuals as? FoldioSnackbarVisuals
+            val kind = visuals?.kind ?: FoldioSnackbarKind.INFO
+            val actionLabel = data.visuals.actionLabel
+            FoldioSnackbar(
+                message = data.visuals.message,
+                kind = kind,
+                action = if (actionLabel != null) {
+                    SnackbarAction(label = actionLabel, onClick = { data.performAction() })
+                } else {
+                    null
+                },
+            )
+        },
         topBar = {
             val avatarA11y = stringResource(Res.string.home_brand_avatar_a11y)
             FoldioBrandTopBar(
@@ -174,13 +198,43 @@ fun HomeScreen(
             // sheet is reachable from any body branch (it only renders when
             // the gate is non-null, so the initial-loading / full-error
             // branches are unaffected).
-            state.selectedItemForActions?.let { item ->
+            // Sheet renders only when no inline dialog/picker is active for the
+            // selected item (parity with FileBrowser's FileContextMenu gate).
+            val item = state.selectedItemForActions
+            if (item != null && !state.showRenameDialog && !state.showDeleteDialog && !state.showMovePicker) {
+                val isAvailableOffline =
+                    state.syncStatusByItemId[item.id] == ItemSyncStatus.AVAILABLE
                 HomeItemActionsSheet(
                     item = item,
                     // #288: AVAILABLE = pinned + downloaded → the sheet shows
                     // "Remove from offline" instead of "Available offline".
-                    isAvailableOffline = state.syncStatusByItemId[item.id] == ItemSyncStatus.AVAILABLE,
+                    isAvailableOffline = isAvailableOffline,
+                    isOffline = state.isOffline,
+                    isDownloaded = isAvailableOffline,
                     onAction = onAction,
+                )
+            }
+
+            // Inline rename dialog — the SAME shared component the Files section
+            // uses, so the three surfaces are identical.
+            if (item != null && state.showRenameDialog) {
+                FoldioItemRenameDialog(
+                    currentName = item.name,
+                    isLoading = state.isDialogLoading,
+                    error = state.dialogError?.asString(),
+                    onConfirm = { onAction(HomeAction.ConfirmRename(it)) },
+                    onCancel = { onAction(HomeAction.DismissActionDialog) },
+                )
+            }
+
+            // Inline delete-confirmation dialog (parity with Files).
+            if (item != null && state.showDeleteDialog) {
+                FoldioDeleteConfirmationDialog(
+                    itemName = item.name,
+                    isFolder = item.type == FileType.FOLDER,
+                    childCount = state.deleteTargetChildCount,
+                    onConfirm = { onAction(HomeAction.ConfirmDelete(item)) },
+                    onCancel = { onAction(HomeAction.DismissActionDialog) },
                 )
             }
         }
@@ -192,6 +246,8 @@ fun HomeScreen(
 private fun HomeItemActionsSheet(
     item: Item,
     isAvailableOffline: Boolean,
+    isOffline: Boolean,
+    isDownloaded: Boolean,
     onAction: (HomeAction) -> Unit,
 ) {
     val kind: ItemActionsKind = if (item.type == FileType.FOLDER) {
@@ -227,8 +283,11 @@ private fun HomeItemActionsSheet(
         onDelete = { onAction(HomeAction.OnItemDeleteClick(item)) },
         onShowVersions = { onAction(HomeAction.OnItemShowVersionsClick(item)) },
         onDismiss = { onAction(HomeAction.DismissItemActionsSheet) },
+        isOffline = isOffline,
+        isDownloaded = isDownloaded,
     )
 }
+
 
 /**
  * Single composable that branches on [DeviceConfiguration] to keep all
@@ -337,6 +396,7 @@ private fun HomeSinglePane(
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(bottom = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         item {
             Column(modifier = Modifier.padding(horizontal = 16.dp)) {
@@ -462,11 +522,13 @@ private fun HomeMobileLandscape(
                 .weight(1f)
                 .fillMaxHeight(),
             contentPadding = PaddingValues(bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             item(key = "landscape-breakdown") {
                 FoldioStorageBreakdownCard(
                     breakdown = summary.toBreakdownRows(),
                     versionHistory = summary.toVersionHistoryRow(),
+                    reserved = summary.toReservedRow(),
                     layout = StorageBreakdownLayout.PHONE_LANDSCAPE,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                 )
@@ -499,6 +561,7 @@ private fun StorageSection(
     FoldioStorageBreakdownCard(
         breakdown = summary.toBreakdownRows(),
         versionHistory = summary.toVersionHistoryRow(),
+        reserved = summary.toReservedRow(),
         layout = breakdownLayout,
     )
 }
@@ -509,11 +572,16 @@ private fun emptyStorage(): StorageUsage = StorageUsage(
     versionHistoryBytes = 0L,
 )
 
+// "Syncing" now means real pinned-content sync — a pinned/offline-available
+// file is actively being re-downloaded because it changed server-side
+// ([HomeState.isPinnedSyncing]) — NOT raw SSE connection state. When online and
+// nothing is refreshing, the card rests on SYNCED even while the event stream
+// reconnects; only an actual loss of network shows OFFLINE.
 private fun syncCardState(state: HomeState): SyncCardState = when {
     state.isOffline -> SyncCardState.OFFLINE
-    state.syncStatus == SyncStatus.SYNCED -> SyncCardState.SYNCED
     state.syncStatus == SyncStatus.OFFLINE -> SyncCardState.OFFLINE
-    else -> SyncCardState.SYNCING
+    state.isPinnedSyncing -> SyncCardState.SYNCING
+    else -> SyncCardState.SYNCED
 }
 
 /**
@@ -584,6 +652,12 @@ private fun androidx.compose.foundation.lazy.LazyListScope.recentsItems(
                     isDownloaded = false,
                 ),
                 onAction = onAction,
+                // Phone/portrait + mobile-landscape: rows are emitted into a
+                // LazyColumn with no horizontal contentPadding, so pad them to
+                // 16dp to match the storage card / section header / banners and
+                // keep content off the screen edge. The 2-column grid variant
+                // applies its 16dp via the grid's contentPadding instead.
+                modifier = Modifier.padding(horizontal = 16.dp),
             )
         }
     }
@@ -639,8 +713,10 @@ private fun HomeFileRow(
     item: Item,
     syncStatus: ItemSyncStatus?,
     onAction: (HomeAction) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     FileItemRow(
+        modifier = modifier,
         icon = {
             FileTypeIcon(
                 isFolder = item.type == FileType.FOLDER,
@@ -842,6 +918,19 @@ internal fun StorageUsage.toVersionHistoryRow(): FoldioStorageBreakdownItem? {
     return FoldioStorageBreakdownItem(
         kind = FoldioFileKind.VERSION_HISTORY,
         bytes = versionHistoryBytes,
+    )
+}
+
+/**
+ * Reserved-bytes footer row — quota held by in-flight uploads
+ * (GET /storage/usage → reservedBytes). Hidden when nothing is reserved so the
+ * row only appears while uploads are actually running.
+ */
+internal fun StorageUsage.toReservedRow(): FoldioStorageBreakdownItem? {
+    if (reservedBytes <= 0L) return null
+    return FoldioStorageBreakdownItem(
+        kind = FoldioFileKind.RESERVED,
+        bytes = reservedBytes,
     )
 }
 

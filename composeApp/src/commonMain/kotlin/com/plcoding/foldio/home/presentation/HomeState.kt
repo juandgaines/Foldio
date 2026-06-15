@@ -62,6 +62,20 @@ data class HomeState(
      */
     val selectedItemForActions: Item? = null,
     /**
+     * Inline item-action dialogs (parity with the Files section). When any of
+     * these is active the actions sheet is hidden and the corresponding dialog /
+     * folder picker renders for [selectedItemForActions]. [dialogError] surfaces
+     * a rename/move failure inline; [isDialogLoading] disables the confirm button
+     * while the request is in flight; [deleteTargetChildCount] picks the
+     * empty-folder vs with-contents delete copy (null = file / still loading).
+     */
+    val showRenameDialog: Boolean = false,
+    val showDeleteDialog: Boolean = false,
+    val showMovePicker: Boolean = false,
+    val deleteTargetChildCount: Int? = null,
+    val dialogError: UiText? = null,
+    val isDialogLoading: Boolean = false,
+    /**
      * #197 — per-item sync badge state, keyed by item id. Computed in
      * [HomeViewModel] from the download/offline-readiness flows via
      * [com.plcoding.foldio.core.designsystem.components.resolveItemSyncStatus].
@@ -70,6 +84,15 @@ data class HomeState(
      * DOWNLOADING / DOWNLOAD_QUEUED / DOWNLOAD_FAILED.
      */
     val syncStatusByItemId: Map<String, ItemSyncStatus> = emptyMap(),
+    /**
+     * `true` while ≥1 pinned (offline-available) file is actively being
+     * re-downloaded because its server version advanced — the real meaning of
+     * "Syncing" on the storage card. Driven by
+     * [com.plcoding.foldio.downloads.domain.DownloadRepository.observeRefreshingFileIds],
+     * NOT by SSE connection health: the card now reflects actual content-sync
+     * activity, not whether the event stream is connected.
+     */
+    val isPinnedSyncing: Boolean = false,
 )
 
 /**

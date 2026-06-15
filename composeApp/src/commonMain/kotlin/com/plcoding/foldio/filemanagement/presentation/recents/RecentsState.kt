@@ -1,6 +1,7 @@
 package com.plcoding.foldio.filemanagement.presentation.recents
 
 import com.plcoding.foldio.core.designsystem.components.ItemSyncStatus
+import com.plcoding.foldio.core.presentation.util.UiText
 import com.plcoding.foldio.filemanagement.domain.Item
 
 /**
@@ -23,6 +24,17 @@ data class RecentsState(
      * sheet auto-dismisses.
      */
     val selectedItemForActions: Item? = null,
+    /**
+     * Inline item-action dialogs (parity with the Files section). While any is
+     * active the actions sheet is hidden and the matching dialog / folder picker
+     * renders for [selectedItemForActions].
+     */
+    val showRenameDialog: Boolean = false,
+    val showDeleteDialog: Boolean = false,
+    val showMovePicker: Boolean = false,
+    val deleteTargetChildCount: Int? = null,
+    val dialogError: UiText? = null,
+    val isDialogLoading: Boolean = false,
     /**
      * #197 — per-item sync badge state, keyed by item id. Computed in
      * [RecentsViewModel] from the download/offline-readiness flows via

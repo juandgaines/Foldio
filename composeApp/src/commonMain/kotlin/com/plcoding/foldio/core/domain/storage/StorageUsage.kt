@@ -21,4 +21,13 @@ data class StorageUsage(
     val usedBytes: Long,
     val versionHistoryBytes: Long,
     val breakdown: Map<String, Long> = emptyMap(),
+    // Additive fields (GET /storage/usage). `reservedBytes` is quota held by
+    // INITIATED/IN_PROGRESS uploads — it counts toward the quota IN ADDITION to
+    // `usedBytes`, not folded into it. `availableBytes` = max(0, total − used −
+    // reserved) is the true space a new upload can claim now; prefer it over
+    // `totalBytes − usedBytes` (which over-reports while uploads are in flight).
+    // Default 0 keeps older payloads / tests valid.
+    val reservedBytes: Long = 0L,
+    val availableBytes: Long = 0L,
+    val activeUploadCount: Int = 0,
 )

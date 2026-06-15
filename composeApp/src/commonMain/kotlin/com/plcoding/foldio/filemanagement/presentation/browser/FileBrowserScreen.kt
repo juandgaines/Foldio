@@ -139,9 +139,11 @@ import com.plcoding.foldio.core.designsystem.components.FoldioDragOverlay
 import com.plcoding.foldio.core.designsystem.components.FoldioDragOverlayContent
 import com.plcoding.foldio.core.designsystem.components.FoldioBottomSheet
 import com.plcoding.foldio.core.designsystem.components.FoldioBreadcrumb
+import com.plcoding.foldio.core.designsystem.components.FoldioDeleteConfirmationDialog
 import com.plcoding.foldio.core.designsystem.components.FoldioDialog
 import com.plcoding.foldio.core.designsystem.components.FoldioDialogCancelVariant
 import com.plcoding.foldio.core.designsystem.components.FoldioDialogKind
+import com.plcoding.foldio.core.designsystem.components.FoldioItemRenameDialog
 import com.plcoding.foldio.core.designsystem.components.FoldioEmptyState
 import com.plcoding.foldio.core.designsystem.components.FoldioErrorState
 import com.plcoding.foldio.core.designsystem.components.FoldioFab
@@ -547,7 +549,7 @@ fun FileBrowserScreen(
     }
 
     if (state.showRenameDialog && state.selectedItem != null) {
-        RenameDialog(
+        FoldioItemRenameDialog(
             currentName = state.selectedItem.name,
             isLoading = state.isDialogLoading,
             error = state.dialogError?.asString(),
@@ -557,8 +559,9 @@ fun FileBrowserScreen(
     }
 
     if (state.showDeleteDialog && state.selectedItem != null) {
-        DeleteConfirmationDialog(
-            item = state.selectedItem,
+        FoldioDeleteConfirmationDialog(
+            itemName = state.selectedItem.name,
+            isFolder = state.selectedItem.type == FileType.FOLDER,
             childCount = state.deleteTargetChildCount,
             onConfirm = { onAction(FileBrowserAction.ConfirmDelete(state.selectedItem)) },
             onCancel = { onAction(FileBrowserAction.DismissDialog) },
@@ -2001,63 +2004,6 @@ private fun CreateFolderDialog(
                 error = error,
             )
         },
-    )
-}
-
-@Composable
-private fun RenameDialog(
-    currentName: String,
-    isLoading: Boolean,
-    error: String?,
-    onConfirm: (String) -> Unit,
-    onCancel: () -> Unit,
-) {
-    var name by rememberSaveable { mutableStateOf(currentName) }
-
-    FoldioDialog(
-        title = "Rename",
-        confirmText = "Rename",
-        cancelText = stringResource(Res.string.cancel_button),
-        onConfirm = { onConfirm(name) },
-        onCancel = onCancel,
-        isConfirmLoading = isLoading,
-        isConfirmEnabled = name.isNotBlank() && name != currentName,
-        content = {
-            FoldioTextField(
-                value = name,
-                onValueChange = { name = it },
-                label = "NAME",
-                error = error,
-            )
-        },
-    )
-}
-
-@Composable
-private fun DeleteConfirmationDialog(
-    item: Item,
-    childCount: Int?,
-    onConfirm: () -> Unit,
-    onCancel: () -> Unit,
-) {
-    // AC-002-041: pick the empty-folder variant when we know the folder has
-    // zero cached children. `null` is "still loading / file" — in that case
-    // fall back to the with-contents body (conservative — safer to warn about
-    // contents that might exist than to undersell what "delete" will remove).
-    val body = when {
-        item.type == FileType.REGULAR -> stringResource(Res.string.delete_file_body)
-        childCount == 0 -> stringResource(Res.string.delete_folder_empty_body)
-        else -> stringResource(Res.string.delete_folder_body)
-    }
-
-    FoldioDialog(
-        title = "Delete ${item.name}?",
-        body = body,
-        confirmText = "Delete",
-        cancelText = stringResource(Res.string.cancel_button),
-        onConfirm = onConfirm,
-        onCancel = onCancel,
-        isDestructive = true,
     )
 }
 

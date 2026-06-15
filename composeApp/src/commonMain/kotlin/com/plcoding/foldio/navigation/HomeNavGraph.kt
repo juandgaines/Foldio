@@ -43,9 +43,6 @@ import foldio.composeapp.generated.resources.file_paste_inflight_snackbar
 import foldio.composeapp.generated.resources.external_download_failed
 import foldio.composeapp.generated.resources.snackbar_available_offline_started
 import foldio.composeapp.generated.resources.home_item_deleted
-import foldio.composeapp.generated.resources.home_open_in_files_for_edit
-import foldio.composeapp.generated.resources.home_open_in_files_for_move
-import foldio.composeapp.generated.resources.home_open_in_files_for_rename
 import foldio.composeapp.generated.resources.action_retry
 import foldio.composeapp.generated.resources.files_batch_retry
 import foldio.composeapp.generated.resources.snackbar_upload_failed_template
@@ -62,13 +59,16 @@ import com.plcoding.foldio.filemanagement.presentation.browser.FileBrowserAdapti
 import com.plcoding.foldio.filemanagement.presentation.browser.FileBrowserUploadEvent
 import com.plcoding.foldio.filemanagement.presentation.browser.FileBrowserViewModel
 import com.plcoding.foldio.filemanagement.presentation.browser.BatchMovePickerDialogHost
+import com.plcoding.foldio.filemanagement.presentation.browser.ItemMovePickerHost
 import com.plcoding.foldio.filemanagement.presentation.browser.MovePickerDialogHost
+import com.plcoding.foldio.filemanagement.presentation.recents.RecentsAction
 import com.plcoding.foldio.filemanagement.presentation.recents.RecentsEvent
 import com.plcoding.foldio.filemanagement.presentation.recents.RecentsScreen
 import com.plcoding.foldio.filemanagement.presentation.recents.RecentsViewModel
 import com.plcoding.foldio.filemanagement.presentation.search.SearchEvent
 import com.plcoding.foldio.filemanagement.presentation.search.SearchScreen
 import com.plcoding.foldio.filemanagement.presentation.search.SearchViewModel
+import com.plcoding.foldio.home.presentation.HomeAction
 import com.plcoding.foldio.home.presentation.HomeEvent
 import com.plcoding.foldio.home.presentation.HomeScreen
 import com.plcoding.foldio.home.presentation.HomeViewModel
@@ -119,10 +119,24 @@ fun NavGraphBuilder.homeNavGraph(navController: NavController) {
                         navController.navigate(SettingsRoute)
                     }
                     is HomeEvent.NavigateToFile -> {
+                        // Opening a file/folder from Home is a cross-tab jump
+                        // INTO the Files tab — not a push onto Home's own
+                        // back-stack. All five tabs share one flat HomeGraph, so
+                        // a plain push left FileBrowserRoute nested under Home and
+                        // wedged the bottom bar (tapping a tab afterward no-opped;
+                        // only system Back escaped). Use the same tab-switch nav
+                        // options FoldioBottomBar/NavigateToFiles use so the Files
+                        // tab is selected and re-selectable; restoreState=false so
+                        // the new openParentId is honored instead of restoring the
+                        // previously-saved Files location.
                         navController.navigate(
                             FileBrowserRoute(openParentId = event.parentId)
                         ) {
-                            popUpTo<FileBrowserRoute> { inclusive = true }
+                            popUpTo(navController.graph.findStartDestination().id) {
+                                saveState = true
+                            }
+                            launchSingleTop = true
+                            restoreState = false
                         }
                     }
                     // PR #63 fix-loop-2 — account surface aliases to
@@ -160,28 +174,37 @@ fun NavGraphBuilder.homeNavGraph(navController: NavController) {
                     is HomeEvent.ShowClipboardStagedSnackbar -> {
                         snackbarHostState.currentSnackbarData?.dismiss()
                         snackbarHostState.showSnackbar(
-                            message = getString(
-                                Res.string.file_copy_staged_snackbar,
-                                event.displayName,
+                            FoldioSnackbarVisuals(
+                                message = getString(
+                                    Res.string.file_copy_staged_snackbar,
+                                    event.displayName,
+                                ),
+                                kind = FoldioSnackbarKind.INFO,
+                                duration = SnackbarDuration.Short,
                             ),
-                            duration = SnackbarDuration.Short,
                         )
                     }
                     HomeEvent.ShowDeleteSuccessSnackbar -> {
                         snackbarHostState.currentSnackbarData?.dismiss()
                         snackbarHostState.showSnackbar(
-                            message = getString(Res.string.home_item_deleted),
-                            duration = SnackbarDuration.Short,
+                            FoldioSnackbarVisuals(
+                                message = getString(Res.string.home_item_deleted),
+                                kind = FoldioSnackbarKind.SUCCESS,
+                                duration = SnackbarDuration.Short,
+                            ),
                         )
                     }
                     is HomeEvent.ShowAvailableOfflineStartedSnackbar -> {
                         snackbarHostState.currentSnackbarData?.dismiss()
                         snackbarHostState.showSnackbar(
-                            message = getString(
-                                Res.string.snackbar_available_offline_started,
-                                event.displayName,
+                            FoldioSnackbarVisuals(
+                                message = getString(
+                                    Res.string.snackbar_available_offline_started,
+                                    event.displayName,
+                                ),
+                                kind = FoldioSnackbarKind.INFO,
+                                duration = SnackbarDuration.Short,
                             ),
-                            duration = SnackbarDuration.Short,
                         )
                     }
                     is HomeEvent.ShowDownloadFailedSnackbar -> {
@@ -190,56 +213,24 @@ fun NavGraphBuilder.homeNavGraph(navController: NavController) {
                         // FileVersionsViewModel for the SAF Download path.
                         snackbarHostState.currentSnackbarData?.dismiss()
                         snackbarHostState.showSnackbar(
-                            message = getString(
-                                Res.string.external_download_failed,
-                                event.displayName,
+                            FoldioSnackbarVisuals(
+                                message = getString(
+                                    Res.string.external_download_failed,
+                                    event.displayName,
+                                ),
+                                kind = FoldioSnackbarKind.ERROR,
+                                duration = SnackbarDuration.Short,
                             ),
-                            duration = SnackbarDuration.Short,
                         )
                     }
                     is HomeEvent.ShowError -> {
                         snackbarHostState.currentSnackbarData?.dismiss()
                         snackbarHostState.showSnackbar(
-                            message = event.message.asStringAsync(),
-                            duration = SnackbarDuration.Long,
-                        )
-                    }
-                    // Issue #182 — Rename / Move / Edit are deferred on
-                    // Home. Route to FileBrowser at the item's parent and
-                    // surface a short toast pointing the user at the
-                    // affordance. Same `popUpTo` shape as NavigateToFile so
-                    // the user can press Back to return to Home.
-                    is HomeEvent.OpenInFilesForRename -> {
-                        navController.navigate(
-                            FileBrowserRoute(openParentId = event.parentId),
-                        ) {
-                            popUpTo<FileBrowserRoute> { inclusive = true }
-                        }
-                        snackbarHostState.showSnackbar(
-                            message = getString(Res.string.home_open_in_files_for_rename),
-                            duration = SnackbarDuration.Short,
-                        )
-                    }
-                    is HomeEvent.OpenInFilesForMove -> {
-                        navController.navigate(
-                            FileBrowserRoute(openParentId = event.parentId),
-                        ) {
-                            popUpTo<FileBrowserRoute> { inclusive = true }
-                        }
-                        snackbarHostState.showSnackbar(
-                            message = getString(Res.string.home_open_in_files_for_move),
-                            duration = SnackbarDuration.Short,
-                        )
-                    }
-                    is HomeEvent.OpenInFilesForEdit -> {
-                        navController.navigate(
-                            FileBrowserRoute(openParentId = event.parentId),
-                        ) {
-                            popUpTo<FileBrowserRoute> { inclusive = true }
-                        }
-                        snackbarHostState.showSnackbar(
-                            message = getString(Res.string.home_open_in_files_for_edit),
-                            duration = SnackbarDuration.Short,
+                            FoldioSnackbarVisuals(
+                                message = event.message.asStringAsync(),
+                                kind = FoldioSnackbarKind.ERROR,
+                                duration = SnackbarDuration.Long,
+                            ),
                         )
                     }
                     is HomeEvent.NavigateToVersions -> {
@@ -258,6 +249,20 @@ fun NavGraphBuilder.homeNavGraph(navController: NavController) {
                 onAction = viewModel::onAction,
                 snackbarHostState = snackbarHostState,
             )
+
+            // Inline Move picker (parity with Files). Hosted here, not in
+            // HomeScreen, because the picker's VM is Koin-scoped — HomeScreen
+            // stays stateless/previewable. The picker VM performs the move and
+            // emits MoveSucceeded; we map that to OnMovePickerResult so the VM
+            // dismisses + refreshes.
+            val moveTarget = state.selectedItemForActions
+            if (moveTarget != null && state.showMovePicker) {
+                ItemMovePickerHost(
+                    itemId = moveTarget.id,
+                    onMoved = { viewModel.onAction(HomeAction.OnMovePickerResult(moved = true)) },
+                    onDismiss = { viewModel.onAction(HomeAction.OnMovePickerResult(moved = false)) },
+                )
+            }
         }
 
         composable<FileBrowserRoute> { backStackEntry ->
@@ -610,12 +615,19 @@ fun NavGraphBuilder.homeNavGraph(navController: NavController) {
                     is RecentsEvent.NavigateToItem -> {
                         // AC-002-063: open the item's parent folder so the user
                         // can see the item in context, not just land at root.
-                        // popUpTo replaces the existing FileBrowser entry so the
-                        // new route args are actually consumed.
+                        // Cross-tab jump into the Files tab (see NavigateToFile)
+                        // — use tab-switch nav options so the bottom bar selects
+                        // Files and stays re-selectable; restoreState=false lets
+                        // the new openParentId be consumed instead of restoring
+                        // the saved Files location.
                         navController.navigate(
                             FileBrowserRoute(openParentId = event.parentId)
                         ) {
-                            popUpTo<FileBrowserRoute> { inclusive = true }
+                            popUpTo(navController.graph.findStartDestination().id) {
+                                saveState = true
+                            }
+                            launchSingleTop = true
+                            restoreState = false
                         }
                     }
                     // Issue #182 — per-row action snackbars (same shapes as Home).
@@ -623,78 +635,60 @@ fun NavGraphBuilder.homeNavGraph(navController: NavController) {
                     is RecentsEvent.ShowClipboardStagedSnackbar -> {
                         snackbarHostState.currentSnackbarData?.dismiss()
                         snackbarHostState.showSnackbar(
-                            message = getString(
-                                Res.string.file_copy_staged_snackbar,
-                                event.displayName,
+                            FoldioSnackbarVisuals(
+                                message = getString(
+                                    Res.string.file_copy_staged_snackbar,
+                                    event.displayName,
+                                ),
+                                kind = FoldioSnackbarKind.INFO,
+                                duration = SnackbarDuration.Short,
                             ),
-                            duration = SnackbarDuration.Short,
                         )
                     }
                     RecentsEvent.ShowDeleteSuccessSnackbar -> {
                         snackbarHostState.currentSnackbarData?.dismiss()
                         snackbarHostState.showSnackbar(
-                            message = getString(Res.string.home_item_deleted),
-                            duration = SnackbarDuration.Short,
+                            FoldioSnackbarVisuals(
+                                message = getString(Res.string.home_item_deleted),
+                                kind = FoldioSnackbarKind.SUCCESS,
+                                duration = SnackbarDuration.Short,
+                            ),
                         )
                     }
                     is RecentsEvent.ShowAvailableOfflineStartedSnackbar -> {
                         snackbarHostState.currentSnackbarData?.dismiss()
                         snackbarHostState.showSnackbar(
-                            message = getString(
-                                Res.string.snackbar_available_offline_started,
-                                event.displayName,
+                            FoldioSnackbarVisuals(
+                                message = getString(
+                                    Res.string.snackbar_available_offline_started,
+                                    event.displayName,
+                                ),
+                                kind = FoldioSnackbarKind.INFO,
+                                duration = SnackbarDuration.Short,
                             ),
-                            duration = SnackbarDuration.Short,
                         )
                     }
                     is RecentsEvent.ShowDownloadFailedSnackbar -> {
                         snackbarHostState.currentSnackbarData?.dismiss()
                         snackbarHostState.showSnackbar(
-                            message = getString(
-                                Res.string.external_download_failed,
-                                event.displayName,
+                            FoldioSnackbarVisuals(
+                                message = getString(
+                                    Res.string.external_download_failed,
+                                    event.displayName,
+                                ),
+                                kind = FoldioSnackbarKind.ERROR,
+                                duration = SnackbarDuration.Short,
                             ),
-                            duration = SnackbarDuration.Short,
                         )
                     }
                     is RecentsEvent.ShowError -> {
                         snackbarHostState.currentSnackbarData?.dismiss()
                         snackbarHostState.showSnackbar(
-                            message = event.message.asStringAsync(),
-                            duration = SnackbarDuration.Long,
-                        )
-                    }
-                    is RecentsEvent.OpenInFilesForRename -> {
-                        navController.navigate(
-                            FileBrowserRoute(openParentId = event.parentId),
-                        ) {
-                            popUpTo<FileBrowserRoute> { inclusive = true }
-                        }
-                        snackbarHostState.showSnackbar(
-                            message = getString(Res.string.home_open_in_files_for_rename),
-                            duration = SnackbarDuration.Short,
-                        )
-                    }
-                    is RecentsEvent.OpenInFilesForMove -> {
-                        navController.navigate(
-                            FileBrowserRoute(openParentId = event.parentId),
-                        ) {
-                            popUpTo<FileBrowserRoute> { inclusive = true }
-                        }
-                        snackbarHostState.showSnackbar(
-                            message = getString(Res.string.home_open_in_files_for_move),
-                            duration = SnackbarDuration.Short,
-                        )
-                    }
-                    is RecentsEvent.OpenInFilesForEdit -> {
-                        navController.navigate(
-                            FileBrowserRoute(openParentId = event.parentId),
-                        ) {
-                            popUpTo<FileBrowserRoute> { inclusive = true }
-                        }
-                        snackbarHostState.showSnackbar(
-                            message = getString(Res.string.home_open_in_files_for_edit),
-                            duration = SnackbarDuration.Short,
+                            FoldioSnackbarVisuals(
+                                message = event.message.asStringAsync(),
+                                kind = FoldioSnackbarKind.ERROR,
+                                duration = SnackbarDuration.Long,
+                            ),
                         )
                     }
                     is RecentsEvent.NavigateToVersions -> {
@@ -715,6 +709,18 @@ fun NavGraphBuilder.homeNavGraph(navController: NavController) {
                 onAction = viewModel::onAction,
                 snackbarHostState = snackbarHostState,
             )
+
+            // Inline Move picker (parity with Files) — hosted here for Koin
+            // scope, like Home. The picker VM performs the move + emits
+            // MoveSucceeded; mapped to OnMovePickerResult.
+            val recentsMoveTarget = state.selectedItemForActions
+            if (recentsMoveTarget != null && state.showMovePicker) {
+                ItemMovePickerHost(
+                    itemId = recentsMoveTarget.id,
+                    onMoved = { viewModel.onAction(RecentsAction.OnMovePickerResult(moved = true)) },
+                    onDismiss = { viewModel.onAction(RecentsAction.OnMovePickerResult(moved = false)) },
+                )
+            }
         }
 
         composable<SettingsRoute> {
@@ -1000,14 +1006,21 @@ fun NavGraphBuilder.homeNavGraph(navController: NavController) {
             ObserveAsEvents(viewModel.events) { event ->
                 when (event) {
                     is SearchEvent.NavigateToItem -> {
-                        // AC-002-057: open the result's parent folder. popUpTo
-                        // with inclusive=true replaces the existing FileBrowser
-                        // entry so its new openParentId arg is consumed by the
-                        // LaunchedEffect(route.openParentId) on arrival.
+                        // AC-002-057: open the result's parent folder. Search can
+                        // be launched from Home (no FileBrowser on the stack) or
+                        // from Files, so land in the Files tab via the same
+                        // tab-switch nav options as NavigateToFile (avoids the
+                        // nested-FileBrowser stuck-tab bug); restoreState=false so
+                        // the openParentId is consumed by the arrival
+                        // LaunchedEffect(route.openParentId).
                         navController.navigate(
                             FileBrowserRoute(openParentId = event.parentId)
                         ) {
-                            popUpTo<FileBrowserRoute> { inclusive = true }
+                            popUpTo(navController.graph.findStartDestination().id) {
+                                saveState = true
+                            }
+                            launchSingleTop = true
+                            restoreState = false
                         }
                     }
                     SearchEvent.NavigateBack -> {

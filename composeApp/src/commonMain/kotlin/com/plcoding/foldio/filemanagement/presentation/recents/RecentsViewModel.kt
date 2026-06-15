@@ -12,6 +12,9 @@ import com.plcoding.foldio.core.domain.util.onSuccess
 import com.plcoding.foldio.core.presentation.util.buildItemSyncStatusMap
 import com.plcoding.foldio.core.presentation.util.toDownloadFacet
 import com.plcoding.foldio.downloads.domain.DownloadRepository
+import com.plcoding.foldio.downloads.domain.DownloadState
+import com.plcoding.foldio.core.presentation.util.UiText
+import com.plcoding.foldio.externaledit.domain.EditLaunchResult
 import com.plcoding.foldio.filemanagement.domain.FileRepository
 import com.plcoding.foldio.filemanagement.domain.FileType
 import com.plcoding.foldio.filemanagement.domain.Item
@@ -21,6 +24,8 @@ import com.plcoding.foldio.filemanagement.presentation.util.toDispatchedUiText
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asSharedFlow
@@ -31,6 +36,10 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import foldio.composeapp.generated.resources.Res
+import foldio.composeapp.generated.resources.external_edit_download_failed
+import foldio.composeapp.generated.resources.external_edit_failed
+import foldio.composeapp.generated.resources.external_edit_no_app
+import foldio.composeapp.generated.resources.external_edit_offline_unavailable
 
 /**
  * W7 standalone Recents tab ViewModel.
@@ -97,6 +106,9 @@ class RecentsViewModel(
 
     private val eventChannel = Channel<RecentsEvent>()
     val events = eventChannel.receiveAsFlow()
+
+    /** Guards [onItemEditClick] against a double-tap launching two gating coroutines. */
+    private var editGatingItemId: String? = null
 
     private val _refreshSignal = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     val refreshSignal = _refreshSignal.asSharedFlow()
@@ -189,20 +201,15 @@ class RecentsViewModel(
             is RecentsAction.OnItemDownloadClick -> onItemDownloadClick(action.item)
             is RecentsAction.OnItemAvailableOfflineClick -> onItemAvailableOfflineClick(action.item)
             is RecentsAction.OnItemRemoveOfflineClick -> onItemRemoveOfflineClick(action.item)
-            is RecentsAction.OnItemDeleteClick -> onItemDeleteClick(action.item)
+            is RecentsAction.OnItemDeleteClick -> showDeleteDialog(action.item)
+            is RecentsAction.ConfirmDelete -> deleteItem(action.item)
             is RecentsAction.OnItemShowVersionsClick -> onItemShowVersionsClick(action.item)
-            is RecentsAction.OnItemRenameClick -> openInFilesFor(
-                action.item,
-                RecentsEvent::OpenInFilesForRename,
-            )
-            is RecentsAction.OnItemMoveClick -> openInFilesFor(
-                action.item,
-                RecentsEvent::OpenInFilesForMove,
-            )
-            is RecentsAction.OnItemEditClick -> openInFilesFor(
-                action.item,
-                RecentsEvent::OpenInFilesForEdit,
-            )
+            is RecentsAction.OnItemRenameClick -> showRenameDialog(action.item)
+            is RecentsAction.ConfirmRename -> renameItem(action.newName)
+            is RecentsAction.OnItemMoveClick -> showMovePicker(action.item)
+            is RecentsAction.OnMovePickerResult -> onMovePickerResult(action.moved)
+            RecentsAction.DismissActionDialog -> dismissActionDialogs()
+            is RecentsAction.OnItemEditClick -> onItemEditClick(action.item)
         }
     }
 
@@ -332,8 +339,81 @@ class RecentsViewModel(
         }
     }
 
-    private fun onItemDeleteClick(item: Item) {
-        _state.update { it.copy(selectedItemForActions = null) }
+    // ---- Inline rename / move / delete (parity with the Files section) -----
+    // Mirrors HomeViewModel; Recents refreshes its Paging stream via
+    // `_refreshSignal.emit(Unit)` instead of a `loadAll()`.
+
+    private fun showRenameDialog(item: Item) {
+        _state.update {
+            it.copy(
+                selectedItemForActions = item,
+                showRenameDialog = true,
+                dialogError = null,
+                isDialogLoading = false,
+            )
+        }
+    }
+
+    private fun renameItem(newName: String) {
+        val item = _state.value.selectedItemForActions ?: return
+        if (newName.isBlank()) return
+        viewModelScope.launch {
+            _state.update { it.copy(isDialogLoading = true, dialogError = null) }
+            fileRepository.renameItem(
+                id = item.id,
+                name = newName.trim(),
+                baseVersionId = item.currentVersionId,
+            ).onSuccess {
+                _state.update {
+                    it.copy(
+                        showRenameDialog = false,
+                        selectedItemForActions = null,
+                        isDialogLoading = false,
+                        dialogError = null,
+                    )
+                }
+                _refreshSignal.emit(Unit)
+            }.onFailure { error ->
+                _state.update {
+                    it.copy(isDialogLoading = false, dialogError = error.toDispatchedUiText())
+                }
+            }
+        }
+    }
+
+    private fun showMovePicker(item: Item) {
+        _state.update { it.copy(selectedItemForActions = item, showMovePicker = true) }
+    }
+
+    private fun onMovePickerResult(moved: Boolean) {
+        _state.update { it.copy(showMovePicker = false, selectedItemForActions = null) }
+        if (moved) viewModelScope.launch { _refreshSignal.emit(Unit) }
+    }
+
+    private fun showDeleteDialog(item: Item) {
+        _state.update {
+            it.copy(
+                selectedItemForActions = item,
+                showDeleteDialog = true,
+                deleteTargetChildCount = null,
+            )
+        }
+        if (item.type == FileType.FOLDER) {
+            viewModelScope.launch {
+                val count = fileRepository.countChildren(item.id)
+                _state.update { current ->
+                    if (current.selectedItemForActions?.id == item.id) {
+                        current.copy(deleteTargetChildCount = count)
+                    } else current
+                }
+            }
+        }
+    }
+
+    private fun deleteItem(item: Item) {
+        _state.update {
+            it.copy(showDeleteDialog = false, selectedItemForActions = null, deleteTargetChildCount = null)
+        }
         viewModelScope.launch {
             fileRepository.deleteItem(item.id)
                 .onSuccess {
@@ -351,6 +431,19 @@ class RecentsViewModel(
         }
     }
 
+    private fun dismissActionDialogs() {
+        _state.update {
+            it.copy(
+                showRenameDialog = false,
+                showDeleteDialog = false,
+                selectedItemForActions = null,
+                deleteTargetChildCount = null,
+                dialogError = null,
+                isDialogLoading = false,
+            )
+        }
+    }
+
     private fun onItemShowVersionsClick(item: Item) {
         if (item.type == FileType.FOLDER) {
             _state.update { it.copy(selectedItemForActions = null) }
@@ -364,13 +457,93 @@ class RecentsViewModel(
         }
     }
 
-    private fun openInFilesFor(
-        item: Item,
-        eventFactory: (String, String?) -> RecentsEvent,
-    ) {
+    /**
+     * Inline "Edit" — full parity with FileBrowserViewModel.onEditClick (offline
+     * gate → download-gate → external editor hand-off with the auto-lock chooser
+     * guard). Strict-scope (download + external-edit + crypto). Mirrors
+     * HomeViewModel.onItemEditClick.
+     */
+    private fun onItemEditClick(item: Item) {
         _state.update { it.copy(selectedItemForActions = null) }
-        viewModelScope.launch { eventChannel.send(eventFactory(item.id, item.parentId)) }
+        if (item.type == FileType.FOLDER) return
+        val versionId = item.currentVersionId ?: return
+        if (editGatingItemId == item.id) return
+        editGatingItemId = item.id
+        viewModelScope.launch {
+            try {
+                val downloadedNow = isDownloaded(item.id)
+                if (_state.value.isOffline && !downloadedNow) {
+                    eventChannel.send(
+                        RecentsEvent.ShowError(
+                            UiText.Resource(Res.string.external_edit_offline_unavailable),
+                        ),
+                    )
+                    return@launch
+                }
+                if (!downloadedNow) {
+                    val queued = downloadRepository.queueDownload(item.id, versionId, item.name)
+                    if (queued is Result.Failure || !awaitDownloadTerminal(item.id)) {
+                        eventChannel.send(
+                            RecentsEvent.ShowError(
+                                UiText.Resource(
+                                    Res.string.external_edit_download_failed,
+                                    arrayOf(item.name),
+                                ),
+                            ),
+                        )
+                        return@launch
+                    }
+                }
+                chooserActivityCoordinator.onChooserLaunched()
+                val result = externalEditor.edit(
+                    fileId = item.id,
+                    versionId = versionId,
+                    displayName = item.name,
+                    mimeType = item.mimeType ?: RECENTS_DEFAULT_VIEW_MIME_TYPE,
+                    plaintextSize = item.sizeBytes ?: 0L,
+                )
+                if (result != EditLaunchResult.LAUNCHED) {
+                    chooserActivityCoordinator.onChooserResultConsumed()
+                }
+                when (result) {
+                    EditLaunchResult.LAUNCHED -> Unit
+                    EditLaunchResult.NO_APP -> eventChannel.send(
+                        RecentsEvent.ShowError(UiText.Resource(Res.string.external_edit_no_app)),
+                    )
+                    EditLaunchResult.FAILED -> eventChannel.send(
+                        RecentsEvent.ShowError(
+                            UiText.Resource(Res.string.external_edit_failed, arrayOf(item.name)),
+                        ),
+                    )
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                eventChannel.send(
+                    RecentsEvent.ShowError(
+                        UiText.Resource(Res.string.external_edit_failed, arrayOf(item.name)),
+                    ),
+                )
+            } finally {
+                if (editGatingItemId == item.id) editGatingItemId = null
+            }
+        }
     }
+
+    private suspend fun isDownloaded(fileId: String): Boolean =
+        downloadRepository.observeDownloads().first()
+            .any { it.fileId == fileId && it.state == DownloadState.COMPLETED }
+
+    private suspend fun awaitDownloadTerminal(fileId: String): Boolean =
+        downloadRepository.observeDownloads()
+            .mapNotNull { statuses ->
+                when (statuses.firstOrNull { it.fileId == fileId }?.state) {
+                    DownloadState.COMPLETED -> true
+                    DownloadState.FAILED -> false
+                    else -> null
+                }
+            }
+            .first()
 
     private companion object {
         /**

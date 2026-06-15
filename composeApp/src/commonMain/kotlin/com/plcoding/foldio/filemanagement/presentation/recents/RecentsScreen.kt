@@ -37,13 +37,19 @@ import androidx.paging.compose.collectAsLazyPagingItems
 import com.plcoding.foldio.core.designsystem.components.FileItemRow
 import com.plcoding.foldio.core.designsystem.components.ItemSyncStatus
 import com.plcoding.foldio.core.designsystem.components.FileTypeIcon
+import com.plcoding.foldio.core.designsystem.components.FoldioDeleteConfirmationDialog
 import com.plcoding.foldio.core.designsystem.components.FoldioEmptyState
 import com.plcoding.foldio.core.designsystem.components.FoldioErrorState
 import com.plcoding.foldio.core.designsystem.components.FoldioInlineCard
+import com.plcoding.foldio.core.designsystem.components.FoldioItemRenameDialog
 import com.plcoding.foldio.core.designsystem.components.FoldioPaginationFooter
 import com.plcoding.foldio.core.designsystem.components.FoldioPullToRefresh
 import com.plcoding.foldio.core.designsystem.components.FoldioScaffold
 import com.plcoding.foldio.core.designsystem.components.FoldioSkeletonRow
+import com.plcoding.foldio.core.designsystem.components.FoldioSnackbar
+import com.plcoding.foldio.core.designsystem.components.FoldioSnackbarKind
+import com.plcoding.foldio.core.designsystem.components.FoldioSnackbarVisuals
+import com.plcoding.foldio.core.designsystem.components.SnackbarAction
 import com.plcoding.foldio.core.designsystem.components.InlineCardKind
 import com.plcoding.foldio.core.designsystem.components.PaginationFooterState
 import com.plcoding.foldio.filemanagement.domain.FileType
@@ -116,6 +122,23 @@ fun RecentsScreen(
     FoldioScaffold(
         modifier = modifier,
         snackbarHostState = snackbarHostState,
+        // Issue #182 follow-up — render Recents snackbars through the branded
+        // `FoldioSnackbar` so Recents matches the Files section (call sites emit
+        // `FoldioSnackbarVisuals(message, kind)`; legacy plain calls → INFO).
+        snackbarContent = { data ->
+            val visuals = data.visuals as? FoldioSnackbarVisuals
+            val kind = visuals?.kind ?: FoldioSnackbarKind.INFO
+            val actionLabel = data.visuals.actionLabel
+            FoldioSnackbar(
+                message = data.visuals.message,
+                kind = kind,
+                action = if (actionLabel != null) {
+                    SnackbarAction(label = actionLabel, onClick = { data.performAction() })
+                } else {
+                    null
+                },
+            )
+        },
         topBar = { RecentsTopBar() },
     ) { padding ->
         androidx.compose.foundation.layout.Box(
@@ -132,25 +155,57 @@ fun RecentsScreen(
 
             // Issue #182 — per-row context-menu via FoldioItemActionsSheet.
             // Renders over the list body when the user has long-pressed /
-            // opened the overflow on a row. Same shape as Home.
-            state.selectedItemForActions?.let { item ->
+            // opened the overflow on a row. Same shape as Home — the sheet is
+            // gated off while any inline dialog/picker is active.
+            val item = state.selectedItemForActions
+            if (item != null && !state.showRenameDialog && !state.showDeleteDialog && !state.showMovePicker) {
+                val isAvailableOffline =
+                    state.syncStatusByItemId[item.id] == ItemSyncStatus.AVAILABLE
                 RecentsItemActionsSheet(
                     item = item,
                     // #288: AVAILABLE = pinned + downloaded → sheet shows "Remove
                     // from offline" instead of "Available offline".
-                    isAvailableOffline = state.syncStatusByItemId[item.id] == ItemSyncStatus.AVAILABLE,
+                    isAvailableOffline = isAvailableOffline,
+                    isOffline = state.isOffline,
+                    isDownloaded = isAvailableOffline,
                     onAction = onAction,
+                )
+            }
+
+            // Inline rename dialog — the SAME shared component the Files section
+            // uses, so the three surfaces are identical.
+            if (item != null && state.showRenameDialog) {
+                FoldioItemRenameDialog(
+                    currentName = item.name,
+                    isLoading = state.isDialogLoading,
+                    error = state.dialogError?.asString(),
+                    onConfirm = { onAction(RecentsAction.ConfirmRename(it)) },
+                    onCancel = { onAction(RecentsAction.DismissActionDialog) },
+                )
+            }
+
+            // Inline delete-confirmation dialog (parity with Files).
+            if (item != null && state.showDeleteDialog) {
+                FoldioDeleteConfirmationDialog(
+                    itemName = item.name,
+                    isFolder = item.type == FileType.FOLDER,
+                    childCount = state.deleteTargetChildCount,
+                    onConfirm = { onAction(RecentsAction.ConfirmDelete(item)) },
+                    onCancel = { onAction(RecentsAction.DismissActionDialog) },
                 )
             }
         }
     }
 }
 
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun RecentsItemActionsSheet(
     item: Item,
     isAvailableOffline: Boolean,
+    isOffline: Boolean,
+    isDownloaded: Boolean,
     onAction: (RecentsAction) -> Unit,
 ) {
     val kind: com.plcoding.foldio.core.designsystem.components.ItemActionsKind =
@@ -183,6 +238,8 @@ private fun RecentsItemActionsSheet(
         onDelete = { onAction(RecentsAction.OnItemDeleteClick(item)) },
         onShowVersions = { onAction(RecentsAction.OnItemShowVersionsClick(item)) },
         onDismiss = { onAction(RecentsAction.DismissItemActionsSheet) },
+        isOffline = isOffline,
+        isDownloaded = isDownloaded,
     )
 }
 
@@ -333,6 +390,7 @@ fun RecentsLoadedBody(
         modifier = modifier
             .fillMaxSize()
             .testTag("recents-list"),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         // AC-W7-024 — offline `inline-card · Kind=Info` banner above the
         // first section header. Banner is connectivity-driven, NOT error-
@@ -445,7 +503,11 @@ private fun LazyListScope.recentsSectionedItems(
                 // row still navigates (no change to AC-W7-007).
                 onOverflowClick = { onAction(RecentsAction.OnItemOverflowClick(item)) },
                 onLongPress = { onAction(RecentsAction.OnItemLongPress(item)) },
-                modifier = Modifier.testTag("recents-row-${item.id}"),
+                // Pad rows to 16dp so they sit off the screen edge, in line
+                // with the section headers / banners (which already carry it).
+                modifier = Modifier
+                    .testTag("recents-row-${item.id}")
+                    .padding(horizontal = 16.dp),
             )
         }
     }

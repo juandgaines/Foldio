@@ -2,6 +2,7 @@ package com.plcoding.foldio.core.designsystem.components
 
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Archive
+import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Image
@@ -16,6 +17,7 @@ import foldio.composeapp.generated.resources.ds_file_kind_audio
 import foldio.composeapp.generated.resources.ds_file_kind_documents
 import foldio.composeapp.generated.resources.ds_file_kind_images
 import foldio.composeapp.generated.resources.ds_file_kind_other
+import foldio.composeapp.generated.resources.ds_file_kind_reserved
 import foldio.composeapp.generated.resources.ds_file_kind_version_history
 import foldio.composeapp.generated.resources.ds_file_kind_videos
 import org.jetbrains.compose.resources.stringResource
@@ -38,6 +40,10 @@ enum class FoldioFileKind {
     ARCHIVES,
     OTHER,
     VERSION_HISTORY,
+
+    // Quota reserved by in-flight uploads (GET /storage/usage → reservedBytes).
+    // Rendered as a breakdown footer row, like VERSION_HISTORY.
+    RESERVED,
 }
 
 /**
@@ -52,6 +58,7 @@ internal fun FoldioFileKind.materialIcon(): ImageVector = when (this) {
     FoldioFileKind.ARCHIVES -> Icons.Default.Archive
     FoldioFileKind.OTHER -> Icons.Default.MoreHoriz
     FoldioFileKind.VERSION_HISTORY -> Icons.Default.History
+    FoldioFileKind.RESERVED -> Icons.Default.CloudUpload
 }
 
 /**
@@ -67,4 +74,5 @@ internal fun FoldioFileKind.label(): String = when (this) {
     FoldioFileKind.ARCHIVES -> stringResource(Res.string.ds_file_kind_archives)
     FoldioFileKind.OTHER -> stringResource(Res.string.ds_file_kind_other)
     FoldioFileKind.VERSION_HISTORY -> stringResource(Res.string.ds_file_kind_version_history)
+    FoldioFileKind.RESERVED -> stringResource(Res.string.ds_file_kind_reserved)
 }

@@ -151,8 +151,15 @@ data class FoldioExtendedColors(
 )
 
 // DSM-004 — Figma 828:294 (storage-card Row) + 2235:13979 (storage-breakdown-card)
-private val FoldioSurfaceElevated = Color(0xFF151518)
-private val FoldioOutlineSubtle = Color(0xFF2A2A30)
+// Dark elevated-surface + hairline tokens.
+private val FoldioSurfaceElevatedDark = Color(0xFF151518)
+private val FoldioOutlineSubtleDark = Color(0xFF2A2A30)
+// Light variants: an elevated white card sits above the off-white page
+// background (#F8F8FA) with a subtle #E4E4EA hairline — without these the
+// storage + breakdown cards reused the near-black dark fill in light mode, so
+// the dark `onSurface` text rendered dark-on-dark (illegible).
+private val FoldioSurfaceElevatedLight = Color(0xFFFFFFFF)
+private val FoldioOutlineSubtleLight = Color(0xFFE4E4EA)
 private val FoldioFileKindImages = Color(0xFFFACC15)
 private val FoldioFileKindVideos = Color(0xFFEC4899)
 private val FoldioFileKindDocuments = Color(0xFF4F8EF7)
@@ -168,8 +175,8 @@ val LightExtendedColors = FoldioExtendedColors(
     onWarning = Color.White,
     offline = FoldioOffline,
     onOffline = Color.White,
-    surfaceElevated = FoldioSurfaceElevated,
-    outlineSubtle = FoldioOutlineSubtle,
+    surfaceElevated = FoldioSurfaceElevatedLight,
+    outlineSubtle = FoldioOutlineSubtleLight,
     accent = FoldioAccent,
     onAccent = Color.White,
     fileKindImages = FoldioFileKindImages,
@@ -189,8 +196,8 @@ val DarkExtendedColors = FoldioExtendedColors(
     onWarning = Color.White,
     offline = FoldioOffline,
     onOffline = Color.White,
-    surfaceElevated = FoldioSurfaceElevated,
-    outlineSubtle = FoldioOutlineSubtle,
+    surfaceElevated = FoldioSurfaceElevatedDark,
+    outlineSubtle = FoldioOutlineSubtleDark,
     accent = FoldioAccent,
     onAccent = Color.White,
     fileKindImages = FoldioFileKindImages,

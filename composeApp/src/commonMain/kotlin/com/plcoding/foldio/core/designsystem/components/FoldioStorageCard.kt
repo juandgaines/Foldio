@@ -1,5 +1,8 @@
 package com.plcoding.foldio.core.designsystem.components
 
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -22,10 +25,12 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -397,6 +402,18 @@ private fun StorageSegmentDonut(
         { kind -> palette[kind] ?: fallbackTint }
     }
 
+    val nonZero = segments.filter { it.fraction > 0f }
+    // Animate the sweep so the donut grows/shrinks toward new totals instead of
+    // snapping. The fallback single-arc animates its fraction directly; the
+    // multi-segment path animates the aggregate fill and scales each segment by
+    // that ratio (loop-safe — no per-segment composable calls), so proportions
+    // settle while the whole arc eases to its new length.
+    val animatedFallback = animatedStorageFraction(fallbackFraction)
+    val targetTotal = nonZero.fold(0f) { acc, s -> acc + s.fraction.coerceIn(0f, 1f) }
+        .coerceIn(0f, 1f)
+    val animatedTotal = animatedStorageFraction(targetTotal)
+    val segmentScale = if (targetTotal > 0f) animatedTotal / targetTotal else 1f
+
     Canvas(modifier = Modifier.size(diameter)) {
         val strokePx = stroke.toPx()
         val arcSize = Size(size.width - strokePx, size.height - strokePx)
@@ -412,9 +429,8 @@ private fun StorageSegmentDonut(
             style = Stroke(width = strokePx),
         )
 
-        val nonZero = segments.filter { it.fraction > 0f }
         if (nonZero.isEmpty()) {
-            val safe = fallbackFraction.coerceIn(0f, 1f)
+            val safe = animatedFallback.coerceIn(0f, 1f)
             if (safe > 0f) {
                 drawArc(
                     color = if (isOffline) offlineTint else fallbackTint,
@@ -431,7 +447,7 @@ private fun StorageSegmentDonut(
 
         var start = -90f
         nonZero.forEach { segment ->
-            val sweep = 360f * segment.fraction.coerceIn(0f, 1f)
+            val sweep = 360f * segment.fraction.coerceIn(0f, 1f) * segmentScale
             drawArc(
                 color = tintFor(segment.kind),
                 startAngle = start,
@@ -460,7 +476,7 @@ private fun StorageDonut(
     indicatorColor: Color,
     trackColor: Color,
 ) {
-    val safeFraction = fraction.coerceIn(0f, 1f)
+    val safeFraction = animatedStorageFraction(fraction.coerceIn(0f, 1f))
     Canvas(modifier = Modifier.size(diameter)) {
         val strokePx = stroke.toPx()
         val arcSize = Size(size.width - strokePx, size.height - strokePx)
@@ -487,4 +503,21 @@ private fun StorageDonut(
             )
         }
     }
+}
+
+/**
+ * Eases a storage fill value toward its target so the donut arc animates on
+ * change instead of snapping. Short-circuits under [LocalInspectionMode] (snaps
+ * straight to the target) so screenshot goldens stay deterministic — same
+ * convention as `Modifier.foldioShimmer()`.
+ */
+@Composable
+private fun animatedStorageFraction(target: Float): Float {
+    if (LocalInspectionMode.current) return target
+    val animated by animateFloatAsState(
+        targetValue = target,
+        animationSpec = tween(durationMillis = 600, easing = FastOutSlowInEasing),
+        label = "storage-arc",
+    )
+    return animated
 }

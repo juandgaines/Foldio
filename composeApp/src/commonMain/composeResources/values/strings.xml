@@ -412,9 +412,6 @@
          enough to cover both — see ShowAvailableOfflineStartedSnackbar). -->
     <string name="snackbar_available_offline_started">Downloading "%1$s" for offline access…</string>
     <string name="home_share_not_yet">Share is not available yet</string>
-    <string name="home_open_in_files_for_rename">Open in Files to rename</string>
-    <string name="home_open_in_files_for_move">Open in Files to move</string>
-    <string name="home_open_in_files_for_edit">Open in Files to edit</string>
 
     <!-- DS components: pagination footer -->
     <string name="ds_pagination_no_more_items">No more items</string>
@@ -451,6 +448,7 @@
     <string name="ds_file_kind_archives">Archives</string>
     <string name="ds_file_kind_other">Other</string>
     <string name="ds_file_kind_version_history">Version history</string>
+    <string name="ds_file_kind_reserved">Reserved</string>
 
     <!-- DS components: recent searches list -->
     <string name="ds_recent_searches_header">Recent searches</string>
