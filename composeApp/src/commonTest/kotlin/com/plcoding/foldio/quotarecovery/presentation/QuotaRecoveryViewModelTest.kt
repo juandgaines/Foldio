@@ -69,37 +69,40 @@ class QuotaRecoveryViewModelTest {
     )
 
     @Test
-    fun reviewActiveUploads_groupsByDevice_andDerivesProgress() = runTest(dispatcher) {
-        repo.listActiveUploadsHandler = {
-            com.plcoding.foldio.core.domain.util.Result.Success(
-                listOf(
-                    upload("a", "MacBook Pro", size = 100, lastChunk = 2, total = 10),
-                    upload("b", "MacBook Pro", size = 300, lastChunk = 7, total = 10),
-                    upload("c", "Pixel 8", size = 80, lastChunk = -1, total = 4),
-                ),
-            )
+    fun reviewActiveUploads_listsEachSessionVerbatim_andDerivesPerUploadProgress() =
+        runTest(dispatcher) {
+            repo.listActiveUploadsHandler = {
+                com.plcoding.foldio.core.domain.util.Result.Success(
+                    listOf(
+                        upload("a", "MacBook Pro", size = 100, lastChunk = 2, total = 10),
+                        upload("b", "MacBook Pro", size = 300, lastChunk = 7, total = 10),
+                        upload("c", "Pixel 8", size = 80, lastChunk = -1, total = 4),
+                    ),
+                )
+            }
+            val viewModel = vm()
+
+            viewModel.onAction(QuotaRecoveryAction.ReviewActiveUploads)
+            advanceUntilIdle()
+
+            val state = viewModel.state.value
+            assertEquals(QuotaRecoveryState.Step.Sheet, state.step)
+            // One row per session — NOT grouped by device.
+            assertEquals(3, state.uploads.size)
+
+            val a = state.uploads.first { it.uploadId == "a" }
+            assertEquals("a.bin", a.fileName)
+            assertEquals("MacBook Pro", a.deviceName)
+            assertEquals(VersionDeviceKind.LAPTOP, a.deviceKind)
+            assertEquals(100, a.sizeBytes)
+            // (2+1)/10 = 0.3
+            assertEquals(0.3f, a.progress)
+
+            val c = state.uploads.first { it.uploadId == "c" }
+            assertEquals(VersionDeviceKind.PHONE, c.deviceKind)
+            // queued (lastSuccessfulChunk == -1) → null progress
+            assertNull(c.progress)
         }
-        val viewModel = vm()
-
-        viewModel.onAction(QuotaRecoveryAction.ReviewActiveUploads)
-        advanceUntilIdle()
-
-        val state = viewModel.state.value
-        assertEquals(QuotaRecoveryState.Step.Sheet, state.step)
-        assertEquals(2, state.deviceGroups.size)
-
-        val mac = state.deviceGroups.first { it.deviceName == "MacBook Pro" }
-        assertEquals(2, mac.fileCount)
-        assertEquals(400, mac.totalBytes)
-        assertEquals(VersionDeviceKind.LAPTOP, mac.deviceKind)
-        // accepted = (2+1)+(7+1)=11, total=20 → 0.55
-        assertEquals(0.55f, mac.progress)
-
-        val pixel = state.deviceGroups.first { it.deviceName == "Pixel 8" }
-        assertEquals(VersionDeviceKind.PHONE, pixel.deviceKind)
-        // sole session is queued (lastSuccessfulChunk == -1) → null progress
-        assertNull(pixel.progress)
-    }
 
     @Test
     fun confirmCancelAll_cancelsEverySession_emitsSuccess_andClosesOverlay() =
@@ -155,7 +158,7 @@ class QuotaRecoveryViewModelTest {
 
         viewModel.onAction(QuotaRecoveryAction.ReviewActiveUploads)
         advanceUntilIdle()
-        viewModel.onAction(QuotaRecoveryAction.CancelDevice(viewModel.state.value.deviceGroups.first()))
+        viewModel.onAction(QuotaRecoveryAction.CancelUpload(viewModel.state.value.uploads.first()))
         viewModel.onAction(QuotaRecoveryAction.ConfirmCancel)
         advanceUntilIdle()
 
@@ -187,12 +190,12 @@ class QuotaRecoveryViewModelTest {
         viewModel.onAction(QuotaRecoveryAction.ReviewActiveUploads)
         advanceUntilIdle()
         assertTrue(viewModel.state.value.loadFailed)
-        assertTrue(viewModel.state.value.deviceGroups.isEmpty())
+        assertTrue(viewModel.state.value.uploads.isEmpty())
 
         viewModel.onAction(QuotaRecoveryAction.RetrySessions)
         advanceUntilIdle()
         assertEquals(false, viewModel.state.value.loadFailed)
-        assertEquals(1, viewModel.state.value.deviceGroups.size)
+        assertEquals(1, viewModel.state.value.uploads.size)
     }
 
     @Test

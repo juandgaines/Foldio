@@ -17,8 +17,8 @@ sealed interface QuotaRecoveryAction {
     /** Dismiss the "Active uploads" sheet (close the whole flow). */
     data object DismissSheet : QuotaRecoveryAction
 
-    /** Tap a device row's ✕ — ask to cancel that device's uploads. */
-    data class CancelDevice(val group: DeviceUploadGroup) : QuotaRecoveryAction
+    /** Tap an upload row's ✕ — ask to cancel that one session. */
+    data class CancelUpload(val upload: ActiveUploadRow) : QuotaRecoveryAction
 
     /** "Cancel all uploads" footer — ask to cancel every session. */
     data object CancelAll : QuotaRecoveryAction

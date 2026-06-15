@@ -865,28 +865,21 @@
     <string name="quota_dialog_close_a11y">Close</string>
     <!-- Active-uploads sheet -->
     <string name="quota_active_uploads_title">Active uploads</string>
-    <string name="quota_active_uploads_device_count">%1$d devices</string>
+    <string name="quota_active_uploads_count">%1$d uploads</string>
     <string name="quota_active_uploads_cancel_all">Cancel all uploads</string>
     <!-- Sheet empty / load-error states. -->
-    <string name="quota_active_uploads_empty">No active uploads on your other devices.</string>
+    <string name="quota_active_uploads_empty">No active uploads.</string>
     <string name="quota_active_uploads_error">Couldn't load active uploads.</string>
-    <string name="quota_session_row_cancel_a11y">Cancel upload on %1$s</string>
+    <string name="quota_session_row_cancel_a11y">Cancel upload of %1$s</string>
     <string name="quota_session_row_queued">Queued</string>
-    <!-- Row subtitle: "{count} files · {size} · 60%" / "… · Queued". The percent
-         arg (%3$s) is pre-built in code with a literal '%' — composeResources
-         does not collapse '%%', so it must not appear in the format string. -->
-    <string name="quota_session_subtitle_progress">%1$d files · %2$s · %3$s</string>
-    <string name="quota_session_subtitle_queued">%1$d files · %2$s · Queued</string>
     <!-- Fallback label for sessions the server has no device name for. -->
     <string name="quota_unknown_device">Other device</string>
     <!-- Confirm dialogs (rendered by the VM slice via FoldioDialog) -->
-    <string name="quota_cancel_one_title">Cancel upload on %1$s?</string>
-    <string name="quota_cancel_one_body">This upload (%1$s) will stop. You can start it again later from that device.</string>
-    <!-- Short descriptor woven into quota_cancel_one_body: "{count} files · {size}". -->
-    <string name="quota_cancel_one_descriptor">%1$d files · %2$s</string>
+    <string name="quota_cancel_one_title">Cancel upload of %1$s?</string>
+    <string name="quota_cancel_one_body">This upload (%1$s) will stop. You can start it again later.</string>
     <string name="quota_cancel_one_confirm">Cancel upload</string>
     <string name="quota_cancel_all_title">Cancel all uploads?</string>
-    <string name="quota_cancel_all_body">%1$d uploads on your other devices will stop. You can start them again later.</string>
+    <string name="quota_cancel_all_body">%1$d uploads will stop. You can start them again later.</string>
     <string name="quota_cancel_all_confirm">Cancel all</string>
     <string name="quota_cancel_keep">Keep uploading</string>
     <!-- Result snackbars -->

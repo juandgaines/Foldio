@@ -42,10 +42,8 @@ import foldio.composeapp.generated.resources.quota_cancel_all_title
 import foldio.composeapp.generated.resources.quota_cancel_keep
 import foldio.composeapp.generated.resources.quota_cancel_one_body
 import foldio.composeapp.generated.resources.quota_cancel_one_confirm
-import foldio.composeapp.generated.resources.quota_cancel_one_descriptor
 import foldio.composeapp.generated.resources.quota_cancel_one_title
-import foldio.composeapp.generated.resources.quota_session_subtitle_progress
-import foldio.composeapp.generated.resources.quota_session_subtitle_queued
+import foldio.composeapp.generated.resources.quota_session_row_queued
 import foldio.composeapp.generated.resources.quota_storage_full_body
 import foldio.composeapp.generated.resources.quota_storage_full_body_full
 import foldio.composeapp.generated.resources.quota_storage_full_primary
@@ -174,14 +172,14 @@ fun QuotaRecoveryOverlay(
 
             QuotaRecoveryState.Step.Sheet -> {
                 FoldioActiveUploadsSheet(
-                    deviceCount = state.deviceGroups.size,
+                    uploadCount = state.uploads.size,
                     onDismiss = { viewModel.onAction(QuotaRecoveryAction.DismissSheet) },
                     onCancelAll = { viewModel.onAction(QuotaRecoveryAction.CancelAll) },
                     sessionRows = {
                         sessionRows(
                             state = state,
-                            onCancelDevice = { group ->
-                                viewModel.onAction(QuotaRecoveryAction.CancelDevice(group))
+                            onCancelUpload = { upload ->
+                                viewModel.onAction(QuotaRecoveryAction.CancelUpload(upload))
                             },
                             onRetry = { viewModel.onAction(QuotaRecoveryAction.RetrySessions) },
                         )
@@ -197,10 +195,10 @@ fun QuotaRecoveryOverlay(
     }
 }
 
-/** Emits the loading / error / empty state or the per-device rows into the sheet. */
+/** Emits the loading / error / empty state or the per-upload rows into the sheet. */
 private fun LazyListScope.sessionRows(
     state: QuotaRecoveryState,
-    onCancelDevice: (DeviceUploadGroup) -> Unit,
+    onCancelUpload: (ActiveUploadRow) -> Unit,
     onRetry: () -> Unit,
 ) {
     when {
@@ -235,7 +233,7 @@ private fun LazyListScope.sessionRows(
             }
         }
 
-        state.deviceGroups.isEmpty() -> item(key = "quota-sessions-empty") {
+        state.uploads.isEmpty() -> item(key = "quota-sessions-empty") {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -252,15 +250,15 @@ private fun LazyListScope.sessionRows(
         }
 
         else -> items(
-            items = state.deviceGroups,
-            key = { group -> group.uploadIds.firstOrNull() ?: group.deviceName.orEmpty() },
-        ) { group ->
+            items = state.uploads,
+            key = { upload -> upload.uploadId },
+        ) { upload ->
             FoldioActiveUploadSessionRow(
-                deviceName = group.deviceName ?: stringResource(Res.string.quota_unknown_device),
-                subtitle = deviceSubtitle(group),
-                deviceKind = group.deviceKind,
-                progress = group.progress,
-                onCancel = { onCancelDevice(group) },
+                title = upload.fileName,
+                subtitle = uploadSubtitle(upload),
+                deviceKind = upload.deviceKind,
+                progress = upload.progress,
+                onCancel = { onCancelUpload(upload) },
                 cancelEnabled = !state.isCancelling,
             )
         }
@@ -276,16 +274,13 @@ private fun ConfirmDialog(
 ) {
     when (val confirm = state.confirm) {
         is ConfirmTarget.One -> {
-            val deviceName = confirm.group.deviceName
-                ?: stringResource(Res.string.quota_unknown_device)
-            val descriptor = stringResource(
-                Res.string.quota_cancel_one_descriptor,
-                confirm.group.fileCount,
-                formatFileSize(confirm.group.totalBytes),
-            )
+            val upload = confirm.upload
             FoldioDialog(
-                title = stringResource(Res.string.quota_cancel_one_title, deviceName),
-                body = stringResource(Res.string.quota_cancel_one_body, descriptor),
+                title = stringResource(Res.string.quota_cancel_one_title, upload.fileName),
+                body = stringResource(
+                    Res.string.quota_cancel_one_body,
+                    formatFileSize(upload.sizeBytes),
+                ),
                 confirmText = stringResource(Res.string.quota_cancel_one_confirm),
                 cancelText = stringResource(Res.string.quota_cancel_keep),
                 onConfirm = onConfirm,
@@ -297,7 +292,7 @@ private fun ConfirmDialog(
             )
         }
         ConfirmTarget.All -> {
-            val total = state.deviceGroups.sumOf { it.uploadIds.size }
+            val total = state.uploads.size
             FoldioDialog(
                 title = stringResource(Res.string.quota_cancel_all_title),
                 body = stringResource(Res.string.quota_cancel_all_body, total),
@@ -315,16 +310,14 @@ private fun ConfirmDialog(
     }
 }
 
-/** "12 files · 340 MB · 60%" / "… · Queued" — pre-formatted for the row atom. */
+/** "MacBook Pro · 340 MB · 60%" / "… · Queued" — pre-formatted for the row atom. */
 @Composable
-private fun deviceSubtitle(group: DeviceUploadGroup): String {
-    val size = formatFileSize(group.totalBytes)
-    return if (group.progress != null) {
-        // Build "60%" in code — the literal '%' must not be in the format
-        // string (composeResources renders "%%" verbatim, not as one '%').
-        val percent = "${(group.progress * 100).roundToInt()}%"
-        stringResource(Res.string.quota_session_subtitle_progress, group.fileCount, size, percent)
-    } else {
-        stringResource(Res.string.quota_session_subtitle_queued, group.fileCount, size)
-    }
+private fun uploadSubtitle(upload: ActiveUploadRow): String {
+    val device = upload.deviceName ?: stringResource(Res.string.quota_unknown_device)
+    val size = formatFileSize(upload.sizeBytes)
+    // Build the tail in code so the literal '%' isn't in a format string
+    // (composeResources renders "%%" verbatim, not as one '%').
+    val tail = upload.progress?.let { "${(it * 100).roundToInt()}%" }
+        ?: stringResource(Res.string.quota_session_row_queued)
+    return "$device · $size · $tail"
 }

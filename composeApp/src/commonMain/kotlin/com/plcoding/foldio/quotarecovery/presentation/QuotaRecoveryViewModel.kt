@@ -54,8 +54,8 @@ class QuotaRecoveryViewModel(
             QuotaRecoveryAction.DismissDialog,
             QuotaRecoveryAction.DismissSheet,
             -> dispatch(QuotaRecoveryEvent.Close)
-            is QuotaRecoveryAction.CancelDevice ->
-                _state.update { it.copy(confirm = ConfirmTarget.One(action.group)) }
+            is QuotaRecoveryAction.CancelUpload ->
+                _state.update { it.copy(confirm = ConfirmTarget.One(action.upload)) }
             QuotaRecoveryAction.CancelAll ->
                 _state.update { it.copy(confirm = ConfirmTarget.All) }
             QuotaRecoveryAction.DismissConfirm ->
@@ -72,13 +72,13 @@ class QuotaRecoveryViewModel(
                     it.copy(
                         isLoadingSessions = false,
                         loadFailed = false,
-                        deviceGroups = groupByDevice(r.data),
+                        uploads = r.data.map { upload -> upload.toRow() },
                     )
                 }
                 is Result.Failure -> _state.update {
                     // Surface an error+retry row rather than a misleading empty
                     // sheet (REL-Q002 / OFF-Q001). Drop any stale rows.
-                    it.copy(isLoadingSessions = false, loadFailed = true, deviceGroups = emptyList())
+                    it.copy(isLoadingSessions = false, loadFailed = true, uploads = emptyList())
                 }
             }
         }
@@ -87,8 +87,8 @@ class QuotaRecoveryViewModel(
     private fun confirmCancel() {
         val target = _state.value.confirm ?: return
         val ids = when (target) {
-            is ConfirmTarget.One -> target.group.uploadIds
-            ConfirmTarget.All -> _state.value.deviceGroups.flatMap { it.uploadIds }
+            is ConfirmTarget.One -> listOf(target.upload.uploadId)
+            ConfirmTarget.All -> _state.value.uploads.map { it.uploadId }
         }
         viewModelScope.launch {
             _state.update { it.copy(isCancelling = true) }
@@ -128,21 +128,22 @@ class QuotaRecoveryViewModel(
         viewModelScope.launch { eventChannel.send(event) }
     }
 
-    private fun groupByDevice(uploads: List<ActiveUpload>): List<DeviceUploadGroup> =
-        uploads
-            .groupBy { it.deviceName }
-            .map { (device, rows) ->
-                val accepted = rows.sumOf { (it.lastSuccessfulChunk + 1).coerceAtLeast(0) }
-                val total = rows.sumOf { it.totalChunks }
-                DeviceUploadGroup(
-                    deviceName = device,
-                    deviceKind = deviceKindOf(device),
-                    uploadIds = rows.map { it.uploadId },
-                    fileCount = rows.size,
-                    totalBytes = rows.sumOf { it.plaintextSize },
-                    progress = if (accepted == 0 || total == 0) null else accepted.toFloat() / total,
-                )
-            }
+    /**
+     * Map one `GET /uploads` session to a display row verbatim — no grouping.
+     * Progress = `(lastSuccessfulChunk + 1) / totalChunks`; `null` (queued)
+     * when no chunk has been accepted yet or the chunk count is unknown.
+     */
+    private fun ActiveUpload.toRow(): ActiveUploadRow {
+        val accepted = (lastSuccessfulChunk + 1).coerceAtLeast(0)
+        return ActiveUploadRow(
+            uploadId = uploadId,
+            fileName = fileName,
+            deviceName = deviceName,
+            deviceKind = deviceKindOf(deviceName),
+            sizeBytes = plaintextSize,
+            progress = if (accepted == 0 || totalChunks == 0) null else accepted.toFloat() / totalChunks,
+        )
+    }
 
     /** Best-effort glyph hint from a free-text device label; `null` ⇒ OTHER. */
     private fun deviceKindOf(name: String?): VersionDeviceKind {

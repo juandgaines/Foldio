@@ -36,27 +36,27 @@ import foldio.composeapp.generated.resources.quota_session_row_cancel_a11y
 import org.jetbrains.compose.resources.stringResource
 
 /**
- * Per-device active-upload row inside [FoldioActiveUploadsSheet], per Figma
- * `2660:14753` (358×74dp, 12dp radius, surface bg). Device-kind tile + name +
- * subtitle + optional mini progress bar + trailing ✕ (per-device cancel).
+ * One active-upload row inside [FoldioActiveUploadsSheet], per Figma
+ * `2660:14753` (358×74dp, 12dp radius, surface bg). Device-kind tile + title +
+ * subtitle + optional mini progress bar + trailing ✕ (cancel).
  *
  * Stateless per `feedback_no_remember_in_ds_components`; every input is a
  * primitive or callback — the atom imports no upload/sync domain types. The
- * caller groups uploads by device and pre-formats the subtitle
- * ("12 files · 340 MB · 60%" or "… · Queued").
+ * caller supplies the [title] (e.g. the file name) and pre-formats the
+ * [subtitle] ("MacBook Pro · 340 MB · 60%" or "… · Queued").
  *
- * @param deviceName Device label (e.g. "MacBook Pro"), 1-line ellipsis.
- * @param subtitle Pre-formatted aggregate line.
+ * @param title Primary label (e.g. the file name), 1-line ellipsis.
+ * @param subtitle Pre-formatted context line.
  * @param deviceKind Drives the leading tile glyph (reuses [VersionDeviceKind]).
- * @param progress Group progress 0f..1f, or `null` when queued / not started —
+ * @param progress Session progress 0f..1f, or `null` when queued / not started —
  *   null omits the progress bar (the subtitle conveys the "Queued" status).
- * @param onCancel Trailing ✕ tap — opens the per-device cancel confirm.
+ * @param onCancel Trailing ✕ tap — opens the cancel confirm.
  * @param cancelEnabled When false the ✕ greys out and its click is suppressed
- *   (e.g. a cancel is already in flight against this device).
+ *   (e.g. a cancel is already in flight).
  */
 @Composable
 fun FoldioActiveUploadSessionRow(
-    deviceName: String,
+    title: String,
     subtitle: String,
     deviceKind: VersionDeviceKind,
     progress: Float?,
@@ -80,7 +80,7 @@ fun FoldioActiveUploadSessionRow(
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Text(
-                text = deviceName,
+                text = title,
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
@@ -112,7 +112,7 @@ fun FoldioActiveUploadSessionRow(
                 imageVector = Icons.Filled.Close,
                 contentDescription = stringResource(
                     Res.string.quota_session_row_cancel_a11y,
-                    deviceName,
+                    title,
                 ),
                 tint = if (cancelEnabled) {
                     MaterialTheme.colorScheme.onSurfaceVariant
@@ -162,16 +162,16 @@ private fun FoldioActiveUploadSessionRowPreview() {
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             FoldioActiveUploadSessionRow(
-                deviceName = "MacBook Pro",
-                subtitle = "12 files · 340 MB · 60%",
+                title = "Q3-report.pdf",
+                subtitle = "MacBook Pro · 340 MB · 60%",
                 deviceKind = VersionDeviceKind.LAPTOP,
                 progress = 0.6f,
                 onCancel = {},
                 modifier = Modifier.testTag("quota-session-row-mac"),
             )
             FoldioActiveUploadSessionRow(
-                deviceName = "Pixel 8",
-                subtitle = "3 files · 88 MB · Queued",
+                title = "PXL_20260425.mp4",
+                subtitle = "Pixel 8 · 88 MB · Queued",
                 deviceKind = VersionDeviceKind.PHONE,
                 progress = null,
                 onCancel = {},

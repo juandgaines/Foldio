@@ -28,7 +28,7 @@ import androidx.compose.ui.unit.dp
 import com.plcoding.foldio.core.designsystem.theme.FoldioTheme
 import foldio.composeapp.generated.resources.Res
 import foldio.composeapp.generated.resources.quota_active_uploads_cancel_all
-import foldio.composeapp.generated.resources.quota_active_uploads_device_count
+import foldio.composeapp.generated.resources.quota_active_uploads_count
 import foldio.composeapp.generated.resources.quota_active_uploads_title
 import foldio.composeapp.generated.resources.quota_dialog_close_a11y
 import org.jetbrains.compose.resources.stringResource
@@ -54,7 +54,7 @@ import org.jetbrains.compose.resources.stringResource
  * and lets the caller key its items. The caller is responsible for the
  * per-row [FoldioActiveUploadSessionRow] + stable keys + testTags.
  *
- * @param deviceCount Count rendered in the header ("N devices").
+ * @param uploadCount Count rendered in the header ("N uploads").
  * @param onDismiss Drag-dismiss / scrim / ✕ tap.
  * @param onCancelAll Footer destructive button tap.
  * @param sessionRows LazyColumn content slot — caller emits `item { … }` /
@@ -65,7 +65,7 @@ import org.jetbrains.compose.resources.stringResource
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun FoldioActiveUploadsSheet(
-    deviceCount: Int,
+    uploadCount: Int,
     onDismiss: () -> Unit,
     onCancelAll: () -> Unit,
     sessionRows: LazyListScope.() -> Unit,
@@ -81,7 +81,7 @@ fun FoldioActiveUploadsSheet(
         modifier = modifier,
     ) {
         Header(
-            deviceCount = deviceCount,
+            uploadCount = uploadCount,
             onDismiss = onDismiss,
         )
         LazyColumn(
@@ -107,7 +107,7 @@ fun FoldioActiveUploadsSheet(
 
 @Composable
 private fun Header(
-    deviceCount: Int,
+    uploadCount: Int,
     onDismiss: () -> Unit,
 ) {
     Row(
@@ -125,7 +125,7 @@ private fun Header(
         )
         HorizontalSpacer(width = 8.dp)
         Text(
-            text = stringResource(Res.string.quota_active_uploads_device_count, deviceCount),
+            text = stringResource(Res.string.quota_active_uploads_count, uploadCount),
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.weight(1f),
@@ -155,7 +155,7 @@ private fun FoldioActiveUploadsSheetPreview() {
                 .fillMaxWidth()
                 .padding(bottom = 16.dp),
         ) {
-            Header(deviceCount = 3, onDismiss = {})
+            Header(uploadCount = 3, onDismiss = {})
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -163,22 +163,22 @@ private fun FoldioActiveUploadsSheetPreview() {
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 FoldioActiveUploadSessionRow(
-                    deviceName = "MacBook Pro",
-                    subtitle = "12 files · 340 MB · 60%",
+                    title = "Q3-report.pdf",
+                    subtitle = "MacBook Pro · 340 MB · 60%",
                     deviceKind = VersionDeviceKind.LAPTOP,
                     progress = 0.6f,
                     onCancel = {},
                 )
                 FoldioActiveUploadSessionRow(
-                    deviceName = "Pixel 8",
-                    subtitle = "3 files · 88 MB · 25%",
+                    title = "PXL_20260425.mp4",
+                    subtitle = "Pixel 8 · 88 MB · 25%",
                     deviceKind = VersionDeviceKind.PHONE,
                     progress = 0.25f,
                     onCancel = {},
                 )
                 FoldioActiveUploadSessionRow(
-                    deviceName = "iPad Air",
-                    subtitle = "5 files · 120 MB · Queued",
+                    title = "keynote.key",
+                    subtitle = "iPad Air · 120 MB · Queued",
                     deviceKind = VersionDeviceKind.TABLET,
                     progress = null,
                     onCancel = {},

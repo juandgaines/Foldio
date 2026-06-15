@@ -8,9 +8,9 @@ import com.plcoding.foldio.upload.domain.QuotaDetails
  * when an upload hits `409 STORAGE_QUOTA_EXCEEDED`.
  *
  * The flow is two-step: the "Storage full" dialog ([Step.Dialog]) leads to the
- * "Active uploads" sheet ([Step.Sheet]) when the user chooses to reclaim quota
- * held by other devices' in-flight uploads. [confirm] overlays a destructive
- * confirmation on either step.
+ * "Active uploads" sheet ([Step.Sheet]) which lists the in-flight upload
+ * sessions verbatim from `GET /uploads` (one row per session — NOT grouped by
+ * device). [confirm] overlays a destructive confirmation on either step.
  */
 data class QuotaRecoveryState(
     val quota: QuotaDetails,
@@ -18,7 +18,7 @@ data class QuotaRecoveryState(
     val isLoadingSessions: Boolean = false,
     /** True when the last `GET /uploads` failed — drives the sheet error+retry row. */
     val loadFailed: Boolean = false,
-    val deviceGroups: List<DeviceUploadGroup> = emptyList(),
+    val uploads: List<ActiveUploadRow> = emptyList(),
     val confirm: ConfirmTarget? = null,
     val isCancelling: Boolean = false,
 ) {
@@ -26,22 +26,23 @@ data class QuotaRecoveryState(
 }
 
 /**
- * One device's in-flight uploads, aggregated from `GET /uploads` rows that
- * share a [deviceName]. [deviceName] is `null` for sessions the server has no
- * device label for (the overlay renders a localized fallback). [progress] is
- * `null` when every session is still queued (no chunk accepted yet).
+ * One in-flight upload session as returned by `GET /uploads` (one row per
+ * session). [deviceName] is `null` for sessions the server has no device label
+ * for (the overlay renders a localized fallback) and is shown as context, not
+ * a grouping key. [progress] is `(lastSuccessfulChunk + 1) / totalChunks`, or
+ * `null` when the session is still queued (no chunk accepted yet).
  */
-data class DeviceUploadGroup(
+data class ActiveUploadRow(
+    val uploadId: String,
+    val fileName: String,
     val deviceName: String?,
     val deviceKind: VersionDeviceKind,
-    val uploadIds: List<String>,
-    val fileCount: Int,
-    val totalBytes: Long,
+    val sizeBytes: Long,
     val progress: Float?,
 )
 
 /** Which sessions a pending cancel-confirmation targets. */
 sealed interface ConfirmTarget {
-    data class One(val group: DeviceUploadGroup) : ConfirmTarget
+    data class One(val upload: ActiveUploadRow) : ConfirmTarget
     data object All : ConfirmTarget
 }
