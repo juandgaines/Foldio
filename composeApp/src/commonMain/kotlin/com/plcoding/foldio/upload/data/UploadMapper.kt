@@ -3,7 +3,9 @@ package com.plcoding.foldio.upload.data
 import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.filemanagement.domain.FileType
 import com.plcoding.foldio.filemanagement.domain.Item
+import com.plcoding.foldio.upload.data.dto.ActiveUploadDto
 import com.plcoding.foldio.upload.data.dto.CompleteUploadDto
+import com.plcoding.foldio.upload.domain.ActiveUpload
 import com.plcoding.foldio.upload.domain.UploadError
 import kotlin.time.Clock
 import kotlin.time.Instant
@@ -43,7 +45,8 @@ internal fun DataError.toUploadError(): UploadError = when (this) {
     UploadErrorCode.ChecksumMismatch -> UploadError.ChecksumMismatch
     UploadErrorCode.KeepBothTokenInvalid -> UploadError.KeepBothTokenInvalid
     UploadErrorCode.FileTooLarge -> UploadError.FileTooLarge
-    UploadErrorCode.StorageQuotaExceeded -> UploadError.StorageQuotaExceeded
+    // #299 — forward the parsed quota breakdown through unchanged.
+    is UploadErrorCode.StorageQuotaExceeded -> UploadError.StorageQuotaExceeded(details)
     UploadErrorCode.ChunkChecksumMismatch -> UploadError.FatalUploadProtocol
     UploadErrorCode.InvalidChunkSize -> UploadError.FatalUploadProtocol
     UploadErrorCode.WrongChunkIndex -> UploadError.FatalUploadProtocol
@@ -78,7 +81,10 @@ fun UploadError.toErrorCode(): String = when (this) {
     UploadError.ChecksumMismatch -> "CHECKSUM_MISMATCH"
     UploadError.KeepBothTokenInvalid -> "KEEP_BOTH_TOKEN_INVALID"
     UploadError.FileTooLarge -> "FILE_TOO_LARGE"
-    UploadError.StorageQuotaExceeded -> "STORAGE_QUOTA_EXCEEDED"
+    // REG-002: persistence contract — the durable string must NOT change even
+    // though the variant gained a `details` payload (ADR-017). `is` because
+    // it is now a data class.
+    is UploadError.StorageQuotaExceeded -> "STORAGE_QUOTA_EXCEEDED"
     UploadError.FatalUploadProtocol -> "FATAL_PROTOCOL"
     UploadError.SessionExpired -> "SESSION_EXPIRED"
     is UploadError.ChunkRetryExhausted -> "CHUNK_RETRY_EXHAUSTED"
@@ -91,3 +97,21 @@ fun UploadError.toErrorCode(): String = when (this) {
     // so the durable Sync feed can surface it.
     UploadError.FileNotFound -> "FILE_NOT_FOUND"
 }
+
+/**
+ * #299 — maps a `GET /uploads` row DTO onto the [ActiveUpload] domain model.
+ * Field-for-field; no DTO type leaks past the repository boundary.
+ */
+internal fun ActiveUploadDto.toDomain(): ActiveUpload = ActiveUpload(
+    uploadId = uploadId,
+    fileName = fileName,
+    deviceName = deviceName,
+    plaintextSize = plaintextSize,
+    reservedBytes = reservedBytes,
+    status = status,
+    parentId = parentId,
+    lastSuccessfulChunk = lastSuccessfulChunk,
+    totalChunks = totalChunks,
+    createdAt = createdAt,
+    expiresAt = expiresAt,
+)

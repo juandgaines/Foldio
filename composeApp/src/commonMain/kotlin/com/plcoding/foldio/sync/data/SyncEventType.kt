@@ -13,6 +13,9 @@ internal enum class SyncEventType {
     ITEM_DELETED,
 
     UPLOAD_PROGRESS,
+    // #299 — server cancelled an in-flight upload session (folder deleted, or
+    // user cancelled from another device via DELETE /uploads/{id}).
+    UPLOAD_CANCELLED,
 
     OPERATION_PROGRESS,
     OPERATION_COMPLETED,

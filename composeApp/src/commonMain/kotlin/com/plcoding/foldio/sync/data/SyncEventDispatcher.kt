@@ -11,6 +11,7 @@ import com.plcoding.foldio.core.domain.util.onSuccess
 import com.plcoding.foldio.core.logging.FoldioLogger
 import com.plcoding.foldio.filemanagement.domain.FileItemChecker
 import com.plcoding.foldio.filemanagement.domain.FileRepository
+import com.plcoding.foldio.upload.domain.BackgroundUploadScheduler
 import com.plcoding.foldio.upload.domain.PendingUploadQuery
 import com.plcoding.foldio.sync.domain.SyncDispatcher
 import com.plcoding.foldio.sync.domain.SyncDispatcherEvent
@@ -73,6 +74,9 @@ internal class SyncEventDispatcher(
     private val editEnvelopeAligner: com.plcoding.foldio.externaledit.data.EditEnvelopeAligner,
     private val versionRepository: VersionRepository,
     private val pendingUploads: PendingUploadQuery,
+    // #299 — used to stop a LOCAL in-flight upload when an UPLOAD_CANCELLED SSE
+    // arrives for one of this device's upload ids (cross-device cancel).
+    private val backgroundUploadScheduler: BackgroundUploadScheduler,
     private val applicationScope: CoroutineScope,
     private val dispatchers: DispatcherProvider,
     private val logger: FoldioLogger,
@@ -247,6 +251,8 @@ internal class SyncEventDispatcher(
                 // Wave 4 consumers — log only (AC-006-062, AC-006-073).
                 logger.debug(TAG, "Deferred event ignored: ${event::class.simpleName}")
             }
+
+            is SyncEvent.UploadCancelled -> handleUploadCancelled(event)
 
             is SyncEvent.ItemOperationFailed -> {
                 // UPG-R4-006: log-only. Distinct from `OperationFailed` (which is a
@@ -516,6 +522,47 @@ internal class SyncEventDispatcher(
         }
         withContext(dispatchers.io) {
             conflictRepository.deleteConflict(event.fileId)
+        }
+    }
+
+    /**
+     * #299 — an upload session was cancelled server-side (folder deleted, or
+     * cancelled from another device). If [SyncEvent.UploadCancelled.uploadId]
+     * matches a LOCAL in-flight pending upload, stop its Worker / BGTask
+     * cleanly so this device halts within one event cycle (REL-Q001).
+     * Otherwise the event is for a remote-only upload — log only, mutate
+     * nothing. `parentId` may be `null` (root uploads); it is not consulted
+     * here so existing consumers are unaffected.
+     */
+    private suspend fun handleUploadCancelled(event: SyncEvent.UploadCancelled) {
+        val local = try {
+            withContext(dispatchers.io) { pendingUploads.findByUploadId(event.uploadId) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            logger.warn(TAG, "UPLOAD_CANCELLED: findByUploadId threw for ${event.uploadId}", e)
+            null
+        }
+        if (local == null) {
+            // Remote-only session (another device's upload) — nothing local to
+            // tear down. Log at debug and move on (AC-Q047).
+            logger.debug(
+                TAG,
+                "UPLOAD_CANCELLED uploadId=${event.uploadId} reason=${event.reason} (no local row)",
+            )
+            return
+        }
+        logger.info(
+            TAG,
+            "UPLOAD_CANCELLED halting local upload uploadId=${event.uploadId} reason=${event.reason}",
+        )
+        try {
+            backgroundUploadScheduler.cancelUpload(event.uploadId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            // Best-effort — a scheduler hiccup must not crash the dispatcher.
+            logger.warn(TAG, "UPLOAD_CANCELLED: cancelUpload failed for ${event.uploadId}", e)
         }
     }
 

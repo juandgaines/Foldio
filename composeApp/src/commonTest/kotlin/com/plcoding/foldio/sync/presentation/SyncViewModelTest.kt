@@ -1377,6 +1377,13 @@ private class FakeUploadRepository : UploadRepository {
         return Result.Success(Unit)
     }
 
+    override suspend fun listActiveUploads():
+        Result<List<com.plcoding.foldio.upload.domain.ActiveUpload>, DataError> =
+        Result.Success(emptyList())
+
+    override suspend fun cancelRemote(uploadId: String): Result<Unit, UploadError> =
+        Result.Success(Unit)
+
     override suspend fun cancelAllUploads() = Unit
 
     override fun observeProgress(correlationId: String): Flow<UploadProgress> = emptyFlow()

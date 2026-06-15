@@ -85,6 +85,10 @@ val syncModule = module {
             editEnvelopeAligner = get(),
             versionRepository = get(),
             pendingUploads = get(),
+            // #299 — halt a local in-flight upload on a cross-device
+            // UPLOAD_CANCELLED. Platform-bound (Android WorkManager / iOS
+            // BGTask); acyclic — no sync dependency.
+            backgroundUploadScheduler = get(),
             applicationScope = get(qualifier = ApplicationScopeQualifier),
             dispatchers = get(),
             logger = get(),

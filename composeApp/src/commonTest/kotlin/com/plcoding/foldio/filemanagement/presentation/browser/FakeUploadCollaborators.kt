@@ -109,6 +109,13 @@ internal class FakeUploadRepository : UploadRepository {
     override suspend fun cancel(uploadId: String): Result<Unit, UploadError> =
         Result.Success(Unit)
 
+    override suspend fun listActiveUploads():
+        Result<List<com.plcoding.foldio.upload.domain.ActiveUpload>, com.plcoding.foldio.core.domain.util.DataError> =
+        Result.Success(emptyList())
+
+    override suspend fun cancelRemote(uploadId: String): Result<Unit, UploadError> =
+        Result.Success(Unit)
+
     override suspend fun cancelAllUploads() {
         cancelAllUploadsCallCount++
     }

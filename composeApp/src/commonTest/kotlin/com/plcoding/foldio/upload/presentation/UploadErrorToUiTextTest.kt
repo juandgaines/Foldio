@@ -83,7 +83,7 @@ class UploadErrorToUiTextTest {
     fun `StorageQuotaExceeded maps to upload_error_storage_quota_exceeded`() {
         assertResourceEquals(
             Res.string.upload_error_storage_quota_exceeded,
-            UploadError.StorageQuotaExceeded.toUploadUiText(),
+            UploadError.StorageQuotaExceeded(details = null).toUploadUiText(),
         )
     }
 

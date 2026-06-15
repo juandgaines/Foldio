@@ -44,4 +44,12 @@ interface PendingUploadQuery {
      * fan-out is concurrent.
      */
     suspend fun findAllWithBaseVersionId(): List<PendingUpload>
+
+    /**
+     * #299 — returns the local pending upload session for [uploadId], or `null`
+     * when none is queued on this device. Used by
+     * `SyncEventDispatcher` to decide whether an `UPLOAD_CANCELLED` SSE refers
+     * to a LOCAL in-flight upload (stop it) or a remote-only one (log only).
+     */
+    suspend fun findByUploadId(uploadId: String): PendingUpload?
 }

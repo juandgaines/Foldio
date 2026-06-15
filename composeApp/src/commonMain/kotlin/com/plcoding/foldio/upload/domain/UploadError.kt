@@ -72,9 +72,13 @@ sealed interface UploadError : DataError, Error {
     data object FileTooLarge : UploadError
 
     /**
-     * `409 STORAGE_QUOTA_EXCEEDED` from `/uploads/initiate`.
+     * `409 STORAGE_QUOTA_EXCEEDED` from `/uploads/initiate`. [details] carries
+     * the parsed quota breakdown (#299) so the recovery dialog can branch
+     * full-vs-reclaimable; `null` when the server omitted or sent a malformed
+     * `details` object (older server / partial body) — the dialog then shows a
+     * generic out-of-space message.
      */
-    data object StorageQuotaExceeded : UploadError
+    data class StorageQuotaExceeded(val details: QuotaDetails? = null) : UploadError
 
     /**
      * `400 INVALID_CHUNK_SIZE` or `409 WRONG_CHUNK_INDEX` from chunk PUT.

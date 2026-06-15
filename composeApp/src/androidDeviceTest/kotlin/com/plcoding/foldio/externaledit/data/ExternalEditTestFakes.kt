@@ -351,6 +351,9 @@ internal class RecordingUploadRepository : UploadRepository {
 
     override suspend fun clearErrorCode(uploadId: String) = Unit
     override suspend fun cancel(uploadId: String) = Result.Success(Unit)
+    override suspend fun listActiveUploads() =
+        Result.Success(emptyList<com.plcoding.foldio.upload.domain.ActiveUpload>())
+    override suspend fun cancelRemote(uploadId: String) = Result.Success(Unit)
     override suspend fun cancelAllUploads() = Unit
     override fun observeProgress(correlationId: String): Flow<UploadProgress> = emptyFlow()
 }

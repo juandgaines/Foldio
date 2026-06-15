@@ -61,6 +61,25 @@ sealed interface SyncEvent {
         override val eventId: String,
     ) : SyncEvent
 
+    /**
+     * #299 — the server cancelled an in-flight upload session. Either its
+     * destination folder was deleted ([UploadCancellationReason.PARENT_DELETED])
+     * or the user cancelled it from another device via `DELETE /uploads/{id}`
+     * ([UploadCancellationReason.USER_CANCELLED]).
+     *
+     * [uploadId] is the cancelled session id (NOT a `content_items` id).
+     * [parentId] is nullable (root-level uploads). The dispatcher uses
+     * [uploadId] to stop a matching LOCAL in-flight upload so a cross-device
+     * cancel halts this device's run.
+     */
+    data class UploadCancelled(
+        val uploadId: String,
+        val parentId: String?,
+        val fileName: String,
+        val reason: UploadCancellationReason,
+        override val eventId: String,
+    ) : SyncEvent
+
     /** Parsed but not yet consumed (Wave 4 batch-ops UI). */
     data class OperationProgress(
         val operationId: String,
@@ -150,4 +169,18 @@ sealed interface SyncEvent {
         val raw: String,
         override val eventId: String,
     ) : SyncEvent
+}
+
+/**
+ * #299 — why an [SyncEvent.UploadCancelled] fired. The wire `reason` is an open
+ * enum (the server may add causes without breaking the contract), so the mapper
+ * tolerates unknown values by folding them to [SyncEvent.Unknown] rather than
+ * adding an `UNKNOWN` member here — keeping every modelled value actionable.
+ */
+enum class UploadCancellationReason {
+    /** Destination folder was deleted (folder-delete race). */
+    PARENT_DELETED,
+
+    /** Cancelled from another device via `DELETE /uploads/{id}`. */
+    USER_CANCELLED,
 }

@@ -462,6 +462,12 @@ class AuthRepositoryImplBodyShapeTest {
         override suspend fun clearErrorCode(uploadId: String) = Unit
         override suspend fun cancel(uploadId: String) =
             com.plcoding.foldio.core.domain.util.Result.Success(Unit)
+        override suspend fun listActiveUploads() =
+            com.plcoding.foldio.core.domain.util.Result.Success(
+                emptyList<com.plcoding.foldio.upload.domain.ActiveUpload>(),
+            )
+        override suspend fun cancelRemote(uploadId: String) =
+            com.plcoding.foldio.core.domain.util.Result.Success(Unit)
         override suspend fun cancelAllUploads() {}
         override fun observeProgress(correlationId: String) =
             kotlinx.coroutines.flow.flow<com.plcoding.foldio.upload.domain.UploadProgress> { }

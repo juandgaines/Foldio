@@ -162,6 +162,8 @@ internal class RecordingPendingUploadQuery : PendingUploadQuery {
     override suspend fun findByFileId(fileId: String): PendingUpload? = rows[fileId]
     override suspend fun findAllWithBaseVersionId(): List<PendingUpload> =
         rows.values.filter { it.baseVersionId != null }
+    override suspend fun findByUploadId(uploadId: String): PendingUpload? =
+        rows.values.firstOrNull { it.uploadId == uploadId }
 }
 
 internal class RecordingConflictDao : ConflictDao {
@@ -240,6 +242,13 @@ internal class RecordingUploadRepository : UploadRepository {
         cancelCalls += uploadId
         return Result.Success(Unit)
     }
+
+    override suspend fun listActiveUploads():
+        Result<List<com.plcoding.foldio.upload.domain.ActiveUpload>, DataError> =
+        Result.Success(emptyList())
+
+    override suspend fun cancelRemote(uploadId: String): Result<Unit, UploadError> =
+        Result.Success(Unit)
 
     override suspend fun cancelAllUploads() = Unit
     override fun observeProgress(correlationId: String): Flow<UploadProgress> = emptyFlow()

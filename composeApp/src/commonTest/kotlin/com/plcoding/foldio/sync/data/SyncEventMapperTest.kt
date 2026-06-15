@@ -97,6 +97,90 @@ class SyncEventMapperTest {
         assertTrue(event is SyncEvent.SessionRevoked)
     }
 
+    // region #299 UPLOAD_CANCELLED -------------------------------------------
+
+    @Test
+    fun `UPLOAD_CANCELLED PARENT_DELETED parses every field from typedPayload`() {
+        val event = parse(
+            """
+            {
+              "eventId": 20,
+              "eventType": "UPLOAD_CANCELLED",
+              "itemId": "u-1",
+              "payload": null,
+              "typedPayload": {
+                "_type": "UploadCancelled",
+                "uploadId": "u-1",
+                "parentId": "p-1",
+                "fileName": "report.pdf",
+                "reason": "PARENT_DELETED"
+              },
+              "timestamp": "2026-06-14T10:00:00Z"
+            }
+            """.trimIndent()
+        )
+
+        assertTrue(event is SyncEvent.UploadCancelled, "expected UploadCancelled, got $event")
+        assertEquals("u-1", event.uploadId)
+        assertEquals("p-1", event.parentId)
+        assertEquals("report.pdf", event.fileName)
+        assertEquals(
+            com.plcoding.foldio.sync.domain.UploadCancellationReason.PARENT_DELETED,
+            event.reason,
+        )
+        assertEquals("20", event.eventId)
+    }
+
+    @Test
+    fun `UPLOAD_CANCELLED USER_CANCELLED parses with null parentId`() {
+        val event = parse(
+            """
+            {
+              "eventId": 21,
+              "eventType": "UPLOAD_CANCELLED",
+              "typedPayload": {
+                "_type": "UploadCancelled",
+                "uploadId": "u-2",
+                "parentId": null,
+                "fileName": "root.bin",
+                "reason": "USER_CANCELLED"
+              }
+            }
+            """.trimIndent()
+        )
+
+        assertTrue(event is SyncEvent.UploadCancelled, "expected UploadCancelled, got $event")
+        assertEquals("u-2", event.uploadId)
+        assertNull(event.parentId)
+        assertEquals("root.bin", event.fileName)
+        assertEquals(
+            com.plcoding.foldio.sync.domain.UploadCancellationReason.USER_CANCELLED,
+            event.reason,
+        )
+    }
+
+    @Test
+    fun `UPLOAD_CANCELLED with unknown reason folds to Unknown`() {
+        val event = parse(
+            """
+            {
+              "eventId": 22,
+              "eventType": "UPLOAD_CANCELLED",
+              "typedPayload": {
+                "uploadId": "u-3",
+                "parentId": null,
+                "fileName": "x.bin",
+                "reason": "SESSION_EXPIRED"
+              }
+            }
+            """.trimIndent()
+        )
+
+        assertTrue(event is SyncEvent.Unknown, "expected Unknown, got $event")
+    }
+
+    // endregion
+
     @Test
     fun `UPLOAD_PROGRESS still parses from legacy payload when typedPayload is null`() {
         val event = parse(

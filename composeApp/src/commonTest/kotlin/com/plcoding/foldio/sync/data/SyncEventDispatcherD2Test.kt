@@ -177,6 +177,7 @@ class SyncEventDispatcherD2Test {
         editEnvelopeAligner = com.plcoding.foldio.externaledit.data.noopEditEnvelopeAligner(NoOpLogger),
         versionRepository = NoOpVersionRepository,
         pendingUploads = pendingUploads,
+        backgroundUploadScheduler = RecordingBackgroundUploadScheduler(),
         applicationScope = scope,
         dispatchers = TestDispatcherProvider(),
         logger = NoOpLogger,
@@ -211,6 +212,8 @@ private class StubPendingUploadQuery(
     override suspend fun findByFileId(fileId: String): PendingUpload? = byFileId[fileId]
     override suspend fun findAllWithBaseVersionId(): List<PendingUpload> =
         byFileId.values.filter { it.baseVersionId != null }
+    override suspend fun findByUploadId(uploadId: String): PendingUpload? =
+        byFileId.values.firstOrNull { it.uploadId == uploadId }
 }
 
 /** Records upsertConflict + deleteConflict + synthesizeDeletedElsewhere calls
