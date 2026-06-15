@@ -102,20 +102,15 @@ class QuotaRecoveryViewModelTest {
     }
 
     @Test
-    fun confirmCancelAll_cancelsEverySession_reloadsEmpty_emitsSuccess_andCloses() =
+    fun confirmCancelAll_cancelsEverySession_emitsSuccess_andClosesOverlay() =
         runTest(dispatcher) {
-            var loadCount = 0
             repo.listActiveUploadsHandler = {
-                loadCount++
-                val rows = if (loadCount == 1) {
+                com.plcoding.foldio.core.domain.util.Result.Success(
                     listOf(
                         upload("a", "MacBook Pro", size = 100, lastChunk = 1, total = 5),
                         upload("c", "Pixel 8", size = 80, lastChunk = 0, total = 4),
-                    )
-                } else {
-                    emptyList()
-                }
-                com.plcoding.foldio.core.domain.util.Result.Success(rows)
+                    ),
+                )
             }
             val viewModel = vm()
             val events = mutableListOf<QuotaRecoveryEvent>()
@@ -127,13 +122,15 @@ class QuotaRecoveryViewModelTest {
             viewModel.onAction(QuotaRecoveryAction.ConfirmCancel)
             advanceUntilIdle()
 
-            assertEquals(listOf("a", "c"), repo.cancelRemoteCalls)
-            assertTrue(viewModel.state.value.deviceGroups.isEmpty())
+            // Every session in the batch is cancelled (order-independent: parallel).
+            assertEquals(setOf("a", "c"), repo.cancelRemoteCalls.toSet())
+            assertEquals(null, viewModel.state.value.confirm)
             assertTrue(
                 events.any {
                     it is QuotaRecoveryEvent.ShowSnackbar && it.kind == FoldioSnackbarKind.SUCCESS
                 },
             )
+            // Always closes the whole overlay after a confirmed cancel.
             assertTrue(events.any { it == QuotaRecoveryEvent.Close })
             collector.cancel()
         }

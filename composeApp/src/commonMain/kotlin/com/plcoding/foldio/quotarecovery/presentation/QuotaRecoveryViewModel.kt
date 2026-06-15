@@ -12,6 +12,9 @@ import com.plcoding.foldio.upload.domain.UploadRepository
 import foldio.composeapp.generated.resources.Res
 import foldio.composeapp.generated.resources.quota_cancel_error
 import foldio.composeapp.generated.resources.quota_cancel_success
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -89,24 +92,23 @@ class QuotaRecoveryViewModel(
         }
         viewModelScope.launch {
             _state.update { it.copy(isCancelling = true) }
-            var anyFailure = false
-            for (id in ids) {
-                if (uploadRepository.cancelRemote(id) is Result.Failure) anyFailure = true
-            }
-            // Reload so the quota bar / row list reflect the freed sessions.
-            val remaining = when (val r = uploadRepository.listActiveUploads()) {
-                is Result.Success -> groupByDevice(r.data)
-                // Reload failed: optimistically drop the groups we just sent
-                // DELETE for so the sheet doesn't show already-cancelled rows
-                // (WARN-002). Best-effort — the cancels themselves may have
-                // partially failed, but a stale full list is more misleading.
-                is Result.Failure -> _state.value.deviceGroups.filter { g ->
-                    g.uploadIds.none { it in ids }
+            // Cancel in parallel so the wait is bounded by ONE request timeout,
+            // not N×30s (a serial loop over a slow/ngrok-throttled tunnel left
+            // the spinner up for minutes). Each leg is guarded: a per-request
+            // timeout / 4xx maps to "failed" but never aborts the batch; only a
+            // genuine parent-scope cancel (CancellationException) propagates.
+            val anyFailure = ids.map { id ->
+                async {
+                    try {
+                        uploadRepository.cancelRemote(id) is Result.Failure
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        true
+                    }
                 }
-            }
-            _state.update {
-                it.copy(isCancelling = false, confirm = null, deviceGroups = remaining)
-            }
+            }.awaitAll().any { it }
+            _state.update { it.copy(isCancelling = false, confirm = null) }
             dispatch(
                 QuotaRecoveryEvent.ShowSnackbar(
                     message = UiText.Resource(
@@ -115,8 +117,10 @@ class QuotaRecoveryViewModel(
                     kind = if (anyFailure) FoldioSnackbarKind.ERROR else FoldioSnackbarKind.SUCCESS,
                 ),
             )
-            // Nothing left to reclaim — close the flow.
-            if (remaining.isEmpty()) dispatch(QuotaRecoveryEvent.Close)
+            // Always close the whole overlay after a confirmed cancel (success
+            // OR error) so the dialog + sheet dismiss and the snackbar is
+            // visible — the user re-triggers the upload to reclaim if needed.
+            dispatch(QuotaRecoveryEvent.Close)
         }
     }
 
