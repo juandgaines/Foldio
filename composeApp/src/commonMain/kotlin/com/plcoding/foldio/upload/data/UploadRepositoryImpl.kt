@@ -622,9 +622,12 @@ internal class UploadRepositoryImpl(
     override suspend fun listActiveUploads(): Result<List<com.plcoding.foldio.upload.domain.ActiveUpload>, DataError> =
         withContext(dispatchers.io) {
             // Ktor + JSON are main-safe; io keeps the network round-trip off
-            // any caller's main thread (PERF-Q001). The service already maps
-            // DTOs → domain.
-            apiService.listActiveUploads()
+            // any caller's main thread (PERF-Q001). Map DTO → domain here — the
+            // API service returns DTOs; mapping is the repository's job.
+            when (val r = apiService.listActiveUploads()) {
+                is Result.Success -> Result.Success(r.data.map { it.toDomain() })
+                is Result.Failure -> Result.Failure(r.error)
+            }
         }
 
     override suspend fun cancelRemote(uploadId: String): Result<Unit, UploadError> =

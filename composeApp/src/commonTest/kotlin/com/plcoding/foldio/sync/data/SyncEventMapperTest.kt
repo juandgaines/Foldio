@@ -2,6 +2,7 @@ package com.plcoding.foldio.sync.data
 
 import com.plcoding.foldio.conflicts.domain.ConflictKind
 import com.plcoding.foldio.sync.domain.SyncEvent
+import com.plcoding.foldio.sync.domain.UploadCancellationReason
 import kotlinx.serialization.json.Json
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -160,7 +161,10 @@ class SyncEventMapperTest {
     }
 
     @Test
-    fun `UPLOAD_CANCELLED with unknown reason folds to Unknown`() {
+    fun `UPLOAD_CANCELLED with unknown reason still cancels - defaults USER_CANCELLED`() {
+        // Robustness fix: a forward-compat/unknown reason must NOT drop the
+        // event — the dispatcher stops the local Worker regardless of reason,
+        // so an unknown value defaults to USER_CANCELLED rather than Unknown.
         val event = parse(
             """
             {
@@ -172,6 +176,66 @@ class SyncEventMapperTest {
                 "fileName": "x.bin",
                 "reason": "SESSION_EXPIRED"
               }
+            }
+            """.trimIndent()
+        )
+
+        assertTrue(event is SyncEvent.UploadCancelled, "expected UploadCancelled, got $event")
+        assertEquals("u-3", event.uploadId)
+        assertEquals(UploadCancellationReason.USER_CANCELLED, event.reason)
+    }
+
+    @Test
+    fun `UPLOAD_CANCELLED resolves uploadId from top-level itemId when payload absent`() {
+        // No typedPayload / payload — uploadId must fall back to itemId so the
+        // local Worker is still stopped (cross-device cancel).
+        val event = parse(
+            """
+            {
+              "eventId": 23,
+              "eventType": "UPLOAD_CANCELLED",
+              "itemId": "u-itemid-only"
+            }
+            """.trimIndent()
+        )
+
+        assertTrue(event is SyncEvent.UploadCancelled, "expected UploadCancelled, got $event")
+        assertEquals("u-itemid-only", event.uploadId)
+        assertEquals(UploadCancellationReason.USER_CANCELLED, event.reason)
+        assertNull(event.fileName)
+    }
+
+    @Test
+    fun `UPLOAD_CANCELLED with missing fileName still cancels`() {
+        // fileName omitted by the server — must not throw / fold to Unknown
+        // (it is unused by the handler).
+        val event = parse(
+            """
+            {
+              "eventId": 24,
+              "eventType": "UPLOAD_CANCELLED",
+              "typedPayload": {
+                "uploadId": "u-4",
+                "reason": "PARENT_DELETED"
+              }
+            }
+            """.trimIndent()
+        )
+
+        assertTrue(event is SyncEvent.UploadCancelled, "expected UploadCancelled, got $event")
+        assertEquals("u-4", event.uploadId)
+        assertEquals(UploadCancellationReason.PARENT_DELETED, event.reason)
+        assertNull(event.fileName)
+    }
+
+    @Test
+    fun `UPLOAD_CANCELLED with no uploadId anywhere folds to Unknown`() {
+        val event = parse(
+            """
+            {
+              "eventId": 25,
+              "eventType": "UPLOAD_CANCELLED",
+              "typedPayload": { "reason": "USER_CANCELLED" }
             }
             """.trimIndent()
         )

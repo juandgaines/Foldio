@@ -288,12 +288,11 @@ internal open class UploadApiService(
 
     /**
      * #299 — `GET /uploads`: the caller's in-flight sessions across all their
-     * devices. Drives the quota-recovery sheet (group by deviceName → cancel
-     * to free reserved quota). Reuses the shared `httpClient.get<…>` helper.
+     * devices. Returns DTOs; the repository maps them to domain (the API
+     * service must not expose domain models — `kmp-architecture` layer rule).
      */
-    open suspend fun listActiveUploads(): Result<List<ActiveUpload>, DataError> =
+    open suspend fun listActiveUploads(): Result<List<ActiveUploadDto>, DataError> =
         httpClient.get<List<ActiveUploadDto>>(route = "/uploads")
-            .map { dtos -> dtos.map { it.toDomain() } }
 
     /**
      * Parses a non-2xx body for the typed UPLOAD_* error codes

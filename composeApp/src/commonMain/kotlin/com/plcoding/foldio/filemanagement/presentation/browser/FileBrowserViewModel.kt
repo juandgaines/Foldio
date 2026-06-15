@@ -32,6 +32,7 @@ import com.plcoding.foldio.core.presentation.util.UiText
 import com.plcoding.foldio.core.presentation.util.buildItemSyncStatusMap
 import com.plcoding.foldio.core.presentation.util.toDownloadFacet
 import com.plcoding.foldio.filemanagement.presentation.util.toDispatchedUiText
+import com.plcoding.foldio.quotarecovery.presentation.QuotaRecoverySignal
 import com.plcoding.foldio.settings.domain.SettingsPreferences
 import com.plcoding.foldio.sync.domain.SyncEvent
 import com.plcoding.foldio.sync.domain.SyncRepository
@@ -143,6 +144,13 @@ class FileBrowserViewModel(
      * persists through it. Domain interface only (DataStore impl in Settings).
      */
     private val settingsPreferences: SettingsPreferences,
+    /**
+     * #299: process-wide signal that raises the quota-recovery overlay when a
+     * foreground upload hits `409 STORAGE_QUOTA_EXCEEDED`. Global (Koin single)
+     * so the overlay shows app-wide via `GlobalQuotaRecoveryHost`, not only
+     * while the user is on the Files screen.
+     */
+    private val quotaRecoverySignal: QuotaRecoverySignal,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(FileBrowserState())
@@ -451,9 +459,6 @@ class FileBrowserViewModel(
             }
             FileBrowserAction.DismissMovePicker -> {
                 _state.update { it.copy(showMovePickerFor = null) }
-            }
-            FileBrowserAction.DismissQuotaRecovery -> {
-                _state.update { it.copy(quotaRecovery = null) }
             }
             FileBrowserAction.DismissBatchMovePicker -> {
                 // Selection state intentionally preserved (R-013-003).
@@ -2056,26 +2061,17 @@ class FileBrowserViewModel(
      * stale retry state behind.
      */
     /**
-     * #299 — monotonic per-open id for the quota-recovery overlay. Bumped on
-     * every 409 so the host (`QuotaRecoveryOverlay`) keys a fresh ViewModel
-     * even when two consecutive failures carry byte-identical `details`.
-     */
-    private var quotaRecoverySeq = 0L
-
-    /**
      * #299 — if [error] is a `409 STORAGE_QUOTA_EXCEEDED` carrying `details`,
-     * open the rich recovery overlay (storage-full dialog → active-uploads
-     * sheet) and return `true` so the caller suppresses its generic
-     * `UploadFailed` snackbar. Returns `false` for any other error — and for
-     * a quota error WITHOUT `details` (nothing to drive the dialog with), so
-     * the caller falls back to the existing snackbar copy.
+     * raise the GLOBAL recovery overlay via [QuotaRecoverySignal] (so it shows
+     * even if the user navigated away from Files after kicking off the upload)
+     * and return `true` so the caller suppresses its generic `UploadFailed`
+     * snackbar. Returns `false` for any other error — and for a quota error
+     * WITHOUT `details` (nothing to drive the dialog with), so the caller falls
+     * back to the existing snackbar copy.
      */
     private fun maybeShowQuotaRecovery(error: UploadError): Boolean {
         val details = (error as? UploadError.StorageQuotaExceeded)?.details ?: return false
-        quotaRecoverySeq += 1
-        _state.update {
-            it.copy(quotaRecovery = QuotaRecoveryRequest(details = details, token = quotaRecoverySeq))
-        }
+        quotaRecoverySignal.show(details)
         return true
     }
 

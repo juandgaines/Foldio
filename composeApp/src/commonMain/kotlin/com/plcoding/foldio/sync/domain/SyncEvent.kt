@@ -75,7 +75,9 @@ sealed interface SyncEvent {
     data class UploadCancelled(
         val uploadId: String,
         val parentId: String?,
-        val fileName: String,
+        // Nullable: the server may omit it and the dispatcher doesn't use it
+        // (it stops the local Worker by [uploadId] alone).
+        val fileName: String?,
         val reason: UploadCancellationReason,
         override val eventId: String,
     ) : SyncEvent

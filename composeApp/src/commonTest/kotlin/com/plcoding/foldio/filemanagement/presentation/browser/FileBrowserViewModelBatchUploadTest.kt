@@ -89,6 +89,7 @@ class FileBrowserViewModelBatchUploadTest {
             chooserActivityCoordinator = com.plcoding.foldio.auth.domain.ChooserActivityCoordinator(),
             conflictRepository = com.plcoding.foldio.conflicts.presentation.fakes.FakeConflictRepository(),
             settingsPreferences = com.plcoding.foldio.settings.fakes.FakeSettingsPreferences(),
+            quotaRecoverySignal = com.plcoding.foldio.quotarecovery.presentation.QuotaRecoverySignal(),
         ),
         aggregator = aggregator,
     )

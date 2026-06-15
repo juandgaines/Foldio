@@ -23,6 +23,7 @@ import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.NavDestination.Companion.hierarchy
+import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
@@ -35,6 +36,7 @@ import com.plcoding.foldio.auth.platform.AuthDeepLinkRouter
 import com.plcoding.foldio.auth.presentation.biometric.BiometricEnrolmentDialog
 import com.plcoding.foldio.core.designsystem.components.FoldioLoadingIndicator
 import com.plcoding.foldio.core.presentation.batch.GlobalBatchUploadSheetHost
+import com.plcoding.foldio.quotarecovery.presentation.GlobalQuotaRecoveryHost
 import com.plcoding.foldio.core.designsystem.theme.FoldioTheme
 import com.plcoding.foldio.core.designsystem.util.DeviceConfiguration
 import com.plcoding.foldio.core.designsystem.util.currentDeviceConfiguration
@@ -470,6 +472,24 @@ fun App() {
                             },
                         )
                     }
+
+                    // #299 — global mount for the quota-exceeded recovery
+                    // overlay. Sits above the NavHost (like the batch host) so a
+                    // foreground upload's 409 surfaces its recovery flow from any
+                    // screen, not just Files. "Free up space" lands on the Files
+                    // root using the same tab-switch nav options as the bottom bar.
+                    GlobalQuotaRecoveryHost(
+                        snackbarHostState = rootSnackbarHostState,
+                        onNavigateToFilesRoot = {
+                            navController.navigate(FileBrowserRoute(openParentId = null)) {
+                                popUpTo(navController.graph.findStartDestination().id) {
+                                    saveState = true
+                                }
+                                launchSingleTop = true
+                                restoreState = true
+                            }
+                        },
+                    )
                 }
             }
         }

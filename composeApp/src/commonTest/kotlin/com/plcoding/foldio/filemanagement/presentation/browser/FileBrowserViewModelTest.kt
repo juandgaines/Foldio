@@ -106,6 +106,7 @@ class FileBrowserViewModelTest {
         chooserActivityCoordinator = chooserActivityCoordinator,
         conflictRepository = conflictRepository,
         settingsPreferences = settingsPreferences,
+        quotaRecoverySignal = com.plcoding.foldio.quotarecovery.presentation.QuotaRecoverySignal(),
     )
 
     // --- #106: server breadcrumb mirrored into state -------------------------

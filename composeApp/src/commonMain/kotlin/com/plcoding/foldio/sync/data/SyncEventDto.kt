@@ -90,16 +90,20 @@ internal data class ItemOperationFailedPayload(
 
 /**
  * #299 — `typedPayload` shape for `UPLOAD_CANCELLED` (see
- * `docs/backend-api/05-sse-events.md#upload_cancelled`). `parentId` is nullable
- * (root uploads); `reason` is an open enum string parsed leniently by the
- * mapper (unknown → `SyncEvent.Unknown`).
+ * `docs/backend-api/05-sse-events.md#upload_cancelled`).
+ *
+ * Every field is optional so a server-omitted / partially-populated payload
+ * doesn't throw `MissingFieldException` — `decodePayload` swallows that, which
+ * would silently drop the whole Worker-stop event. The mapper resolves
+ * `uploadId` with a fallback to the top-level `itemId`, defaults an unknown /
+ * missing `reason`, and ignores `fileName` (unused by the handler).
  */
 @Serializable
 internal data class UploadCancelledPayload(
-    val uploadId: String,
+    val uploadId: String? = null,
     val parentId: String? = null,
-    val fileName: String,
-    val reason: String,
+    val fileName: String? = null,
+    val reason: String? = null,
 )
 
 /**

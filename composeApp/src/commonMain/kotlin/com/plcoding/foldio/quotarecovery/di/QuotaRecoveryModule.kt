@@ -1,7 +1,9 @@
 package com.plcoding.foldio.quotarecovery.di
 
+import com.plcoding.foldio.quotarecovery.presentation.QuotaRecoverySignal
 import com.plcoding.foldio.quotarecovery.presentation.QuotaRecoveryViewModel
 import com.plcoding.foldio.upload.domain.QuotaDetails
+import org.koin.core.module.dsl.singleOf
 import org.koin.core.module.dsl.viewModel
 import org.koin.dsl.module
 
@@ -15,6 +17,10 @@ import org.koin.dsl.module
  * `DELETE /uploads/{id}` for session reclaim.
  */
 val quotaRecoveryModule = module {
+    // #299 — process-wide signal so the recovery overlay is global (shown via
+    // GlobalQuotaRecoveryHost from any screen), not Files-scoped.
+    singleOf(::QuotaRecoverySignal)
+
     viewModel { (quota: QuotaDetails) ->
         QuotaRecoveryViewModel(
             quota = quota,

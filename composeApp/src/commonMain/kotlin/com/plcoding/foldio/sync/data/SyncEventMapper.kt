@@ -102,21 +102,27 @@ private fun SyncEventDto.parseUploadProgress(id: String): SyncEvent {
 
 /**
  * #299 — decode `UPLOAD_CANCELLED`. Prefers `typedPayload`, falls back to the
- * legacy `payload` string. An unknown `reason` value (forward-compat per the
- * doc) folds to [SyncEvent.Unknown] rather than crashing.
+ * legacy `payload` string, then to the top-level `itemId` for the uploadId
+ * (per `docs/backend-api/05-sse-events.md`, `itemId` carries the cancelled
+ * session's uploadId — mirrors the sibling parsers' `?: payloadString(...)`
+ * hedge). Only folds to [SyncEvent.Unknown] when NO uploadId can be resolved;
+ * otherwise the local Worker must be stopped, so a missing / unknown `reason`
+ * defaults to [UploadCancellationReason.USER_CANCELLED] (informational — the
+ * dispatcher halts the upload regardless of reason) rather than dropping the
+ * event and leaving the upload chunking.
  */
 private fun SyncEventDto.parseUploadCancelled(id: String): SyncEvent {
     val parsed = decodePayload(UploadCancelledPayload.serializer())
+    val upload = parsed?.uploadId ?: itemId
         ?: return SyncEvent.Unknown("UPLOAD_CANCELLED", id)
-    val reason = when (parsed.reason) {
+    val reason = when (parsed?.reason) {
         "PARENT_DELETED" -> UploadCancellationReason.PARENT_DELETED
-        "USER_CANCELLED" -> UploadCancellationReason.USER_CANCELLED
-        else -> return SyncEvent.Unknown("UPLOAD_CANCELLED", id)
+        else -> UploadCancellationReason.USER_CANCELLED
     }
     return SyncEvent.UploadCancelled(
-        uploadId = parsed.uploadId,
-        parentId = parsed.parentId,
-        fileName = parsed.fileName,
+        uploadId = upload,
+        parentId = parsed?.parentId,
+        fileName = parsed?.fileName,
         reason = reason,
         eventId = id,
     )

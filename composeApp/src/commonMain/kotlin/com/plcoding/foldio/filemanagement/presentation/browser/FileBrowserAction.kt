@@ -308,14 +308,6 @@ sealed interface FileBrowserAction {
     data object DismissMovePicker : FileBrowserAction
 
     /**
-     * #299: dismiss the quota-exceeded recovery overlay (close the whole
-     * flow). Clears [FileBrowserState.quotaRecovery]. Dispatched on the
-     * dialog/sheet close ✕, or after the overlay's VM emits `Close` /
-     * `NavigateToFilesRoot`.
-     */
-    data object DismissQuotaRecovery : FileBrowserAction
-
-    /**
      * UPG-014: close the batch Move picker dialog. Dispatched on cancel.
      * Clears [FileBrowserState.showBatchMovePickerForIds]; selection state
      * (`isSelectionMode` + `selectedIds`) is intentionally preserved so a

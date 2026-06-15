@@ -30,8 +30,6 @@ import com.plcoding.foldio.core.designsystem.components.FoldioSnackbarVisuals
 import com.plcoding.foldio.core.designsystem.components.FoldioStorageFullDialog
 import com.plcoding.foldio.core.presentation.util.ObserveAsEvents
 import com.plcoding.foldio.core.presentation.util.formatFileSize
-import com.plcoding.foldio.filemanagement.presentation.browser.FileBrowserAction
-import com.plcoding.foldio.filemanagement.presentation.browser.QuotaRecoveryRequest
 import foldio.composeapp.generated.resources.Res
 import foldio.composeapp.generated.resources.action_retry
 import foldio.composeapp.generated.resources.quota_active_uploads_empty
@@ -59,11 +57,12 @@ import org.koin.compose.viewmodel.koinViewModel
 import org.koin.core.parameter.parametersOf
 
 /**
- * #299 — host for the quota-exceeded recovery flow. Mounted from
- * `HomeNavGraph` while [FileBrowserState.quotaRecovery] is non-null; bridges
- * the [QuotaRecoveryViewModel] to the storage-full dialog / active-uploads
- * sheet / cancel-confirm DS atoms and routes the VM's one-time events back to
- * the surrounding [FileBrowserAction] handler + the shared snackbar host.
+ * #299 — renderer for the quota-exceeded recovery flow. Driven by
+ * [GlobalQuotaRecoveryHost] (mounted app-wide in `App.kt`) off the global
+ * [QuotaRecoverySignal]; bridges the [QuotaRecoveryViewModel] to the
+ * storage-full dialog / active-uploads sheet / cancel-confirm DS atoms and
+ * routes the VM's one-time events to the [onNavigateToFilesRoot] / [onDismiss]
+ * callbacks + the shared snackbar host.
  *
  * Like `MovePickerDialogHost`, the VM is wrapped in [key] so each open gets a
  * **fresh** instance — here keyed on [QuotaRecoveryRequest.token] (a monotonic
@@ -73,12 +72,13 @@ import org.koin.core.parameter.parametersOf
  *
  * @param request The pending overlay request (quota details + open token).
  * @param snackbarHostState Shared host for the cancel success/error snackbars.
- * @param snackbarScope A scope that OUTLIVES this overlay (the route's scope) —
+ * @param snackbarScope A scope that OUTLIVES this overlay (the app/route scope) —
  *   the cancel snackbar is launched on it so showing it does NOT block the
  *   event collector, letting the `Close` event dismiss the sheet/dialog first
  *   before the snackbar appears (#299 device-test fix).
- * @param onAction Surrounding FileBrowser dispatcher — receives
- *   [FileBrowserAction.NavigateToRoot] / [FileBrowserAction.DismissQuotaRecovery].
+ * @param onNavigateToFilesRoot "Free up space" — host navigates to the Files
+ *   root (and should dismiss the overlay).
+ * @param onDismiss The flow finished / was dismissed — host clears the overlay.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -86,7 +86,8 @@ fun QuotaRecoveryOverlay(
     request: QuotaRecoveryRequest,
     snackbarHostState: SnackbarHostState,
     snackbarScope: CoroutineScope,
-    onAction: (FileBrowserAction) -> Unit,
+    onNavigateToFilesRoot: () -> Unit,
+    onDismiss: () -> Unit,
 ) {
     key(request.token) {
         // Explicit per-open key so the ViewModelStore hands back a FRESH VM for
@@ -117,11 +118,8 @@ fun QuotaRecoveryOverlay(
                         )
                     }
                 }
-                QuotaRecoveryEvent.NavigateToFilesRoot -> {
-                    onAction(FileBrowserAction.NavigateToRoot)
-                    onAction(FileBrowserAction.DismissQuotaRecovery)
-                }
-                QuotaRecoveryEvent.Close -> onAction(FileBrowserAction.DismissQuotaRecovery)
+                QuotaRecoveryEvent.NavigateToFilesRoot -> onNavigateToFilesRoot()
+                QuotaRecoveryEvent.Close -> onDismiss()
             }
         }
 
