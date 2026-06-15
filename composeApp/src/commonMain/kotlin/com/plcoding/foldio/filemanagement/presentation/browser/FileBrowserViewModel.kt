@@ -33,6 +33,7 @@ import com.plcoding.foldio.core.presentation.util.buildItemSyncStatusMap
 import com.plcoding.foldio.core.presentation.util.toDownloadFacet
 import com.plcoding.foldio.filemanagement.presentation.util.toDispatchedUiText
 import com.plcoding.foldio.quotarecovery.presentation.QuotaRecoverySignal
+import com.plcoding.foldio.upload.domain.UploadActivityStatus
 import com.plcoding.foldio.settings.domain.SettingsPreferences
 import com.plcoding.foldio.sync.domain.SyncEvent
 import com.plcoding.foldio.sync.domain.SyncRepository
@@ -1776,7 +1777,9 @@ class FileBrowserViewModel(
             // #281: pinned files refreshing to a new version — their `downloads`
             // row stays COMPLETED, so this is the only source that sees the refresh.
             downloadRepository.observeRefreshingFileIds(),
-        ) { statuses, conflicts, refreshingIds ->
+            // #280: new-version uploads of existing files → Uploading / Failed badge.
+            uploadRepository.observeUploadsByFileId(),
+        ) { statuses, conflicts, refreshingIds, uploadActivity ->
             val completedIds = statuses.asSequence()
                 .filter { it.state == DownloadState.COMPLETED }
                 .map { it.fileId }
@@ -1796,6 +1799,8 @@ class FileBrowserViewModel(
                 downloadFacetById = statuses.associate { it.fileId to it.state.toDownloadFacet() },
                 conflictFileIds = conflicts.map { it.fileId }.toSet(),
                 refreshingFileIds = refreshingIds,
+                uploadingFileIds = uploadActivity.filterValues { it == UploadActivityStatus.Uploading }.keys,
+                failedUploadFileIds = uploadActivity.filterValues { it == UploadActivityStatus.Failed }.keys,
             )
             completedIds to syncStatusByItemId
         }

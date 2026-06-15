@@ -9,6 +9,7 @@ import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.Result
 import com.plcoding.foldio.filemanagement.domain.Item
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 
 /**
  * R5.1 / R5.2c entry point into the encrypted upload pipeline.
@@ -272,6 +273,16 @@ interface UploadRepository {
      * `409 STORAGE_QUOTA_EXCEEDED` with `reclaimableBytes > 0`.
      */
     suspend fun listActiveUploads(): Result<List<ActiveUpload>, DataError>
+
+    /**
+     * #280 — reactive per-fileId upload activity for the file-row sync badge:
+     * the durable `pending_uploads` feed projected to `fileId → status`
+     * (Uploading / Failed). A row is present while an upload (typically a
+     * new version of an already-cached file) is in flight and is deleted on
+     * success, so absence = no upload activity. Default empty so test fakes
+     * need no override.
+     */
+    fun observeUploadsByFileId(): Flow<Map<String, UploadActivityStatus>> = flowOf(emptyMap())
 
     /**
      * #299 — cancel a REMOTE upload session (one belonging to another device)

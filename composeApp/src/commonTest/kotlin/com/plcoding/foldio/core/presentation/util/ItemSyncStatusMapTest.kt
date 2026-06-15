@@ -96,6 +96,46 @@ class ItemSyncStatusMapTest {
     }
 
     @Test
+    fun failed_upload_resolves_to_error() {
+        // #280: a new-version upload that failed → ERROR badge on the existing row.
+        val map = buildItemSyncStatusMap(
+            offlineAvailableIds = emptySet(),
+            downloadFacetById = mapOf("a" to ItemDownloadFacet.COMPLETED),
+            conflictFileIds = emptySet(),
+            refreshingFileIds = emptySet(),
+            failedUploadFileIds = setOf("a"),
+        )
+        assertEquals(ItemSyncStatus.ERROR, map["a"])
+    }
+
+    @Test
+    fun in_flight_upload_resolves_to_uploading() {
+        // #280: a new-version upload in flight → UPLOADING, outranking the
+        // COMPLETED→AVAILABLE offline readiness of the same row.
+        val map = buildItemSyncStatusMap(
+            offlineAvailableIds = emptySet(),
+            downloadFacetById = mapOf("a" to ItemDownloadFacet.COMPLETED),
+            conflictFileIds = emptySet(),
+            refreshingFileIds = emptySet(),
+            uploadingFileIds = setOf("a"),
+        )
+        assertEquals(ItemSyncStatus.UPLOADING, map["a"])
+    }
+
+    @Test
+    fun conflict_outranks_upload_activity() {
+        // #280: priority conflict > upload activity.
+        val map = buildItemSyncStatusMap(
+            offlineAvailableIds = emptySet(),
+            downloadFacetById = emptyMap(),
+            conflictFileIds = setOf("a"),
+            refreshingFileIds = emptySet(),
+            failedUploadFileIds = setOf("a"),
+        )
+        assertEquals(ItemSyncStatus.CONFLICT, map["a"])
+    }
+
+    @Test
     fun conflict_only_id_with_no_download_row_resolves_to_conflict() {
         // A conflicted id that is neither pinned nor downloaded still surfaces
         // CONFLICT (NONE download facet + CONFLICT sync facet).

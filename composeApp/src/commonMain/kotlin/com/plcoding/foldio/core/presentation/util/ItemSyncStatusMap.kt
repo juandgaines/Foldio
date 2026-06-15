@@ -65,8 +65,14 @@ fun buildItemSyncStatusMap(
     downloadFacetById: Map<String, ItemDownloadFacet>,
     conflictFileIds: Set<String>,
     refreshingFileIds: Set<String>,
+    // #280 — ids with a NEW-version upload in flight / failed for an existing
+    // file. Plain Sets (not the upload-domain enum) so this core builder stays
+    // feature-free; the ViewModel projects `observeUploadsByFileId()` into them.
+    uploadingFileIds: Set<String> = emptySet(),
+    failedUploadFileIds: Set<String> = emptySet(),
 ): Map<String, ItemSyncStatus> =
-    (downloadFacetById.keys + offlineAvailableIds + conflictFileIds + refreshingFileIds)
+    (downloadFacetById.keys + offlineAvailableIds + conflictFileIds + refreshingFileIds +
+        uploadingFileIds + failedUploadFileIds)
         .associateWith { id ->
             val downloadFacet = downloadFacetById[id]
                 ?: if (id in offlineAvailableIds) {
@@ -80,14 +86,14 @@ fun buildItemSyncStatusMap(
             // its COMPLETED→AVAILABLE offline readiness so the row shows Syncing
             // through the refresh (the `downloads` row stays COMPLETED).
             //
-            // TODO(#277-B items 2 & 3 — upload side): a new-version UPLOAD of an
-            // already-cached file should surface SYNCING and a failed upload
-            // ERROR. Both need an OBSERVABLE per-fileId upload-activity feed,
-            // which does not exist yet (#280) — left at NONE until then. The
-            // download-side half (failed DOWNLOAD → DOWNLOAD_FAILED) is already
-            // wired via [toDownloadFacet].
+            // #280: a new-version UPLOAD of an existing file surfaces ERROR
+            // (failed) / UPLOADING (in flight) from the pending_uploads feed.
+            // Priority: conflict > upload activity > pinned-refresh (SYNCING).
+            // The download-side failure half is already wired via [toDownloadFacet].
             val syncFacet = when {
                 id in conflictFileIds -> ItemSyncFacet.CONFLICT
+                id in failedUploadFileIds -> ItemSyncFacet.ERROR
+                id in uploadingFileIds -> ItemSyncFacet.UPLOADING
                 id in refreshingFileIds -> ItemSyncFacet.SYNCING
                 else -> ItemSyncFacet.NONE
             }

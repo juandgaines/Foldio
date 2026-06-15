@@ -28,6 +28,7 @@ import com.plcoding.foldio.core.logging.FoldioLogger
 import com.plcoding.foldio.filemanagement.domain.Item
 import com.plcoding.foldio.core.database.PendingUploadDao
 import com.plcoding.foldio.core.database.PendingUploadEntity
+import com.plcoding.foldio.upload.domain.UploadActivityStatus
 import com.plcoding.foldio.upload.data.dto.CompleteUploadRequest
 import com.plcoding.foldio.upload.data.dto.InitiateUploadRequest
 import com.plcoding.foldio.upload.data.dto.UploadSessionStatus
@@ -46,8 +47,10 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.takeWhile
 import kotlinx.coroutines.withContext
 import kotlin.time.Clock
@@ -629,6 +632,25 @@ internal class UploadRepositoryImpl(
                 is Result.Failure -> Result.Failure(r.error)
             }
         }
+
+    // #280 — project the durable pending_uploads feed to fileId → activity for
+    // the file-row badge. AWAITING_CONFLICT_RESOLUTION rows are skipped (the
+    // conflict badge already covers them via ConflictRepository). A terminal
+    // error (lastErrorCode) → Failed; otherwise the in-flight row → Uploading.
+    override fun observeUploadsByFileId(): Flow<Map<String, UploadActivityStatus>> =
+        pendingUploadDao.observeAll()
+            .map { rows ->
+                rows.asSequence()
+                    .filter { it.status != PendingUploadEntity.STATUS_AWAITING_CONFLICT_RESOLUTION }
+                    .associate { row ->
+                        row.fileId to if (row.lastErrorCode != null) {
+                            UploadActivityStatus.Failed
+                        } else {
+                            UploadActivityStatus.Uploading
+                        }
+                    }
+            }
+            .distinctUntilChanged()
 
     override suspend fun cancelRemote(uploadId: String): Result<Unit, UploadError> =
         withContext(dispatchers.io) {
