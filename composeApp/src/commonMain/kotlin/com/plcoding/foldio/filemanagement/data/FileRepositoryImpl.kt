@@ -22,6 +22,7 @@ import com.plcoding.foldio.filemanagement.domain.BatchOperationStatus
 import com.plcoding.foldio.filemanagement.domain.CopyOutcome
 import com.plcoding.foldio.filemanagement.domain.FileKind
 import com.plcoding.foldio.filemanagement.domain.FileRepository
+import com.plcoding.foldio.filemanagement.domain.FileType
 import com.plcoding.foldio.filemanagement.domain.FolderCopyStatus
 import com.plcoding.foldio.filemanagement.domain.Item
 import com.plcoding.foldio.filemanagement.domain.PaginatedItems
@@ -203,8 +204,14 @@ internal class FileRepositoryImpl(
         return filesApiService.getRecents(limit)
             .map { list -> list.map { it.toDomain() } }
             .onSuccess { items ->
+                // Warm the Room cache with the FULL projection (folders
+                // included) so the browser / move-picker stay offline-readable.
                 itemDao.upsertAll(items.map { it.toEntity() })
             }
+            // Home "Recent" surfaces FILES only — folders are excluded (the
+            // recents endpoint has no server-side type filter, so we drop them
+            // here, after warming the cache above).
+            .map { items -> items.filter { it.type != FileType.FOLDER } }
     }
 
     override suspend fun getStorageUsage(): Result<StorageUsage, DataError> {

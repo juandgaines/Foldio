@@ -136,6 +136,28 @@ class RecentsPagingSourceTest {
     }
 
     @Test
+    fun `folders are excluded from the page but still warmed into the Room cache`() = runTest {
+        val service = serviceWith(
+            capture = { },
+            responses = listOf(PAGE_MIXED_FOLDER_AND_FILE),
+        )
+        val dao = RecordingItemDao()
+        val source = RecentsPagingSource(filesApiService = service, itemDao = dao)
+
+        val result = source.load(PagingSource.LoadParams.Refresh(null, 30, false))
+        assertTrue(result is PagingSource.LoadResult.Page)
+
+        // Recents surfaces files only — the folder is dropped from the page.
+        assertEquals(1, result.data.size)
+        assertEquals("file-1", result.data[0].id)
+
+        // ...but the cache is warmed with BOTH so the browser / move-picker
+        // stay offline-readable.
+        assertEquals(1, dao.upsertedBatches.size)
+        assertEquals(setOf("folder-1", "file-1"), dao.upsertedBatches[0].map { it.id }.toSet())
+    }
+
+    @Test
     fun `getRefreshKey returns null so refresh restarts at page 1`() = runTest {
         val source = RecentsPagingSource(
             filesApiService = serviceWith({ }, listOf(EMPTY_TERMINAL)),
@@ -195,6 +217,37 @@ class RecentsPagingSourceTest {
               ],
               "nextCursor": "cursor-2",
               "hasMore": true
+            }
+        """
+
+        const val PAGE_MIXED_FOLDER_AND_FILE = """
+            {
+              "items": [
+                {
+                  "id": "folder-1",
+                  "type": "FOLDER",
+                  "name": "Reports",
+                  "parentId": null,
+                  "mimeType": null,
+                  "sizeBytes": 0,
+                  "currentVersionId": null,
+                  "createdAt": "2026-05-07T10:00:00Z",
+                  "updatedAt": "2026-05-07T10:02:00Z"
+                },
+                {
+                  "id": "file-1",
+                  "type": "REGULAR",
+                  "name": "report.pdf",
+                  "parentId": "folder-1",
+                  "mimeType": "application/pdf",
+                  "sizeBytes": 100,
+                  "currentVersionId": "v-1",
+                  "createdAt": "2026-05-07T10:00:00Z",
+                  "updatedAt": "2026-05-07T10:01:00Z"
+                }
+              ],
+              "nextCursor": null,
+              "hasMore": false
             }
         """
 

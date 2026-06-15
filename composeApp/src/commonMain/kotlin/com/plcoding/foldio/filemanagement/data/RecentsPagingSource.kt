@@ -5,6 +5,7 @@ import androidx.paging.PagingState
 import com.plcoding.foldio.core.data.paging.DataErrorException
 import com.plcoding.foldio.core.domain.util.Result
 import com.plcoding.foldio.core.database.ItemDao
+import com.plcoding.foldio.filemanagement.domain.FileType
 import com.plcoding.foldio.filemanagement.domain.Item
 
 /**
@@ -45,17 +46,23 @@ internal class RecentsPagingSource(
         return when (apiResult) {
             is Result.Success -> {
                 val page = apiResult.data
-                val items = page.items.map { it.toDomain() }
-                // AC-W7-023 / AC-W7-035: warm the Room cache so the file
-                // browser / move-picker stay offline-readable. Recents
-                // itself reads from the network (this source), but the
-                // metadata is the same projection — upsert keeps the cache
-                // current without scheduling a separate refresh path.
-                if (items.isNotEmpty()) {
-                    itemDao.upsertAll(items.map { it.toEntity() })
+                val allItems = page.items.map { it.toDomain() }
+                // AC-W7-023 / AC-W7-035: warm the Room cache with the FULL page
+                // (folders included) so the file browser / move-picker stay
+                // offline-readable. Recents itself reads from the network (this
+                // source), but the metadata is the same projection — upsert
+                // keeps the cache current without scheduling a separate refresh.
+                if (allItems.isNotEmpty()) {
+                    itemDao.upsertAll(allItems.map { it.toEntity() })
                 }
+                // Recents surfaces FILES only — folders are excluded from the
+                // tab (the recents endpoint has no server-side type filter, so
+                // we drop them here after warming the cache above). Pagination
+                // continues via the server cursor regardless of how many files
+                // a page yields.
+                val files = allItems.filter { it.type != FileType.FOLDER }
                 LoadResult.Page(
-                    data = items,
+                    data = files,
                     prevKey = null, // forward-only cursor pagination
                     nextKey = if (page.hasMore) page.nextCursor else null,
                 )
