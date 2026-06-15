@@ -17,10 +17,13 @@ import com.plcoding.foldio.upload.domain.SourceFile
 import com.plcoding.foldio.upload.domain.SourceFileFactory
 import com.plcoding.foldio.upload.domain.UploadError
 import com.plcoding.foldio.upload.domain.UploadProgress
+import com.plcoding.foldio.upload.domain.UploadActivityStatus
 import com.plcoding.foldio.upload.domain.UploadRepository
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.flow
 import kotlin.time.Instant
 
@@ -140,6 +143,14 @@ internal class FakeUploadRepository : UploadRepository {
     }
 
     override fun observeProgress(correlationId: String): Flow<UploadProgress> = flow { /* no-op */ }
+
+    // #280 — per-fileId upload-activity feed driving the in-row badge. Tests
+    // push a map via [emitUploadActivity]; the default empty map means "no
+    // existing-file upload in flight" (matches the prod default).
+    private val uploadActivity = MutableStateFlow<Map<String, UploadActivityStatus>>(emptyMap())
+    fun emitUploadActivity(activity: Map<String, UploadActivityStatus>) { uploadActivity.value = activity }
+    override fun observeUploadsByFileId(): Flow<Map<String, UploadActivityStatus>> =
+        uploadActivity.asStateFlow()
 
     data class UploadCall(
         val displayName: String,

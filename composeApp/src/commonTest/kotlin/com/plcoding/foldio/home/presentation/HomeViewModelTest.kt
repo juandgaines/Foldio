@@ -1285,6 +1285,8 @@ internal fun homeVm(
         com.plcoding.foldio.conflicts.presentation.fakes.FakeConflictRepository(),
     chooserActivityCoordinator: com.plcoding.foldio.auth.domain.ChooserActivityCoordinator =
         com.plcoding.foldio.auth.domain.ChooserActivityCoordinator(),
+    uploadRepository: com.plcoding.foldio.upload.domain.UploadRepository =
+        com.plcoding.foldio.filemanagement.presentation.browser.FakeUploadRepository(),
 ): HomeViewModel = HomeViewModel(
     homeRepository = homeRepository,
     networkObserver = networkObserver,
@@ -1296,4 +1298,5 @@ internal fun homeVm(
     externalEditor = externalEditor,
     conflictRepository = conflictRepository,
     chooserActivityCoordinator = chooserActivityCoordinator,
+    uploadRepository = uploadRepository,
 )
