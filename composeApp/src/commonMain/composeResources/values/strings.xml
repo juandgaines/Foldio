@@ -849,4 +849,32 @@
     <string name="external_view_failed">Couldn't open %1$s.</string>
     <string name="external_view_offline_unavailable">Connect to view this file.</string>
     <string name="external_download_failed">Couldn't download %1$s.</string>
+
+    <!-- Quota-exceeded upload recovery (#299). All copy bare-apostrophe (not \') per
+         cmp-resources rule. -->
+    <!-- Storage-full dialog -->
+    <string name="quota_storage_full_title">Storage full</string>
+    <string name="quota_storage_full_body">You're out of space. Uploads still running on your other devices are holding it — cancel them or free up space, then try again.</string>
+    <string name="quota_storage_full_usage">%1$s of %2$s used</string>
+    <string name="quota_storage_full_primary">Review active uploads</string>
+    <string name="quota_storage_full_secondary">Free up space</string>
+    <string name="quota_storage_full_icon_a11y">Storage full</string>
+    <string name="quota_dialog_close_a11y">Close</string>
+    <!-- Active-uploads sheet -->
+    <string name="quota_active_uploads_title">Active uploads</string>
+    <string name="quota_active_uploads_device_count">%1$d devices</string>
+    <string name="quota_active_uploads_cancel_all">Cancel all uploads</string>
+    <string name="quota_session_row_cancel_a11y">Cancel upload on %1$s</string>
+    <string name="quota_session_row_queued">Queued</string>
+    <!-- Confirm dialogs (rendered by the VM slice via FoldioDialog) -->
+    <string name="quota_cancel_one_title">Cancel upload on %1$s?</string>
+    <string name="quota_cancel_one_body">This upload (%1$s) will stop. You can start it again later from that device.</string>
+    <string name="quota_cancel_one_confirm">Cancel upload</string>
+    <string name="quota_cancel_all_title">Cancel all uploads?</string>
+    <string name="quota_cancel_all_body">%1$d uploads on your other devices will stop. You can start them again later.</string>
+    <string name="quota_cancel_all_confirm">Cancel all</string>
+    <string name="quota_cancel_keep">Keep uploading</string>
+    <!-- Result snackbars -->
+    <string name="quota_cancel_success">All active uploads cancelled</string>
+    <string name="quota_cancel_error">Couldn't cancel uploads</string>
 </resources>
