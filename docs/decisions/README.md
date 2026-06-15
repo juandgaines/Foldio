@@ -15,6 +15,7 @@ Numbered records of significant technical decisions. Read when you need to under
 | [007](007-session-storage-encryption-asymmetry.md) | Session blob: Android wraps in `CryptoProvider`, iOS writes straight to Keychain | Accepted | 015 |
 | [016](016-upload-progress-aggregators.md) | Two upload-progress aggregators (batch vs sync); in-flight progress is local-only | Accepted | 003, 006 |
 | [030](030-ios-external-edit.md) | iOS External-Edit: QuickLook view + share-sheet open-with now; File Provider extension for true write-back later | Accepted | 004, 005, 007, 015 |
+| [031](031-quota-exceeded-upload-recovery.md) | Quota-exceeded upload recovery: terminal 409, global overlay, full-`cancel()` teardown, optimistic-removal, fresh-VM, defensive SSE | Accepted | 003, 009, 014 |
 
 > Note: this table is not exhaustive — ADRs 008–015 exist as files but predate a maintained index. See the `docs/decisions/` directory listing for the full set.
 
