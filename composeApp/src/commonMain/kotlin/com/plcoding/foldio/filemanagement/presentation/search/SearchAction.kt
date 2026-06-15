@@ -5,6 +5,12 @@ import com.plcoding.foldio.filemanagement.domain.Item
 sealed interface SearchAction {
     data class OnQueryChange(val query: String) : SearchAction
     data object ClearQuery : SearchAction
+    /**
+     * User tapped a search-result row. Navigates to the item and persists the
+     * active query to recent searches — tapping a result is a "commit" signal
+     * in this search-as-you-type screen, so it seeds recents even when the user
+     * never pressed the IME Search key (see [SubmitQuery]).
+     */
     data class OnResultClick(val item: Item) : SearchAction
     data class SetScope(val scope: SearchScope) : SearchAction
     data object GoBack : SearchAction

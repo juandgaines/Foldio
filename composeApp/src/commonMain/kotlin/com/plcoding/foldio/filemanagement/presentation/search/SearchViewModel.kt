@@ -137,7 +137,13 @@ class SearchViewModel(
                 _state.update { it.copy(query = "") }
             }
             is SearchAction.OnResultClick -> {
+                // Search-as-you-type: tapping a result is a real "commit"
+                // signal, so seed the recents list here too — most users never
+                // press the IME Search key, so SubmitQuery alone left the
+                // recents table permanently empty. Mirrors the SubmitQuery path.
+                val trimmed = _state.value.query.trim()
                 viewModelScope.launch {
+                    if (trimmed.isNotEmpty()) recentSearchesRepository.save(trimmed)
                     eventChannel.send(
                         SearchEvent.NavigateToItem(
                             itemId = action.item.id,
