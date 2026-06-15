@@ -715,6 +715,8 @@
     <string name="offline_files_available">Available offline</string>
     <string name="offline_files_badge_a11y">Downloaded and available offline</string>
     <string name="offline_files_row_a11y">%1$s, %2$s, available offline</string>
+    <!-- #163: chip on an offline row whose pinned copy is behind the current version. -->
+    <string name="offline_files_older_version">Older version</string>
     <string name="offline_files_remove">Remove download</string>
     <string name="offline_files_remove_a11y">Remove offline copy of %1$s</string>
     <string name="offline_files_actions_a11y">Actions for %1$s</string>
