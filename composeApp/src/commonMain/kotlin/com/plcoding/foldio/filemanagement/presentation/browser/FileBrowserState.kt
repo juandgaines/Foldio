@@ -10,6 +10,7 @@ import com.plcoding.foldio.filemanagement.domain.SortBy
 import com.plcoding.foldio.filemanagement.domain.SortOrder
 import com.plcoding.foldio.core.domain.storage.StorageUsage
 import com.plcoding.foldio.sync.domain.SyncStatus
+import com.plcoding.foldio.upload.domain.QuotaDetails
 
 /**
  * File browser state. The item list is NOT part of state — it is a
@@ -63,6 +64,13 @@ data class FileBrowserState(
      * `selectedIds` itself stays untouched (selection survives a cancel).
      */
     val showBatchMovePickerForIds: List<String>? = null,
+    /**
+     * #299 — when non-null the quota-exceeded recovery overlay (storage-full
+     * dialog → active-uploads sheet) is shown over the browser. Set when a
+     * foreground upload fails with `409 STORAGE_QUOTA_EXCEEDED` carrying
+     * `details`. See [QuotaRecoveryRequest].
+     */
+    val quotaRecovery: QuotaRecoveryRequest? = null,
     val dialogError: UiText? = null,
     val isDialogLoading: Boolean = false,
     /**
@@ -277,6 +285,17 @@ data class FileBrowserState(
 data class UploadAttempt(
     val picked: PickedFile,
     val parentId: String?,
+)
+
+/**
+ * #299 — a pending quota-recovery overlay request. [token] is a per-open
+ * monotonic id so [com.plcoding.foldio.quotarecovery.presentation.QuotaRecoveryOverlay]
+ * gives the flow a **fresh** ViewModel each time, even when two consecutive
+ * `409`s carry byte-identical [details] (the host keys `koinViewModel` on it).
+ */
+data class QuotaRecoveryRequest(
+    val details: QuotaDetails,
+    val token: Long,
 )
 
 /**

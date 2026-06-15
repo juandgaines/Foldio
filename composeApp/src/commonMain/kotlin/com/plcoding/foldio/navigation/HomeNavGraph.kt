@@ -63,6 +63,7 @@ import com.plcoding.foldio.filemanagement.presentation.browser.FileBrowserUpload
 import com.plcoding.foldio.filemanagement.presentation.browser.FileBrowserViewModel
 import com.plcoding.foldio.filemanagement.presentation.browser.BatchMovePickerDialogHost
 import com.plcoding.foldio.filemanagement.presentation.browser.MovePickerDialogHost
+import com.plcoding.foldio.quotarecovery.presentation.QuotaRecoveryOverlay
 import com.plcoding.foldio.filemanagement.presentation.recents.RecentsEvent
 import com.plcoding.foldio.filemanagement.presentation.recents.RecentsScreen
 import com.plcoding.foldio.filemanagement.presentation.recents.RecentsViewModel
@@ -581,6 +582,18 @@ fun NavGraphBuilder.homeNavGraph(navController: NavController) {
             state.showBatchMovePickerForIds?.let { ids ->
                 BatchMovePickerDialogHost(
                     itemIds = ids,
+                    onAction = viewModel::onAction,
+                )
+            }
+
+            // #299: quota-exceeded recovery overlay (storage-full dialog →
+            // active-uploads sheet). Mounted at the NavGraph layer like the
+            // Move hosts so its Koin-scoped VM + the shared snackbar host are
+            // available; keyed on the open token so each 409 gets a fresh VM.
+            state.quotaRecovery?.let { request ->
+                QuotaRecoveryOverlay(
+                    request = request,
+                    snackbarHostState = snackbarHostState,
                     onAction = viewModel::onAction,
                 )
             }

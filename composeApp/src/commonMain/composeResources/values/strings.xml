@@ -866,9 +866,16 @@
     <string name="quota_active_uploads_cancel_all">Cancel all uploads</string>
     <string name="quota_session_row_cancel_a11y">Cancel upload on %1$s</string>
     <string name="quota_session_row_queued">Queued</string>
+    <!-- Row subtitle: "{count} files · {size} · 60%" / "… · Queued". `%%` renders one literal percent. -->
+    <string name="quota_session_subtitle_progress">%1$d files · %2$s · %3$d%%</string>
+    <string name="quota_session_subtitle_queued">%1$d files · %2$s · Queued</string>
+    <!-- Fallback label for sessions the server has no device name for. -->
+    <string name="quota_unknown_device">Other device</string>
     <!-- Confirm dialogs (rendered by the VM slice via FoldioDialog) -->
     <string name="quota_cancel_one_title">Cancel upload on %1$s?</string>
     <string name="quota_cancel_one_body">This upload (%1$s) will stop. You can start it again later from that device.</string>
+    <!-- Short descriptor woven into quota_cancel_one_body: "{count} files · {size}". -->
+    <string name="quota_cancel_one_descriptor">%1$d files · %2$s</string>
     <string name="quota_cancel_one_confirm">Cancel upload</string>
     <string name="quota_cancel_all_title">Cancel all uploads?</string>
     <string name="quota_cancel_all_body">%1$d uploads on your other devices will stop. You can start them again later.</string>
