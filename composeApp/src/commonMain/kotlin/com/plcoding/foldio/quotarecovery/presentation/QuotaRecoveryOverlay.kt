@@ -89,7 +89,12 @@ fun QuotaRecoveryOverlay(
     onAction: (FileBrowserAction) -> Unit,
 ) {
     key(request.token) {
+        // Explicit per-open key so the ViewModelStore hands back a FRESH VM for
+        // each 409 — without it koinViewModel resolves by type and replays the
+        // previous instance (stale uploads list / step), so the sheet would
+        // "stick with the previous" data and skip the GET /uploads re-fetch.
         val viewModel = koinViewModel<QuotaRecoveryViewModel>(
+            key = "quota-recovery-${request.token}",
             parameters = { parametersOf(request.details) },
         )
         val state by viewModel.state.collectAsStateWithLifecycle()

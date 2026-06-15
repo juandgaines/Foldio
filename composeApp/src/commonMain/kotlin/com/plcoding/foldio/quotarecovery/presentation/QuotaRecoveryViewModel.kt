@@ -112,19 +112,38 @@ class QuotaRecoveryViewModel(
                     }
                 }
             }.awaitAll().any { it }
-            _state.update { it.copy(isCancelling = false, confirm = null) }
-            dispatch(
-                QuotaRecoveryEvent.ShowSnackbar(
-                    message = UiText.Resource(
-                        if (anyFailure) Res.string.quota_cancel_error else Res.string.quota_cancel_success,
+            // Refresh the list by OPTIMISTICALLY dropping the cancelled rows —
+            // cancel() stopped them locally regardless of the server leg, so a
+            // dead-S3 session (DELETE 500) no longer sticks in the sheet. We do
+            // NOT re-fetch: GET /uploads can still echo a server-orphaned
+            // session, which is exactly the "stuck download" we're removing.
+            val cancelled = ids.toSet()
+            val remaining = _state.value.uploads.filterNot { it.uploadId in cancelled }
+            _state.update {
+                it.copy(isCancelling = false, confirm = null, uploads = remaining)
+            }
+            when {
+                // Surface failures so the user knows the server leg had trouble.
+                anyFailure -> dispatch(
+                    QuotaRecoveryEvent.ShowSnackbar(
+                        message = UiText.Resource(Res.string.quota_cancel_error),
+                        kind = FoldioSnackbarKind.ERROR,
                     ),
-                    kind = if (anyFailure) FoldioSnackbarKind.ERROR else FoldioSnackbarKind.SUCCESS,
-                ),
-            )
-            // Always close the whole overlay after a confirmed cancel (success
-            // OR error) so the dialog + sheet dismiss and the snackbar is
-            // visible — the user re-triggers the upload to reclaim if needed.
-            dispatch(QuotaRecoveryEvent.Close)
+                )
+                // Only announce success once the whole list is cleared (the
+                // overlay closes, so the snackbar is unobstructed). For a
+                // single cancel with rows remaining, the row vanishing from the
+                // refreshed list IS the feedback and the sheet stays open.
+                remaining.isEmpty() -> dispatch(
+                    QuotaRecoveryEvent.ShowSnackbar(
+                        message = UiText.Resource(Res.string.quota_cancel_success),
+                        kind = FoldioSnackbarKind.SUCCESS,
+                    ),
+                )
+            }
+            // Close only when nothing is left to reclaim; otherwise stay on the
+            // refreshed sheet so the user can cancel more.
+            if (remaining.isEmpty()) dispatch(QuotaRecoveryEvent.Close)
         }
     }
 

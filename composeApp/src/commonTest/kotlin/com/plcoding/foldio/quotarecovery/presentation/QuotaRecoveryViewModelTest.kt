@@ -18,6 +18,7 @@ import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -135,6 +136,36 @@ class QuotaRecoveryViewModelTest {
             )
             // Always closes the whole overlay after a confirmed cancel.
             assertTrue(events.any { it == QuotaRecoveryEvent.Close })
+            collector.cancel()
+        }
+
+    @Test
+    fun confirmCancelOne_withOthersRemaining_dropsRowAndKeepsSheetOpen() =
+        runTest(dispatcher) {
+            repo.listActiveUploadsHandler = {
+                com.plcoding.foldio.core.domain.util.Result.Success(
+                    listOf(
+                        upload("a", "MacBook Pro", size = 100, lastChunk = 1, total = 5),
+                        upload("c", "Pixel 8", size = 80, lastChunk = 0, total = 4),
+                    ),
+                )
+            }
+            val viewModel = vm()
+            val events = mutableListOf<QuotaRecoveryEvent>()
+            val collector = launch { viewModel.events.toList(events) }
+
+            viewModel.onAction(QuotaRecoveryAction.ReviewActiveUploads)
+            advanceUntilIdle()
+            val first = viewModel.state.value.uploads.first { it.uploadId == "a" }
+            viewModel.onAction(QuotaRecoveryAction.CancelUpload(first))
+            viewModel.onAction(QuotaRecoveryAction.ConfirmCancel)
+            advanceUntilIdle()
+
+            // Cancelled row is dropped (list refreshed); the other stays.
+            assertEquals(listOf("c"), viewModel.state.value.uploads.map { it.uploadId })
+            // Sheet stays open — no Close, no premature "all cancelled" snackbar.
+            assertFalse(events.any { it == QuotaRecoveryEvent.Close })
+            assertFalse(events.any { it is QuotaRecoveryEvent.ShowSnackbar })
             collector.cancel()
         }
 
