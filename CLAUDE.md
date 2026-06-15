@@ -206,10 +206,10 @@ Both share `team-protocol.md`, `scope-boundaries.md`, and `git-flow.md` (which l
 | Task | File | Blocker |
 |------|------|---------|
 | Auth design follow-ups: password-change confirm screen (no Figma frame), deep-link host/path mismatch (#247), iOS AppIcon rebrand. (A–E Figma reconciliation batch shipped 2026-06-11.) | `docs/design-cache/auth-figma-pending-tasks.md` | Figma authoring / product approval (#247 is functional) |
-| Provide light/dark variants for extended colors (success, warning, offline) | `docs/design-cache/extended-colors-pending-task.md` | Designer input needed |
+| Provide light/dark variants for extended colors (success, warning, offline, `fileKind*`). (#307 landed light `surfaceElevated`/`outlineSubtle` so storage/breakdown cards are legible in light mode; the rest still need Figma light values.) | `docs/design-cache/extended-colors-pending-task.md` | Designer input needed |
 | Add `snackbar / Kind=Progress` Figma variant (in-app upload progress); needed for R5.2b background uploads | `docs/design-cache/r5-2a-pending-tasks.md` | Figma edit access for `juandavidgaines@gmail.com` |
 | Normalise `FoldioSnackbar` icon glyphs to match Figma (`check_circle`, `cancel`) — MINOR DS polish | `docs/design-cache/r5-2a-pending-tasks.md` | None — single-line code change |
-| Home design follow-ups: error-banner X-glyph, offline-banner color, empty-state CTA + "Available offline" Figma frames; open decisions (empty-Home breakdown card, `extended.offline` #66); goldens. (Reconciliation #250/#251/#254 shipped 2026-06-11.) | `docs/design-cache/home-figma-pending-tasks.md` | Figma edit access for `juandavidgaines@gmail.com` |
+| Home design follow-ups: error-banner X-glyph, offline-banner color, empty-state CTA + "Available offline" Figma frames; open decisions (empty-Home breakdown card, `extended.offline` #66, light-theme extended colors); goldens. (Reconciliation #250/#251/#254 shipped 2026-06-11; Home/Files-parity batch — inline actions, nav fix, Reserved breakdown row [Figma 2688:14610], animated arc, branded snackbars, light-mode card tokens — #307 shipped 2026-06-15.) | `docs/design-cache/home-figma-pending-tasks.md` | Figma edit access for `juandavidgaines@gmail.com` |
 
 ## Cross-Cutting Requirements
 
