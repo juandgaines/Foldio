@@ -6,6 +6,8 @@
 
 > **Note (2026-05-11):** Dark-only this iteration — see auto-memory `feedback_dark_only_this_iteration.md`. Light variants are NOT blocking R3+. Keep this task open for when light theme returns.
 
+> **Update (2026-06-15, #307):** Partial light-mode unblock. `LightExtendedColors` previously reused the **dark** `surfaceElevated` (`#151518`) and `outlineSubtle` (`#2A2A30`), so in light mode the storage card, storage-breakdown card, and Home empty-state cards painted a near-black fill under dark `onSurface` text → **illegible (dark-on-dark)**. #307 split these into real light values: `surfaceElevated = #FFFFFF` (white card on the `#F8F8FA` page) + `outlineSubtle = #E4E4EA` (hairline); dark keeps its values via renamed `*Dark` constants. **Still pending designer:** Figma-confirmed light values for these two **and** the rest of the dark-only extended tokens (`fileKind*`, plus the `success`/`warning`/`offline` below). Tracked on the Home side as item 10 in `home-figma-pending-tasks.md`.
+
 ---
 
 ## Problem

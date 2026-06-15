@@ -6,6 +6,14 @@
 **Designer:** No design cache for Home exists yet — this is reconnaissance only. Full per-state cache + screenshots will be Phase 0c after net-new DS atoms (item #1 below) ship.
 **Scope:** Dark-mode only (per `feedback_dark_only_this_iteration`).
 
+> **Currency note (2026-06-15):** point-in-time W4.5 recon — several "net-new / No"
+> rows below have since shipped. The **storage-breakdown card** is implemented as
+> `FoldioStorageBreakdownCard` (Option B sibling component) with per-`FileKind`
+> rows + a **Version history** footer and, as of #307, an amber **Reserved** footer
+> row (`reservedBytes`); the storage donut now animates. Light-mode legibility of
+> these cards was fixed in #307. Active pending work lives in
+> `home-figma-pending-tasks.md`.
+
 ---
 
 ## Verification
