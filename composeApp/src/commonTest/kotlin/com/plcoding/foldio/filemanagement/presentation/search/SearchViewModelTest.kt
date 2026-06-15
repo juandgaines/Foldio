@@ -9,6 +9,7 @@ import com.plcoding.foldio.filemanagement.domain.BatchOperationHandle
 import com.plcoding.foldio.filemanagement.domain.BatchOperationStatus
 import com.plcoding.foldio.filemanagement.domain.FileKind
 import com.plcoding.foldio.filemanagement.domain.FileRepository
+import com.plcoding.foldio.filemanagement.domain.FileType
 import com.plcoding.foldio.filemanagement.domain.Item
 import com.plcoding.foldio.filemanagement.domain.ItemPathResolver
 import com.plcoding.foldio.filemanagement.domain.PaginatedItems
@@ -200,6 +201,21 @@ class SearchViewModelTest {
     }
 
     @Test
+    fun `OnResultClick persists the active trimmed query to recents`() = runTest(dispatcher) {
+        // Regression for the empty-recents bug: search-as-you-type users tap a
+        // result without ever pressing the IME Search key, so the recents table
+        // stayed permanently empty. Tapping a result must seed recents too.
+        val recents = RecordingRecentSearchesRepository()
+        val (vm, _) = viewModel(recentSearchesRepository = recents)
+
+        vm.onAction(SearchAction.OnQueryChange("  quarterly  "))
+        vm.onAction(SearchAction.OnResultClick(searchResultItem(id = "item-1", parentId = "folder-1")))
+        dispatcher.scheduler.advanceUntilIdle()
+
+        assertEquals(listOf("quarterly"), recents.saved)
+    }
+
+    @Test
     fun `PickRecent populates query and re-saves to bump lastUsedAt`() = runTest(dispatcher) {
         val recents = RecordingRecentSearchesRepository()
         val (vm, _) = viewModel(recentSearchesRepository = recents)
@@ -256,6 +272,19 @@ class SearchViewModelTest {
 }
 
 // region Test doubles -----------------------------------------------------------
+
+@OptIn(kotlin.time.ExperimentalTime::class)
+private fun searchResultItem(id: String, parentId: String?): Item = Item(
+    id = id,
+    name = "result",
+    type = FileType.REGULAR,
+    parentId = parentId,
+    mimeType = null,
+    sizeBytes = null,
+    currentVersionId = null,
+    createdAt = kotlin.time.Instant.fromEpochMilliseconds(0),
+    updatedAt = kotlin.time.Instant.fromEpochMilliseconds(0),
+)
 
 private class FakeItemPathResolver : ItemPathResolver {
     override suspend fun resolve(itemId: String): String = ItemPathResolver.ROOT_LABEL
