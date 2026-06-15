@@ -78,6 +78,8 @@ class RecentsViewModelTest {
             com.plcoding.foldio.filemanagement.domain.clipboard.InMemoryCopyClipboard(),
         externalEditor: com.plcoding.foldio.externaledit.fakes.FakeExternalEditor =
             com.plcoding.foldio.externaledit.fakes.FakeExternalEditor(),
+        uploadRepository: com.plcoding.foldio.filemanagement.presentation.browser.FakeUploadRepository =
+            com.plcoding.foldio.filemanagement.presentation.browser.FakeUploadRepository(),
     ): Triple<RecentsViewModel, RecordingFileRepository, FakeDownloadRepositoryForRecents> {
         val vm = RecentsViewModel(
             fileRepository = repository,
@@ -87,6 +89,7 @@ class RecentsViewModelTest {
             externalEditor = externalEditor,
             conflictRepository = com.plcoding.foldio.conflicts.presentation.fakes.FakeConflictRepository(),
             chooserActivityCoordinator = com.plcoding.foldio.auth.domain.ChooserActivityCoordinator(),
+            uploadRepository = uploadRepository,
         )
         return Triple(vm, repository, downloadRepository)
     }
@@ -127,6 +130,7 @@ class RecentsViewModelTest {
             externalEditor = fakeEditor,
             conflictRepository = com.plcoding.foldio.conflicts.presentation.fakes.FakeConflictRepository(),
             chooserActivityCoordinator = com.plcoding.foldio.auth.domain.ChooserActivityCoordinator(),
+            uploadRepository = com.plcoding.foldio.filemanagement.presentation.browser.FakeUploadRepository(),
         )
         val item = sampleItem(id = "id-1", parentId = "folder-abc")
 
@@ -158,6 +162,7 @@ class RecentsViewModelTest {
             externalEditor = fakeEditor,
             conflictRepository = com.plcoding.foldio.conflicts.presentation.fakes.FakeConflictRepository(),
             chooserActivityCoordinator = com.plcoding.foldio.auth.domain.ChooserActivityCoordinator(),
+            uploadRepository = com.plcoding.foldio.filemanagement.presentation.browser.FakeUploadRepository(),
         )
         val folder = sampleItem(
             id = "folder-1",
@@ -385,6 +390,31 @@ class RecentsViewModelTest {
     }
 
     @Test
+    fun `a new-version upload of an existing file maps the row to an upload badge`() = runTest(dispatcher) {
+        // #280 — uploading a new version of an already-listed file shows in-row
+        // activity. observeUploadsByFileId feeds the badge map; Uploading → the
+        // UPLOADING badge, a failure → ERROR, and clearing drops the badge.
+        val uploads = com.plcoding.foldio.filemanagement.presentation.browser.FakeUploadRepository()
+        val (vm, _, _) = viewModel(uploadRepository = uploads)
+        vm.onStart()
+        dispatcher.scheduler.advanceUntilIdle()
+
+        assertEquals(null, vm.state.value.syncStatusByItemId["i1"])
+
+        uploads.emitUploadActivity(mapOf("i1" to com.plcoding.foldio.upload.domain.UploadActivityStatus.Uploading))
+        dispatcher.scheduler.advanceUntilIdle()
+        assertEquals(ItemSyncStatus.UPLOADING, vm.state.value.syncStatusByItemId["i1"])
+
+        uploads.emitUploadActivity(mapOf("i1" to com.plcoding.foldio.upload.domain.UploadActivityStatus.Failed))
+        dispatcher.scheduler.advanceUntilIdle()
+        assertEquals(ItemSyncStatus.ERROR, vm.state.value.syncStatusByItemId["i1"])
+
+        uploads.emitUploadActivity(emptyMap())
+        dispatcher.scheduler.advanceUntilIdle()
+        assertEquals(null, vm.state.value.syncStatusByItemId["i1"])
+    }
+
+    @Test
     fun `OnItemShowVersionsClick emits NavigateToVersions for a file`() = runTest(dispatcher) {
         val item = sampleItem(id = "i1", parentId = "p1")
         val (vm, _, _) = viewModel()
@@ -433,6 +463,9 @@ class RecentsViewModelTest {
     fun `isOffline mirrors network observer transitions`() = runTest(dispatcher) {
         val observer = FakeNetworkObserver(initial = true)
         val (vm, _, _) = viewModel(networkObserver = observer)
+        // onStart() is what subscribes the network observer (matches the screen
+        // contract); without it isOffline never tracks the observer transitions.
+        vm.onStart()
         dispatcher.scheduler.advanceUntilIdle()
         assertEquals(false, vm.state.value.isOffline)
 

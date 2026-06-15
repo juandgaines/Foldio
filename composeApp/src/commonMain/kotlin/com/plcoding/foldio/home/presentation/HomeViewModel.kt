@@ -12,6 +12,8 @@ import com.plcoding.foldio.core.presentation.util.buildItemSyncStatusMap
 import com.plcoding.foldio.core.presentation.util.toDownloadFacet
 import com.plcoding.foldio.core.presentation.util.toUiText
 import com.plcoding.foldio.downloads.domain.DownloadRepository
+import com.plcoding.foldio.upload.domain.UploadActivityStatus
+import com.plcoding.foldio.upload.domain.UploadRepository
 import com.plcoding.foldio.downloads.domain.DownloadState
 import com.plcoding.foldio.externaledit.domain.DownloadLaunchResult
 import com.plcoding.foldio.externaledit.domain.EditLaunchResult
@@ -88,6 +90,8 @@ class HomeViewModel(
      * the auto-lock re-lock for that round-trip (one-shot clear on return).
      */
     private val chooserActivityCoordinator: com.plcoding.foldio.auth.domain.ChooserActivityCoordinator,
+    // #280: new-version uploads of existing files → Uploading / Failed badge on the row.
+    private val uploadRepository: UploadRepository,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(HomeState())
@@ -672,7 +676,9 @@ class HomeViewModel(
             // #281: pinned files refreshing to a new version — their `downloads`
             // row stays COMPLETED, so this is the only source that sees the refresh.
             downloadRepository.observeRefreshingFileIds(),
-        ) { offlineItems, downloads, conflicts, refreshingIds ->
+            // #280: new-version uploads of existing files → Uploading / Failed badge.
+            uploadRepository.observeUploadsByFileId(),
+        ) { offlineItems, downloads, conflicts, refreshingIds, uploadActivity ->
             // #274 review — the badge-priority projection lives in ONE place
             // ([buildItemSyncStatusMap]); this VM keeps only the thin repo wiring.
             buildItemSyncStatusMap(
@@ -680,6 +686,8 @@ class HomeViewModel(
                 downloadFacetById = downloads.associate { it.fileId to it.state.toDownloadFacet() },
                 conflictFileIds = conflicts.map { it.fileId }.toSet(),
                 refreshingFileIds = refreshingIds,
+                uploadingFileIds = uploadActivity.filterValues { it == UploadActivityStatus.Uploading }.keys,
+                failedUploadFileIds = uploadActivity.filterValues { it == UploadActivityStatus.Failed }.keys,
             )
         }
             .onEach { map -> _state.update { it.copy(syncStatusByItemId = map) } }
