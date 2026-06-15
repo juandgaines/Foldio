@@ -194,6 +194,8 @@ Both share `team-protocol.md`, `scope-boundaries.md`, and `git-flow.md` (which l
 | Edge cases | https://www.figma.com/design/p3GmbWG5ZFgHFM4BzXHzCw/Foldio?node-id=1578-8774 | `1578:8774` |
 | Settings | https://www.figma.com/design/p3GmbWG5ZFgHFM4BzXHzCw/Foldio?node-id=1597-9656 | `1597:9656` |
 | Opening files | https://www.figma.com/design/p3GmbWG5ZFgHFM4BzXHzCw/Foldio?node-id=2082-13333 | `2082:13333` |
+| Quota recovery (upload) | https://www.figma.com/design/p3GmbWG5ZFgHFM4BzXHzCw/Foldio?node-id=2652-14715 | `2652:14715` |
+| Quota error snackbar | https://www.figma.com/design/p3GmbWG5ZFgHFM4BzXHzCw/Foldio?node-id=2652-14768 | `2652:14768` |
 
 **DS components is the source of truth** — when a screen-level mock and the DS component disagree, the DS node wins. Re-implement / update components against the DS section before re-doing feature screens.
 

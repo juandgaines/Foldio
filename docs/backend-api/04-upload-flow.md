@@ -81,7 +81,8 @@ Create an upload session. The client commits to the chunk plan (`chunkSize`, `ch
   "expectedCiphertextSha256": "abcdef1234567890…",
   "wrappedDek": "<base64 AES-GCM wrap of the per-version DEK under the user's masterKey>",
   "baseVersionId": null,
-  "overwrite": false
+  "overwrite": false,
+  "deviceName": "iPhone 15"
 }
 ```
 
@@ -99,6 +100,7 @@ Create an upload session. The client commits to the chunk plan (`chunkSize`, `ch
 | `wrappedDek` | String | **Yes** | Base64-encoded AES-GCM ciphertext (`nonce ‖ ct ‖ tag`) of the per-version DEK under the user's masterKey. Regex `^[A-Za-z0-9+/]+={0,2}$`, ≤ 512 chars (~80 typical). Server stores opaquely; never decrypts. Spec 019 / ADR-023. See [Versions](06-versions.md) for how readers consume it. |
 | `baseVersionId` | UUID | No | If set and the target file already has a current version that doesn't match, returns `409 FILE_VERSION_CONFLICT` **before** any S3 work begins (zero-bandwidth conflict check). Ignored when `overwrite` is `true`. |
 | `overwrite` | Boolean | No | Default `false`. When `true`, the server skips OCC checks at **both** initiate and complete and unconditionally advances the file's `currentVersionId` on completion. Use this when the client has detected a conflict and the user explicitly chose to keep their local edits. The client UI should warn before sending — there is no after-the-fact race auditing, so a newer version uploaded by another device between the user's decision and this upload's completion will be silently demoted. See [Conflict Resolution → Resolving a conflict](10-conflict-resolution.md#resolving-a-conflict). |
+| `deviceName` | String | No | Friendly device label (same value sent on `/complete`). Stored on the `upload_sessions` row so `GET /uploads` can show which device started each in-flight upload. Send it so the quota-recovery flow can attribute reserved quota per device. |
 
 #### Per-version DEK note
 
@@ -127,7 +129,10 @@ Server persists `wrappedDek` on the eventual `file_versions` row at `/complete`.
 - `400 FILE_TOO_LARGE` — `fileSize > 1 GB`. `details: { "maxBytes": 1073741824 }`.
 - `409 FILE_VERSION_CONFLICT` — initiate-time OCC failed. `details: { "currentVersionId", "conflictDetected": ConflictDetectedPayload }`. See [Conflict Resolution](10-conflict-resolution.md#conflict-payload).
 - `404 FILE_NOT_FOUND` — `baseVersionId` was supplied (update intent) **and** no file with this `owner + parentId + fileName` exists anymore — i.e. it was **deleted on another device** while this upload was queued. Surfaces the "Deleted Elsewhere" race; the client uses it as a secondary trigger for that conflict. A plain initiate **without** `baseVersionId` is treated as a brand-new file and succeeds (200) instead. See [Conflict Resolution → Deleted Elsewhere](10-conflict-resolution.md#deleted-elsewhere-d2).
-- `409 STORAGE_QUOTA_EXCEEDED`.
+- `409 STORAGE_QUOTA_EXCEEDED` — the upload would exceed the per-user quota. Carries a breakdown so the client can decide *why* it is blocked:
+  `details: { "quotaBytes", "storedBytes", "reservedBytes", "requestedBytes", "reclaimableBytes" }`.
+  - Quota usage = `storedBytes + reservedBytes`, where `reservedBytes` is quota held by **in-flight uploads** (this and other devices). `GET /storage` reports `storedBytes` only, so this 409 body is the authoritative "what's reserved right now."
+  - **Branch on it:** `storedBytes >= quotaBytes` → genuinely full → the user must delete files/versions. Otherwise `reclaimableBytes > 0` → blocked by other in-flight uploads → cancel some (`GET /uploads` → `DELETE /uploads/{id}`) to free space, then retry initiate. See [List active uploads](#list-active-uploads).
 
 ---
 
@@ -276,10 +281,56 @@ If the destination folder (`parentId` at `/initiate`) is deleted while chunks ar
 
 ### DELETE `/uploads/{uploadId}`
 
-Cancel an in-progress session. Aborts the S3 multipart upload.
+Cancel an in-progress session. Aborts the S3 multipart upload, **frees the quota its chunks were reserving immediately**, and emits an `UPLOAD_CANCELLED` SSE event (`reason: "USER_CANCELLED"`) so a different device that started the upload stops cleanly. There is no bulk-cancel endpoint — loop this single `DELETE` to cancel several.
 
 - **Auth:** Required
 - **Status:** `204 No Content`
+
+---
+
+## List active uploads
+
+### GET `/uploads`
+
+List the caller's in-flight upload sessions across all their devices. Used by the quota-recovery flow to let the user reclaim reserved quota when an initiate hits `409 STORAGE_QUOTA_EXCEEDED` with `reclaimableBytes > 0`.
+
+- **Auth:** Required
+- **Status:** `200 OK`
+
+**Response:** `ActiveUploadDto[]`
+
+```json
+[
+  {
+    "uploadId": "uuid",
+    "fileName": "report.pdf",
+    "deviceName": "MacBook Pro",
+    "plaintextSize": 52428800,
+    "reservedBytes": 52428872,
+    "status": "IN_PROGRESS",
+    "parentId": "uuid-or-null",
+    "lastSuccessfulChunk": 6,
+    "totalChunks": 10,
+    "createdAt": "2026-06-14T10:00:00Z",
+    "expiresAt": "2026-06-14T11:00:00Z"
+  }
+]
+```
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `uploadId` | UUID | Session id; pass to `DELETE /uploads/{id}` to cancel. |
+| `fileName` | String | |
+| `deviceName` | String? | Friendly label sent on `/initiate`; `null` for sessions started before this field existed. |
+| `plaintextSize` | Long | Original cleartext byte count. |
+| `reservedBytes` | Long | Quota this session is currently holding (encrypted-envelope size). |
+| `status` | String | `INITIATED` (queued) \| `IN_PROGRESS`. |
+| `parentId` | UUID? | Destination folder; `null` ⇒ root. |
+| `lastSuccessfulChunk` | Int | Highest chunk index the server has accepted (`-1` when none yet). Progress ≈ `(lastSuccessfulChunk + 1) / totalChunks`. |
+| `totalChunks` | Int | |
+| `createdAt` / `expiresAt` | ISO-8601 | |
+
+Clients group rows by `deviceName` for display. The server never auto-cancels — the choice is always the user's.
 
 ---
 

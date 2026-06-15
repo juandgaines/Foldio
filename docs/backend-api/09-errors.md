@@ -90,7 +90,7 @@ The same `conflictDetected` payload is also pushed over SSE as `FILE_VERSION_CON
 | 404 | `NOT_DOWNLOADABLE` | Folder (or item with no associated content). | — |
 | 409 | `FILE_CHECKSUM_MISMATCH` | Declared `fileChecksum` doesn't match the assembled-ciphertext SHA-256. | — |
 | 409 | `WRONG_CHUNK_INDEX` | Out-of-order chunk. | `{ "expectedChunkIndex", "receivedChunkIndex" }` |
-| 409 | `STORAGE_QUOTA_EXCEEDED` | User over quota. | — |
+| 409 | `STORAGE_QUOTA_EXCEEDED` | Upload would exceed the per-user quota (`POST /uploads/initiate`). | `{ "quotaBytes", "storedBytes", "reservedBytes", "requestedBytes", "reclaimableBytes" }` — usage = `storedBytes + reservedBytes`. `storedBytes >= quotaBytes` ⇒ genuinely full (delete files); else `reclaimableBytes > 0` ⇒ cancel in-flight uploads (`GET /uploads`). See [upload flow](04-upload-flow.md#list-active-uploads). |
 | 409 | `SESSION_ALREADY_COMPLETED` | Session has been finalized. | — |
 | 410 | `UPLOAD_SESSION_EXPIRED` | Past 24h. | `{ "uploadId" }` |
 
