@@ -92,15 +92,19 @@ class QuotaRecoveryViewModel(
         }
         viewModelScope.launch {
             _state.update { it.copy(isCancelling = true) }
-            // Cancel in parallel so the wait is bounded by ONE request timeout,
-            // not N×30s (a serial loop over a slow/ngrok-throttled tunnel left
-            // the spinner up for minutes). Each leg is guarded: a per-request
-            // timeout / 4xx maps to "failed" but never aborts the batch; only a
-            // genuine parent-scope cancel (CancellationException) propagates.
+            // Use the full cancel() (not a remote-only DELETE): the sheet lists
+            // THIS device's own in-flight uploads too, so we must stop the
+            // local UploadWorker — otherwise it keeps chunking and the server
+            // DELETE races the S3 multipart (500 S3_ERROR "upload does not
+            // exist"). cancel() tears down the Worker + temp blob + row and is
+            // best-effort on the server leg, so a dead-S3 session still stops
+            // locally. Run in parallel so the wait is bounded by one timeout,
+            // not N×30s over a throttled tunnel; only a genuine parent-scope
+            // CancellationException aborts the batch.
             val anyFailure = ids.map { id ->
                 async {
                     try {
-                        uploadRepository.cancelRemote(id) is Result.Failure
+                        uploadRepository.cancel(id) is Result.Failure
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {

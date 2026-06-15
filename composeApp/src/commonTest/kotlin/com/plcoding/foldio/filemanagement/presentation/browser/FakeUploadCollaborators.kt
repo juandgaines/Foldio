@@ -106,8 +106,15 @@ internal class FakeUploadRepository : UploadRepository {
 
     override suspend fun clearErrorCode(uploadId: String) = Unit
 
-    override suspend fun cancel(uploadId: String): Result<Unit, UploadError> =
-        Result.Success(Unit)
+    // #299 — the quota-recovery flow cancels via cancel() (full local + remote
+    // teardown). Track calls + allow a test to force a failure.
+    val cancelCalls = mutableListOf<String>()
+    var cancelHandler: (String) -> Result<Unit, UploadError> = { Result.Success(Unit) }
+
+    override suspend fun cancel(uploadId: String): Result<Unit, UploadError> {
+        cancelCalls += uploadId
+        return cancelHandler(uploadId)
+    }
 
     // #299 — controllable seams for the quota-recovery flow. Defaults preserve
     // the prior behaviour (empty list / cancel-succeeds) so existing tests are

@@ -126,7 +126,7 @@ class QuotaRecoveryViewModelTest {
             advanceUntilIdle()
 
             // Every session in the batch is cancelled (order-independent: parallel).
-            assertEquals(setOf("a", "c"), repo.cancelRemoteCalls.toSet())
+            assertEquals(setOf("a", "c"), repo.cancelCalls.toSet())
             assertEquals(null, viewModel.state.value.confirm)
             assertTrue(
                 events.any {
@@ -145,7 +145,7 @@ class QuotaRecoveryViewModelTest {
                 listOf(upload("a", "MacBook Pro", size = 100, lastChunk = 1, total = 5)),
             )
         }
-        repo.cancelRemoteHandler = {
+        repo.cancelHandler = {
             com.plcoding.foldio.core.domain.util.Result.Failure(
                 com.plcoding.foldio.upload.domain.UploadError.Network(
                     com.plcoding.foldio.core.domain.util.DataError.Remote.SERVER_ERROR,
