@@ -21,7 +21,7 @@ import com.plcoding.foldio.core.database.pagination.RemoteKeysEntity
         VersionEntity::class,
         EditEnvelopeEntity::class,
     ],
-    version = 15
+    version = 16
 )
 @ConstructedBy(FoldioDatabaseConstructor::class)
 abstract class FoldioDatabase : RoomDatabase() {

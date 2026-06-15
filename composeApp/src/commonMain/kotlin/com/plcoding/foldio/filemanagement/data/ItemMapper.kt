@@ -52,6 +52,9 @@ internal fun Item.toEntity(): ItemEntity = ItemEntity(
     currentVersionId = currentVersionId,
     createdAt = createdAt.toEpochMilliseconds(),
     updatedAt = updatedAt.toEpochMilliseconds(),
+    // Folders are not a FileKind → null; files get the classifier result so
+    // the local (offline) file-type filter can query `kind` directly.
+    kind = if (type == FileType.FOLDER) null else FileKind.fromMimeType(mimeType).wire,
 )
 
 internal fun ItemEntity.toDomain(): Item = Item(

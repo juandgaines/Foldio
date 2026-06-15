@@ -249,21 +249,21 @@ private class FakeItemDao(
 
     // The rest are unused by ItemPathResolver — safe defaults.
 
-    override fun pagingSourceByNameAsc(parentId: String?, filesOnly: Boolean): PagingSource<Int, ItemEntity> =
+    override fun pagingSourceByNameAsc(parentId: String?, filesOnly: Boolean, kindFilter: String?): PagingSource<Int, ItemEntity> =
         unsupported()
-    override fun pagingSourceByNameDesc(parentId: String?, filesOnly: Boolean): PagingSource<Int, ItemEntity> =
+    override fun pagingSourceByNameDesc(parentId: String?, filesOnly: Boolean, kindFilter: String?): PagingSource<Int, ItemEntity> =
         unsupported()
-    override fun pagingSourceByDateAsc(parentId: String?, filesOnly: Boolean): PagingSource<Int, ItemEntity> =
+    override fun pagingSourceByDateAsc(parentId: String?, filesOnly: Boolean, kindFilter: String?): PagingSource<Int, ItemEntity> =
         unsupported()
-    override fun pagingSourceByDateDesc(parentId: String?, filesOnly: Boolean): PagingSource<Int, ItemEntity> =
+    override fun pagingSourceByDateDesc(parentId: String?, filesOnly: Boolean, kindFilter: String?): PagingSource<Int, ItemEntity> =
         unsupported()
-    override fun pagingSourceBySizeAsc(parentId: String?, filesOnly: Boolean): PagingSource<Int, ItemEntity> =
+    override fun pagingSourceBySizeAsc(parentId: String?, filesOnly: Boolean, kindFilter: String?): PagingSource<Int, ItemEntity> =
         unsupported()
-    override fun pagingSourceBySizeDesc(parentId: String?, filesOnly: Boolean): PagingSource<Int, ItemEntity> =
+    override fun pagingSourceBySizeDesc(parentId: String?, filesOnly: Boolean, kindFilter: String?): PagingSource<Int, ItemEntity> =
         unsupported()
-    override fun pagingSourceByTypeAsc(parentId: String?, filesOnly: Boolean): PagingSource<Int, ItemEntity> =
+    override fun pagingSourceByTypeAsc(parentId: String?, filesOnly: Boolean, kindFilter: String?): PagingSource<Int, ItemEntity> =
         unsupported()
-    override fun pagingSourceByTypeDesc(parentId: String?, filesOnly: Boolean): PagingSource<Int, ItemEntity> =
+    override fun pagingSourceByTypeDesc(parentId: String?, filesOnly: Boolean, kindFilter: String?): PagingSource<Int, ItemEntity> =
         unsupported()
 
     override suspend fun getByParentId(parentId: String?): List<ItemEntity> = emptyList()

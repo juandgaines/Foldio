@@ -59,11 +59,12 @@ internal class FileRepositoryImpl(
                 initialLoadSize = PAGE_SIZE * 2,
                 enablePlaceholders = false,
             ),
-            // RemoteMediator is UNCHANGED — the server still returns mixed
-            // folders + files and writes them all to Room. UPG-016 Pattern A
-            // filters at the Room read layer (DAO) so the cache stays
-            // canonical (one row per item) and the rail's separate observer
-            // query keeps working off the same Room state.
+            // The mediator deliberately does NOT pass `kind` to the server: the
+            // main fetch must pull every FileKind so the Room cache stays
+            // canonical (all kinds for a parent). The file-type filter is
+            // applied locally at the DAO read layer (below), which makes it
+            // react instantly + offline. Server-side kind filtering lives in
+            // the dedicated `refreshKind` freshness top-up instead.
             remoteMediator = FilesRemoteMediator(
                 parentId = parentId,
                 filesApiService = filesApiService,
@@ -72,34 +73,32 @@ internal class FileRepositoryImpl(
                 remoteKeysDao = remoteKeysDao,
                 sort = sortBy.wire,
                 order = sortOrder.wire,
-                kind = kindFilter?.wire,
             ),
             pagingSourceFactory = {
-                // Room's @Query SQL is compile-time, so we pick the right
-                // DAO method per (SortBy, SortOrder) instead of building
-                // dynamic ORDER BY. The mediator above clears the cache on
-                // REFRESH (FilesRemoteMediator lines 91-94), so the query
-                // returns only items matching the current sort/filter.
+                // Room's @Query SQL is compile-time, so we pick the right DAO
+                // method per (SortBy, SortOrder) and pass the kind predicate as
+                // a bind param. The cache is canonical (all kinds), so the
+                // predicate alone decides what the current filter shows.
                 when (sortBy) {
                     SortBy.NAME -> if (sortOrder == SortOrder.ASC) {
-                        itemDao.pagingSourceByNameAsc(parentId, filesOnly)
+                        itemDao.pagingSourceByNameAsc(parentId, filesOnly, kindFilter?.wire)
                     } else {
-                        itemDao.pagingSourceByNameDesc(parentId, filesOnly)
+                        itemDao.pagingSourceByNameDesc(parentId, filesOnly, kindFilter?.wire)
                     }
                     SortBy.DATE -> if (sortOrder == SortOrder.ASC) {
-                        itemDao.pagingSourceByDateAsc(parentId, filesOnly)
+                        itemDao.pagingSourceByDateAsc(parentId, filesOnly, kindFilter?.wire)
                     } else {
-                        itemDao.pagingSourceByDateDesc(parentId, filesOnly)
+                        itemDao.pagingSourceByDateDesc(parentId, filesOnly, kindFilter?.wire)
                     }
                     SortBy.SIZE -> if (sortOrder == SortOrder.ASC) {
-                        itemDao.pagingSourceBySizeAsc(parentId, filesOnly)
+                        itemDao.pagingSourceBySizeAsc(parentId, filesOnly, kindFilter?.wire)
                     } else {
-                        itemDao.pagingSourceBySizeDesc(parentId, filesOnly)
+                        itemDao.pagingSourceBySizeDesc(parentId, filesOnly, kindFilter?.wire)
                     }
                     SortBy.TYPE -> if (sortOrder == SortOrder.ASC) {
-                        itemDao.pagingSourceByTypeAsc(parentId, filesOnly)
+                        itemDao.pagingSourceByTypeAsc(parentId, filesOnly, kindFilter?.wire)
                     } else {
-                        itemDao.pagingSourceByTypeDesc(parentId, filesOnly)
+                        itemDao.pagingSourceByTypeDesc(parentId, filesOnly, kindFilter?.wire)
                     }
                 }
             },
@@ -432,6 +431,29 @@ internal class FileRepositoryImpl(
                 }
                 Result.Failure(apiResult.error)
             }
+        }
+    }
+
+    override suspend fun refreshKind(parentId: String?, kind: FileKind): EmptyResult<DataError> {
+        // Server-side filter as a freshness top-up: fetch the first page of this
+        // kind and MERGE (upsert) it into the canonical cache. Crucially we do
+        // NOT clearByParent and do NOT touch remoteKeys — those belong to the
+        // full-folder paging stream — so other kinds and the paging cursor stay
+        // intact. The local DAO predicate then surfaces the freshened rows.
+        return when (
+            val apiResult = filesApiService.getItems(
+                parentId = parentId,
+                cursor = null,
+                limit = PAGE_SIZE,
+                kind = kind.wire,
+            )
+        ) {
+            is Result.Success -> {
+                val entities = apiResult.data.items.map { it.toDomain().toEntity() }
+                itemDao.upsertAll(entities)
+                Result.Success(Unit)
+            }
+            is Result.Failure -> Result.Failure(apiResult.error)
         }
     }
 

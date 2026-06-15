@@ -25,6 +25,11 @@ import com.plcoding.foldio.core.database.ItemEntity
  * Error handling uses Paging 3's own model (`MediatorResult.Error`). We do NOT
  * convert API results to the project's `Result<D, E>` inside paging flows — the
  * UI consumes `LoadState.Error` and Paging surfaces retry for us.
+ *
+ * No `kind` filter is sent: this mediator always fetches the FULL folder so the
+ * Room cache stays canonical (every `FileKind`). The file-type filter is applied
+ * locally by the DAO read query; server-side kind filtering lives in
+ * `FileRepository.refreshKind` (a merge-only freshness top-up).
  */
 @OptIn(ExperimentalPagingApi::class)
 internal class FilesRemoteMediator(
@@ -35,7 +40,6 @@ internal class FilesRemoteMediator(
     private val remoteKeysDao: RemoteKeysDao,
     private val sort: String = "name",
     private val order: String = "asc",
-    private val kind: String? = null,
 ) : RemoteMediator<Int, ItemEntity>() {
 
     override suspend fun initialize(): InitializeAction {
@@ -78,7 +82,6 @@ internal class FilesRemoteMediator(
             limit = state.config.pageSize,
             sort = sort,
             order = order,
-            kind = kind,
         )
 
         return when (apiResult) {

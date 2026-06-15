@@ -2,9 +2,11 @@ package com.plcoding.foldio.filemanagement.data
 
 import com.plcoding.foldio.core.database.ItemEntity
 import com.plcoding.foldio.filemanagement.data.dto.ContentItemDto
+import com.plcoding.foldio.filemanagement.domain.FileKind
 import com.plcoding.foldio.filemanagement.domain.FileType
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 
 /**
  * Covers the type-discriminator parsing contract pinned by UPG-002-006 / -007.
@@ -67,12 +69,38 @@ class ItemMapperTest {
         assertEquals(FileType.REGULAR, item.type)
     }
 
-    private fun sampleDto(type: String) = ContentItemDto(
+    @Test
+    fun `toEntity stores the FileKind computed from a file's mimeType`() {
+        // Backs the local file-type filter: ItemEntity.kind is the persisted
+        // classifier result the DAO predicate filters on.
+        val entity = sampleDto(type = "REGULAR", mimeType = "image/png").toDomain().toEntity()
+
+        assertEquals(FileKind.IMAGE.wire, entity.kind)
+    }
+
+    @Test
+    fun `toEntity leaves kind null for folders`() {
+        // Folders are not a FileKind, so a non-null kindFilter predicate
+        // (kind = :kindFilter) naturally excludes them.
+        val entity = sampleDto(type = "FOLDER", mimeType = null).toDomain().toEntity()
+
+        assertNull(entity.kind)
+    }
+
+    @Test
+    fun `toEntity classifies an unknown file mimeType as OTHER`() {
+        val entity = sampleDto(type = "REGULAR", mimeType = "application/octet-stream")
+            .toDomain().toEntity()
+
+        assertEquals(FileKind.OTHER.wire, entity.kind)
+    }
+
+    private fun sampleDto(type: String, mimeType: String? = null) = ContentItemDto(
         id = "id-1",
         type = type,
         name = "thing",
         parentId = null,
-        mimeType = null,
+        mimeType = mimeType,
         sizeBytes = null,
         currentVersionId = null,
         createdAt = "2026-05-07T10:00:00Z",

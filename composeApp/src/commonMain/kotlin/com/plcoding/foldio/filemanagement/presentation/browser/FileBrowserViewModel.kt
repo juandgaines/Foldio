@@ -502,6 +502,15 @@ class FileBrowserViewModel(
             is FileBrowserAction.SetKindFilter -> {
                 _state.update { it.copy(kindFilter = action.kind) }
                 kindFilterFlow.value = action.kind
+                // The local DAO predicate already makes the filter react
+                // instantly against the canonical cache (offline too). When a
+                // specific kind is picked, also fire a server-side freshness
+                // top-up that MERGES newer items of that kind into the cache —
+                // best-effort: failures (e.g. offline) just leave the cache as
+                // is. "All" (null) needs no top-up (cache is already canonical).
+                action.kind?.let { kind ->
+                    viewModelScope.launch { fileRepository.refreshKind(parentIdFlow.value, kind) }
+                }
             }
             is FileBrowserAction.EnterSelectionMode -> {
                 _state.update {

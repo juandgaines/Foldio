@@ -17,4 +17,65 @@ enum class FileKind(val wire: String) {
     DOCUMENT("DOCUMENT"),
     ARCHIVE("ARCHIVE"),
     OTHER("OTHER"),
+    ;
+
+    companion object {
+        /**
+         * Client-side `mimeType → FileKind` classifier mirroring the backend's
+         * computation (the wire never echoes a per-item `kind`; the server
+         * derives it from `mimeType` — see `docs/backend-api/00-overview.md`).
+         *
+         * We persist the result on `ItemEntity.kind` so the Room paging query
+         * can filter the canonical cache locally (instant + offline) instead of
+         * relying on a server round-trip. Folders are not a `FileKind`, so the
+         * entity mapper stores `null` for them rather than calling this.
+         *
+         * A `null`/blank or unrecognised `mimeType` falls back to [OTHER]; this
+         * function is total (never returns null) for that reason.
+         */
+        fun fromMimeType(mimeType: String?): FileKind {
+            val mime = mimeType?.trim()?.lowercase().orEmpty()
+            if (mime.isEmpty()) return OTHER
+            return when {
+                mime.startsWith("image/") -> IMAGE
+                mime.startsWith("video/") -> VIDEO
+                mime.startsWith("audio/") -> AUDIO
+                mime.startsWith("text/") -> DOCUMENT
+                mime in DOCUMENT_MIMES -> DOCUMENT
+                DOCUMENT_VND_HINTS.any { mime.contains(it) } -> DOCUMENT
+                mime in ARCHIVE_MIMES -> ARCHIVE
+                else -> OTHER
+            }
+        }
+
+        private val DOCUMENT_MIMES = setOf(
+            "application/pdf",
+            "application/rtf",
+            "application/msword",
+            "application/json",
+            "application/xml",
+        )
+
+        // Substrings present in Office Open XML / OpenDocument mime types.
+        private val DOCUMENT_VND_HINTS = listOf(
+            "word",
+            "document",
+            "spreadsheet",
+            "excel",
+            "presentation",
+            "powerpoint",
+            "opendocument",
+        )
+
+        private val ARCHIVE_MIMES = setOf(
+            "application/zip",
+            "application/x-zip-compressed",
+            "application/x-rar-compressed",
+            "application/vnd.rar",
+            "application/x-7z-compressed",
+            "application/x-tar",
+            "application/gzip",
+            "application/x-gzip",
+        )
+    }
 }

@@ -44,6 +44,23 @@ interface FileRepository {
     ): Flow<PagingData<Item>>
 
     /**
+     * Server-side file-type filter, used as a *freshness top-up* for the local
+     * filter. Fetches the first page of [kind] under [parentId] and **merges**
+     * (upserts) it into the canonical Room cache without clearing other kinds
+     * or disturbing the full-folder paging cursor. Best-effort: callers fire it
+     * when the filter changes and ignore failures (offline shows the cache).
+     *
+     * The instant/offline reaction comes from the local DAO predicate on the
+     * canonical cache (see [pagedItems]); this only freshens the result set when
+     * online — e.g. surfacing items of [kind] added on another device.
+     *
+     * Defaults to a no-op success so non-browser implementations (fakes, stubs)
+     * don't have to implement it; [FileRepositoryImpl] provides the real fetch.
+     */
+    suspend fun refreshKind(parentId: String?, kind: FileKind): EmptyResult<DataError> =
+        Result.Success(Unit)
+
+    /**
      * Remote-only paged stream of search results. The returned Flow is scoped
      * to a single ([query], [parentId]) pair — callers re-key the Flow on
      * either input changing.

@@ -28,9 +28,13 @@ interface ItemDao {
      *     are pinned first by the primary sort, the secondary sort only orders
      *     files — `NULLS LAST` is implicit.
      *   - TYPE sorting on the server groups by `FileKind` (IMAGE → VIDEO → …).
-     *     Locally we sort by `mimeType` lexicographically, which is close enough
-     *     because the cache only holds items from the latest server response
-     *     (cleared on REFRESH per FilesRemoteMediator).
+     *     Locally we sort by `mimeType` lexicographically, which is close enough.
+     *
+     * File-type filter (`kindFilter`): the cache is canonical (holds every
+     * `FileKind` for a parent — REFRESH no longer scopes the fetch by kind), so
+     * filtering happens here via `(:kindFilter IS NULL OR kind = :kindFilter)`.
+     * A non-null `kindFilter` naturally drops folders (their `kind` is NULL),
+     * matching "filtering by FileKind excludes folders"; null shows everything.
      *
      * UPG-016 Pattern A (`filesOnly` parameter):
      *   - `filesOnly = false` (default for phone single-pane) — folders +
@@ -47,58 +51,66 @@ interface ItemDao {
     @Query(
         "SELECT * FROM items WHERE parentId IS :parentId " +
             "AND (:filesOnly = 0 OR type != 'FOLDER') " +
+            "AND (:kindFilter IS NULL OR kind = :kindFilter) " +
             "ORDER BY CASE WHEN type='FOLDER' THEN 0 ELSE 1 END ASC, name ASC"
     )
-    fun pagingSourceByNameAsc(parentId: String?, filesOnly: Boolean): PagingSource<Int, ItemEntity>
+    fun pagingSourceByNameAsc(parentId: String?, filesOnly: Boolean, kindFilter: String?): PagingSource<Int, ItemEntity>
 
     @Query(
         "SELECT * FROM items WHERE parentId IS :parentId " +
             "AND (:filesOnly = 0 OR type != 'FOLDER') " +
+            "AND (:kindFilter IS NULL OR kind = :kindFilter) " +
             "ORDER BY CASE WHEN type='FOLDER' THEN 0 ELSE 1 END ASC, name DESC"
     )
-    fun pagingSourceByNameDesc(parentId: String?, filesOnly: Boolean): PagingSource<Int, ItemEntity>
+    fun pagingSourceByNameDesc(parentId: String?, filesOnly: Boolean, kindFilter: String?): PagingSource<Int, ItemEntity>
 
     @Query(
         "SELECT * FROM items WHERE parentId IS :parentId " +
             "AND (:filesOnly = 0 OR type != 'FOLDER') " +
+            "AND (:kindFilter IS NULL OR kind = :kindFilter) " +
             "ORDER BY CASE WHEN type='FOLDER' THEN 0 ELSE 1 END ASC, updatedAt ASC"
     )
-    fun pagingSourceByDateAsc(parentId: String?, filesOnly: Boolean): PagingSource<Int, ItemEntity>
+    fun pagingSourceByDateAsc(parentId: String?, filesOnly: Boolean, kindFilter: String?): PagingSource<Int, ItemEntity>
 
     @Query(
         "SELECT * FROM items WHERE parentId IS :parentId " +
             "AND (:filesOnly = 0 OR type != 'FOLDER') " +
+            "AND (:kindFilter IS NULL OR kind = :kindFilter) " +
             "ORDER BY CASE WHEN type='FOLDER' THEN 0 ELSE 1 END ASC, updatedAt DESC"
     )
-    fun pagingSourceByDateDesc(parentId: String?, filesOnly: Boolean): PagingSource<Int, ItemEntity>
+    fun pagingSourceByDateDesc(parentId: String?, filesOnly: Boolean, kindFilter: String?): PagingSource<Int, ItemEntity>
 
     @Query(
         "SELECT * FROM items WHERE parentId IS :parentId " +
             "AND (:filesOnly = 0 OR type != 'FOLDER') " +
+            "AND (:kindFilter IS NULL OR kind = :kindFilter) " +
             "ORDER BY CASE WHEN type='FOLDER' THEN 0 ELSE 1 END ASC, sizeBytes ASC"
     )
-    fun pagingSourceBySizeAsc(parentId: String?, filesOnly: Boolean): PagingSource<Int, ItemEntity>
+    fun pagingSourceBySizeAsc(parentId: String?, filesOnly: Boolean, kindFilter: String?): PagingSource<Int, ItemEntity>
 
     @Query(
         "SELECT * FROM items WHERE parentId IS :parentId " +
             "AND (:filesOnly = 0 OR type != 'FOLDER') " +
+            "AND (:kindFilter IS NULL OR kind = :kindFilter) " +
             "ORDER BY CASE WHEN type='FOLDER' THEN 0 ELSE 1 END ASC, sizeBytes DESC"
     )
-    fun pagingSourceBySizeDesc(parentId: String?, filesOnly: Boolean): PagingSource<Int, ItemEntity>
+    fun pagingSourceBySizeDesc(parentId: String?, filesOnly: Boolean, kindFilter: String?): PagingSource<Int, ItemEntity>
 
     @Query(
         "SELECT * FROM items WHERE parentId IS :parentId " +
             "AND (:filesOnly = 0 OR type != 'FOLDER') " +
+            "AND (:kindFilter IS NULL OR kind = :kindFilter) " +
             "ORDER BY CASE WHEN type='FOLDER' THEN 0 ELSE 1 END ASC, mimeType ASC, name ASC"
     )
-    fun pagingSourceByTypeAsc(parentId: String?, filesOnly: Boolean): PagingSource<Int, ItemEntity>
+    fun pagingSourceByTypeAsc(parentId: String?, filesOnly: Boolean, kindFilter: String?): PagingSource<Int, ItemEntity>
 
     @Query(
         "SELECT * FROM items WHERE parentId IS :parentId " +
             "AND (:filesOnly = 0 OR type != 'FOLDER') " +
+            "AND (:kindFilter IS NULL OR kind = :kindFilter) " +
             "ORDER BY CASE WHEN type='FOLDER' THEN 0 ELSE 1 END ASC, mimeType DESC, name ASC"
     )
-    fun pagingSourceByTypeDesc(parentId: String?, filesOnly: Boolean): PagingSource<Int, ItemEntity>
+    fun pagingSourceByTypeDesc(parentId: String?, filesOnly: Boolean, kindFilter: String?): PagingSource<Int, ItemEntity>
 
     @Query("SELECT * FROM items WHERE parentId IS :parentId ORDER BY CASE WHEN type='FOLDER' THEN 0 ELSE 1 END ASC, name ASC")
     suspend fun getByParentId(parentId: String?): List<ItemEntity>

@@ -230,14 +230,14 @@ private class RecordingItemDao : ItemDao {
         upsertedBatches += items
     }
 
-    override fun pagingSourceByNameAsc(parentId: String?, filesOnly: Boolean) = unsupported()
-    override fun pagingSourceByNameDesc(parentId: String?, filesOnly: Boolean) = unsupported()
-    override fun pagingSourceByDateAsc(parentId: String?, filesOnly: Boolean) = unsupported()
-    override fun pagingSourceByDateDesc(parentId: String?, filesOnly: Boolean) = unsupported()
-    override fun pagingSourceBySizeAsc(parentId: String?, filesOnly: Boolean) = unsupported()
-    override fun pagingSourceBySizeDesc(parentId: String?, filesOnly: Boolean) = unsupported()
-    override fun pagingSourceByTypeAsc(parentId: String?, filesOnly: Boolean) = unsupported()
-    override fun pagingSourceByTypeDesc(parentId: String?, filesOnly: Boolean) = unsupported()
+    override fun pagingSourceByNameAsc(parentId: String?, filesOnly: Boolean, kindFilter: String?) = unsupported()
+    override fun pagingSourceByNameDesc(parentId: String?, filesOnly: Boolean, kindFilter: String?) = unsupported()
+    override fun pagingSourceByDateAsc(parentId: String?, filesOnly: Boolean, kindFilter: String?) = unsupported()
+    override fun pagingSourceByDateDesc(parentId: String?, filesOnly: Boolean, kindFilter: String?) = unsupported()
+    override fun pagingSourceBySizeAsc(parentId: String?, filesOnly: Boolean, kindFilter: String?) = unsupported()
+    override fun pagingSourceBySizeDesc(parentId: String?, filesOnly: Boolean, kindFilter: String?) = unsupported()
+    override fun pagingSourceByTypeAsc(parentId: String?, filesOnly: Boolean, kindFilter: String?) = unsupported()
+    override fun pagingSourceByTypeDesc(parentId: String?, filesOnly: Boolean, kindFilter: String?) = unsupported()
     override suspend fun getByParentId(parentId: String?): List<ItemEntity> = emptyList()
     override fun observeFoldersByParentId(parentId: String?): Flow<List<ItemEntity>> = flowOf(emptyList())
     override suspend fun getById(id: String): ItemEntity? = null

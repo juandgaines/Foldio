@@ -218,6 +218,33 @@ class FileBrowserViewModelUpg010Test {
     }
 
     @Test
+    fun `SetKindFilter to a specific kind fires the server-side refreshKind top-up`() = runTest {
+        val repository = Upg010FakeFileRepository()
+        val viewModel = createViewModel(fileRepository = repository)
+        runCurrent()
+
+        viewModel.onAction(FileBrowserAction.SetKindFilter(FileKind.IMAGE))
+        runCurrent()
+
+        // Root parent (null) + the picked kind. The local DAO predicate is what
+        // makes the filter react; this top-up just freshens the canonical cache.
+        assertEquals(listOf<Pair<String?, FileKind>>(null to FileKind.IMAGE), repository.refreshKindCalls)
+    }
+
+    @Test
+    fun `SetKindFilter to All does not fire a refreshKind top-up`() = runTest {
+        val repository = Upg010FakeFileRepository()
+        val viewModel = createViewModel(fileRepository = repository)
+        runCurrent()
+
+        viewModel.onAction(FileBrowserAction.SetKindFilter(null))
+        runCurrent()
+
+        // "All" needs no top-up — the canonical cache already holds every kind.
+        assertTrue(repository.refreshKindCalls.isEmpty())
+    }
+
+    @Test
     fun `Refresh during selection mode preserves selectedIds and isSelectionMode`() = runTest {
         val viewModel = createViewModel()
         runCurrent()
@@ -1042,6 +1069,12 @@ private class Upg010FakeFileRepository : FileRepository {
 
     override suspend fun invalidateItem(itemId: String) = Unit
     override suspend fun refreshItem(itemId: String): com.plcoding.foldio.core.domain.util.Result<com.plcoding.foldio.filemanagement.domain.Item, com.plcoding.foldio.core.domain.util.DataError> = com.plcoding.foldio.core.domain.util.Result.Failure(com.plcoding.foldio.core.domain.util.DataError.Remote.NOT_FOUND)
+
+    val refreshKindCalls = mutableListOf<Pair<String?, FileKind>>()
+    override suspend fun refreshKind(parentId: String?, kind: FileKind): EmptyResult<DataError> {
+        refreshKindCalls += parentId to kind
+        return Result.Success(Unit)
+    }
 
     override suspend fun invalidateAll() = Unit
 }
