@@ -26,6 +26,7 @@ import foldio.composeapp.generated.resources.cancel_button
 import foldio.composeapp.generated.resources.create_button
 import foldio.composeapp.generated.resources.folder_name_label
 import foldio.composeapp.generated.resources.folder_name_placeholder
+import foldio.composeapp.generated.resources.move_picker_offline_hint
 import foldio.composeapp.generated.resources.new_folder_title
 import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.viewmodel.koinViewModel
@@ -121,12 +122,17 @@ fun ItemMovePickerHost(
             )
         }
         val pickerState: FolderPickerState = when {
+            // #295: offline → explain why the CTA is disabled (writes blocked).
+            state.isOffline -> FolderPickerState.Invalid(
+                stringResource(Res.string.move_picker_offline_hint),
+            )
             state.isLoading -> FolderPickerState.Loading
             else -> FolderPickerState.Default
         }
         // Single-item picker requires a drilled-in destination (moveItem
-        // takes a non-null targetParentId). Disable the CTA at root level.
-        val primaryEnabled = state.currentParent != null && !state.isConfirming
+        // takes a non-null targetParentId). Disable the CTA at root level —
+        // and when offline (#295).
+        val primaryEnabled = state.currentParent != null && !state.isConfirming && !state.isOffline
 
         FoldioFolderPickerDialog(
             mode = mode,
@@ -159,6 +165,7 @@ fun ItemMovePickerHost(
         if (state.showCreateFolderDialog) {
             MoveCreateFolderDialog(
                 isLoading = state.isCreatingFolder,
+                isOffline = state.isOffline,
                 error = state.createFolderError?.asString(),
                 onConfirm = { name -> viewModel.onAction(MovePickerAction.SubmitCreateFolder(name)) },
                 onCancel = { viewModel.onAction(MovePickerAction.DismissCreateFolder) },
@@ -171,6 +178,7 @@ fun ItemMovePickerHost(
 @Composable
 private fun MoveCreateFolderDialog(
     isLoading: Boolean,
+    isOffline: Boolean,
     error: String?,
     onConfirm: (String) -> Unit,
     onCancel: () -> Unit,
@@ -183,7 +191,8 @@ private fun MoveCreateFolderDialog(
         onConfirm = { onConfirm(folderName) },
         onCancel = onCancel,
         isConfirmLoading = isLoading,
-        isConfirmEnabled = folderName.isNotBlank() && !isLoading,
+        // #295: can't create folders offline (write blocked).
+        isConfirmEnabled = folderName.isNotBlank() && !isLoading && !isOffline,
         content = {
             FoldioTextField(
                 value = folderName,

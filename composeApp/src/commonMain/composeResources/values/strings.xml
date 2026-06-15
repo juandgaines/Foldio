@@ -325,6 +325,8 @@
     <string name="move_here_button">Move here</string>
     <!-- AC-002-034: indicates the item's current parent folder in the tree. -->
     <string name="move_picker_current_location">Current location</string>
+    <!-- #295: offline guard — shown in the move picker when writes are blocked. -->
+    <string name="move_picker_offline_hint">You're offline — moving and creating folders are unavailable.</string>
     <!-- UPG-013: batch (multi-item) move picker title. Singular fires when
          itemIds.size == 1 (e.g. when only one item is selected and the user
          taps Move from the top-bar action). Plural fires otherwise. -->

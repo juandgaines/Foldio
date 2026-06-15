@@ -70,11 +70,13 @@ val fileManagementModule = module {
     // into a composable or a standalone non-VM class. Collection starts in
     // the VM's `init {}` — see its KDoc for why not `onStart`.
     viewModelOf(::GlobalBatchUploadSheetViewModel)
-    viewModel { params -> MovePickerViewModel(itemId = params.get(), fileRepository = get()) }
+    viewModel { params ->
+        MovePickerViewModel(itemId = params.get(), fileRepository = get(), networkObserver = get())
+    }
     // UPG-013-015: batch picker takes a typed `List<String>` from the
     // nav route. Koin's `parametersOf(route.itemIds)` injects it here.
     viewModel { params ->
-        BatchMovePickerViewModel(itemIds = params.get(), fileRepository = get())
+        BatchMovePickerViewModel(itemIds = params.get(), fileRepository = get(), networkObserver = get())
     }
     // SearchViewModel takes optional `currentFolderId` + `currentFolderName`
     // primitives passed at navigation time via
