@@ -16,6 +16,8 @@ data class QuotaRecoveryState(
     val quota: QuotaDetails,
     val step: Step = Step.Dialog,
     val isLoadingSessions: Boolean = false,
+    /** True when the last `GET /uploads` failed — drives the sheet error+retry row. */
+    val loadFailed: Boolean = false,
     val deviceGroups: List<DeviceUploadGroup> = emptyList(),
     val confirm: ConfirmTarget? = null,
     val isCancelling: Boolean = false,

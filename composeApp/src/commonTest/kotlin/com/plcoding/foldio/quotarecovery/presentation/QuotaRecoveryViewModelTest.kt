@@ -171,6 +171,34 @@ class QuotaRecoveryViewModelTest {
     }
 
     @Test
+    fun reviewActiveUploads_whenLoadFails_setsLoadFailed_andRetryRecovers() = runTest(dispatcher) {
+        var attempt = 0
+        repo.listActiveUploadsHandler = {
+            attempt++
+            if (attempt == 1) {
+                com.plcoding.foldio.core.domain.util.Result.Failure(
+                    com.plcoding.foldio.core.domain.util.DataError.Remote.NO_INTERNET,
+                )
+            } else {
+                com.plcoding.foldio.core.domain.util.Result.Success(
+                    listOf(upload("a", "MacBook Pro", size = 100, lastChunk = 1, total = 5)),
+                )
+            }
+        }
+        val viewModel = vm()
+
+        viewModel.onAction(QuotaRecoveryAction.ReviewActiveUploads)
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.loadFailed)
+        assertTrue(viewModel.state.value.deviceGroups.isEmpty())
+
+        viewModel.onAction(QuotaRecoveryAction.RetrySessions)
+        advanceUntilIdle()
+        assertEquals(false, viewModel.state.value.loadFailed)
+        assertEquals(1, viewModel.state.value.deviceGroups.size)
+    }
+
+    @Test
     fun freeUpSpace_emitsNavigateToFilesRoot_andDismissDialogCloses() = runTest(dispatcher) {
         val viewModel = vm()
         val events = mutableListOf<QuotaRecoveryEvent>()

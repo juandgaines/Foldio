@@ -5,6 +5,9 @@ sealed interface QuotaRecoveryAction {
     /** "Review active uploads" — open the sheet + load `GET /uploads`. */
     data object ReviewActiveUploads : QuotaRecoveryAction
 
+    /** Retry `GET /uploads` after a load failure (from the sheet error row). */
+    data object RetrySessions : QuotaRecoveryAction
+
     /** "Free up space" — navigate to the Files root to delete files. */
     data object FreeUpSpace : QuotaRecoveryAction
 

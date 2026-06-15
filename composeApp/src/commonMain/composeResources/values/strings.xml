@@ -854,7 +854,10 @@
          cmp-resources rule. -->
     <!-- Storage-full dialog -->
     <string name="quota_storage_full_title">Storage full</string>
+    <!-- Reclaimable branch (reclaimableBytes > 0): other devices' uploads hold space. -->
     <string name="quota_storage_full_body">You're out of space. Uploads still running on your other devices are holding it — cancel them or free up space, then try again.</string>
+    <!-- Genuinely-full branch (storedBytes >= quotaBytes): nothing to reclaim. -->
+    <string name="quota_storage_full_body_full">Your storage is full. Delete files to free up space, then try again.</string>
     <string name="quota_storage_full_usage">%1$s of %2$s used</string>
     <string name="quota_storage_full_primary">Review active uploads</string>
     <string name="quota_storage_full_secondary">Free up space</string>
@@ -864,6 +867,9 @@
     <string name="quota_active_uploads_title">Active uploads</string>
     <string name="quota_active_uploads_device_count">%1$d devices</string>
     <string name="quota_active_uploads_cancel_all">Cancel all uploads</string>
+    <!-- Sheet empty / load-error states. -->
+    <string name="quota_active_uploads_empty">No active uploads on your other devices.</string>
+    <string name="quota_active_uploads_error">Couldn't load active uploads.</string>
     <string name="quota_session_row_cancel_a11y">Cancel upload on %1$s</string>
     <string name="quota_session_row_queued">Queued</string>
     <!-- Row subtitle: "{count} files · {size} · 60%" / "… · Queued". `%%` renders one literal percent. -->

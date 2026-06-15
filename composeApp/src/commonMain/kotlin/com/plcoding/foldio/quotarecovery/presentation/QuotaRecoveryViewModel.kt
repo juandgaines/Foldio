@@ -46,6 +46,7 @@ class QuotaRecoveryViewModel(
                 _state.update { it.copy(step = QuotaRecoveryState.Step.Sheet) }
                 loadSessions()
             }
+            QuotaRecoveryAction.RetrySessions -> loadSessions()
             QuotaRecoveryAction.FreeUpSpace -> dispatch(QuotaRecoveryEvent.NavigateToFilesRoot)
             QuotaRecoveryAction.DismissDialog,
             QuotaRecoveryAction.DismissSheet,
@@ -62,12 +63,21 @@ class QuotaRecoveryViewModel(
 
     private fun loadSessions() {
         viewModelScope.launch {
-            _state.update { it.copy(isLoadingSessions = true) }
-            val groups = when (val r = uploadRepository.listActiveUploads()) {
-                is Result.Success -> groupByDevice(r.data)
-                is Result.Failure -> emptyList()
+            _state.update { it.copy(isLoadingSessions = true, loadFailed = false) }
+            when (val r = uploadRepository.listActiveUploads()) {
+                is Result.Success -> _state.update {
+                    it.copy(
+                        isLoadingSessions = false,
+                        loadFailed = false,
+                        deviceGroups = groupByDevice(r.data),
+                    )
+                }
+                is Result.Failure -> _state.update {
+                    // Surface an error+retry row rather than a misleading empty
+                    // sheet (REL-Q002 / OFF-Q001). Drop any stale rows.
+                    it.copy(isLoadingSessions = false, loadFailed = true, deviceGroups = emptyList())
+                }
             }
-            _state.update { it.copy(isLoadingSessions = false, deviceGroups = groups) }
         }
     }
 
@@ -86,7 +96,13 @@ class QuotaRecoveryViewModel(
             // Reload so the quota bar / row list reflect the freed sessions.
             val remaining = when (val r = uploadRepository.listActiveUploads()) {
                 is Result.Success -> groupByDevice(r.data)
-                is Result.Failure -> _state.value.deviceGroups
+                // Reload failed: optimistically drop the groups we just sent
+                // DELETE for so the sheet doesn't show already-cancelled rows
+                // (WARN-002). Best-effort — the cancels themselves may have
+                // partially failed, but a stale full list is more misleading.
+                is Result.Failure -> _state.value.deviceGroups.filter { g ->
+                    g.uploadIds.none { it in ids }
+                }
             }
             _state.update {
                 it.copy(isCancelling = false, confirm = null, deviceGroups = remaining)
