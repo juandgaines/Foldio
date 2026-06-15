@@ -264,6 +264,9 @@ internal class FileRepositoryImpl(
             .map { it.toDomain() }
             .onSuccess { item ->
                 itemDao.upsert(item.toEntity())
+                // #112: mirror batchMoveAsync — repoint to the KNOWN target so the row
+                // drops from the source PagingSource at once (PATCH may not echo parentId).
+                itemDao.updateParentId(id, targetParentId)
                 // Drop the item's remote-keys row: after a move, the RemoteKeysDao
                 // JOIN-on-parentId would let the old parent's cursor history bleed
                 // into the new parent's paging (PR #12 review).
