@@ -25,6 +25,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import foldio.composeapp.generated.resources.Res
 import foldio.composeapp.generated.resources.folder_tree_empty_subtitle
@@ -279,6 +283,10 @@ private fun FolderTreeHeaderRow(
                 )
             }
             is FolderTreeHeader.Nested -> {
+                // Popover-open is purely-visual transient state local to this
+                // header (like a dropdown's expanded flag), reset whenever the
+                // crumb chain changes — matches the main Files breadcrumb.
+                var expanded by remember(header.crumbs) { mutableStateOf(false) }
                 Box(
                     modifier = Modifier
                         .weight(1f)
@@ -291,6 +299,9 @@ private fun FolderTreeHeaderRow(
                             if (idx >= 0) onBreadcrumbCrumbClick(idx)
                         },
                         modifier = Modifier.fillMaxWidth(),
+                        expandable = true,
+                        expanded = expanded,
+                        onExpandedChange = { expanded = it },
                     )
                 }
             }
