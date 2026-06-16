@@ -4,11 +4,12 @@ import com.plcoding.foldio.auth.domain.PasswordRuleResult
 import com.plcoding.foldio.core.presentation.util.UiText
 
 /**
- * State machine for [PasswordChangeScreen] (UPG-001 phase 1, authenticated).
+ * State for [PasswordChangeScreen] (UPG-001 phase 1, authenticated).
  *
- * Two stages:
- * - [Stage.Form]    — user enters current / new / confirm and submits.
- * - [Stage.Pending] — server returned 202; we show "Check your email to confirm".
+ * Single form: user enters current / new / confirm and submits. The backend
+ * change is synchronous (no email-confirm step) — success surfaces as a
+ * "Master password changed" snackbar and the screen pops back to Settings
+ * (Figma 1642:10311), so there is no longer a "pending" stage.
  */
 data class PasswordChangeState(
     val currentPassword: String = "",
@@ -25,14 +26,13 @@ data class PasswordChangeState(
     val inlineError: UiText? = null,
     val isLoading: Boolean = false,
     val isOffline: Boolean = false,
-    val stage: Stage = Stage.Form,
     /**
      * FIX-LOOP-5 — confirmation gate before the password-change API call.
-     * Same "Have you saved your passphrase?" dialog as registration.
+     * Same "Have you saved your passphrase?" dialog as registration: the master
+     * key cannot be recovered once the new wrappedMasterKey lands.
      */
     val showPassphraseSavedDialog: Boolean = false,
 ) {
-    enum class Stage { Form, Pending }
 
     /**
      * UPG-001-045 / -046 / -047: CTA enabled only when current is non-empty,

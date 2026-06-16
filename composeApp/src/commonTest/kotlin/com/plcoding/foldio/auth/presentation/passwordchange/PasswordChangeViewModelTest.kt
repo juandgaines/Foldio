@@ -4,11 +4,14 @@ import com.plcoding.foldio.auth.domain.AuthError
 import com.plcoding.foldio.auth.test.FakeAuthRepository
 import com.plcoding.foldio.auth.test.FakeNetworkObserver
 import com.plcoding.foldio.auth.test.assertResourceEquals
+import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.Result
 import foldio.composeapp.generated.resources.Res
 import foldio.composeapp.generated.resources.error_current_password_incorrect
+import foldio.composeapp.generated.resources.password_change_save_error
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
@@ -55,6 +58,15 @@ class PasswordChangeViewModelTest {
         viewModel.onAction(PasswordChangeAction.OnConfirmPasswordChange(validNewPassword))
     }
 
+    /**
+     * The CTA opens the passphrase-saved confirmation gate first (FIX-LOOP-5);
+     * the actual `changePassword` call only fires once the user confirms it.
+     */
+    private fun submitThroughGate(viewModel: PasswordChangeViewModel) {
+        viewModel.onAction(PasswordChangeAction.OnSubmitClick)
+        viewModel.onAction(PasswordChangeAction.OnPassphraseSavedConfirm)
+    }
+
     // --- UPG-001-039: OnSubmit fires changePassword(old, new) ------------------
 
     @Test
@@ -65,7 +77,7 @@ class PasswordChangeViewModelTest {
         val viewModel = createViewModel(repository = repository)
 
         fillValidForm(viewModel)
-        viewModel.onAction(PasswordChangeAction.OnSubmitClick)
+        submitThroughGate(viewModel)
         runCurrent()
 
         assertEquals(1, repository.changePasswordCallCount)
@@ -131,21 +143,23 @@ class PasswordChangeViewModelTest {
         assertEquals(0, repository.changePasswordCallCount)
     }
 
-    // --- UPG-001-041: 202 success transitions to Pending stage ----------------
+    // --- UPG-001-041: success emits Succeeded and clears fields ----------------
 
     @Test
-    fun `OnSubmit success transitions to Pending stage and clears fields`() = runTest {
+    fun `OnSubmit success emits Succeeded event and clears fields`() = runTest {
         val repository = FakeAuthRepository().apply {
             nextChangePasswordResult = Result.Success(Unit)
         }
         val viewModel = createViewModel(repository = repository)
+        val events = mutableListOf<PasswordChangeEvent>()
+        backgroundScope.launch { viewModel.events.collect { events += it } }
 
         fillValidForm(viewModel)
-        viewModel.onAction(PasswordChangeAction.OnSubmitClick)
+        submitThroughGate(viewModel)
         runCurrent()
 
+        assertEquals(listOf<PasswordChangeEvent>(PasswordChangeEvent.Succeeded), events)
         val state = viewModel.state.value
-        assertEquals(PasswordChangeState.Stage.Pending, state.stage)
         assertEquals("", state.currentPassword)
         assertEquals("", state.newPassword)
         assertEquals("", state.confirmPassword)
@@ -162,7 +176,7 @@ class PasswordChangeViewModelTest {
             val viewModel = createViewModel(repository = repository)
 
             fillValidForm(viewModel)
-            viewModel.onAction(PasswordChangeAction.OnSubmitClick)
+            submitThroughGate(viewModel)
             runCurrent()
 
             val state = viewModel.state.value
@@ -170,11 +184,27 @@ class PasswordChangeViewModelTest {
                 Res.string.error_current_password_incorrect,
                 state.currentPasswordError,
             )
-            // Stays on the form; no Pending transition on failure.
-            assertEquals(PasswordChangeState.Stage.Form, state.stage)
-            // No inline banner — this is field-level, not a snackbar.
+            // Wrong current password is a field-level error, not the top banner.
             assertNull(state.inlineError)
         }
+
+    // --- save/network failure --> top inline error banner ---------------------
+
+    @Test
+    fun `non-credential failure fills the inline error banner`() = runTest {
+        val repository = FakeAuthRepository().apply {
+            nextChangePasswordResult = Result.Failure(DataError.Remote.SERVER_ERROR)
+        }
+        val viewModel = createViewModel(repository = repository)
+
+        fillValidForm(viewModel)
+        submitThroughGate(viewModel)
+        runCurrent()
+
+        val state = viewModel.state.value
+        assertResourceEquals(Res.string.password_change_save_error, state.inlineError)
+        assertNull(state.currentPasswordError)
+    }
 
     @Test
     fun `OnDismissInlineError clears inlineError`() = runTest {

@@ -92,12 +92,16 @@
     <string name="login_email_verify_failed">This verification link is invalid or expired.</string>
 
     <!-- UPG-001: password change phase 1 (authenticated) -->
-    <string name="password_change_title">Change passphrase</string>
-    <string name="password_change_body">Enter your current passphrase and choose a new one.</string>
-    <string name="password_change_current_label">CURRENT PASSPHRASE</string>
-    <string name="password_change_new_label">NEW PASSPHRASE</string>
-    <string name="password_change_confirm_label">CONFIRM NEW PASSPHRASE</string>
-    <string name="password_change_submit">Change passphrase</string>
+    <string name="password_change_title">Change master password</string>
+    <string name="password_change_body">Your master password protects your account and encrypts every file. Foldio cannot recover it if you forget — choose something memorable but hard to guess.</string>
+    <string name="password_change_current_label">CURRENT PASSWORD</string>
+    <string name="password_change_new_label">NEW PASSWORD</string>
+    <string name="password_change_confirm_label">CONFIRM NEW PASSWORD</string>
+    <string name="password_change_submit">Change Password</string>
+    <string name="password_change_rules_partial">Partially met (typing)</string>
+    <string name="password_change_rules_all_met">All met ✓</string>
+    <string name="password_change_success">Master password changed</string>
+    <string name="password_change_save_error">Couldn't save changes. Check your connection and try again.</string>
     <string name="password_change_pending_title">Check your email to confirm</string>
     <string name="password_change_pending_description">We sent a confirmation link to your email. Tap it to finish changing your passphrase.</string>
     <string name="password_change_pending_resend">Resend confirmation email</string>

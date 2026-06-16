@@ -46,12 +46,23 @@ import org.jetbrains.compose.resources.stringResource
 fun FoldioPasswordRulesChecklist(
     rules: List<PasswordRuleResult>,
     modifier: Modifier = Modifier,
+    header: String? = null,
 ) {
     val authTypography = FoldioTheme.authTypography
     Column(
         modifier = modifier,
         verticalArrangement = Arrangement.spacedBy(5.dp),
     ) {
+        // Optional dynamic header (e.g. "Partially met (typing)" / "All met ✓",
+        // Change-password Figma 1614:9737). Bold, muted; omitted when null so the
+        // Register / Reset checklists render unchanged.
+        if (header != null) {
+            Text(
+                text = header,
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
         rules.forEach { result ->
             val label = result.rule.label()
             Row(
