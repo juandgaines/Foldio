@@ -57,6 +57,7 @@ class FileBrowserViewModelNameCollisionTest {
         uploadProgressObserver = FakeUploadProgressObserver().asObserver(),
         batchUploadAggregator = BatchUploadAggregator(),
         downloadRepository = FakeDownloadRepository(),
+        versionRepository = com.plcoding.foldio.versioning.presentation.fakes.FakeVersionRepository(),
         externalEditor = FakeExternalEditor(),
         copyClipboard = com.plcoding.foldio.filemanagement.domain.clipboard.InMemoryCopyClipboard(),
         chooserActivityCoordinator = com.plcoding.foldio.auth.domain.ChooserActivityCoordinator(),
@@ -182,6 +183,36 @@ class FileBrowserViewModelNameCollisionTest {
         assertNull(keepBoth.existingFileId)
         assertNull(keepBoth.baseVersionId)
         assertNull(viewModel.state.first().nameCollision, "dialog clears after Keep both")
+        job.cancel()
+    }
+
+    @Test
+    fun `Keep both renames even when the folder cache is empty - no loop`() = runTest {
+        // Regression: the local cache has NO record of the colliding file
+        // (folderChildren empty). The candidate must still differ from the
+        // colliding name — otherwise keep-both re-uploads the same name and the
+        // server 409s again, looping the dialog forever.
+        val uploadRepository = FakeUploadRepository().apply {
+            uploadResultFor = { call ->
+                if (call.displayName == "report.pdf") Result.Failure(duplicate)
+                else Result.Success("keep-both-upload-id")
+            }
+        }
+        val viewModel = createViewModel(
+            uploadRepository = uploadRepository,
+            fileRepository = FakeFileRepository(), // folderChildren defaults to empty
+        )
+        val job = launch { viewModel.uploadEvents.toList(mutableListOf()) }
+        runCurrent()
+
+        viewModel.onAction(FileBrowserAction.PickerResult(PickResult.Picked(pickedFile("report.pdf"))))
+        runCurrent()
+        viewModel.onAction(FileBrowserAction.OnKeepBothCollision)
+        runCurrent()
+
+        assertEquals(2, uploadRepository.uploadCalls.size)
+        assertEquals("report (1).pdf", uploadRepository.uploadCalls.last().displayName)
+        assertNull(viewModel.state.first().nameCollision)
         job.cancel()
     }
 

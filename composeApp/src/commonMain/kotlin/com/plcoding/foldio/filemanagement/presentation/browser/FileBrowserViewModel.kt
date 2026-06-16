@@ -2291,11 +2291,14 @@ class FileBrowserViewModel(
         val pending = pendingCollision ?: return
         clearNameCollision()
         viewModelScope.launch {
-            val existingNames = fileRepository.observeFolderChildren(pending.parentId)
-                .first()
-                .map { it.name }
-                .toSet()
             val desired = pending.error.existingName ?: pending.picked.displayName
+            // ALL cached children (files + folders), not folders-only. Seed the
+            // taken set with `desired` itself: the server already told us it
+            // collides, so the candidate MUST differ — otherwise keep-both would
+            // re-upload the same name and the dialog loops forever.
+            val existingNames = fileRepository.getCachedChildren(pending.parentId)
+                .map { it.name }
+                .toSet() + desired
             val newName = nextAvailableName(desired, existingNames)
             performUpload(
                 picked = pending.picked,
