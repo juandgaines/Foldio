@@ -24,6 +24,9 @@ import com.plcoding.foldio.externaledit.domain.EditLaunchResult
 import com.plcoding.foldio.externaledit.domain.ExternalEditor
 import com.plcoding.foldio.filemanagement.domain.CopyOutcome
 import com.plcoding.foldio.filemanagement.domain.FileKind
+import com.plcoding.foldio.conflicts.data.ByteArraySourceFile
+import com.plcoding.foldio.core.domain.crypto.MasterKeyVault
+import com.plcoding.foldio.downloads.domain.FileContentResolver
 import com.plcoding.foldio.filemanagement.domain.FileManagementError
 import com.plcoding.foldio.filemanagement.domain.FileRepository
 import com.plcoding.foldio.filemanagement.domain.clipboard.CopyClipboard
@@ -162,6 +165,15 @@ class FileBrowserViewModel(
      * while the user is on the Files screen.
      */
     private val quotaRecoverySignal: QuotaRecoverySignal,
+    /**
+     * Rename-collision "Replace" migrates the renamed file's content as a NEW
+     * VERSION of the colliding file (preserving its history) instead of deleting
+     * it: [fileContentResolver] decrypts the renamed file's plaintext and
+     * [masterKeyVault] supplies the key for the new-version upload
+     * ([UploadRepository.uploadExternalEdit]).
+     */
+    private val fileContentResolver: FileContentResolver,
+    private val masterKeyVault: MasterKeyVault,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(FileBrowserState())
@@ -285,6 +297,13 @@ class FileBrowserViewModel(
      * + the desired name + the colliding item's id (for Replace). VM-private.
      */
     private var pendingRenameCollision: PendingRenameCollision? = null
+
+    /**
+     * uploadId → renamed-file id, for the rename "Replace" migrate flow: the
+     * renamed file is deleted only once its content has landed as a new version
+     * of the existing file (terminal Completed). Failed migrations leave it.
+     */
+    private val pendingMigrationDeletes = mutableMapOf<String, String>()
 
     private val parentIdFlow = MutableStateFlow<String?>(null)
     private val sortByFlow = MutableStateFlow(SortBy.NAME)
@@ -1365,6 +1384,7 @@ class FileBrowserViewModel(
             currentVersionId = currentVersionId,
             desiredName = desiredName,
             existingFileId = error.existingFileId,
+            existingCurrentVersionId = error.currentVersionId,
         )
         val name = error.existingName ?: desiredName
         _state.update {
@@ -1389,35 +1409,77 @@ class FileBrowserViewModel(
     }
 
     /**
-     * Replace on a rename collision: the backend has no replace-on-rename, so
-     * we delete the colliding item then rename ours into its place. Destructive
-     * (the existing item + its version history are permanently removed) — the
-     * user chose Replace. Delete-then-rename: if the rename fails after the
-     * delete, our item keeps its old name (recoverable by retrying).
+     * Replace on a rename collision — same outcome as upload Replace: MIGRATE the
+     * renamed file's content as a NEW VERSION of the colliding file (preserving
+     * its version history), then remove the now-redundant renamed file. Decrypt
+     * the renamed file's plaintext → upload it as a new version of the existing
+     * file (`uploadExternalEdit`, sealed under the existing fileId) → delete the
+     * renamed file ONLY after that upload reports terminal success (so a failed
+     * migration never loses data; worst case is an orphan renamed file).
+     *
+     * In-memory plaintext (ByteArraySourceFile) — large files (well beyond the
+     * edit threshold) could pressure memory; matches the existing Keep Mine /
+     * Keep Both v1 constraint.
      */
     private fun onReplaceRenameCollision() {
         val pending = pendingRenameCollision ?: return
-        _state.update { it.copy(renameCollision = null) }
+        pendingRenameCollision = null
+        _state.update {
+            it.copy(renameCollision = null, showRenameDialog = false, selectedItem = null, isDialogLoading = false)
+        }
         viewModelScope.launch {
             val existingId = pending.existingFileId
-            if (existingId == null) {
-                pendingRenameCollision = null
-                _state.update { it.copy(showRenameDialog = false, selectedItem = null) }
+            val existingBaseVersionId = pending.existingCurrentVersionId
+            val sourceVersionId = pending.currentVersionId
+            if (existingId == null || existingBaseVersionId == null || sourceVersionId == null) {
                 eventChannel.send(
                     FileBrowserEvent.ShowError(FileManagementError.DuplicateName().toDispatchedUiText()),
                 )
                 return@launch
             }
-            _state.update { it.copy(isDialogLoading = true) }
-            fileRepository.deleteItem(existingId)
-                .onSuccess {
-                    performRename(pending.itemId, pending.currentVersionId, pending.parentId, pending.desiredName)
+            val masterKey = masterKeyVault.get()
+            if (masterKey == null) {
+                UploadError.VaultLocked.toUploadUiText()?.let {
+                    eventChannel.send(FileBrowserEvent.ShowError(it))
                 }
-                .onFailure { error ->
-                    pendingRenameCollision = null
-                    _state.update { it.copy(isDialogLoading = false, showRenameDialog = false, selectedItem = null) }
-                    eventChannel.send(FileBrowserEvent.ShowError(error.toDispatchedUiText()))
+                return@launch
+            }
+            // Decrypt the renamed file's current content.
+            val plaintext = when (val r = fileContentResolver.loadPlaintext(pending.itemId, sourceVersionId)) {
+                is Result.Success -> r.data
+                is Result.Failure -> {
+                    eventChannel.send(FileBrowserEvent.ShowError(r.error.toDispatchedUiText()))
+                    return@launch
                 }
+            }
+            val mimeType = fileRepository.getCachedItem(pending.itemId)?.mimeType
+                ?: DEFAULT_EDIT_MIME_TYPE
+            val source = ByteArraySourceFile(
+                bytes = plaintext,
+                displayName = pending.desiredName,
+                mimeType = mimeType,
+            )
+            // Upload as a NEW VERSION of the existing colliding file.
+            uploadEventChannel.send(FileBrowserUploadEvent.UploadStarted(pending.desiredName))
+            uploadRepository.uploadExternalEdit(
+                source = source,
+                parentId = pending.parentId,
+                baseVersionId = existingBaseVersionId,
+                existingFileId = existingId,
+                masterKey = masterKey,
+            ).onSuccess { uploadId ->
+                // Delete the renamed file only when this migration upload completes
+                // (handled in observeUploadTerminalEvents).
+                pendingMigrationDeletes[uploadId] = pending.itemId
+            }.onFailure { error ->
+                if (!maybeShowQuotaRecovery(error)) {
+                    error.toUploadUiText()?.let { reason ->
+                        uploadEventChannel.send(
+                            FileBrowserUploadEvent.UploadFailed(pending.desiredName, reason),
+                        )
+                    }
+                }
+            }
         }
     }
 
@@ -2703,9 +2765,17 @@ class FileBrowserViewModel(
                         // in the list on its own. Just clear retry state +
                         // refresh.
                         _state.update { it.copy(lastUploadAttempt = null) }
+                        // rename "Replace" migrate: the renamed file's content is
+                        // now a new version of the existing file — remove the
+                        // now-redundant renamed file once the migration completes.
+                        pendingMigrationDeletes.remove(event.uploadId)?.let { migratedItemId ->
+                            fileRepository.deleteItem(migratedItemId)
+                        }
                         _refreshSignal.emit(Unit)
                     }
                     is UploadTerminalEvent.Failed -> {
+                        // Migration upload failed — keep the renamed file (no data loss).
+                        pendingMigrationDeletes.remove(event.uploadId)
                         if (!isBatchMember) {
                             val reason = event.error?.toUploadUiText()
                                 ?: UiText.Resource(Res.string.snackbar_upload_failed_unknown)
@@ -2798,4 +2868,7 @@ private data class PendingRenameCollision(
     val currentVersionId: String?,
     val desiredName: String,
     val existingFileId: String?,
+    // The existing colliding file's head version — the OCC base for the
+    // migrate-Replace new-version upload.
+    val existingCurrentVersionId: String?,
 )

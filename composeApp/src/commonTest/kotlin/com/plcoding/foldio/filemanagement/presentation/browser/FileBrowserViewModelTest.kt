@@ -108,6 +108,8 @@ class FileBrowserViewModelTest {
         conflictRepository = conflictRepository,
         settingsPreferences = settingsPreferences,
         quotaRecoverySignal = com.plcoding.foldio.quotarecovery.presentation.QuotaRecoverySignal(),
+            fileContentResolver = FakeFileContentResolver(),
+            masterKeyVault = com.plcoding.foldio.auth.test.FakeMasterKeyVault(initial = com.plcoding.foldio.core.domain.crypto.MasterKey(ByteArray(com.plcoding.foldio.core.domain.crypto.MasterKey.BYTES) { 1 })),
     )
 
     // --- #106: server breadcrumb mirrored into state -------------------------
@@ -1538,15 +1540,15 @@ class FileBrowserViewModelTest {
     }
 
     @Test
-    fun `rename Replace deletes the colliding item then renames`() = runTest {
-        val item = sampleItems(1).first()
+    fun `rename Replace migrates content as a new version then deletes the renamed file on completion`() = runTest {
+        val item = sampleItems(1).first() // id=item-0, currentVersionId=v-0
         val repo = FakeFileRepository().apply {
             renameHandler = { _, name, _ ->
-                // "taken.txt" collides until the existing item is deleted.
-                if (name == "taken.txt" && "existing-1" !in deletedIds) {
+                if (name == "taken.txt") {
                     Result.Failure(
                         com.plcoding.foldio.filemanagement.domain.FileManagementError.DuplicateName(
                             existingFileId = "existing-1",
+                            currentVersionId = "b-v1",
                         ),
                     )
                 } else {
@@ -1554,7 +1556,16 @@ class FileBrowserViewModelTest {
                 }
             }
         }
-        val viewModel = createViewModel(fileRepository = repo)
+        val upload = FakeUploadRepository()
+        val progress = FakeUploadProgressObserver()
+        val viewModel = createViewModel(
+            fileRepository = repo,
+            uploadRepository = upload,
+            uploadProgressObserver = progress,
+        )
+        backgroundScope.launch { viewModel.state.collect {} } // activate onStart observers
+        // Drain the rendezvous uploadEvents channel so UploadStarted's send() doesn't park.
+        backgroundScope.launch { viewModel.uploadEvents.collect {} }
         runCurrent()
 
         viewModel.onAction(FileBrowserAction.ShowRenameDialog(item))
@@ -1563,8 +1574,17 @@ class FileBrowserViewModelTest {
         viewModel.onAction(FileBrowserAction.OnReplaceRenameCollision)
         runCurrent()
 
-        assertTrue("existing-1" in repo.deletedIds, "Replace deletes the colliding item")
-        assertEquals("item-0" to "taken.txt", repo.renameCalls.last(), "then renames into its place")
+        // Migrated as a NEW VERSION of the existing file (not delete-then-rename).
+        assertEquals(1, upload.externalEditCalls.size, "uploads as a new version of the existing file")
+        val call = upload.externalEditCalls.single()
+        assertEquals("existing-1", call.existingFileId)
+        assertEquals("b-v1", call.baseVersionId, "OCC base = existing file's head version")
+        assertTrue("item-0" !in repo.deletedIds, "renamed file is NOT deleted until migration completes")
+
+        // Once the migration upload completes, the renamed file is removed.
+        progress.emitCompleted(uploadId = "upload-external-edit-1", displayName = "taken.txt")
+        runCurrent()
+        assertTrue("item-0" in repo.deletedIds, "renamed file deleted after migration completes")
         assertNull(viewModel.state.value.renameCollision)
     }
 

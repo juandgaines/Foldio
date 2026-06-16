@@ -77,6 +77,8 @@ class FileBrowserViewModelUploadTest {
         conflictRepository = com.plcoding.foldio.conflicts.presentation.fakes.FakeConflictRepository(),
         settingsPreferences = com.plcoding.foldio.settings.fakes.FakeSettingsPreferences(),
         quotaRecoverySignal = com.plcoding.foldio.quotarecovery.presentation.QuotaRecoverySignal(),
+            fileContentResolver = FakeFileContentResolver(),
+            masterKeyVault = com.plcoding.foldio.auth.test.FakeMasterKeyVault(initial = com.plcoding.foldio.core.domain.crypto.MasterKey(ByteArray(com.plcoding.foldio.core.domain.crypto.MasterKey.BYTES) { 1 })),
     )
 
     @Test

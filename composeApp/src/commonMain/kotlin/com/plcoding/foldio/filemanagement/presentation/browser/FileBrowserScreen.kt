@@ -1359,7 +1359,9 @@ private fun FileListContent(
         // primaryContainer selection-state background reads as discrete
         // chips instead of one continuous blob across selected items.
         verticalArrangement = Arrangement.spacedBy(4.dp),
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 4.dp),
+        // A little breathing room top/bottom so the first/last row isn't flush
+        // against the filter chips / bottom nav.
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 12.dp),
     ) {
         items(
             count = items.itemCount,
