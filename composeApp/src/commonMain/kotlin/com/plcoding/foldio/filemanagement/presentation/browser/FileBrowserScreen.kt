@@ -148,6 +148,7 @@ import com.plcoding.foldio.core.designsystem.components.FoldioDialog
 import com.plcoding.foldio.core.designsystem.components.FoldioDialogCancelVariant
 import com.plcoding.foldio.core.designsystem.components.FoldioDialogKind
 import com.plcoding.foldio.core.designsystem.components.FoldioItemRenameDialog
+import com.plcoding.foldio.core.designsystem.components.FoldioNameCollisionDialog
 import com.plcoding.foldio.core.designsystem.components.FoldioEmptyState
 import com.plcoding.foldio.core.designsystem.components.FoldioErrorState
 import com.plcoding.foldio.core.designsystem.components.FoldioFab
@@ -614,6 +615,21 @@ fun FileBrowserScreen(
             target = target,
             onConfirm = { onAction(FileBrowserAction.ConfirmPendingMove) },
             onCancel = { onAction(FileBrowserAction.CancelPendingMove) },
+        )
+    }
+
+    // Server-authoritative upload name collision (Figma 1167:4434). Raised when
+    // `/uploads/initiate` returns 409 FILE_DUPLICATE_NAME; the actions re-run
+    // the upload as Replace (new version) / Keep both (name (1)) / Skip (abort).
+    state.nameCollision?.let { collision ->
+        FoldioNameCollisionDialog(
+            existingName = collision.existingName,
+            existingExtension = collision.existingExtension,
+            sizeLabel = collision.sizeLabel,
+            onReplace = { onAction(FileBrowserAction.OnReplaceCollision) },
+            onKeepBoth = { onAction(FileBrowserAction.OnKeepBothCollision) },
+            onSkip = { onAction(FileBrowserAction.OnSkipCollision) },
+            onCancel = { onAction(FileBrowserAction.OnDismissCollision) },
         )
     }
 }

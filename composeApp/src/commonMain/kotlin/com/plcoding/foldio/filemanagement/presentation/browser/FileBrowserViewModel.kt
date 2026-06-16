@@ -13,6 +13,7 @@ import com.plcoding.foldio.core.domain.util.onFailure
 import com.plcoding.foldio.core.domain.util.onSuccess
 import com.plcoding.foldio.core.presentation.filepicker.PickResult
 import com.plcoding.foldio.core.presentation.filepicker.PickedFile
+import com.plcoding.foldio.core.presentation.util.formatFileSize
 import com.plcoding.foldio.conflicts.domain.ConflictRepository
 import com.plcoding.foldio.downloads.domain.DownloadRepository
 import com.plcoding.foldio.filemanagement.domain.EditPolicy
@@ -44,6 +45,7 @@ import com.plcoding.foldio.upload.domain.UploadProgressObserver
 import com.plcoding.foldio.upload.domain.UploadTerminalEvent
 import com.plcoding.foldio.upload.domain.SourceFile
 import com.plcoding.foldio.upload.domain.SourceFileFactory
+import com.plcoding.foldio.upload.domain.RenamedSourceFile
 import com.plcoding.foldio.upload.domain.UploadError
 import com.plcoding.foldio.upload.domain.UploadProgress
 import com.plcoding.foldio.upload.domain.UploadRepository
@@ -269,6 +271,14 @@ class FileBrowserViewModel(
     private val uploadEventChannel = Channel<FileBrowserUploadEvent>()
     val uploadEvents = uploadEventChannel.receiveAsFlow()
 
+    /**
+     * Held while the name-collision dialog is up: the picked source + the
+     * server `409 FILE_DUPLICATE_NAME` payload needed to re-run the upload on
+     * Replace / Keep both. VM-private (not UI state) because [PickedFile] is an
+     * opaque platform handle, not display data. Cleared on every dialog exit.
+     */
+    private var pendingCollision: PendingCollision? = null
+
     private val parentIdFlow = MutableStateFlow<String?>(null)
     private val sortByFlow = MutableStateFlow(SortBy.NAME)
     private val sortOrderFlow = MutableStateFlow(SortOrder.ASC)
@@ -427,6 +437,10 @@ class FileBrowserViewModel(
             }
             is FileBrowserAction.PickerResult -> onPickerResult(action.result)
             FileBrowserAction.RetryUpload -> retryLastUpload()
+            FileBrowserAction.OnReplaceCollision -> onReplaceCollision()
+            FileBrowserAction.OnKeepBothCollision -> onKeepBothCollision()
+            FileBrowserAction.OnSkipCollision -> clearNameCollision()
+            FileBrowserAction.OnDismissCollision -> clearNameCollision()
             // W5b / ADR-018/019: queue the file for offline download. Progress
             // surfaces in the unified Sync feed (this VM does not track it).
             is FileBrowserAction.OnDownloadClick -> onDownloadClick(action.item)
@@ -2119,70 +2133,180 @@ class FileBrowserViewModel(
             it.copy(lastUploadAttempt = UploadAttempt(picked = picked, parentId = parentId))
         }
         viewModelScope.launch {
-            sourceFileFactory.create(picked)
-                .onFailure { error ->
-                    error.toUploadUiText()?.let { reason ->
-                        uploadEventChannel.send(
-                            FileBrowserUploadEvent.UploadFailed(
-                                displayName = picked.displayName,
-                                reason = reason,
-                            ),
-                        )
-                    }
-                }
-                .onSuccess { source ->
-                    // Fire `UploadStarted` BEFORE calling upload() so the
-                    // "Uploading…" snackbar appears the moment the file is
-                    // picked, not 1-3s later after the inline encryption
-                    // pass + /uploads/initiate round-trip finishes. The
-                    // user is otherwise staring at a quiet screen for the
-                    // duration of the encrypt-to-temp-file work even
-                    // though nothing is wrong.
-                    //
-                    // If upload() then fails synchronously (VaultLocked,
-                    // SourceUnreadable on stream-open, initiate 4xx/5xx),
-                    // the UploadFailed snackbar dismisses + replaces the
-                    // Started one in HomeNavGraph's ObserveAsEvents
-                    // handler — same net UX as the prior "wait then
-                    // succeed/fail" order, but immediate feedback on the
-                    // happy path.
+            performUpload(
+                picked = picked,
+                parentId = parentId,
+                baseVersionId = null,
+                existingFileId = null,
+            )
+        }
+    }
+
+    /**
+     * Single upload entry point shared by the new-file path ([startUpload]) and
+     * the name-collision resolutions ([onReplaceCollision] / [onKeepBothCollision]).
+     * Centralising it means EVERY path gets the same failure handling — the
+     * `409 FILE_DUPLICATE_NAME` → dialog branch, the #299 quota-recovery overlay,
+     * and the generic `UploadFailed` snackbar — and the `source.close()` cleanup.
+     *
+     * - [baseVersionId] + [existingFileId] are set for **Replace** (upload a new
+     *   version of the existing file). Replace MUST pass a non-null [baseVersionId]
+     *   (the server rejects an existing-file `/complete` that omits it with
+     *   `400 INVALID_COMPLETE_REQUEST`); the caller guarantees this.
+     * - [displayNameOverride] is set for **Keep both** — the picked source is
+     *   wrapped in [RenamedSourceFile] so it uploads under `name (1).ext`.
+     */
+    private suspend fun performUpload(
+        picked: PickedFile,
+        parentId: String?,
+        baseVersionId: String?,
+        existingFileId: String?,
+        displayNameOverride: String? = null,
+    ) {
+        sourceFileFactory.create(picked)
+            .onFailure { error ->
+                error.toUploadUiText()?.let { reason ->
                     uploadEventChannel.send(
-                        FileBrowserUploadEvent.UploadStarted(picked.displayName),
+                        FileBrowserUploadEvent.UploadFailed(
+                            displayName = displayNameOverride ?: picked.displayName,
+                            reason = reason,
+                        ),
                     )
-                    try {
-                        uploadRepository.upload(
-                            source = source,
-                            parentId = parentId,
-                            baseVersionId = null,
-                            keepBothToken = null,
-                        )
-                            .onFailure { error ->
-                                // Synchronous enqueue-time failure
-                                // (VaultLocked, SourceUnreadable, initiate
-                                // 4xx/5xx). The Worker never started, so no
-                                // terminal event will arrive — surface
-                                // UploadFailed directly here. This will
-                                // replace the optimistic Started snackbar
-                                // (HomeNavGraph dismisses the current one
-                                // before showing the new visual).
-                                //
+                }
+            }
+            .onSuccess { source ->
+                val effectiveSource =
+                    if (displayNameOverride != null) {
+                        RenamedSourceFile(source, displayNameOverride)
+                    } else {
+                        source
+                    }
+                val effectiveName = displayNameOverride ?: picked.displayName
+                // Fire `UploadStarted` BEFORE upload() so the "Uploading…"
+                // snackbar appears immediately, not 1-3s later after the inline
+                // encryption pass + /uploads/initiate round-trip. On a
+                // DuplicateName 409 the dialog replaces it; on other failures
+                // the UploadFailed snackbar dismisses + replaces it.
+                uploadEventChannel.send(
+                    FileBrowserUploadEvent.UploadStarted(effectiveName),
+                )
+                try {
+                    uploadRepository.upload(
+                        source = effectiveSource,
+                        parentId = parentId,
+                        baseVersionId = baseVersionId,
+                        keepBothToken = null,
+                        existingFileId = existingFileId,
+                    )
+                        .onFailure { error ->
+                            when {
+                                // Server-authoritative name collision — surface
+                                // the Replace / Keep both / Skip dialog instead
+                                // of a snackbar. May recur (a keep-both guess
+                                // that still collides) → dialog simply re-opens.
+                                error is UploadError.DuplicateName ->
+                                    showCollisionDialog(picked, parentId, error)
                                 // #299 — a quota 409 with `details` opens the
                                 // recovery overlay instead of a snackbar.
-                                if (!maybeShowQuotaRecovery(error)) {
-                                    error.toUploadUiText()?.let { reason ->
-                                        uploadEventChannel.send(
-                                            FileBrowserUploadEvent.UploadFailed(
-                                                displayName = picked.displayName,
-                                                reason = reason,
-                                            ),
-                                        )
-                                    }
+                                maybeShowQuotaRecovery(error) -> Unit
+                                else -> error.toUploadUiText()?.let { reason ->
+                                    uploadEventChannel.send(
+                                        FileBrowserUploadEvent.UploadFailed(
+                                            displayName = effectiveName,
+                                            reason = reason,
+                                        ),
+                                    )
                                 }
                             }
-                    } finally {
-                        source.close()
-                    }
+                        }
+                } finally {
+                    effectiveSource.close()
                 }
+            }
+    }
+
+    private fun showCollisionDialog(
+        picked: PickedFile,
+        parentId: String?,
+        error: UploadError.DuplicateName,
+    ) {
+        pendingCollision = PendingCollision(picked = picked, parentId = parentId, error = error)
+        val name = error.existingName ?: picked.displayName
+        _state.update {
+            it.copy(
+                nameCollision = NameCollisionUi(
+                    existingName = name,
+                    existingExtension = name.substringAfterLast('.', "").ifBlank { null },
+                    sizeLabel = error.sizeBytes?.let { bytes -> formatFileSize(bytes) },
+                ),
+            )
+        }
+    }
+
+    private fun clearNameCollision() {
+        pendingCollision = null
+        _state.update { it.copy(nameCollision = null) }
+    }
+
+    /**
+     * Replace = upload the picked file as a NEW VERSION of the existing file.
+     * Resolves a non-null `baseVersionId` (server payload, else local cache) and
+     * NEVER starts an existing-file upload without one — that combination hits
+     * `400 INVALID_COMPLETE_REQUEST` at `/complete`.
+     */
+    private fun onReplaceCollision() {
+        val pending = pendingCollision ?: return
+        clearNameCollision()
+        viewModelScope.launch {
+            val baseVersionId = pending.error.currentVersionId
+                ?: fileRepository.getCachedItem(pending.error.existingFileId)?.currentVersionId
+            if (baseVersionId == null) {
+                // Cannot do an existing-file upload without a head version id.
+                UploadError.FatalUploadProtocol.toUploadUiText()?.let { reason ->
+                    uploadEventChannel.send(
+                        FileBrowserUploadEvent.UploadFailed(
+                            displayName = pending.error.existingName ?: pending.picked.displayName,
+                            reason = reason,
+                        ),
+                    )
+                }
+                return@launch
+            }
+            performUpload(
+                picked = pending.picked,
+                parentId = pending.parentId,
+                baseVersionId = baseVersionId,
+                existingFileId = pending.error.existingFileId,
+            )
+        }
+    }
+
+    /**
+     * Keep both = upload as a brand-new file under the next free `name (n).ext`.
+     * The candidate is computed from the local folder listing (best-effort); the
+     * server `409 FILE_DUPLICATE_NAME` remains the authoritative guard, so a
+     * stale-cache collision just re-opens the dialog.
+     */
+    private fun onKeepBothCollision() {
+        val pending = pendingCollision ?: return
+        clearNameCollision()
+        viewModelScope.launch {
+            val desired = pending.error.existingName ?: pending.picked.displayName
+            // ALL cached children (files + folders), not folders-only. Seed the
+            // taken set with `desired` itself: the server already told us it
+            // collides, so the candidate MUST differ — otherwise keep-both would
+            // re-upload the same name and the dialog loops forever.
+            val existingNames = fileRepository.getCachedChildren(pending.parentId)
+                .map { it.name }
+                .toSet() + desired
+            val newName = nextAvailableName(desired, existingNames)
+            performUpload(
+                picked = pending.picked,
+                parentId = pending.parentId,
+                baseVersionId = null,
+                existingFileId = null,
+                displayNameOverride = newName,
+            )
         }
     }
 
@@ -2515,3 +2639,14 @@ class FileBrowserViewModel(
  * open. Top-level (not function-local) so the type is nameable and reusable.
  */
 private data class OpenedSource(val picked: PickedFile, val source: SourceFile)
+
+/**
+ * VM-private snapshot backing the upload name-collision dialog: the picked
+ * source to re-upload plus the server `409 FILE_DUPLICATE_NAME` payload (which
+ * carries the existing file's id + head version for the Replace path).
+ */
+private data class PendingCollision(
+    val picked: PickedFile,
+    val parentId: String?,
+    val error: UploadError.DuplicateName,
+)

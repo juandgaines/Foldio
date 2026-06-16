@@ -123,6 +123,15 @@ interface FileRepository {
      */
     suspend fun getCachedItem(id: String): Item?
 
+    /**
+     * Cache-only read of ALL children (files AND folders) under [parentId].
+     * Never touches the network. Unlike [observeFolderChildren] (folders only,
+     * for the tablet rail), this includes files — used by the upload
+     * name-collision "Keep both" flow to pick the next free `name (n)` against
+     * the real sibling set. Default empty so test fakes need no override.
+     */
+    suspend fun getCachedChildren(parentId: String?): List<Item> = emptyList()
+
     suspend fun getRecents(limit: Int = 20): Result<List<Item>, DataError>
 
     /**

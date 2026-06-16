@@ -604,7 +604,9 @@ private fun emptyStorage(): StorageUsage = StorageUsage(
 private fun syncCardState(state: HomeState): SyncCardState = when {
     state.isOffline -> SyncCardState.OFFLINE
     state.syncStatus == SyncStatus.OFFLINE -> SyncCardState.OFFLINE
-    state.isPinnedSyncing -> SyncCardState.SYNCING
+    // An in-flight upload OR a pinned re-download both count as live
+    // content-sync activity → the card shows "Syncing".
+    state.isPinnedSyncing || state.isUploading -> SyncCardState.SYNCING
     else -> SyncCardState.SYNCED
 }
 

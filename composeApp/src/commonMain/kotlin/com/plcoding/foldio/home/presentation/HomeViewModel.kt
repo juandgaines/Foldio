@@ -41,8 +41,10 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.onStart
@@ -147,6 +149,7 @@ class HomeViewModel(
             observeOfflineFiles()
             observeItemSyncStatuses()
             observeRefreshingPinnedFiles()
+            observeUploadActivity()
             hydrateUserInitial()
             loadAll()
         }
@@ -750,6 +753,22 @@ class HomeViewModel(
     private fun observeRefreshingPinnedFiles() {
         downloadRepository.observeRefreshingFileIds()
             .onEach { ids -> _state.update { it.copy(isPinnedSyncing = ids.isNotEmpty()) } }
+            .launchIn(viewModelScope)
+    }
+
+    /**
+     * Drives the storage-card "Syncing" badge while a file UPLOAD is in flight
+     * (new file or new version, from anywhere in the app). The durable
+     * `pending_uploads` feed is projected to `fileId → status`; any
+     * [UploadActivityStatus.Uploading] row means a transfer is running now.
+     * Failed rows do NOT count — a failed upload is surfaced via its own row
+     * badge / snackbar, not the ambient "syncing" state.
+     */
+    private fun observeUploadActivity() {
+        uploadRepository.observeUploadsByFileId()
+            .map { activity -> activity.values.any { it == UploadActivityStatus.Uploading } }
+            .distinctUntilChanged()
+            .onEach { uploading -> _state.update { it.copy(isUploading = uploading) } }
             .launchIn(viewModelScope)
     }
 

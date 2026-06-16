@@ -101,6 +101,13 @@ data class HomeState(
      * activity, not whether the event stream is connected.
      */
     val isPinnedSyncing: Boolean = false,
+    /**
+     * `true` while ≥1 file UPLOAD is in flight (new file or new version, from
+     * anywhere in the app). Also drives the storage-card "Syncing" badge —
+     * uploading is content-sync activity just like a pinned re-download. Driven
+     * by [com.plcoding.foldio.upload.domain.UploadRepository.observeUploadsByFileId].
+     */
+    val isUploading: Boolean = false,
 )
 
 /**
