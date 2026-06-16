@@ -923,16 +923,16 @@ internal fun StorageUsage.toVersionHistoryRow(): FoldioStorageBreakdownItem? {
 
 /**
  * Reserved-bytes footer row — quota held by in-flight uploads
- * (GET /storage/usage → reservedBytes). Hidden when nothing is reserved so the
- * row only appears while uploads are actually running.
+ * (GET /storage/usage → reservedBytes). Always shown (renders "0 B" when nothing
+ * is reserved, like the per-kind rows) so the breakdown layout stays stable and
+ * the user can always see their in-flight reservation headroom — it no longer
+ * appears/disappears as uploads come and go.
  */
-internal fun StorageUsage.toReservedRow(): FoldioStorageBreakdownItem? {
-    if (reservedBytes <= 0L) return null
-    return FoldioStorageBreakdownItem(
+internal fun StorageUsage.toReservedRow(): FoldioStorageBreakdownItem =
+    FoldioStorageBreakdownItem(
         kind = FoldioFileKind.RESERVED,
-        bytes = reservedBytes,
+        bytes = reservedBytes.coerceAtLeast(0L),
     )
-}
 
 internal fun FileKind.toFoldioFileKind(): FoldioFileKind = when (this) {
     FileKind.IMAGE -> FoldioFileKind.IMAGES
