@@ -31,8 +31,10 @@ import com.plcoding.foldio.core.preferences.OnboardingPreferences
 import com.plcoding.foldio.core.preferences.OnboardingPreferencesImpl
 import com.plcoding.foldio.settings.data.AndroidCacheManager
 import com.plcoding.foldio.settings.domain.CacheManager
+import com.plcoding.foldio.core.data.AndroidDeviceStorageProvider
 import com.plcoding.foldio.core.data.AndroidDiskSpaceProbe
 import com.plcoding.foldio.core.domain.DiskSpaceProbe
+import com.plcoding.foldio.core.domain.storage.DeviceStorageProvider
 import com.plcoding.foldio.downloads.data.AndroidBackgroundDownloadScheduler
 import com.plcoding.foldio.downloads.data.AndroidBackgroundRefreshScheduler
 import com.plcoding.foldio.downloads.data.DownloadRefreshReconciler
@@ -176,6 +178,13 @@ actual val platformModule: Module = module {
 
     // W5b — free-disk probe for the resumable-download pre-flight space check.
     single<DiskSpaceProbe> { AndroidDiskSpaceProbe(androidContext(), get()) }
+
+    // Unit 2 (#162) — DeviceStorageProvider Android binding. Reads StatFs +
+    // StorageStatsManager (own uid only) for the Settings → Storage breakdown.
+    // Bound here (not in settingsModule) because the actual takes the Android
+    // Context — same convention as DiskSpaceProbe. settingsModule's
+    // DeviceStorageRepository autowires this provider.
+    single<DeviceStorageProvider> { AndroidDeviceStorageProvider(androidContext(), get()) }
 
     // W5b PR3 — BackgroundDownloadScheduler Android binding (WorkManager).
     // Replaced the PR2 NoOp placeholder. Bound here (not in downloadsModule)
