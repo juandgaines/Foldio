@@ -245,7 +245,7 @@ class MovePickerViewModel(
             )
                 .onSuccess {
                     _state.update { it.copy(isConfirming = false) }
-                    eventChannel.send(MovePickerEvent.MoveSucceeded)
+                    eventChannel.send(MovePickerEvent.MoveSucceeded(folderName = target.name))
                 }
                 .onFailure { error ->
                     if (error is FileManagementError.DuplicateName) {

@@ -100,7 +100,7 @@ class MovePickerViewModelTest {
         assertEquals("item1", call.id)
         assertEquals("dst", call.targetParentId)
         assertEquals("a (1).txt", call.newName, "renamed to the next free name (suffix before extension)")
-        assertTrue(events.contains(MovePickerEvent.MoveSucceeded))
+        assertTrue(events.any { it is MovePickerEvent.MoveSucceeded })
         assertNull(vm.state.value.duplicateName, "dialog cleared after success")
         job.cancel()
     }
