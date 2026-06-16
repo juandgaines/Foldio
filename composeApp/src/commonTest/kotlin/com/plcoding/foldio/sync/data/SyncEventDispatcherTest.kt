@@ -606,7 +606,7 @@ internal object NoOpDownloadDao : com.plcoding.foldio.core.database.DownloadDao 
 }
 
 internal object NoOpDownloadRepository : com.plcoding.foldio.downloads.domain.DownloadRepository {
-    override suspend fun queueDownload(fileId: String, versionId: String, displayName: String) = Result.Success(Unit)
+    override suspend fun queueDownload(fileId: String, versionId: String, displayName: String, versionNumber: Int?) = Result.Success(Unit)
     override suspend fun refreshDownload(fileId: String, newVersionId: String) = Result.Success(Unit)
     override suspend fun resumeDownload(fileId: String) = Result.Success(Unit)
     override suspend fun pauseDownload(fileId: String) = Result.Success(Unit)

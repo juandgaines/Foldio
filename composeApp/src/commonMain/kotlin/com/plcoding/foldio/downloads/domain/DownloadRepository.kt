@@ -53,11 +53,19 @@ interface DownloadRepository {
      *   the durable row so the feed / Offline Files render the real name and it
      *   survives process death — without the downloads layer reaching into the
      *   file-management data layer to resolve it.
+     * @param versionNumber the downloaded version's display number (`v{N}`),
+     *   resolved by the caller (the VM coordinates with the versioning feature).
+     *   Persisted on the row so the Offline list shows `· v{N} ·` even for a file
+     *   whose version history was never fetched locally (e.g. a directly-pinned
+     *   image). Pass null when unknown — the row falls back to the locally cached
+     *   `versions` table and otherwise renders without the version segment. This
+     *   keeps the downloads data layer decoupled from the versioning feature.
      */
     suspend fun queueDownload(
         fileId: String,
         versionId: String,
         displayName: String,
+        versionNumber: Int? = null,
     ): Result<Unit, DataError>
 
     /**

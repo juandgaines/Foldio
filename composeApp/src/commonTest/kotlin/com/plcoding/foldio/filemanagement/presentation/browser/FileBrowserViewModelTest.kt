@@ -101,6 +101,7 @@ class FileBrowserViewModelTest {
         uploadProgressObserver = uploadProgressObserver.asObserver(),
         batchUploadAggregator = BatchUploadAggregator(),
         downloadRepository = downloadRepository,
+        versionRepository = com.plcoding.foldio.versioning.presentation.fakes.FakeVersionRepository(),
         externalEditor = externalEditor,
         copyClipboard = copyClipboard,
         chooserActivityCoordinator = chooserActivityCoordinator,

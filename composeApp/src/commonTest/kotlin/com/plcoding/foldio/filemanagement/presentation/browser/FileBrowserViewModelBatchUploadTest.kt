@@ -84,6 +84,7 @@ class FileBrowserViewModelBatchUploadTest {
             uploadProgressObserver = uploadProgressObserver.asObserver(),
             batchUploadAggregator = aggregator,
             downloadRepository = FakeDownloadRepository(),
+            versionRepository = com.plcoding.foldio.versioning.presentation.fakes.FakeVersionRepository(),
             externalEditor = FakeExternalEditor(),
             copyClipboard = com.plcoding.foldio.filemanagement.domain.clipboard.InMemoryCopyClipboard(),
             chooserActivityCoordinator = com.plcoding.foldio.auth.domain.ChooserActivityCoordinator(),

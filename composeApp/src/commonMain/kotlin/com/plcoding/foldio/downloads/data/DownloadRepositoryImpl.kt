@@ -92,6 +92,7 @@ internal class DownloadRepositoryImpl(
         fileId: String,
         versionId: String,
         displayName: String,
+        versionNumber: Int?,
     ): Result<Unit, DataError> {
         val existing = downloadDao.byFileId(fileId)
         val existingState = existing?.state?.toStateOrNull()
@@ -159,6 +160,7 @@ internal class DownloadRepositoryImpl(
                     wrappedDek = warmRow.wrappedDek,
                     createdAt = existing?.createdAt ?: now,
                     lastAccessedAt = existing?.lastAccessedAt,
+                    versionNumber = versionNumber,
                 )
                 if (elevated) return Result.Success(Unit)
                 // else fall through to the regular fetch path — the
@@ -185,6 +187,11 @@ internal class DownloadRepositoryImpl(
             lastAccessedAt = existing?.lastAccessedAt,
             errorReason = null,
             wrappedDek = "",
+            // VM-supplied display number (Unit 4) — carried to the COMPLETED row
+            // by resumeDownload so the Offline list shows v{N} even for a file
+            // whose version history was never opened (downloads stays decoupled
+            // from the versioning feature; the VM resolves the number).
+            versionNumber = versionNumber,
         )
         if (existing != null) {
             // Re-queueing a FAILED row (the only non-skip state left) — replace it
@@ -285,7 +292,9 @@ internal class DownloadRepositoryImpl(
                     errorReason = null,
                     wrappedDek = urlInfo.wrappedDek,
                     partialPath = null,
-                    versionNumber = resolveVersionNumber(versionId),
+                    // VM-supplied number (persisted on the QUEUED row) wins; the
+                    // DAO read is the fallback for rows queued before Unit 4.
+                    versionNumber = existing.versionNumber ?: resolveVersionNumber(versionId),
                 ),
             )
         } catch (e: CancellationException) {
@@ -424,6 +433,8 @@ internal class DownloadRepositoryImpl(
                     lastAccessedAt = existing.lastAccessedAt,
                     errorReason = null,
                     wrappedDek = wrappedDek,
+                    // Proactive refresh to a NEW version — the DAO carries it
+                    // (the refresh path runs after a version-list sync).
                     versionNumber = resolveVersionNumber(newVersionId),
                 ),
             )
@@ -503,6 +514,7 @@ internal class DownloadRepositoryImpl(
         wrappedDek: String,
         createdAt: Long,
         lastAccessedAt: Long?,
+        versionNumber: Int?,
     ): Boolean {
         val handle = try {
             cacheStore.write(fileId, versionId, envelope)
@@ -528,7 +540,7 @@ internal class DownloadRepositoryImpl(
                     lastAccessedAt = lastAccessedAt,
                     errorReason = null,
                     wrappedDek = wrappedDek,
-                    versionNumber = resolveVersionNumber(versionId),
+                    versionNumber = versionNumber ?: resolveVersionNumber(versionId),
                 ),
             )
         } catch (e: CancellationException) {
@@ -639,13 +651,13 @@ internal class DownloadRepositoryImpl(
      * screen reads. Persisted onto the COMPLETED `downloads` row so the Offline
      * Files list can render `· v{N} ·` without a per-emission join.
      *
-     * Returns null when the version was never cached locally (e.g. the file was
-     * pinned via warm-cache elevation before its version list was ever fetched,
-     * or eviction cleared the `versions` rows). A null is intentional and
-     * non-blocking — the row simply renders without the version segment rather
-     * than failing the download (CLAUDE.md §Reliability). The decrypt-on-access
-     * path is unaffected: the cached envelope is keyed on `versionId`, not on
-     * this display number.
+     * Returns null when the version was never cached locally. The primary source
+     * for the pin paths is the [queueDownload] `versionNumber` argument the VM
+     * supplies (resolved there against the versioning feature — the downloads
+     * data layer stays decoupled from it); this DAO read is only the fallback for
+     * the internal resume / proactive-refresh paths, where the QUEUED row already
+     * carries the VM-supplied number. A null is non-blocking — the row renders
+     * without the version segment rather than failing the download.
      */
     private suspend fun resolveVersionNumber(versionId: String): Int? =
         versionDao.getById(versionId)?.versionNumber

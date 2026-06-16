@@ -12,6 +12,7 @@ import com.plcoding.foldio.core.domain.util.onSuccess
 import com.plcoding.foldio.core.presentation.util.buildItemSyncStatusMap
 import com.plcoding.foldio.core.presentation.util.toDownloadFacet
 import com.plcoding.foldio.downloads.domain.DownloadRepository
+import com.plcoding.foldio.versioning.domain.VersionRepository
 import com.plcoding.foldio.downloads.domain.DownloadState
 import com.plcoding.foldio.core.presentation.util.UiText
 import com.plcoding.foldio.externaledit.domain.EditLaunchResult
@@ -79,6 +80,9 @@ class RecentsViewModel(
     // progress + failures per ADR-018, so a queue failure is best-effort
     // and does NOT raise a snackbar here).
     private val downloadRepository: DownloadRepository,
+    // Unit 4 — VM-coordinated version-number lookup for the Offline `v{N}` label
+    // (keeps the downloads data layer decoupled from the versioning feature).
+    private val versionRepository: VersionRepository,
     /**
      * Issue #194 (scope correction) — Copy on the Recents action-sheet stages
      * the item into the app-global clipboard. Like Home, Recents does NOT
@@ -321,7 +325,8 @@ class RecentsViewModel(
         val versionId = item.currentVersionId ?: return
         viewModelScope.launch {
             try {
-                downloadRepository.queueDownload(item.id, versionId, item.name)
+                val versionNumber = resolveVersionNumber(item.id, versionId)
+                downloadRepository.queueDownload(item.id, versionId, item.name, versionNumber)
                 eventChannel.send(RecentsEvent.ShowAvailableOfflineStartedSnackbar(item.name))
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
@@ -329,6 +334,20 @@ class RecentsViewModel(
                 // Best-effort — the Sync feed surfaces a failed download row.
             }
         }
+    }
+
+    /**
+     * Resolves the pinned version's display number (`v{N}`) for the Offline list,
+     * coordinating with the versioning feature HERE (presentation) so the
+     * downloads data layer stays decoupled. Cache-first; refreshes the list once
+     * on a miss (history never opened, e.g. a directly-pinned image) and retries.
+     */
+    private suspend fun resolveVersionNumber(fileId: String, versionId: String): Int? {
+        versionRepository.getCachedVersions(fileId)
+            .firstOrNull { it.id == versionId }?.versionNumber?.let { return it }
+        versionRepository.refreshVersions(fileId)
+        return versionRepository.getCachedVersions(fileId)
+            .firstOrNull { it.id == versionId }?.versionNumber
     }
 
     /**
@@ -518,7 +537,8 @@ class RecentsViewModel(
         _state.update { it.copy(pendingLargeEditItem = null) }
         viewModelScope.launch {
             try {
-                downloadRepository.queueDownload(item.id, versionId, item.name)
+                val versionNumber = resolveVersionNumber(item.id, versionId)
+                downloadRepository.queueDownload(item.id, versionId, item.name, versionNumber)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (_: Throwable) {

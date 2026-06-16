@@ -85,6 +85,7 @@ class RecentsViewModelTest {
             fileRepository = repository,
             networkObserver = networkObserver,
             downloadRepository = downloadRepository,
+            versionRepository = com.plcoding.foldio.versioning.presentation.fakes.FakeVersionRepository(),
             copyClipboard = copyClipboard,
             externalEditor = externalEditor,
             conflictRepository = com.plcoding.foldio.conflicts.presentation.fakes.FakeConflictRepository(),
@@ -126,6 +127,7 @@ class RecentsViewModelTest {
             fileRepository = RecordingFileRepository(),
             networkObserver = FakeNetworkObserver(initial = true),
             downloadRepository = FakeDownloadRepositoryForRecents(),
+            versionRepository = com.plcoding.foldio.versioning.presentation.fakes.FakeVersionRepository(),
             copyClipboard = com.plcoding.foldio.filemanagement.domain.clipboard.InMemoryCopyClipboard(),
             externalEditor = fakeEditor,
             conflictRepository = com.plcoding.foldio.conflicts.presentation.fakes.FakeConflictRepository(),
@@ -158,6 +160,7 @@ class RecentsViewModelTest {
             fileRepository = RecordingFileRepository(),
             networkObserver = FakeNetworkObserver(initial = true),
             downloadRepository = FakeDownloadRepositoryForRecents(),
+            versionRepository = com.plcoding.foldio.versioning.presentation.fakes.FakeVersionRepository(),
             copyClipboard = com.plcoding.foldio.filemanagement.domain.clipboard.InMemoryCopyClipboard(),
             externalEditor = fakeEditor,
             conflictRepository = com.plcoding.foldio.conflicts.presentation.fakes.FakeConflictRepository(),
@@ -632,6 +635,7 @@ internal class FakeDownloadRepositoryForRecents(
         fileId: String,
         versionId: String,
         displayName: String,
+        versionNumber: Int?,
     ): Result<Unit, DataError> {
         queueCallCount += 1
         lastQueuedFileId = fileId

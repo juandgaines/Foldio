@@ -15,6 +15,7 @@ import com.plcoding.foldio.core.presentation.filepicker.PickResult
 import com.plcoding.foldio.core.presentation.filepicker.PickedFile
 import com.plcoding.foldio.conflicts.domain.ConflictRepository
 import com.plcoding.foldio.downloads.domain.DownloadRepository
+import com.plcoding.foldio.versioning.domain.VersionRepository
 import com.plcoding.foldio.auth.domain.ChooserActivityCoordinator
 import com.plcoding.foldio.downloads.domain.DownloadState
 import com.plcoding.foldio.externaledit.domain.EditLaunchResult
@@ -105,6 +106,12 @@ class FileBrowserViewModel(
      * Koin binding belong to the Downloads feature.
      */
     private val downloadRepository: DownloadRepository,
+    /**
+     * Unit 4 — the VM coordinates the version-number lookup so the downloads
+     * data layer stays decoupled from the versioning feature. Resolves the
+     * pinned version's display number (`v{N}`) to pass into `queueDownload`.
+     */
+    private val versionRepository: VersionRepository,
     /**
      * Track D / ADR-020: hands a vault file to an external Android editor; the
      * edited result returns as a new encrypted version on CLOSE. The VM only
@@ -1452,14 +1459,32 @@ class FileBrowserViewModel(
             try {
                 // ARCH-001: the caller supplies the display name (we already have
                 // the Item) so the downloads layer never reaches into the
-                // file-management data layer to resolve it.
-                downloadRepository.queueDownload(item.id, versionId, item.name)
+                // file-management data layer to resolve it. Same for the version
+                // number — the VM coordinates the versioning lookup (Unit 4).
+                val versionNumber = resolveVersionNumber(item.id, versionId)
+                downloadRepository.queueDownload(item.id, versionId, item.name, versionNumber)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (_: Throwable) {
                 // Best-effort — the Sync feed surfaces a failed download row.
             }
         }
+    }
+
+    /**
+     * Resolves the pinned version's display number (`v{N}`) for the Offline list,
+     * coordinating with the versioning feature HERE (presentation) so the
+     * downloads data layer stays decoupled from it. Cache-first; on a miss (the
+     * file's version history was never opened, e.g. a directly-pinned image) it
+     * refreshes the list once and retries. Null when still unresolved — the row
+     * just renders without the version segment.
+     */
+    private suspend fun resolveVersionNumber(fileId: String, versionId: String): Int? {
+        versionRepository.getCachedVersions(fileId)
+            .firstOrNull { it.id == versionId }?.versionNumber?.let { return it }
+        versionRepository.refreshVersions(fileId)
+        return versionRepository.getCachedVersions(fileId)
+            .firstOrNull { it.id == versionId }?.versionNumber
     }
 
     /**
@@ -1688,7 +1713,8 @@ class FileBrowserViewModel(
         _state.update { it.copy(pendingLargeEditItem = null) }
         viewModelScope.launch {
             try {
-                downloadRepository.queueDownload(item.id, versionId, item.name)
+                val versionNumber = resolveVersionNumber(item.id, versionId)
+                downloadRepository.queueDownload(item.id, versionId, item.name, versionNumber)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (_: Throwable) {
