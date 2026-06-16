@@ -108,6 +108,8 @@ class FileBrowserViewModelTest {
         conflictRepository = conflictRepository,
         settingsPreferences = settingsPreferences,
         quotaRecoverySignal = com.plcoding.foldio.quotarecovery.presentation.QuotaRecoverySignal(),
+            fileContentResolver = FakeFileContentResolver(),
+            masterKeyVault = com.plcoding.foldio.auth.test.FakeMasterKeyVault(initial = com.plcoding.foldio.core.domain.crypto.MasterKey(ByteArray(com.plcoding.foldio.core.domain.crypto.MasterKey.BYTES) { 1 })),
     )
 
     // --- #106: server breadcrumb mirrored into state -------------------------
@@ -1257,7 +1259,7 @@ class FileBrowserViewModelTest {
         val item = sampleItems(1).first()
         val repository = FakeFileRepository().apply {
             nextCopyFileResult = Result.Failure(
-                com.plcoding.foldio.filemanagement.domain.FileManagementError.DuplicateName,
+                com.plcoding.foldio.filemanagement.domain.FileManagementError.DuplicateName(),
             )
         }
         val viewModel = createViewModel(fileRepository = repository)
@@ -1477,6 +1479,115 @@ class FileBrowserViewModelTest {
         items.drop(1).forEach { viewModel.onAction(FileBrowserAction.ToggleItemSelected(it)) }
     }
 
+    // region Rename name-collision (Replace / Keep both / Skip) -----------------
+
+    @Test
+    fun `rename to a taken name shows the Replace KeepBoth Skip dialog not a generic error`() = runTest {
+        val item = sampleItems(1).first()
+        val repo = FakeFileRepository().apply {
+            renameHandler = { _, name, _ ->
+                if (name == "taken.txt") {
+                    Result.Failure(
+                        com.plcoding.foldio.filemanagement.domain.FileManagementError.DuplicateName(
+                            existingFileId = "existing-1",
+                        ),
+                    )
+                } else {
+                    Result.Success(item)
+                }
+            }
+        }
+        val viewModel = createViewModel(fileRepository = repo)
+        // state is stateIn(WhileSubscribed) — keep a live subscriber so state.value reflects updates.
+        backgroundScope.launch { viewModel.state.collect {} }
+        runCurrent()
+
+        viewModel.onAction(FileBrowserAction.ShowRenameDialog(item))
+        viewModel.onAction(FileBrowserAction.RenameItem("taken.txt"))
+        runCurrent()
+
+        assertTrue(viewModel.state.value.renameCollision != null, "collision dialog shown")
+        assertNull(viewModel.state.value.dialogError, "no generic inline error for a name collision")
+    }
+
+    @Test
+    fun `rename Keep both renames to the next free name`() = runTest {
+        val item = sampleItems(1).first()
+        val repo = FakeFileRepository().apply {
+            renameHandler = { _, name, _ ->
+                if (name == "taken.txt") {
+                    Result.Failure(
+                        com.plcoding.foldio.filemanagement.domain.FileManagementError.DuplicateName(
+                            existingFileId = "existing-1",
+                        ),
+                    )
+                } else {
+                    Result.Success(item)
+                }
+            }
+        }
+        val viewModel = createViewModel(fileRepository = repo)
+        runCurrent()
+
+        viewModel.onAction(FileBrowserAction.ShowRenameDialog(item))
+        viewModel.onAction(FileBrowserAction.RenameItem("taken.txt"))
+        runCurrent()
+        viewModel.onAction(FileBrowserAction.OnKeepBothRenameCollision)
+        runCurrent()
+
+        assertEquals("item-0" to "taken (1).txt", repo.renameCalls.last())
+        assertNull(viewModel.state.value.renameCollision, "dialog cleared after success")
+    }
+
+    @Test
+    fun `rename Replace migrates content as a new version then deletes the renamed file on completion`() = runTest {
+        val item = sampleItems(1).first() // id=item-0, currentVersionId=v-0
+        val repo = FakeFileRepository().apply {
+            renameHandler = { _, name, _ ->
+                if (name == "taken.txt") {
+                    Result.Failure(
+                        com.plcoding.foldio.filemanagement.domain.FileManagementError.DuplicateName(
+                            existingFileId = "existing-1",
+                            currentVersionId = "b-v1",
+                        ),
+                    )
+                } else {
+                    Result.Success(item)
+                }
+            }
+        }
+        val upload = FakeUploadRepository()
+        val progress = FakeUploadProgressObserver()
+        val viewModel = createViewModel(
+            fileRepository = repo,
+            uploadRepository = upload,
+            uploadProgressObserver = progress,
+        )
+        backgroundScope.launch { viewModel.state.collect {} } // activate onStart observers
+        // Drain the rendezvous uploadEvents channel so UploadStarted's send() doesn't park.
+        backgroundScope.launch { viewModel.uploadEvents.collect {} }
+        runCurrent()
+
+        viewModel.onAction(FileBrowserAction.ShowRenameDialog(item))
+        viewModel.onAction(FileBrowserAction.RenameItem("taken.txt"))
+        runCurrent()
+        viewModel.onAction(FileBrowserAction.OnReplaceRenameCollision)
+        runCurrent()
+
+        // Migrated as a NEW VERSION of the existing file (not delete-then-rename).
+        assertEquals(1, upload.externalEditCalls.size, "uploads as a new version of the existing file")
+        val call = upload.externalEditCalls.single()
+        assertEquals("existing-1", call.existingFileId)
+        assertEquals("b-v1", call.baseVersionId, "OCC base = existing file's head version")
+        assertTrue("item-0" !in repo.deletedIds, "renamed file is NOT deleted until migration completes")
+
+        // Once the migration upload completes, the renamed file is removed.
+        progress.emitCompleted(uploadId = "upload-external-edit-1", displayName = "taken.txt")
+        runCurrent()
+        assertTrue("item-0" in repo.deletedIds, "renamed file deleted after migration completes")
+        assertNull(viewModel.state.value.renameCollision)
+    }
+
     private fun sampleItems(count: Int): List<Item> = (0 until count).map { idx ->
         Item(
             id = "item-$idx",
@@ -1588,11 +1699,20 @@ internal class FakeFileRepository : FileRepository {
     override suspend fun createFolder(name: String, parentId: String?): Result<Item, DataError> =
         Result.Failure(DataError.Remote.UNKNOWN)
 
+    // Scriptable so rename name-collision tests can return DuplicateName then
+    // success. Records (id, name) per call. Default preserves prior behaviour.
+    val renameCalls = mutableListOf<Pair<String, String>>()
+    var renameHandler: (String, String, String?) -> Result<Item, DataError> =
+        { _, _, _ -> Result.Failure(DataError.Remote.UNKNOWN) }
+
     override suspend fun renameItem(
         id: String,
         name: String,
         baseVersionId: String?,
-    ): Result<Item, DataError> = Result.Failure(DataError.Remote.UNKNOWN)
+    ): Result<Item, DataError> {
+        renameCalls += id to name
+        return renameHandler(id, name, baseVersionId)
+    }
 
     override suspend fun moveItem(
         id: String,
@@ -1600,7 +1720,11 @@ internal class FakeFileRepository : FileRepository {
         baseVersionId: String?,
     ): Result<Item, DataError> = Result.Failure(DataError.Remote.UNKNOWN)
 
-    override suspend fun deleteItem(id: String): EmptyResult<DataError> = Result.Success(Unit)
+    val deletedIds = mutableListOf<String>()
+    override suspend fun deleteItem(id: String): EmptyResult<DataError> {
+        deletedIds += id
+        return Result.Success(Unit)
+    }
 
     override suspend fun batchDeleteAsync(
         itemIds: List<String>,

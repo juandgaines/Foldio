@@ -5,9 +5,11 @@ import androidx.lifecycle.viewModelScope
 import com.plcoding.foldio.core.data.network.NetworkObserver
 import com.plcoding.foldio.core.domain.util.onFailure
 import com.plcoding.foldio.core.domain.util.onSuccess
+import com.plcoding.foldio.filemanagement.domain.FileManagementError
 import com.plcoding.foldio.filemanagement.domain.FileRepository
 import com.plcoding.foldio.filemanagement.domain.FileType
 import com.plcoding.foldio.filemanagement.domain.Item
+import com.plcoding.foldio.filemanagement.presentation.browser.nextAvailableName
 import com.plcoding.foldio.filemanagement.presentation.util.toDispatchedUiText
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -81,6 +83,9 @@ class MovePickerViewModel(
             MovePickerAction.Cancel -> {
                 viewModelScope.launch { eventChannel.send(MovePickerEvent.Cancelled) }
             }
+            MovePickerAction.ConfirmKeepBoth -> keepBoth()
+            MovePickerAction.DismissDuplicate ->
+                _state.update { it.copy(duplicateName = null) }
         }
     }
 
@@ -198,11 +203,58 @@ class MovePickerViewModel(
                     eventChannel.send(MovePickerEvent.MoveSucceeded(folderName = target.name))
                 }
                 .onFailure { error ->
-                    _state.update {
-                        it.copy(
-                            isConfirming = false,
-                            error = error.toDispatchedUiText(),
-                        )
+                    // Server-authoritative name collision in the target folder —
+                    // offer Keep both / Cancel instead of a generic error. The
+                    // colliding name IS the moved item's own name.
+                    if (error is FileManagementError.DuplicateName) {
+                        _state.update { it.copy(isConfirming = false, duplicateName = item.name) }
+                    } else {
+                        _state.update {
+                            it.copy(isConfirming = false, error = error.toDispatchedUiText())
+                        }
+                    }
+                }
+        }
+    }
+
+    /**
+     * "Keep both" on a move name collision: move the item into the target under
+     * the next free `name (n)`. The candidate is computed from the target's
+     * cached children seeded with the colliding name (the server already told us
+     * it collides), so it always differs; the server stays the authoritative
+     * guard — a still-colliding guess just re-opens the dialog.
+     */
+    private fun keepBoth() {
+        val target = _state.value.currentParent ?: return
+        val item = _state.value.itemToMove ?: return
+        if (_state.value.isConfirming) return
+
+        viewModelScope.launch {
+            _state.update { it.copy(isConfirming = true, duplicateName = null, error = null) }
+
+            val existingNames = fileRepository.getCachedChildren(target.id)
+                .map { it.name }
+                .toSet() + item.name
+            val newName = nextAvailableName(item.name, existingNames)
+
+            fileRepository.moveItemRenamed(
+                id = item.id,
+                targetParentId = target.id,
+                newName = newName,
+                baseVersionId = item.currentVersionId,
+            )
+                .onSuccess {
+                    _state.update { it.copy(isConfirming = false) }
+                    eventChannel.send(MovePickerEvent.MoveSucceeded)
+                }
+                .onFailure { error ->
+                    if (error is FileManagementError.DuplicateName) {
+                        // The guessed name still collided (stale cache) — re-prompt.
+                        _state.update { it.copy(isConfirming = false, duplicateName = item.name) }
+                    } else {
+                        _state.update {
+                            it.copy(isConfirming = false, error = error.toDispatchedUiText())
+                        }
                     }
                 }
         }

@@ -330,6 +330,10 @@
     <string name="move_picker_current_location">Current location</string>
     <!-- #295: offline guard — shown in the move picker when writes are blocked. -->
     <string name="move_picker_offline_hint">You're offline — moving and creating folders are unavailable.</string>
+    <!-- Move name-collision (409 FILE_DUPLICATE_NAME): Keep both / Cancel. %1$s = the colliding name. -->
+    <string name="move_duplicate_title">Name already exists</string>
+    <string name="move_duplicate_body">An item named %1$s already exists here. Keep both?</string>
+    <string name="move_duplicate_keep_both">Keep both</string>
     <!-- UPG-013: batch (multi-item) move picker title. Singular fires when
          itemIds.size == 1 (e.g. when only one item is selected and the user
          taps Move from the top-bar action). Plural fires otherwise. -->

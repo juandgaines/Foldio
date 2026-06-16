@@ -11,7 +11,22 @@ import com.plcoding.foldio.core.domain.util.Error
  * about DuplicateName / CircularMove / etc.
  */
 sealed interface FileManagementError : DataError, Error {
-    data object DuplicateName : FileManagementError
+    /**
+     * `409 FILE_DUPLICATE_NAME` — an item of the same name already exists in
+     * the target folder (rename / move / create / copy). The optional details
+     * come from the server's rich `details` block (rename/move now send it,
+     * same shape as upload-initiate) and drive the rename conflict dialog:
+     * [existingFileId] is the colliding item (Replace deletes it then renames),
+     * [existingName] / [currentVersionId] / [sizeBytes] are informational.
+     * Null on the bare-409 endpoints (create / single-copy) that don't send
+     * details.
+     */
+    data class DuplicateName(
+        val existingFileId: String? = null,
+        val existingName: String? = null,
+        val currentVersionId: String? = null,
+        val sizeBytes: Long? = null,
+    ) : FileManagementError
     data object CircularMove : FileManagementError
     data class VersionConflict(val currentVersionId: String) : FileManagementError
     data object ActiveUpload : FileManagementError

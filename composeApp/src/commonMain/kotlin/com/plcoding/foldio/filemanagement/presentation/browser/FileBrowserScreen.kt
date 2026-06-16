@@ -632,6 +632,20 @@ fun FileBrowserScreen(
             onCancel = { onAction(FileBrowserAction.OnDismissCollision) },
         )
     }
+
+    // Rename name-collision (PATCH 409 FILE_DUPLICATE_NAME): same Replace /
+    // Keep both / Skip dialog. Replace deletes the colliding item then renames.
+    state.renameCollision?.let { collision ->
+        FoldioNameCollisionDialog(
+            existingName = collision.existingName,
+            existingExtension = collision.existingExtension,
+            sizeLabel = collision.sizeLabel,
+            onReplace = { onAction(FileBrowserAction.OnReplaceRenameCollision) },
+            onKeepBoth = { onAction(FileBrowserAction.OnKeepBothRenameCollision) },
+            onSkip = { onAction(FileBrowserAction.OnSkipRenameCollision) },
+            onCancel = { onAction(FileBrowserAction.OnDismissRenameCollision) },
+        )
+    }
 }
 
 /**
@@ -1345,7 +1359,9 @@ private fun FileListContent(
         // primaryContainer selection-state background reads as discrete
         // chips instead of one continuous blob across selected items.
         verticalArrangement = Arrangement.spacedBy(4.dp),
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 4.dp),
+        // A little breathing room top/bottom so the first/last row isn't flush
+        // against the filter chips / bottom nav.
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 12.dp),
     ) {
         items(
             count = items.itemCount,

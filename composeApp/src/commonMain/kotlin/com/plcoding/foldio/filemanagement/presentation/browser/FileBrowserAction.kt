@@ -71,6 +71,16 @@ sealed interface FileBrowserAction {
     data object OnSkipCollision : FileBrowserAction
     data object OnDismissCollision : FileBrowserAction
 
+    /**
+     * RENAME name-collision dialog actions, raised when `PATCH /files/{id}`
+     * returns `409 FILE_DUPLICATE_NAME`. Replace deletes the colliding item then
+     * renames; KeepBoth renames to `name (1)`; Skip/Dismiss abandon the rename.
+     */
+    data object OnReplaceRenameCollision : FileBrowserAction
+    data object OnKeepBothRenameCollision : FileBrowserAction
+    data object OnSkipRenameCollision : FileBrowserAction
+    data object OnDismissRenameCollision : FileBrowserAction
+
     // -----------------------------------------------------------------
     // R5.2d — batch-upload control actions
     //
