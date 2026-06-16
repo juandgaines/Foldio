@@ -811,6 +811,8 @@
     <string name="external_edit_large_body">%1$s is large. Download it to edit?</string>
     <string name="external_edit_large_download">Download</string>
     <string name="external_edit_large_cancel">Cancel</string>
+    <!-- Large-file (>15 MB) view-open confirmation on the Version History screen. %1$s = formatted size. -->
+    <string name="external_view_large_body">%1$s is large. Download it to view?</string>
 
     <!-- ===== File Versioning (spec 005, Figma 1819:11221 / 1819:11261 / 1535:8723). =====
          AC-005 / docs/design-cache/versioning.md. Bare apostrophes only (no aapt2 escapes).
