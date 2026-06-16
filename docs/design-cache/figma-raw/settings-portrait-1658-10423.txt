@@ -1,0 +1,47 @@
+Figma get_design_context for node 1658:10423 (Settings body, portrait), fileKey p3GmbWG5ZFgHFM4BzXHzCw.
+Captured by team-lead (designer subagent had no Figma MCP). React+Tailwind reference — convert to Compose. Variable defs were EMPTY (raw values, no bound tokens) — map hex to nearest Foldio tokens.
+
+PAGE: bg #0a0a0c, flex col, items start. (Artboard w 536; dp values below are authoritative.)
+
+REPEATING STRUCTURE per section:
+- section-header: pt 18, pb 8, px 32. Label: Inter SemiBold 11px, color #6b6b75, UPPERCASE, letter-spacing 1px.
+- card-wrap: px 24, pb 4.
+  - card: bg #1a1a1f, rounded 14, flex col, overflow clip. Rows stack FLUSH — NO divider nodes in Figma source (confirm visually; the earlier screenshot's faint separation is row padding, not lines).
+
+ROW ANATOMY (settings-row): height 56 (account row = 64), px 16, gap 12, items center:
+- leading icon: 24x24 box, Material Symbols Outlined, 22px, tint #a8a8b3
+- label: Inter Regular 14px, #f2f2f7 (flex-1)
+- optional value "kv": Inter Regular 11px, #6b6b75, right
+- optional toggle (see below) OR trailing chevron: Material Symbols "chevron_right" 20px, #6b6b75
+
+TOGGLE (On state): track bg #4f8ef7, h 28, w 48, rounded 14, p 2, knob aligned end; knob bg #e9e9ee, size 24, rounded 12.
+
+SECTIONS / ROWS (portrait order):
+ACCOUNT
+  - Account row (h64): avatar 36x36 rounded 18 bg #4f8ef7, initial "P" Inter SemiBold 14px white; label col gap 2: name "Phillipp Lackner" 14px #f2f2f7, email "p@gaines.dev" 11px #6b6b75. (NO chevron on account row.)
+  - "Change master password": icon key, chevron.
+  - "Sign out": icon logout, chevron. (Sign out is INSIDE the Account card; NOT a destructive red row, NOT at screen bottom. No Delete-account row.)
+SECURITY
+  - "Unlock with biometrics": icon verified_user, toggle On.
+  - "Auto-lock": icon schedule, kv "1 minute", chevron.
+SYNC
+  - "Sync on Wi-Fi only": icon wifi, toggle On.
+  (NOTE: portrait capture shows ONLY this row; "Background sync" row appears in the LANDSCAPE node 1658:10551 — confirm there. Plan adds Background sync wired to SyncPreferences.autoRefreshOffline.)
+APPEARANCE
+  - "Theme": icon brush, kv "System", chevron.
+STORAGE
+  - Device storage sub-card (see device-storage-card-2730-14321.txt): icon "storage", header + segmented bar + 4 legend rows.
+  - "Manage offline files": icon folder, kv "2.1 GB", chevron.
+  - "Clear cache": icon delete, kv "204 MB", NO chevron (terminal action row).
+Bottom pad: h 24.
+
+ICON NAMES (Material Symbols Outlined): key, logout, verified_user, schedule, wifi, brush, storage, folder, delete, chevron_right.
+
+COLOR MAP (hex -> suggest token, confirm vs ds-components-inventory.md):
+  #0a0a0c page background (background)
+  #1a1a1f card surface (surfaceElevated/surfaceContainer)
+  #f2f2f7 / #f2f2f4 primary text (onSurface)
+  #6b6b75 section header + secondary/value + chevron (onSurfaceVariant)
+  #a8a8b3 leading icon tint
+  #4f8ef7 primary (toggle on, avatar)
+  #e9e9ee toggle knob
