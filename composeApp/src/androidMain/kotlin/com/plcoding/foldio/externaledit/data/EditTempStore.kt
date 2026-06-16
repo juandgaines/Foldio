@@ -86,6 +86,26 @@ internal class EditTempStore(
     }
 
     /**
+     * Unconditional clear — deletes every edit temp regardless of age. Backs the
+     * Settings → "Clear cache" affordance (U5-FUNC-007): the transient decrypted
+     * plaintext temp is part of the clearable cache set
+     * [com.plcoding.foldio.core.data.AndroidDeviceStorageProvider] counts, so a
+     * clear must reach it too. Best-effort plain delete (same rationale as
+     * [sweepOrphans]) — never throws into the caller.
+     */
+    fun deleteAll() {
+        val dir = editTempDir
+        val children = dir.listFiles() ?: return
+        var deleted = 0
+        for (child in children) {
+            if (runCatching { child.delete() }.getOrDefault(false)) deleted++
+        }
+        if (deleted > 0) {
+            logger.info(tag = TAG, message = "cleared $deleted edit temp(s) on cache clear")
+        }
+    }
+
+    /**
      * Document ids are server UUIDs, but defend against path traversal: strip any
      * separator so a crafted id can never escape [editTempDir].
      */

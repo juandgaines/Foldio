@@ -6,6 +6,7 @@ import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.EmptyResult
 import com.plcoding.foldio.core.domain.util.Result
 import com.plcoding.foldio.core.database.EditEnvelopeDao
+import com.plcoding.foldio.externaledit.data.EditTempStore
 import com.plcoding.foldio.externaledit.domain.EditEnvelopeCacheStore
 import com.plcoding.foldio.settings.domain.CacheManager
 import kotlinx.coroutines.CancellationException
@@ -17,8 +18,12 @@ import kotlinx.coroutines.withContext
 import java.io.File
 
 /**
- * Android [CacheManager]. Operates on the evictable decrypt-on-access /
- * preview cache directory under `context.cacheDir/$DIR_NAME`.
+ * Android [CacheManager]. Clears the full transient-cache set that
+ * [com.plcoding.foldio.core.data.AndroidDeviceStorageProvider] counts as the
+ * "Foldio cache" bar (U5-FUNC-007): the evictable decrypt-on-access cache
+ * (`context.cacheDir/$DIR_NAME`), the ADR-026 warm edit-envelope cache + rows,
+ * and the ADR-020 transient decrypted plaintext temp
+ * (`noBackupFilesDir/edit_temp`, via [EditTempStore]).
  *
  * `cacheDir` (NOT `filesDir`) is deliberate and the inverse of
  * [com.plcoding.foldio.upload.data.AndroidFileTempCipherStore]: this content is
@@ -43,6 +48,7 @@ internal class AndroidCacheManager(
     private val context: Context,
     private val editEnvelopeCacheStore: EditEnvelopeCacheStore,
     private val editEnvelopeDao: EditEnvelopeDao,
+    private val editTempStore: EditTempStore,
     private val dispatchers: DispatcherProvider,
 ) : CacheManager {
 
@@ -69,6 +75,16 @@ internal class AndroidCacheManager(
             try {
                 editEnvelopeCacheStore.deleteAll()
                 editEnvelopeDao.deleteAll()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                anyFailure = true
+            }
+            // 3. ADR-020 transient decrypted plaintext temp (noBackupFilesDir/
+            //    edit_temp). Counted by AndroidDeviceStorageProvider.appCacheBytes,
+            //    so a clear must reach it too (U5-FUNC-007). Best-effort, never throws.
+            try {
+                editTempStore.deleteAll()
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {

@@ -239,6 +239,10 @@ actual val platformModule: Module = module {
             // Files only.
             editEnvelopeCacheStore = get(),
             editEnvelopeDao = get(),
+            // U5-FUNC-007 — clear cache also drops the transient decrypted
+            // plaintext temp (noBackupFilesDir/edit_temp) so the device-storage
+            // "Foldio cache" bar drops to ~0 after a clear.
+            editTempStore = get(),
             dispatchers = get(),
         )
     }
