@@ -721,6 +721,8 @@
     <!-- Offline Files screen (Settings → Manage offline files; Figma 1650:10319). -->
     <string name="offline_files_title">Offline files</string>
     <string name="offline_files_available">Available offline</string>
+    <!-- Unit 4: downloaded copy's version number in the row meta ("{size} · v{N} · Available offline", Figma 1650:10329). -->
+    <string name="offline_files_version_short">v%1$d</string>
     <string name="offline_files_badge_a11y">Downloaded and available offline</string>
     <string name="offline_files_row_a11y">%1$s, %2$s, available offline</string>
     <!-- #163: chip on an offline row whose pinned copy is behind the current version. -->

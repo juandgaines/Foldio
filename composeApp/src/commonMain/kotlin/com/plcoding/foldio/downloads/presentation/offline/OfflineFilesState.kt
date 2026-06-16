@@ -31,12 +31,19 @@ data class OfflineFilesState(
  *  - [displayName] — file name for the row label + the file-type icon's extension.
  *  - [sizeBytes] — plaintext byte size for the "{size} · Available offline" line;
  *    `null` → the size segment is omitted.
+ *  - [versionNumber] — the downloaded copy's user-facing version (e.g. `3` →
+ *    "v3"), rendered between the size and "Available offline"
+ *    ("{size} · v{N} · Available offline", Figma `1650:10329`); `null` → the
+ *    "· v{N}" segment is omitted. Distinct from [isStale]: both can show at once
+ *    (a stale row reads e.g. "2.4 MB · v3 · Available offline" + the "Older
+ *    version" chip).
  */
 data class OfflineFileRow(
     val fileId: String,
     val versionId: String,
     val displayName: String,
     val sizeBytes: Long?,
+    val versionNumber: Int?,
     /**
      * #163 — true when the pinned offline copy ([versionId]) is behind the
      * file's current version. Drives the trailing "Older version" chip so the
