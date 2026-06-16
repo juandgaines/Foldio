@@ -156,6 +156,16 @@ sealed interface FileBrowserAction {
     data class OnEditClick(val item: Item) : FileBrowserAction
 
     /**
+     * Confirm "Download to edit" on the large-file (>15 MB) edit dialog. Reads
+     * [FileBrowserState.pendingLargeEditItem], clears it, and proceeds with the
+     * SAME warm-cache `edit()` launch as the direct path (never a persistent pin).
+     */
+    data object OnConfirmLargeEditDownload : FileBrowserAction
+
+    /** Cancel the large-file edit dialog — clears [FileBrowserState.pendingLargeEditItem]. */
+    data object OnDismissLargeEditDialog : FileBrowserAction
+
+    /**
      * AC-005-003: open the per-file Version History screen for [item]. The VM
      * emits [FileBrowserEvent.NavigateToVersions] carrying `(itemId, itemName)`;
      * the host NavGraph navigates to `FileVersionsRoute(...)`. Folder rows

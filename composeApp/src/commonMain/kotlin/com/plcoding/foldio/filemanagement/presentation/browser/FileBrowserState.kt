@@ -233,6 +233,14 @@ data class FileBrowserState(
      */
     val editGatingItemId: String? = null,
     /**
+     * Set when the user taps Edit on a file larger than
+     * [FileBrowserViewModel.LARGE_EDIT_THRESHOLD_BYTES] that is not yet
+     * downloaded — drives the ">15 MB, download to edit?" confirmation dialog.
+     * Confirm proceeds to the same `edit()` launch (still warm, never a
+     * persistent pin); Cancel clears this without launching. Null = no dialog.
+     */
+    val pendingLargeEditItem: Item? = null,
+    /**
      * Issue #194 — armed clipboard item for the Copy → Paste here flow per Figma
      * `1173:5025`. Non-null = floating Paste here button renders (above bottom-
      * nav, replacing the upload FAB while armed). Null = no clipboard, default

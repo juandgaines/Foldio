@@ -427,6 +427,8 @@ class FileBrowserViewModel(
             is FileBrowserAction.OnRemoveOfflineClick -> onRemoveOfflineClick(action.item)
             // Track D (ADR-020): download-gated SAF external-edit round-trip.
             is FileBrowserAction.OnEditClick -> onEditClick(action.item)
+            FileBrowserAction.OnConfirmLargeEditDownload -> onConfirmLargeEditDownload()
+            FileBrowserAction.OnDismissLargeEditDialog -> onDismissLargeEditDialog()
             // AC-005-003: open the per-file Version History screen.
             is FileBrowserAction.OnShowVersionsClick -> onShowVersionsClick(action.item)
             // Issue #194: stage the clipboard for the Copy → Paste here flow.
@@ -1655,6 +1657,43 @@ class FileBrowserViewModel(
             }
             return
         }
+        // Large-file gate: a not-yet-downloaded file over the threshold pulls
+        // its bytes into the warm cache on edit-open (which costs network +
+        // time); ask the user to confirm first. Already-downloaded or small
+        // files open directly (current behavior). The confirm path proceeds
+        // with the SAME warm-cache launch — never a persistent pin.
+        if (item.sizeBytes != null &&
+            item.sizeBytes > LARGE_EDIT_THRESHOLD_BYTES &&
+            !isDownloadedNow
+        ) {
+            _state.update { it.copy(pendingLargeEditItem = item) }
+            return
+        }
+        launchEdit(item, versionId)
+    }
+
+    /** Confirm "Download to edit" — proceed with the warm-cache launch. */
+    private fun onConfirmLargeEditDownload() {
+        val item = _state.value.pendingLargeEditItem ?: return
+        val versionId = item.currentVersionId ?: run {
+            _state.update { it.copy(pendingLargeEditItem = null) }
+            return
+        }
+        _state.update { it.copy(pendingLargeEditItem = null) }
+        launchEdit(item, versionId)
+    }
+
+    /** Cancel the large-file edit dialog without launching. */
+    private fun onDismissLargeEditDialog() {
+        _state.update { it.copy(pendingLargeEditItem = null, selectedItem = null) }
+    }
+
+    /**
+     * Shared edit-launch body for both the direct path and the large-file
+     * dialog-confirm path. Guards the double-tap, raises the chooser flag,
+     * fires the warm-cache `edit()` round-trip, and reacts to the launch result.
+     */
+    private fun launchEdit(item: Item, versionId: String) {
         // Guard against a double-tap firing two concurrent gating coroutines.
         if (_state.value.editGatingItemId == item.id) return
         _state.update { it.copy(editGatingItemId = item.id) }
@@ -2431,6 +2470,11 @@ class FileBrowserViewModel(
         // (e.g. an item synced before metadata was populated). The OS resolves
         // an ACTION_EDIT chooser against this opaque binary type.
         const val DEFAULT_EDIT_MIME_TYPE = "application/octet-stream"
+
+        // Edit-open of a not-yet-downloaded file above this size pulls its bytes
+        // into the warm cache (network + time), so it's gated behind a confirm
+        // dialog. 15 MiB.
+        const val LARGE_EDIT_THRESHOLD_BYTES = 15L * 1024 * 1024
 
         // Cycle/runaway guard for the local breadcrumb parent-chain walk.
         const val MAX_BREADCRUMB_DEPTH = 64

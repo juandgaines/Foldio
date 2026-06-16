@@ -200,6 +200,8 @@ class HomeViewModel(
             is HomeAction.OnMovePickerResult -> onMovePickerResult(action.moved)
             HomeAction.DismissActionDialog -> dismissActionDialogs()
             is HomeAction.OnItemEditClick -> onItemEditClick(action.item)
+            HomeAction.OnConfirmLargeEditDownload -> onConfirmLargeEditDownload()
+            HomeAction.OnDismissLargeEditDialog -> onDismissLargeEditDialog()
         }
     }
 
@@ -326,59 +328,96 @@ class HomeViewModel(
         val versionId = item.currentVersionId ?: return
         // Guard against a double-tap firing two concurrent gating coroutines.
         if (editGatingItemId == item.id) return
-        editGatingItemId = item.id
         viewModelScope.launch {
-            try {
-                val downloadedNow = isDownloaded(item.id)
-                // Offline edit is allowed only on an already-downloaded file.
-                if (_state.value.isOffline && !downloadedNow) {
-                    dispatch(
-                        HomeEvent.ShowError(
-                            UiText.Resource(Res.string.external_edit_offline_unavailable),
-                        ),
-                    )
-                    return@launch
-                }
-                // Unit 5 / Defect 2: removed the persistent download-gate. Edit-open
-                // no longer pins a non-cached file (no COMPLETED `downloads` row →
-                // no spurious Offline entry); the SAF provider resolves bytes via
-                // the warm cache (ADR-026 §2). Explicit "Available offline" stays
-                // the only persistent-pin path.
-                // Edit (ACTION_EDIT) backgrounds the app — raise the chooser flag
-                // so AutoLockController skips the re-lock on return.
-                chooserActivityCoordinator.onChooserLaunched()
-                val result = externalEditor.edit(
-                    fileId = item.id,
-                    versionId = versionId,
-                    displayName = item.name,
-                    mimeType = item.mimeType ?: HOME_DEFAULT_VIEW_MIME_TYPE,
-                    plaintextSize = item.sizeBytes ?: 0L,
-                )
-                if (result != EditLaunchResult.LAUNCHED) {
-                    chooserActivityCoordinator.onChooserResultConsumed()
-                }
-                when (result) {
-                    EditLaunchResult.LAUNCHED -> Unit
-                    EditLaunchResult.NO_APP -> dispatch(
-                        HomeEvent.ShowError(UiText.Resource(Res.string.external_edit_no_app)),
-                    )
-                    EditLaunchResult.FAILED -> dispatch(
-                        HomeEvent.ShowError(
-                            UiText.Resource(Res.string.external_edit_failed, arrayOf(item.name)),
-                        ),
-                    )
-                }
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (_: Throwable) {
+            val downloadedNow = isDownloaded(item.id)
+            // Offline edit is allowed only on an already-downloaded file.
+            if (_state.value.isOffline && !downloadedNow) {
                 dispatch(
+                    HomeEvent.ShowError(
+                        UiText.Resource(Res.string.external_edit_offline_unavailable),
+                    ),
+                )
+                return@launch
+            }
+            // Large-file gate: a not-yet-downloaded file over the threshold pulls
+            // its bytes into the warm cache on edit-open (network + time); ask the
+            // user to confirm first. Confirm proceeds with the SAME warm-cache
+            // launch — never a persistent pin.
+            if (item.sizeBytes != null &&
+                item.sizeBytes > LARGE_EDIT_THRESHOLD_BYTES &&
+                !downloadedNow
+            ) {
+                _state.update { it.copy(pendingLargeEditItem = item) }
+                return@launch
+            }
+            launchEdit(item, versionId)
+        }
+    }
+
+    /** Confirm "Download to edit" — proceed with the warm-cache launch. */
+    private fun onConfirmLargeEditDownload() {
+        val item = _state.value.pendingLargeEditItem ?: return
+        val versionId = item.currentVersionId ?: run {
+            _state.update { it.copy(pendingLargeEditItem = null) }
+            return
+        }
+        _state.update { it.copy(pendingLargeEditItem = null) }
+        viewModelScope.launch { launchEdit(item, versionId) }
+    }
+
+    /** Cancel the large-file edit dialog without launching. */
+    private fun onDismissLargeEditDialog() {
+        _state.update { it.copy(pendingLargeEditItem = null) }
+    }
+
+    /**
+     * Shared edit-launch body for both the direct path and the large-file
+     * dialog-confirm path. Guards the double-tap, raises the chooser flag, fires
+     * the warm-cache `edit()` round-trip, and reacts to the launch result.
+     */
+    private suspend fun launchEdit(item: Item, versionId: String) {
+        if (editGatingItemId == item.id) return
+        editGatingItemId = item.id
+        try {
+            // Unit 5 / Defect 2: removed the persistent download-gate. Edit-open
+            // no longer pins a non-cached file (no COMPLETED `downloads` row →
+            // no spurious Offline entry); the SAF provider resolves bytes via
+            // the warm cache (ADR-026 §2). Explicit "Available offline" stays
+            // the only persistent-pin path.
+            // Edit (ACTION_EDIT) backgrounds the app — raise the chooser flag
+            // so AutoLockController skips the re-lock on return.
+            chooserActivityCoordinator.onChooserLaunched()
+            val result = externalEditor.edit(
+                fileId = item.id,
+                versionId = versionId,
+                displayName = item.name,
+                mimeType = item.mimeType ?: HOME_DEFAULT_VIEW_MIME_TYPE,
+                plaintextSize = item.sizeBytes ?: 0L,
+            )
+            if (result != EditLaunchResult.LAUNCHED) {
+                chooserActivityCoordinator.onChooserResultConsumed()
+            }
+            when (result) {
+                EditLaunchResult.LAUNCHED -> Unit
+                EditLaunchResult.NO_APP -> dispatch(
+                    HomeEvent.ShowError(UiText.Resource(Res.string.external_edit_no_app)),
+                )
+                EditLaunchResult.FAILED -> dispatch(
                     HomeEvent.ShowError(
                         UiText.Resource(Res.string.external_edit_failed, arrayOf(item.name)),
                     ),
                 )
-            } finally {
-                if (editGatingItemId == item.id) editGatingItemId = null
             }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            dispatch(
+                HomeEvent.ShowError(
+                    UiText.Resource(Res.string.external_edit_failed, arrayOf(item.name)),
+                ),
+            )
+        } finally {
+            if (editGatingItemId == item.id) editGatingItemId = null
         }
     }
 
@@ -847,5 +886,10 @@ class HomeViewModel(
          * rather than NO_APP-ing immediately.
          */
         const val HOME_DEFAULT_VIEW_MIME_TYPE = "application/octet-stream"
+
+        // Edit-open of a not-yet-downloaded file above this size pulls its bytes
+        // into the warm cache (network + time), so it's gated behind a confirm
+        // dialog. 15 MiB — mirrors FileBrowserViewModel.LARGE_EDIT_THRESHOLD_BYTES.
+        const val LARGE_EDIT_THRESHOLD_BYTES = 15L * 1024 * 1024
     }
 }

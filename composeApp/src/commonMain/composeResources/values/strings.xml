@@ -746,6 +746,11 @@
     <string name="external_edit_download_failed">Couldn't download %1$s for editing. Try again.</string>
     <string name="external_edit_failed">Couldn't open %1$s for editing.</string>
     <string name="external_edit_offline_unavailable">Connect to the internet to edit this file.</string>
+    <!-- Large-file (>15 MB) edit-open confirmation. %1$s = formatted size, e.g. "23.4 MB". -->
+    <string name="external_edit_large_title">Large file</string>
+    <string name="external_edit_large_body">%1$s is large. Download it to edit?</string>
+    <string name="external_edit_large_download">Download</string>
+    <string name="external_edit_large_cancel">Cancel</string>
 
     <!-- ===== File Versioning (spec 005, Figma 1819:11221 / 1819:11261 / 1535:8723). =====
          AC-005 / docs/design-cache/versioning.md. Bare apostrophes only (no aapt2 escapes).

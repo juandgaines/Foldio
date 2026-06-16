@@ -43,6 +43,8 @@ import com.plcoding.foldio.core.designsystem.components.FileTypeIcon
 import com.plcoding.foldio.core.designsystem.components.FoldioAvatar
 import com.plcoding.foldio.core.designsystem.components.FoldioBrandTopBar
 import com.plcoding.foldio.core.designsystem.components.FoldioDeleteConfirmationDialog
+import com.plcoding.foldio.core.designsystem.components.FoldioDialog
+import com.plcoding.foldio.core.designsystem.components.FoldioDialogKind
 import com.plcoding.foldio.core.designsystem.components.FoldioEmptyState
 import com.plcoding.foldio.core.designsystem.components.FoldioItemRenameDialog
 import com.plcoding.foldio.core.designsystem.components.FoldioErrorState
@@ -75,11 +77,16 @@ import com.plcoding.foldio.filemanagement.domain.FileKind
 import com.plcoding.foldio.filemanagement.domain.FileType
 import com.plcoding.foldio.filemanagement.domain.Item
 import com.plcoding.foldio.core.domain.storage.StorageUsage
+import com.plcoding.foldio.core.presentation.util.formatFileSize
 import com.plcoding.foldio.core.presentation.util.formatRelativeTime
 import com.plcoding.foldio.core.presentation.util.resolveRowSyncStatus
 import com.plcoding.foldio.home.presentation.components.HomeSkeleton
 import com.plcoding.foldio.sync.domain.SyncStatus
 import foldio.composeapp.generated.resources.Res
+import foldio.composeapp.generated.resources.external_edit_large_body
+import foldio.composeapp.generated.resources.external_edit_large_cancel
+import foldio.composeapp.generated.resources.external_edit_large_download
+import foldio.composeapp.generated.resources.external_edit_large_title
 import foldio.composeapp.generated.resources.home_available_offline_section_title
 import foldio.composeapp.generated.resources.home_brand_avatar_a11y
 import foldio.composeapp.generated.resources.home_empty_cta
@@ -235,6 +242,23 @@ fun HomeScreen(
                     childCount = state.deleteTargetChildCount,
                     onConfirm = { onAction(HomeAction.ConfirmDelete(item)) },
                     onCancel = { onAction(HomeAction.DismissActionDialog) },
+                )
+            }
+
+            // Large-file (>15 MB) edit-open confirmation: opening pulls bytes
+            // into the warm cache, so confirm before launching the editor.
+            state.pendingLargeEditItem?.let { largeItem ->
+                FoldioDialog(
+                    title = stringResource(Res.string.external_edit_large_title),
+                    body = stringResource(
+                        Res.string.external_edit_large_body,
+                        formatFileSize(largeItem.sizeBytes),
+                    ),
+                    confirmText = stringResource(Res.string.external_edit_large_download),
+                    cancelText = stringResource(Res.string.external_edit_large_cancel),
+                    onConfirm = { onAction(HomeAction.OnConfirmLargeEditDownload) },
+                    onCancel = { onAction(HomeAction.OnDismissLargeEditDialog) },
+                    kind = FoldioDialogKind.INFO,
                 )
             }
         }

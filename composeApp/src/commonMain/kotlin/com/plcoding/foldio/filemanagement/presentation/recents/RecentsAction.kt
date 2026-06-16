@@ -37,4 +37,14 @@ sealed interface RecentsAction {
     data object DismissActionDialog : RecentsAction
     /** Sheet "Edit" row — deferred on Recents (External-Edit download-gating lives in FileBrowser). */
     data class OnItemEditClick(val item: Item) : RecentsAction
+
+    /**
+     * Confirm "Download to edit" on the large-file (>15 MB) edit dialog. Reads
+     * [RecentsState.pendingLargeEditItem], clears it, and proceeds with the SAME
+     * warm-cache `edit()` launch as the direct path (never a persistent pin).
+     */
+    data object OnConfirmLargeEditDownload : RecentsAction
+
+    /** Cancel the large-file edit dialog — clears [RecentsState.pendingLargeEditItem]. */
+    data object OnDismissLargeEditDialog : RecentsAction
 }
