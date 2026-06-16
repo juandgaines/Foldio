@@ -488,10 +488,17 @@ class FileBrowserViewModel(
                 // Selection state intentionally preserved (R-013-003).
                 _state.update { it.copy(showBatchMovePickerForIds = null) }
             }
-            FileBrowserAction.OnMovePickerSucceeded -> {
+            is FileBrowserAction.OnMovePickerSucceeded -> {
                 // UPG-014: single-item picker performed the PATCH itself.
                 // Dismiss + trigger Refresh for storage usage / cursor sync.
+                // The unified "Moved to X" snackbar is the one kept success —
+                // the destination folder isn't on screen.
                 _state.update { it.copy(showMovePickerFor = null) }
+                viewModelScope.launch {
+                    eventChannel.send(
+                        FileBrowserEvent.ShowMoveSuccessSnackbar(folderName = action.folderName),
+                    )
+                }
                 refresh()
             }
             FileBrowserAction.OnSearchClick -> {
@@ -1477,6 +1484,11 @@ class FileBrowserViewModel(
                 // number — the VM coordinates the versioning lookup (Unit 4).
                 val versionNumber = resolveVersionNumber(item.id, versionId)
                 downloadRepository.queueDownload(item.id, versionId, item.name, versionNumber)
+                // Parity with Home / Recents: immediate "Downloading … for
+                // offline" acknowledgement (Sync feed owns progress + failures).
+                eventChannel.send(
+                    FileBrowserEvent.ShowAvailableOfflineStartedSnackbar(item.name),
+                )
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (_: Throwable) {
@@ -1651,7 +1663,11 @@ class FileBrowserViewModel(
                     _state.update { it.copy(pasteInFlight = false) }
                     when (outcome) {
                         is CopyOutcome.SyncFileCopy -> {
-                            eventChannel.send(FileBrowserEvent.ShowCopySuccessSnackbar)
+                            // No success snackbar (policy): the copied row
+                            // appears in the list on its own
+                            // (FileRepositoryImpl upserts to Room). The upfront
+                            // "Copying…" inflight snackbar was the only cue
+                            // needed.
                             _refreshSignal.emit(Unit)
                         }
                         is CopyOutcome.AsyncFolderCopy -> {
@@ -2559,27 +2575,33 @@ class FileBrowserViewModel(
     private fun observeUploadTerminalEvents() {
         uploadProgressObserver.observe()
             .onEach { event ->
-                // R5.2d — aggregator feed lives in GlobalBatchUploadSheetHost
-                // (App.kt) so it survives navigation away from Files. The VM
-                // observer is for the snackbar dispatch ONLY (single-file
-                // R5.2a path); batch sheet row state is driven globally.
+                // Snackbar dispatch is single-file ONLY. Files that belong to a
+                // batch are already owned by the global ops pill
+                // (GlobalBatchUploadSheetHost, App.kt) + per-Worker notification.
+                // Emitting a per-file terminal snackbar for them stacked N deep
+                // and serialized over the FAB (the upload "storm"); gate on
+                // aggregator membership so batch ids are suppressed here.
+                val isBatchMember =
+                    batchUploadAggregator.state.value.rows.containsKey(event.uploadId)
                 when (event) {
                     is UploadTerminalEvent.Completed -> {
+                        // No success snackbar (policy): the uploaded row appears
+                        // in the list on its own. Just clear retry state +
+                        // refresh.
                         _state.update { it.copy(lastUploadAttempt = null) }
-                        uploadEventChannel.send(
-                            FileBrowserUploadEvent.UploadCompleted(event.displayName),
-                        )
                         _refreshSignal.emit(Unit)
                     }
                     is UploadTerminalEvent.Failed -> {
-                        val reason = event.error?.toUploadUiText()
-                            ?: UiText.Resource(Res.string.snackbar_upload_failed_unknown)
-                        uploadEventChannel.send(
-                            FileBrowserUploadEvent.UploadFailed(
-                                displayName = event.displayName,
-                                reason = reason,
-                            ),
-                        )
+                        if (!isBatchMember) {
+                            val reason = event.error?.toUploadUiText()
+                                ?: UiText.Resource(Res.string.snackbar_upload_failed_unknown)
+                            uploadEventChannel.send(
+                                FileBrowserUploadEvent.UploadFailed(
+                                    displayName = event.displayName,
+                                    reason = reason,
+                                ),
+                            )
+                        }
                     }
                 }
             }

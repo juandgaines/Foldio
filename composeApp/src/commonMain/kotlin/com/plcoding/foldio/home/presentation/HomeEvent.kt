@@ -40,8 +40,12 @@ sealed interface HomeEvent {
      * Files yet.
      */
     data class ShowClipboardStagedSnackbar(val displayName: String) : HomeEvent
-    /** Delete succeeded — same shape as FileBrowser's single-delete success. */
-    data object ShowDeleteSuccessSnackbar : HomeEvent
+    /**
+     * Move succeeded — the one kept "success" snackbar ("Moved to X"). The
+     * destination folder isn't on screen, so this carries info the list
+     * doesn't. Delete success was dropped (the row disappears on its own).
+     */
+    data class ShowMoveSuccessSnackbar(val folderName: String) : HomeEvent
     /**
      * "Available offline" pin queued — Sync feed surfaces the progress row
      * (ADR-018). W5' preview pivot: this was previously named

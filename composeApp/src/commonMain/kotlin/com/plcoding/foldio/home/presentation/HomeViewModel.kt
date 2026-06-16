@@ -204,7 +204,7 @@ class HomeViewModel(
             is HomeAction.OnItemRenameClick -> showRenameDialog(action.item)
             is HomeAction.ConfirmRename -> renameItem(action.newName)
             is HomeAction.OnItemMoveClick -> showMovePicker(action.item)
-            is HomeAction.OnMovePickerResult -> onMovePickerResult(action.moved)
+            is HomeAction.OnMovePickerResult -> onMovePickerResult(action.moved, action.folderName)
             HomeAction.DismissActionDialog -> dismissActionDialogs()
             is HomeAction.OnItemEditClick -> onItemEditClick(action.item)
             HomeAction.OnConfirmLargeEditDownload -> onConfirmLargeEditDownload()
@@ -522,10 +522,15 @@ class HomeViewModel(
         _state.update { it.copy(selectedItemForActions = item, showMovePicker = true) }
     }
 
-    /** Move picker host result — the picker VM performs the move; we refresh on success. */
-    private fun onMovePickerResult(moved: Boolean) {
+    /** Move picker host result — the picker VM performs the move; we refresh on
+     *  success and surface the unified "Moved to X" snackbar (destination not on
+     *  screen). */
+    private fun onMovePickerResult(moved: Boolean, folderName: String?) {
         _state.update { it.copy(showMovePicker = false, selectedItemForActions = null) }
-        if (moved) loadAll()
+        if (moved) {
+            folderName?.let { dispatch(HomeEvent.ShowMoveSuccessSnackbar(it)) }
+            loadAll()
+        }
     }
 
     private fun showDeleteDialog(item: Item) {
@@ -559,12 +564,14 @@ class HomeViewModel(
         viewModelScope.launch {
             fileRepository.deleteItem(item.id)
                 .onSuccess {
-                    dispatch(HomeEvent.ShowDeleteSuccessSnackbar)
+                    // No success snackbar (policy): the row disappears on its
+                    // own when the list reloads.
                     loadAll()
                 }
                 .onFailure { error ->
                     if (error == DataError.Remote.NOT_FOUND) {
-                        dispatch(HomeEvent.ShowDeleteSuccessSnackbar)
+                        // Already gone server-side — treat as success: just
+                        // reload (no snackbar).
                         loadAll()
                     } else {
                         dispatch(HomeEvent.ShowError(error.toDispatchedUiText()))

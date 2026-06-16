@@ -13,9 +13,11 @@ sealed interface MovePickerEvent {
     /**
      * Emitted when the move PATCH completes successfully. The picker has
      * already performed the PATCH + cache upsert. Host should dismiss the
-     * dialog and trigger Refresh on the surrounding FileBrowser.
+     * dialog and trigger Refresh on the surrounding feature. [folderName] is
+     * the destination folder's display name, carried so the host can show the
+     * unified "Moved to X" snackbar (the destination isn't on screen).
      */
-    data object MoveSucceeded : MovePickerEvent
+    data class MoveSucceeded(val folderName: String) : MovePickerEvent
 
     /** User cancelled / dismissed the picker. Host should dismiss the dialog. */
     data object Cancelled : MovePickerEvent

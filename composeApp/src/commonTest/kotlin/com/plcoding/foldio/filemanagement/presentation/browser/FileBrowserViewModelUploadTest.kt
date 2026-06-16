@@ -166,12 +166,13 @@ class FileBrowserViewModelUploadTest {
         assertNull(call.baseVersionId)
         assertNull(call.keepBothToken)
 
-        // R5.2c: no UploadCompleted fires from the inline path — the Worker
-        // drives terminal state. The retry snapshot stays populated until
-        // the Worker terminal event arrives (see the next test).
+        // R5.2c: the inline path emits only UploadStarted — the Worker drives
+        // terminal state. There is no success event at all (policy); a failure
+        // would only arrive via the Worker observer. The retry snapshot stays
+        // populated until the Worker terminal event arrives (see the next test).
         assertTrue(
-            collected.none { it is FileBrowserUploadEvent.UploadCompleted },
-            "R5.2c enqueue-and-return must not emit UploadCompleted inline — that fires from the Worker observer instead",
+            collected.none { it is FileBrowserUploadEvent.UploadFailed },
+            "enqueue-and-return must not emit a terminal failure inline",
         )
         assertNotNull(
             viewModel.state.first().lastUploadAttempt,
@@ -181,7 +182,7 @@ class FileBrowserViewModelUploadTest {
     }
 
     @Test
-    fun `Worker UploadTerminalEvent Completed emits UploadCompleted and clears retry snapshot`() = runTest {
+    fun `Worker UploadTerminalEvent Completed emits no snackbar and clears retry snapshot`() = runTest {
         val uploadRepository = FakeUploadRepository().apply {
             nextUploadResult = Result.Success("server-upload-id-42")
         }
@@ -209,8 +210,10 @@ class FileBrowserViewModelUploadTest {
         )
         runCurrent()
 
-        val completed = collected.filterIsInstance<FileBrowserUploadEvent.UploadCompleted>().single()
-        assertEquals("report.pdf", completed.displayName)
+        // No success snackbar (policy) — the uploaded row appears on its own.
+        // Only the upfront UploadStarted should have fired; no terminal failure.
+        assertTrue(collected.none { it is FileBrowserUploadEvent.UploadFailed })
+        assertEquals(1, collected.count { it is FileBrowserUploadEvent.UploadStarted })
         // Worker completion clears the retry snapshot so a fresh upload
         // doesn't replay against the previously-completed file.
         assertNull(viewModel.state.first().lastUploadAttempt)

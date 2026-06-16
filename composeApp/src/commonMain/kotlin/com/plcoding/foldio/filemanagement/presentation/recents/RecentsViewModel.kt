@@ -219,7 +219,7 @@ class RecentsViewModel(
             is RecentsAction.OnItemRenameClick -> showRenameDialog(action.item)
             is RecentsAction.ConfirmRename -> renameItem(action.newName)
             is RecentsAction.OnItemMoveClick -> showMovePicker(action.item)
-            is RecentsAction.OnMovePickerResult -> onMovePickerResult(action.moved)
+            is RecentsAction.OnMovePickerResult -> onMovePickerResult(action.moved, action.folderName)
             RecentsAction.DismissActionDialog -> dismissActionDialogs()
             is RecentsAction.OnItemEditClick -> onItemEditClick(action.item)
             RecentsAction.OnConfirmLargeEditDownload -> onConfirmLargeEditDownload()
@@ -414,9 +414,15 @@ class RecentsViewModel(
         _state.update { it.copy(selectedItemForActions = item, showMovePicker = true) }
     }
 
-    private fun onMovePickerResult(moved: Boolean) {
+    private fun onMovePickerResult(moved: Boolean, folderName: String?) {
         _state.update { it.copy(showMovePicker = false, selectedItemForActions = null) }
-        if (moved) viewModelScope.launch { _refreshSignal.emit(Unit) }
+        if (moved) {
+            viewModelScope.launch {
+                // Unified "Moved to X" snackbar (destination not on screen).
+                folderName?.let { eventChannel.send(RecentsEvent.ShowMoveSuccessSnackbar(it)) }
+                _refreshSignal.emit(Unit)
+            }
+        }
     }
 
     private fun showDeleteDialog(item: Item) {
@@ -446,12 +452,14 @@ class RecentsViewModel(
         viewModelScope.launch {
             fileRepository.deleteItem(item.id)
                 .onSuccess {
-                    eventChannel.send(RecentsEvent.ShowDeleteSuccessSnackbar)
+                    // No success snackbar (policy): the row disappears on its
+                    // own when the list refreshes.
                     _refreshSignal.emit(Unit)
                 }
                 .onFailure { error ->
                     if (error == DataError.Remote.NOT_FOUND) {
-                        eventChannel.send(RecentsEvent.ShowDeleteSuccessSnackbar)
+                        // Already gone server-side — treat as success: refresh
+                        // only (no snackbar).
                         _refreshSignal.emit(Unit)
                     } else {
                         eventChannel.send(RecentsEvent.ShowError(error.toDispatchedUiText()))

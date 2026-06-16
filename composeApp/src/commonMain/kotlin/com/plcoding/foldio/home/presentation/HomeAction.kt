@@ -57,8 +57,15 @@ sealed interface HomeAction {
     data class ConfirmRename(val newName: String) : HomeAction
     /** Sheet "Move" row — opens the inline move-folder picker (parity with Files). */
     data class OnItemMoveClick(val item: Item) : HomeAction
-    /** Move picker result — `moved = true` after a successful move, `false` on cancel. */
-    data class OnMovePickerResult(val moved: Boolean) : HomeAction
+    /**
+     * Move picker result — `moved = true` after a successful move, `false` on
+     * cancel. [folderName] is the destination folder's display name on success
+     * (for the unified "Moved to X" snackbar); null on cancel.
+     */
+    data class OnMovePickerResult(
+        val moved: Boolean,
+        val folderName: String? = null,
+    ) : HomeAction
     /** Cancels the rename / delete dialog and clears the active item selection. */
     data object DismissActionDialog : HomeAction
     /** Sheet "Edit" row — deferred on Home (External-Edit download-gating lives in FileBrowser). */

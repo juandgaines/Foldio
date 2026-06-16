@@ -341,8 +341,10 @@ sealed interface FileBrowserAction {
      * itself. Dismisses the dialog (clears [FileBrowserState.showMovePickerFor])
      * and triggers a Refresh so secondary state (storage usage, pager cursors)
      * re-syncs. Paging item list updates via Room observation regardless.
+     * [folderName] is the destination folder's display name for the unified
+     * "Moved to X" snackbar.
      */
-    data object OnMovePickerSucceeded : FileBrowserAction
+    data class OnMovePickerSucceeded(val folderName: String) : FileBrowserAction
 
     /**
      * Dismiss the live async batch progress card (after completion or after
