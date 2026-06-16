@@ -913,13 +913,16 @@ internal fun StorageUsage.toBreakdownRows(): List<FoldioStorageBreakdownItem> {
     }
 }
 
-internal fun StorageUsage.toVersionHistoryRow(): FoldioStorageBreakdownItem? {
-    if (versionHistoryBytes <= 0L) return null
-    return FoldioStorageBreakdownItem(
+/**
+ * Version-history footer row. Always shown (renders "0 B" when there is no
+ * non-current version history, like the per-kind + Reserved rows) so the
+ * breakdown layout stays stable instead of the row appearing/disappearing.
+ */
+internal fun StorageUsage.toVersionHistoryRow(): FoldioStorageBreakdownItem =
+    FoldioStorageBreakdownItem(
         kind = FoldioFileKind.VERSION_HISTORY,
-        bytes = versionHistoryBytes,
+        bytes = versionHistoryBytes.coerceAtLeast(0L),
     )
-}
 
 /**
  * Reserved-bytes footer row — quota held by in-flight uploads
