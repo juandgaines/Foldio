@@ -333,6 +333,42 @@ internal open class UploadApiService(
                         Result.Failure(DataError.Remote.CONFLICT)
                     }
                 }
+                "FILE_DUPLICATE_NAME" -> {
+                    // 409 from `/uploads/initiate` for a NEW-file upload whose
+                    // name already exists in the target folder. Server-authoritative
+                    // collision detection — the client surfaces the name-collision
+                    // dialog (Replace / Keep both / Skip) off this error.
+                    // `existingFileId` is required to map the error at all; the
+                    // rest are best-effort (defensive nulls — never throw on a
+                    // partial body). `currentVersionId` is what Replace forwards as
+                    // `baseVersionId` (mandatory at `/complete` for existing files).
+                    val details = errorBody.details
+                    val existingFileId = details
+                        ?.get("existingFileId")
+                        ?.jsonPrimitive
+                        ?.content
+                        ?.takeIf { it.isNotBlank() }
+                    if (details != null && existingFileId != null) {
+                        Result.Failure(
+                            UploadErrorCode.DuplicateName(
+                                existingFileId = existingFileId,
+                                existingName = details["existingName"]
+                                    ?.jsonPrimitive
+                                    ?.content
+                                    ?.takeIf { it.isNotBlank() },
+                                currentVersionId = details["currentVersionId"]
+                                    ?.jsonPrimitive
+                                    ?.content
+                                    ?.takeIf { it.isNotBlank() },
+                                sizeBytes = details["size"]
+                                    ?.jsonPrimitive
+                                    ?.longOrNull,
+                            ),
+                        )
+                    } else {
+                        Result.Failure(DataError.Remote.CONFLICT)
+                    }
+                }
                 "CIPHERTEXT_CHECKSUM_MISMATCH" -> Result.Failure(UploadErrorCode.ChecksumMismatch)
                 "FILE_CHECKSUM_MISMATCH" -> Result.Failure(UploadErrorCode.ChecksumMismatch)
                 "KEEP_BOTH_TOKEN_INVALID" -> Result.Failure(UploadErrorCode.KeepBothTokenInvalid)
@@ -407,6 +443,21 @@ internal sealed interface UploadErrorCode : com.plcoding.foldio.core.domain.util
     data object ChecksumMismatch : UploadErrorCode
     data object KeepBothTokenInvalid : UploadErrorCode
     data object FileTooLarge : UploadErrorCode
+
+    /**
+     * 409 `FILE_DUPLICATE_NAME` from `/uploads/initiate` — a new-file upload
+     * collided with an existing same-named file in the target folder.
+     * [existingFileId] + [currentVersionId] let the Replace action re-upload as
+     * a new version of that file; [existingName] / [sizeBytes] populate the
+     * dialog preview. The repository maps this to
+     * [com.plcoding.foldio.upload.domain.UploadError.DuplicateName].
+     */
+    data class DuplicateName(
+        val existingFileId: String,
+        val existingName: String?,
+        val currentVersionId: String?,
+        val sizeBytes: Long?,
+    ) : UploadErrorCode
 
     /**
      * 409 `STORAGE_QUOTA_EXCEEDED` (#299). [details] carries the parsed quota

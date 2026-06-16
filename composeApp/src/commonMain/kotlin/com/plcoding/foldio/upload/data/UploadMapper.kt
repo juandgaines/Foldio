@@ -44,6 +44,12 @@ internal fun DataError.toUploadError(): UploadError = when (this) {
     is UploadErrorCode.VersionConflict -> UploadError.VersionConflict(currentVersionId)
     UploadErrorCode.ChecksumMismatch -> UploadError.ChecksumMismatch
     UploadErrorCode.KeepBothTokenInvalid -> UploadError.KeepBothTokenInvalid
+    is UploadErrorCode.DuplicateName -> UploadError.DuplicateName(
+        existingFileId = existingFileId,
+        existingName = existingName,
+        currentVersionId = currentVersionId,
+        sizeBytes = sizeBytes,
+    )
     UploadErrorCode.FileTooLarge -> UploadError.FileTooLarge
     // #299 — forward the parsed quota breakdown through unchanged.
     is UploadErrorCode.StorageQuotaExceeded -> UploadError.StorageQuotaExceeded(details)
@@ -80,6 +86,9 @@ fun UploadError.toErrorCode(): String = when (this) {
     is UploadError.VersionConflict -> "VERSION_CONFLICT"
     UploadError.ChecksumMismatch -> "CHECKSUM_MISMATCH"
     UploadError.KeepBothTokenInvalid -> "KEEP_BOTH_TOKEN_INVALID"
+    // Totality only — a FILE_DUPLICATE_NAME 409 fires at `/initiate` before any
+    // `pending_uploads` row is persisted, so this never reaches the durable table.
+    is UploadError.DuplicateName -> "DUPLICATE_NAME"
     UploadError.FileTooLarge -> "FILE_TOO_LARGE"
     // REG-002: persistence contract — the durable string must NOT change even
     // though the variant gained a `details` payload (ADR-017). `is` because

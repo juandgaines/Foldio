@@ -1549,7 +1549,10 @@ internal class FakeFileRepository : FileRepository {
 
     override fun searchPaged(query: String, parentId: String?): Flow<PagingData<Item>> = flowOf(PagingData.empty())
     override fun pagedRecents(): Flow<PagingData<Item>> = flowOf(PagingData.empty())
-    override fun observeFolderChildren(parentId: String?): Flow<List<Item>> = flowOf(emptyList())
+    // Seedable so name-collision keep-both tests can supply the folder's
+    // existing names that `nextAvailableName` dedups against.
+    var folderChildren: List<Item> = emptyList()
+    override fun observeFolderChildren(parentId: String?): Flow<List<Item>> = flowOf(folderChildren)
 
     // #106: per-parent breadcrumb trail the fake returns from getItems.
     var breadcrumbByParent: Map<String, List<FolderCrumb>> = emptyMap()

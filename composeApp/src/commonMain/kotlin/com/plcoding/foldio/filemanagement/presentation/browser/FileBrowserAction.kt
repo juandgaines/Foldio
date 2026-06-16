@@ -60,6 +60,17 @@ sealed interface FileBrowserAction {
      */
     data object RetryUpload : FileBrowserAction
 
+    /**
+     * Name-collision dialog (`FoldioNameCollisionDialog`) actions, raised when
+     * `/uploads/initiate` returned `409 FILE_DUPLICATE_NAME` for a new-file
+     * upload. Replace re-uploads as a new version of the existing file;
+     * KeepBoth re-uploads under `name (1).ext`; Skip/Dismiss abort.
+     */
+    data object OnReplaceCollision : FileBrowserAction
+    data object OnKeepBothCollision : FileBrowserAction
+    data object OnSkipCollision : FileBrowserAction
+    data object OnDismissCollision : FileBrowserAction
+
     // -----------------------------------------------------------------
     // R5.2d — batch-upload control actions
     //
