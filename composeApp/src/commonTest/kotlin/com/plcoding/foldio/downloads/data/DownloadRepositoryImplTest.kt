@@ -9,6 +9,8 @@ import com.plcoding.foldio.core.database.DownloadEntity
 import com.plcoding.foldio.core.database.RefreshBudgetDao
 import com.plcoding.foldio.core.database.RefreshBudgetEntity
 import com.plcoding.foldio.core.database.RefreshBudgetStatus
+import com.plcoding.foldio.core.database.VersionDao
+import com.plcoding.foldio.core.database.VersionEntity
 import com.plcoding.foldio.downloads.domain.BackgroundDownloadScheduler
 import com.plcoding.foldio.downloads.domain.DownloadCacheStore
 import com.plcoding.foldio.downloads.domain.DownloadState
@@ -46,6 +48,7 @@ class DownloadRepositoryImplTest {
 
     private val dispatchers = TestDispatcherProvider()
     private val dao = FakeDownloadDao()
+    private val versionDao = FakeVersionDao()
     private val refreshBudgetDao = FakeRefreshBudgetDao()
     private val cache = FakeDownloadCacheStore()
     private val warmCache = NoopEditEnvelopeCacheStore()
@@ -60,6 +63,7 @@ class DownloadRepositoryImplTest {
     private fun repo(api: DownloadApiService) = DownloadRepositoryImpl(
         apiService = api,
         downloadDao = dao,
+        versionDao = versionDao,
         refreshBudgetDao = refreshBudgetDao,
         cacheStore = cache,
         editEnvelopeCacheStore = warmCache,
@@ -249,6 +253,40 @@ class DownloadRepositoryImplTest {
         )
     }
 
+    @Test
+    fun `resumeDownload persists versionNumber from the versions cache`() = runTest {
+        // The cached version's display number is resolved from the versions table
+        // at the COMPLETED transition and surfaced on the row + DownloadStatus so
+        // the Offline Files list can render "· v{N} ·".
+        versionDao.seed(versionEntity(versionId, fileId, versionNumber = 7))
+        val api = FakeDownloadApiService(envelope = ByteArray(100) { it.toByte() })
+        val repo = repo(api)
+        repo.queueDownload(fileId, versionId, displayName)
+
+        assertIs<Result.Success<Unit>>(repo.resumeDownload(fileId))
+
+        assertEquals(7, dao.byFileId(fileId)!!.versionNumber, "version number persisted on the row")
+        assertEquals(
+            7,
+            repo.observeDownloads().first().single().versionNumber,
+            "version number threaded into DownloadStatus",
+        )
+    }
+
+    @Test
+    fun `resumeDownload leaves versionNumber null when the version is not cached`() = runTest {
+        // Best-effort: no versions row for this versionId → null, never blocks the
+        // download (the row renders without the "· v{N} ·" segment).
+        val api = FakeDownloadApiService(envelope = ByteArray(100) { it.toByte() })
+        val repo = repo(api)
+        repo.queueDownload(fileId, versionId, displayName)
+
+        assertIs<Result.Success<Unit>>(repo.resumeDownload(fileId))
+
+        assertEquals(DownloadState.COMPLETED.name, dao.byFileId(fileId)!!.state)
+        assertNull(dao.byFileId(fileId)!!.versionNumber, "uncached version → null, download still completes")
+    }
+
     // endregion
 
     @Test
@@ -318,6 +356,19 @@ class DownloadRepositoryImplTest {
         assertEquals("V2", row.wrappedDek, "wrappedDek refreshed")
         assertContentEquals(fresh, cache.read(fileId, newVersion)!!, "new ciphertext landed")
         assertNull(cache.read(fileId, versionId), "old version's bytes cleaned up")
+    }
+
+    @Test
+    fun `refreshDownload persists the new version's versionNumber`() = runTest {
+        seedCompleted(wrappedDek = "V1")
+        cache.write(fileId, versionId, ByteArray(20) { 1 })
+        val newVersion = "33333333-3333-3333-3333-333333333333"
+        versionDao.seed(versionEntity(newVersion, fileId, versionNumber = 9))
+        val api2 = FakeDownloadApiService(envelope = ByteArray(30) { 2 }, wrappedDek = "V2")
+
+        assertIs<Result.Success<Unit>>(repo(api2).refreshDownload(fileId, newVersion))
+
+        assertEquals(9, dao.byFileId(fileId)!!.versionNumber, "refreshed row carries the new version's number")
     }
 
     @Test
@@ -544,3 +595,60 @@ private class FakeRefreshBudgetDao : RefreshBudgetDao {
         rows.update { current -> current.filterNot { it.fileId == fileId } }
     }
 }
+
+/**
+ * In-memory [VersionDao] for the #162 Unit 4 version-label test. The repository
+ * reads only [getById] to resolve a cached version's display number at the
+ * COMPLETED transition; the rest of the interface is exercised only as needed
+ * (a row is seeded via [seed] so `getById` returns it).
+ */
+private class FakeVersionDao : VersionDao {
+    private val rows = mutableMapOf<String, VersionEntity>()
+
+    fun seed(entity: VersionEntity) { rows[entity.versionId] = entity }
+
+    override fun observeForFile(fileId: String): Flow<List<VersionEntity>> =
+        MutableStateFlow(rows.values.filter { it.fileId == fileId })
+
+    override suspend fun getForFile(fileId: String): List<VersionEntity> =
+        rows.values.filter { it.fileId == fileId }
+
+    override suspend fun getById(versionId: String): VersionEntity? = rows[versionId]
+
+    override suspend fun upsert(entity: VersionEntity) { rows[entity.versionId] = entity }
+
+    override suspend fun upsertAll(entities: List<VersionEntity>) {
+        entities.forEach { rows[it.versionId] = it }
+    }
+
+    override suspend fun deleteByFileId(fileId: String) {
+        rows.values.filter { it.fileId == fileId }.forEach { rows.remove(it.versionId) }
+    }
+
+    override suspend fun deleteByVersionId(versionId: String) { rows.remove(versionId) }
+
+    override suspend fun replaceFor(fileId: String, entities: List<VersionEntity>) {
+        deleteByFileId(fileId)
+        upsertAll(entities)
+    }
+}
+
+/** Builds a minimal [VersionEntity] for [versionId] carrying [versionNumber]. */
+private fun versionEntity(
+    versionId: String,
+    fileId: String,
+    versionNumber: Int,
+) = VersionEntity(
+    versionId = versionId,
+    fileId = fileId,
+    versionNumber = versionNumber,
+    sizeBytes = 0L,
+    plaintextSize = 0L,
+    chunkSize = 64 * 1024,
+    chunkCount = 1,
+    createdAt = 0L,
+    deviceName = null,
+    isPinned = false,
+    isCurrent = true,
+    wrappedDek = "QUJDRA==",
+)

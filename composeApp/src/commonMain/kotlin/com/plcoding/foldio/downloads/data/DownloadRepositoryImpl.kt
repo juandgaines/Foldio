@@ -9,6 +9,7 @@ import com.plcoding.foldio.core.domain.util.Result
 import com.plcoding.foldio.core.database.DownloadDao
 import com.plcoding.foldio.core.database.DownloadEntity
 import com.plcoding.foldio.core.database.RefreshBudgetDao
+import com.plcoding.foldio.core.database.VersionDao
 import com.plcoding.foldio.downloads.domain.BackgroundDownloadScheduler
 import com.plcoding.foldio.downloads.domain.DownloadCacheStore
 import com.plcoding.foldio.downloads.domain.DownloadRepository
@@ -56,6 +57,7 @@ import kotlin.uuid.Uuid
 internal class DownloadRepositoryImpl(
     private val apiService: DownloadApiService,
     private val downloadDao: DownloadDao,
+    private val versionDao: VersionDao,
     private val refreshBudgetDao: RefreshBudgetDao,
     private val cacheStore: DownloadCacheStore,
     private val editEnvelopeCacheStore: EditEnvelopeCacheStore,
@@ -283,6 +285,7 @@ internal class DownloadRepositoryImpl(
                     errorReason = null,
                     wrappedDek = urlInfo.wrappedDek,
                     partialPath = null,
+                    versionNumber = resolveVersionNumber(versionId),
                 ),
             )
         } catch (e: CancellationException) {
@@ -421,6 +424,7 @@ internal class DownloadRepositoryImpl(
                     lastAccessedAt = existing.lastAccessedAt,
                     errorReason = null,
                     wrappedDek = wrappedDek,
+                    versionNumber = resolveVersionNumber(newVersionId),
                 ),
             )
         } catch (e: CancellationException) {
@@ -524,6 +528,7 @@ internal class DownloadRepositoryImpl(
                     lastAccessedAt = lastAccessedAt,
                     errorReason = null,
                     wrappedDek = wrappedDek,
+                    versionNumber = resolveVersionNumber(versionId),
                 ),
             )
         } catch (e: CancellationException) {
@@ -628,6 +633,23 @@ internal class DownloadRepositoryImpl(
         val wrappedDek: String,
     )
 
+    /**
+     * Best-effort resolution of a [versionId]'s display number (#162 Unit 4)
+     * from the cache-first `versions` table — the same store the version-history
+     * screen reads. Persisted onto the COMPLETED `downloads` row so the Offline
+     * Files list can render `· v{N} ·` without a per-emission join.
+     *
+     * Returns null when the version was never cached locally (e.g. the file was
+     * pinned via warm-cache elevation before its version list was ever fetched,
+     * or eviction cleared the `versions` rows). A null is intentional and
+     * non-blocking — the row simply renders without the version segment rather
+     * than failing the download (CLAUDE.md §Reliability). The decrypt-on-access
+     * path is unaffected: the cached envelope is keyed on `versionId`, not on
+     * this display number.
+     */
+    private suspend fun resolveVersionNumber(versionId: String): Int? =
+        versionDao.getById(versionId)?.versionNumber
+
     private fun DownloadEntity.toDomain(): DownloadStatus {
         val domainState = state.toStateOrNull() ?: DownloadState.FAILED
         val progress = when (domainState) {
@@ -644,6 +666,7 @@ internal class DownloadRepositoryImpl(
             state = domainState,
             progressFraction = progress,
             sizeBytes = sizeBytes,
+            versionNumber = versionNumber,
         )
     }
 

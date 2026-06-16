@@ -67,6 +67,10 @@ class DownloadRepositoryIntegrationTest {
     private fun repository(api: DownloadApiService) = DownloadRepositoryImpl(
         apiService = api,
         downloadDao = db.downloadDao(),
+        // #162 Unit 4 — resolves v{N} from the real versions table at COMPLETED.
+        // These cases seed no versions rows, so versionNumber resolves to null
+        // (best-effort), which the assertions below don't depend on.
+        versionDao = db.versionDao(),
         // #281 — backs observeRefreshingFileIds; unused by these download/resume
         // integration cases (no refresh rows are seeded), but required by the ctor.
         refreshBudgetDao = db.refreshBudgetDao(),
