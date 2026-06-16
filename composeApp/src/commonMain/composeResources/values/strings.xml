@@ -98,8 +98,6 @@
     <string name="password_change_new_label">NEW PASSWORD</string>
     <string name="password_change_confirm_label">CONFIRM NEW PASSWORD</string>
     <string name="password_change_submit">Change Password</string>
-    <string name="password_change_rules_partial">Partially met (typing)</string>
-    <string name="password_change_rules_all_met">All met ✓</string>
     <string name="password_change_success">Master password changed</string>
     <string name="password_change_save_error">Couldn't save changes. Check your connection and try again.</string>
     <string name="password_change_pending_title">Check your email to confirm</string>

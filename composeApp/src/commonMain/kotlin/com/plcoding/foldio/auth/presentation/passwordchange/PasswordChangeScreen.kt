@@ -44,8 +44,6 @@ import foldio.composeapp.generated.resources.password_change_body
 import foldio.composeapp.generated.resources.password_change_confirm_label
 import foldio.composeapp.generated.resources.password_change_current_label
 import foldio.composeapp.generated.resources.password_change_new_label
-import foldio.composeapp.generated.resources.password_change_rules_all_met
-import foldio.composeapp.generated.resources.password_change_rules_partial
 import foldio.composeapp.generated.resources.password_change_submit
 import foldio.composeapp.generated.resources.password_change_success
 import foldio.composeapp.generated.resources.password_change_title
@@ -203,23 +201,14 @@ private fun FormContent(
             modifier = Modifier.fillMaxWidth(),
         )
 
-        // Live rules checklist with a dynamic header — only once the user starts
-        // typing a new password (Figma: "Partially met (typing)" → "All met ✓").
-        if (state.newPassword.isNotEmpty()) {
-            val allMet = state.passwordRules.isNotEmpty() && state.passwordRules.all { it.passed }
-            VerticalSpacer(height = spacing.md)
-            FoldioPasswordRulesChecklist(
-                rules = state.passwordRules,
-                header = stringResource(
-                    if (allMet) {
-                        Res.string.password_change_rules_all_met
-                    } else {
-                        Res.string.password_change_rules_partial
-                    },
-                ),
-                modifier = Modifier.fillMaxWidth(),
-            )
-        }
+        VerticalSpacer(height = spacing.md)
+
+        // Live rules checklist — always visible (parity with Register), no
+        // dynamic header.
+        FoldioPasswordRulesChecklist(
+            rules = state.passwordRules,
+            modifier = Modifier.fillMaxWidth(),
+        )
 
         VerticalSpacer(height = spacing.md)
 

@@ -1,5 +1,6 @@
 package com.plcoding.foldio.auth.presentation.passwordchange
 
+import com.plcoding.foldio.auth.domain.AuthValidator
 import com.plcoding.foldio.auth.domain.PasswordRuleResult
 import com.plcoding.foldio.core.presentation.util.UiText
 
@@ -18,7 +19,9 @@ data class PasswordChangeState(
     val isCurrentPasswordVisible: Boolean = false,
     val isNewPasswordVisible: Boolean = false,
     val isConfirmPasswordVisible: Boolean = false,
-    val passwordRules: List<PasswordRuleResult> = emptyList(),
+    // Seeded with the empty-string evaluation so the checklist is visible from
+    // the start (all failing), matching the Register screen.
+    val passwordRules: List<PasswordRuleResult> = AuthValidator.evaluatePasswordRules(""),
     val passwordsMatch: Boolean = false,
     val currentPasswordError: UiText? = null,
     val newPasswordError: UiText? = null,
