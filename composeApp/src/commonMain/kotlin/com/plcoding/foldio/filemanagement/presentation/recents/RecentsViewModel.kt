@@ -503,7 +503,12 @@ class RecentsViewModel(
         }
     }
 
-    /** Confirm "Download to edit" — proceed with the warm-cache launch. */
+    /**
+     * Confirm "Download to edit" — START the download (persistent pin), do NOT
+     * open the editor. The large file is fetched explicitly via the same path as
+     * "Available offline" (progress + failure surface in the Sync feed); once
+     * local the user can edit it directly.
+     */
     private fun onConfirmLargeEditDownload() {
         val item = _state.value.pendingLargeEditItem ?: return
         val versionId = item.currentVersionId ?: run {
@@ -511,7 +516,15 @@ class RecentsViewModel(
             return
         }
         _state.update { it.copy(pendingLargeEditItem = null) }
-        viewModelScope.launch { launchEdit(item, versionId) }
+        viewModelScope.launch {
+            try {
+                downloadRepository.queueDownload(item.id, versionId, item.name)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                // Best-effort — the Sync feed surfaces a failed download row.
+            }
+        }
     }
 
     /** Cancel the large-file edit dialog without launching. */
