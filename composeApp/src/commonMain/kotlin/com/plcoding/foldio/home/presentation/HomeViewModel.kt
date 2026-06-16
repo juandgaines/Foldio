@@ -330,8 +330,7 @@ class HomeViewModel(
         viewModelScope.launch {
             try {
                 val downloadedNow = isDownloaded(item.id)
-                // Offline edit is allowed only on an already-downloaded file; the
-                // download-gate below needs the network to fetch the envelope.
+                // Offline edit is allowed only on an already-downloaded file.
                 if (_state.value.isOffline && !downloadedNow) {
                     dispatch(
                         HomeEvent.ShowError(
@@ -340,20 +339,11 @@ class HomeViewModel(
                     )
                     return@launch
                 }
-                if (!downloadedNow) {
-                    val queued = downloadRepository.queueDownload(item.id, versionId, item.name)
-                    if (queued is Result.Failure || !awaitDownloadTerminal(item.id)) {
-                        dispatch(
-                            HomeEvent.ShowError(
-                                UiText.Resource(
-                                    Res.string.external_edit_download_failed,
-                                    arrayOf(item.name),
-                                ),
-                            ),
-                        )
-                        return@launch
-                    }
-                }
+                // Unit 5 / Defect 2: removed the persistent download-gate. Edit-open
+                // no longer pins a non-cached file (no COMPLETED `downloads` row →
+                // no spurious Offline entry); the SAF provider resolves bytes via
+                // the warm cache (ADR-026 §2). Explicit "Available offline" stays
+                // the only persistent-pin path.
                 // Edit (ACTION_EDIT) backgrounds the app — raise the chooser flag
                 // so AutoLockController skips the re-lock on return.
                 chooserActivityCoordinator.onChooserLaunched()
@@ -396,18 +386,6 @@ class HomeViewModel(
     private suspend fun isDownloaded(fileId: String): Boolean =
         downloadRepository.observeDownloads().first()
             .any { it.fileId == fileId && it.state == DownloadState.COMPLETED }
-
-    /** Suspends until [fileId] reaches a terminal download state — true=COMPLETED, false=FAILED. */
-    private suspend fun awaitDownloadTerminal(fileId: String): Boolean =
-        downloadRepository.observeDownloads()
-            .mapNotNull { statuses ->
-                when (statuses.firstOrNull { it.fileId == fileId }?.state) {
-                    DownloadState.COMPLETED -> true
-                    DownloadState.FAILED -> false
-                    else -> null
-                }
-            }
-            .first()
 
     /**
      * #288 — "Remove from offline": evict the cached ciphertext. Best-effort +

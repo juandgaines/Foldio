@@ -1660,35 +1660,16 @@ class FileBrowserViewModel(
         _state.update { it.copy(editGatingItemId = item.id) }
         viewModelScope.launch {
             try {
-                if (!isDownloaded(item.id)) {
-                    val queued = downloadRepository.queueDownload(item.id, versionId, item.name)
-                    if (queued is Result.Failure) {
-                        eventChannel.send(
-                            FileBrowserEvent.ShowError(
-                                UiText.Resource(
-                                    Res.string.external_edit_download_failed,
-                                    arrayOf(item.name),
-                                ),
-                            ),
-                        )
-                        return@launch
-                    }
-                    // AWAIT the download: the feed already renders progress
-                    // (ADR-018), so we just wait for a terminal row. A FAILED
-                    // row ends the gating with a download-failed snackbar.
-                    val ok = awaitDownloadTerminal(item.id)
-                    if (!ok) {
-                        eventChannel.send(
-                            FileBrowserEvent.ShowError(
-                                UiText.Resource(
-                                    Res.string.external_edit_download_failed,
-                                    arrayOf(item.name),
-                                ),
-                            ),
-                        )
-                        return@launch
-                    }
-                }
+                // Unit 5 / Defect 2: edit-open of a non-pinned file no longer
+                // PERSISTENTLY pins it. The old download-gate (queueDownload +
+                // awaitDownloadTerminal) minted a COMPLETED `downloads` row, so
+                // merely editing put the file in the Offline list. We removed it:
+                // ExternalEditCoordinator.resolvePlaintext already fetches to the
+                // OS-evictable WARM cache (ADR-026 §2) when the SAF provider reads,
+                // so edit-open works online without a downloads row. The explicit
+                // "Available offline" action (onAvailableOfflineClick) stays the
+                // only persistent-pin entry point; the offline guard above still
+                // bounces an uncached file while offline.
                 // mimeType / sizeBytes can be null on the Item; the editor needs
                 // concrete values to resolve an app + split the ciphertext.
                 // Fall back to an opaque binary type + 0 (the provider reads the
@@ -1751,15 +1732,6 @@ class FileBrowserViewModel(
             }
         }
     }
-
-    /**
-     * Track D: true when [fileId] has a COMPLETED row in the downloads feed
-     * right now (offline-available, no fresh fetch needed). A single snapshot
-     * read — the caller decides whether to queue + await.
-     */
-    private suspend fun isDownloaded(fileId: String): Boolean =
-        downloadRepository.observeDownloads().first()
-            .any { it.fileId == fileId && it.state == DownloadState.COMPLETED }
 
     /**
      * Issue #190 follow-up: continuously mirror the set of COMPLETED-state
@@ -1831,24 +1803,6 @@ class FileBrowserViewModel(
             }
             .launchIn(viewModelScope)
     }
-
-    /**
-     * Track D: suspend until [fileId] reaches a terminal download state.
-     * Returns `true` on COMPLETED, `false` on FAILED. Reads the durable
-     * downloads feed (ADR-018/019) which survives process death, so a download
-     * that finished while we were suspended is observed on the next emission.
-     */
-    private suspend fun awaitDownloadTerminal(fileId: String): Boolean =
-        downloadRepository.observeDownloads()
-            .mapNotNull { statuses ->
-                val row = statuses.firstOrNull { it.fileId == fileId }
-                when (row?.state) {
-                    DownloadState.COMPLETED -> true
-                    DownloadState.FAILED -> false
-                    else -> null
-                }
-            }
-            .first()
 
     /**
      * UPG-002-027 + external-review (fix-loop-1b): route by selection size.

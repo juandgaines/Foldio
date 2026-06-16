@@ -513,38 +513,71 @@ class FileBrowserViewModelTest {
         assertNull(viewModel.state.value.editGatingItemId)
     }
 
+    // --- Defect 2 (Unit 5): edit-open must NOT pin a persistent download ------
+    //
+    // The Offline list is the set of COMPLETED `downloads` rows. Before the
+    // reroute, FileBrowserViewModel.onEditClick called
+    // `downloadRepository.queueDownload(...)` (a PERSISTENT pin) as a pre-open
+    // download-gate for a non-cached file, so merely tapping Edit wrongly added
+    // the file to the Offline list with the "Available offline" badge. The
+    // reroute removes that gate: ExternalEditCoordinator.resolvePlaintext
+    // already fetches to the OS-evictable WARM cache (ADR-026 §2) on a miss, so
+    // edit-open works online WITHOUT a `downloads` row. The explicit
+    // "Available offline" action (OnAvailableOfflineClick → queueDownload) stays
+    // the ONLY persistent-pin entry point.
+    //
+    // Regression guard (Bugfix rule 10): editing a non-pinned ONLINE file must
+    // leave the downloads feed empty AND launch the editor directly (no await on
+    // a terminal download row).
+
     @Test
-    fun `edit when not downloaded queues the download then edits once it completes`() = runTest {
-        val item = sampleItems(1).first()
-        val downloads = FakeDownloadRepository() // empty feed → not downloaded
+    fun `edit-open of a non-pinned online file never creates a downloads row and edits directly`() = runTest {
+        val item = sampleItems(1).first() // not in any downloads feed → non-pinned
+        val downloads = FakeDownloadRepository() // empty feed
         val editor = FakeExternalEditor()
-        val viewModel = createViewModel(downloadRepository = downloads, externalEditor = editor)
+        val viewModel = createViewModel(
+            networkObserver = FakeNetworkObserver(initial = true),
+            downloadRepository = downloads,
+            externalEditor = editor,
+        )
 
         viewModel.onAction(FileBrowserAction.OnEditClick(item))
         runCurrent()
 
-        // Queued, awaiting a terminal row — editor not invoked yet.
-        assertEquals(1, downloads.queued.size)
-        assertEquals(Triple(item.id, item.currentVersionId!!, item.name), downloads.queued.single())
-        assertTrue(editor.edited.isEmpty(), "must not edit before the download completes")
-        assertEquals(item.id, viewModel.state.value.editGatingItemId)
-
-        // Download completes — gating resolves and the editor fires.
-        downloads.emit(
-            listOf(
-                DownloadStatus(
-                    fileId = item.id,
-                    versionId = item.currentVersionId!!,
-                    displayName = item.name,
-                    state = DownloadState.COMPLETED,
-                ),
-            ),
+        // The bug: a persistent pin was created on edit-open. The fix: no pin.
+        assertTrue(
+            downloads.queued.isEmpty(),
+            "edit-open must NOT call queueDownload (no persistent pin / Offline-list entry)",
         )
+        // The editor launches straight away — no await on a terminal download row.
+        assertEquals(1, editor.edited.size, "edit-open must launch the editor directly via the warm-cache path")
+        val call = editor.edited.single()
+        assertEquals(item.id, call.fileId)
+        assertEquals(item.currentVersionId, call.versionId)
+        // Gating affordance cleared after launch.
+        assertNull(viewModel.state.value.editGatingItemId)
+    }
+
+    @Test
+    fun `explicit Available offline pin DOES create a downloads row - only persistent-pin entry point`() = runTest {
+        // Counterpart to the edit-open test: confirm the explicit pin path still
+        // pins, so the reroute didn't disable the legitimate offline-pin action.
+        val item = sampleItems(1).first()
+        val downloads = FakeDownloadRepository()
+        val editor = FakeExternalEditor()
+        val viewModel = createViewModel(downloadRepository = downloads, externalEditor = editor)
+
+        viewModel.onAction(FileBrowserAction.OnAvailableOfflineClick(item))
         runCurrent()
 
-        assertEquals(1, editor.edited.size)
-        assertEquals(item.id, editor.edited.single().fileId)
-        assertNull(viewModel.state.value.editGatingItemId)
+        assertEquals(1, downloads.queued.size, "explicit Available offline must queue a persistent download")
+        assertEquals(
+            Triple(item.id, item.currentVersionId!!, item.name),
+            downloads.queued.single(),
+        )
+        // The pin path must not touch the editor.
+        assertTrue(editor.edited.isEmpty())
+        assertTrue(editor.downloaded.isEmpty())
     }
 
     @Test
@@ -688,33 +721,6 @@ class FileBrowserViewModelTest {
         assertNull(viewModel.state.value.syncStatusByItemId[items[0].id])
 
         collector.cancel()
-    }
-
-    @Test
-    fun `edit aborts and clears gating when the queued download fails`() = runTest {
-        val item = sampleItems(1).first()
-        val downloads = FakeDownloadRepository()
-        val editor = FakeExternalEditor()
-        val viewModel = createViewModel(downloadRepository = downloads, externalEditor = editor)
-
-        viewModel.onAction(FileBrowserAction.OnEditClick(item))
-        runCurrent()
-
-        // The download terminates FAILED — gating must abort without editing.
-        downloads.emit(
-            listOf(
-                DownloadStatus(
-                    fileId = item.id,
-                    versionId = item.currentVersionId!!,
-                    displayName = item.name,
-                    state = DownloadState.FAILED,
-                ),
-            ),
-        )
-        runCurrent()
-
-        assertTrue(editor.edited.isEmpty(), "a failed download must not reach the editor")
-        assertNull(viewModel.state.value.editGatingItemId)
     }
 
     @Test

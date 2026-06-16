@@ -488,20 +488,10 @@ class RecentsViewModel(
                     )
                     return@launch
                 }
-                if (!downloadedNow) {
-                    val queued = downloadRepository.queueDownload(item.id, versionId, item.name)
-                    if (queued is Result.Failure || !awaitDownloadTerminal(item.id)) {
-                        eventChannel.send(
-                            RecentsEvent.ShowError(
-                                UiText.Resource(
-                                    Res.string.external_edit_download_failed,
-                                    arrayOf(item.name),
-                                ),
-                            ),
-                        )
-                        return@launch
-                    }
-                }
+                // Unit 5 / Defect 2: removed the persistent download-gate — edit-open
+                // no longer pins a non-cached file (no spurious Offline entry); bytes
+                // resolve via the warm cache (ADR-026 §2). Explicit "Available offline"
+                // stays the only persistent-pin path.
                 chooserActivityCoordinator.onChooserLaunched()
                 val result = externalEditor.edit(
                     fileId = item.id,
@@ -541,17 +531,6 @@ class RecentsViewModel(
     private suspend fun isDownloaded(fileId: String): Boolean =
         downloadRepository.observeDownloads().first()
             .any { it.fileId == fileId && it.state == DownloadState.COMPLETED }
-
-    private suspend fun awaitDownloadTerminal(fileId: String): Boolean =
-        downloadRepository.observeDownloads()
-            .mapNotNull { statuses ->
-                when (statuses.firstOrNull { it.fileId == fileId }?.state) {
-                    DownloadState.COMPLETED -> true
-                    DownloadState.FAILED -> false
-                    else -> null
-                }
-            }
-            .first()
 
     private companion object {
         /**
