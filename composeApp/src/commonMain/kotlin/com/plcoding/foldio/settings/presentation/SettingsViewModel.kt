@@ -172,8 +172,6 @@ class SettingsViewModel(
         viewModelScope.launch { syncPreferences.setSyncWifiOnly(enabled) }
     }
 
-    // setBackgroundSync(...) removed in Phase 6c (issue #6).
-
     // ---------------- Storage ----------------
 
     private fun loadStorage() {
@@ -305,7 +303,6 @@ class SettingsViewModel(
             .launchIn(viewModelScope)
 
     private fun observeSettingsPreferences() {
-        // backgroundSyncEnabled observer removed in Phase 6c (issue #6).
         settingsPreferences.autoLockTimeout
             .onEach { timeout -> _state.update { it.copy(autoLockTimeout = timeout) } }
             .launchIn(viewModelScope)

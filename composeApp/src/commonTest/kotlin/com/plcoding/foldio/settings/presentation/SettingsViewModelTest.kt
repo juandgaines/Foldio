@@ -111,10 +111,6 @@ class SettingsViewModelTest {
         job.cancel()
     }
 
-    // background_sync_toggle_writes_setting deleted in Phase 6c (issue #6) —
-    // the toggle it covered is gone from Settings. Per kmp-improvement-pipeline
-    // Upgrade-track rule 11, deleting a test is allowed when the underlying
-    // contract intentionally changes.
 
     @Test
     fun theme_select_writes_preference_and_closes_picker() = runTest {
@@ -124,6 +120,9 @@ class SettingsViewModelTest {
         advanceUntilIdle()
 
         vm.onAction(SettingsAction.OnThemeClick)
+        // stateIn(WhileSubscribed) propagates _state writes on the next dispatcher
+        // tick — read state.value only after advancing (matches the other tests).
+        advanceUntilIdle()
         assertTrue(vm.state.value.showThemePicker)
 
         vm.onAction(SettingsAction.OnThemeSelected(ThemeMode.DARK))
@@ -159,6 +158,7 @@ class SettingsViewModelTest {
 
         vm.events.test {
             vm.onAction(SettingsAction.OnSignOutClick)
+            advanceUntilIdle()
             assertTrue(vm.state.value.showSignOutDialog)
 
             vm.onAction(SettingsAction.OnConfirmSignOut)
@@ -181,6 +181,7 @@ class SettingsViewModelTest {
         assertEquals(5000L, vm.state.value.cacheSizeBytes)
 
         vm.onAction(SettingsAction.OnClearCacheClick)
+        advanceUntilIdle()
         assertTrue(vm.state.value.showClearCacheDialog)
 
         vm.onAction(SettingsAction.OnConfirmClearCache)
@@ -350,13 +351,14 @@ class SettingsViewModelTest {
 
     private class FakeSyncPreferences : SyncPreferences {
         val wifiOnly = MutableStateFlow(false)
+        val autoRefresh = MutableStateFlow(true)
         override val lastEventId: Flow<String?> = MutableStateFlow(null)
         override val syncWifiOnly: Flow<Boolean> = wifiOnly
-        override val autoRefreshOffline: Flow<Boolean> = MutableStateFlow(true)
+        override val autoRefreshOffline: Flow<Boolean> = autoRefresh
         override suspend fun setLastEventId(eventId: String) = Unit
         override suspend fun clearLastEventId() = Unit
         override suspend fun setSyncWifiOnly(enabled: Boolean) { wifiOnly.value = enabled }
-        override suspend fun setAutoRefreshOffline(enabled: Boolean) = Unit
+        override suspend fun setAutoRefreshOffline(enabled: Boolean) { autoRefresh.value = enabled }
     }
 
     private class FakeMasterKeyStore(

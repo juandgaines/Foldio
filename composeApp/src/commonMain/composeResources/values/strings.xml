@@ -667,8 +667,6 @@
     <string name="settings_sign_out_dialog_confirm">Sign out</string>
     <!-- Sync -->
     <string name="settings_sync_wifi_only">Sync on Wi-Fi only</string>
-    <!-- settings_background_sync removed in Phase 6c (issue #6) — see
-         docs/pending/figma-impl-gaps.md for the design follow-up. -->
     <!-- Storage -->
     <!-- Device storage breakdown card (#162, Figma device-storage-card 2730:14321). -->
     <string name="settings_device_storage_title">Device storage</string>

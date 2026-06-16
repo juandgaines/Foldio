@@ -34,7 +34,6 @@ data class SettingsState(
     val accountError: Boolean = false,
     // Sync
     val syncWifiOnly: Boolean = false,
-    // backgroundSyncEnabled removed in Phase 6c (issue #6).
     // Storage
     val usedBytes: Long = 0L,
     val totalBytes: Long = 0L,

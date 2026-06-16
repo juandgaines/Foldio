@@ -1,6 +1,8 @@
 package com.plcoding.foldio.settings.presentation
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -8,11 +10,18 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.outlined.Logout
+import androidx.compose.material.icons.outlined.Brush
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.outlined.VerifiedUser
+import androidx.compose.material.icons.outlined.VpnKey
+import androidx.compose.material.icons.outlined.Wifi
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -21,28 +30,27 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.plcoding.foldio.core.designsystem.components.BrowseTopBarVariant
-import com.plcoding.foldio.core.designsystem.components.EncryptionStatusState
 import com.plcoding.foldio.core.designsystem.components.FoldioAvatar
 import com.plcoding.foldio.core.designsystem.components.FoldioBrowseTopBar
 import com.plcoding.foldio.core.designsystem.components.FoldioDialog
 import com.plcoding.foldio.core.designsystem.components.FoldioDialogCancelVariant
 import com.plcoding.foldio.core.designsystem.components.FoldioDialogKind
 import com.plcoding.foldio.core.designsystem.components.FoldioDialogLayout
-import com.plcoding.foldio.core.designsystem.components.FoldioEncryptionStatusCard
 import com.plcoding.foldio.core.designsystem.components.FoldioListSectionHeader
 import com.plcoding.foldio.core.designsystem.components.FoldioRadioOption
 import com.plcoding.foldio.core.designsystem.components.FoldioRadioOptions
+import com.plcoding.foldio.core.designsystem.components.FoldioSettingsCard
 import com.plcoding.foldio.core.designsystem.components.FoldioSkeletonRow
 import com.plcoding.foldio.core.designsystem.components.FoldioSnackbar
 import com.plcoding.foldio.core.designsystem.components.FoldioSnackbarKind
 import com.plcoding.foldio.core.designsystem.components.FoldioSnackbarVisuals
 import com.plcoding.foldio.core.designsystem.components.FoldioSwitch
 import com.plcoding.foldio.core.designsystem.components.HorizontalSpacer
-import com.plcoding.foldio.core.designsystem.components.VerticalSpacer
 import com.plcoding.foldio.core.designsystem.components.formatStorageBytes
 import com.plcoding.foldio.core.designsystem.util.currentDeviceConfiguration
 import com.plcoding.foldio.settings.domain.AutoLockTimeout
@@ -88,18 +96,19 @@ import foldio.composeapp.generated.resources.settings_title
 import org.jetbrains.compose.resources.stringResource
 
 /**
- * Stateless Settings screen (design cache Row 1.1; spec 011 + 015). Receives [state]
- * and dispatches [SettingsAction]s — no ViewModel, no Koin, no side effects in the
- * composition body, fully previewable.
+ * Stateless Settings screen — Figma settings redesign
+ * ([1658:10423](https://www.figma.com/design/p3GmbWG5ZFgHFM4BzXHzCw/Foldio?node-id=1658-10423);
+ * spec 011 + 015). Receives [state] and dispatches [SettingsAction]s — no ViewModel,
+ * no Koin, no side effects in the composition body, fully previewable.
  *
  * Layout: a single [FoldioScaffold] (App.kt owns the bottom bar — ADR-003) with a
- * "Settings" [FoldioBrowseTopBar], over a vertically scrolling list grouped by
- * [FoldioListSectionHeader]: Account → Sync → Storage → Security → Appearance, plus a
- * trailing destructive Sign-out row. On wide screens the sections flow into a centred,
- * width-capped column so the rows don't stretch edge-to-edge on a tablet (the same
- * adaptive read other screens use — `currentDeviceConfiguration()`).
+ * "Settings" [FoldioBrowseTopBar], over a vertically scrolling list of grouped rounded
+ * [FoldioSettingsCard]s: Account → Security → Sync → Appearance → Storage. Each section
+ * is a [FoldioListSectionHeader] + a card whose rows stack flush (no dividers). On wide
+ * screens the sections flow into two columns (left: Account, Security, Appearance; right:
+ * Sync, Storage) per the landscape Figma frame `1658:10551`.
  *
- * Three confirmation/picker surfaces render as [FoldioDialog]s gated by state flags:
+ * Four confirmation/picker surfaces render as [FoldioDialog]s gated by state flags:
  * sign-out + clear-cache (destructive) and the theme + auto-lock radio pickers.
  */
 @Composable
@@ -233,28 +242,39 @@ private fun SettingsBody(
     isWide: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    Column(
-        modifier = modifier.verticalScroll(rememberScrollState()),
-        horizontalAlignment = if (isWide) Alignment.CenterHorizontally else Alignment.Start,
-    ) {
-        // On wide screens cap the content width so rows don't stretch across a tablet.
-        val sectionModifier = if (isWide) Modifier.width(640.dp) else Modifier.fillMaxWidth()
-        Column(modifier = sectionModifier) {
-            AccountSection(state, onAction)
-            SyncSection(state, onAction)
-            StorageSection(state, onAction)
-            SecuritySection(state, onAction)
-            AppearanceSection(state, onAction)
-            VerticalSpacer(height = 8.dp)
-            // Destructive sign-out row (design cache Row 1.1 last item).
-            SettingsActionRow(
-                label = stringResource(Res.string.settings_sign_out),
-                onClick = { onAction(SettingsAction.OnSignOutClick) },
-                destructive = true,
-                trailingLoading = state.signingOut,
-                testTag = "settings-sign-out-row",
-            )
-            VerticalSpacer(height = 16.dp)
+    if (isWide) {
+        // Landscape / wide (Figma 1658:10551): two columns, gap 24dp, outer px 24.
+        // LEFT: Account, Security, Appearance · RIGHT: Sync, Storage.
+        Row(
+            modifier = modifier
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = SECTION_PADDING_WIDE, vertical = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(24.dp),
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                AccountSection(state, onAction, isWide)
+                SecuritySection(state, onAction, isWide)
+                AppearanceSection(state, onAction, isWide)
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                SyncSection(state, onAction, isWide)
+                StorageSection(state, onAction, isWide)
+            }
+        }
+    } else {
+        // Portrait (Figma 1658:10423): single column, section order Account → Security
+        // → Sync → Appearance → Storage. Outer card inset px 24, section-header px 32
+        // resolves to the card px 24 + the header's extra px 8 (see SECTION_PADDING).
+        Column(
+            modifier = modifier
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = SECTION_PADDING),
+        ) {
+            AccountSection(state, onAction, isWide)
+            SecuritySection(state, onAction, isWide)
+            SyncSection(state, onAction, isWide)
+            AppearanceSection(state, onAction, isWide)
+            StorageSection(state, onAction, isWide)
         }
     }
 }
@@ -262,138 +282,175 @@ private fun SettingsBody(
 // ----------------------------- Sections -----------------------------
 
 @Composable
-private fun AccountSection(state: SettingsState, onAction: (SettingsAction) -> Unit) {
-    FoldioListSectionHeader(label = stringResource(Res.string.settings_account_section))
-    when {
-        state.isAccountLoading -> FoldioSkeletonRow(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 8.dp),
+private fun SectionHeader(label: String, isWide: Boolean) {
+    // Portrait headers sit 8dp inside the card inset (px 32 = card px 24 + 8);
+    // landscape headers align flush with the column edge (px 4 — the column +
+    // outer px 24 provide the inset). The card itself is full-width inside the
+    // outer padding already applied by [SettingsBody].
+    FoldioListSectionHeader(
+        label = label,
+        modifier = Modifier.padding(horizontal = if (isWide) 4.dp else 8.dp),
+    )
+}
+
+@Composable
+private fun SectionSpacer() = Box(modifier = Modifier.size(16.dp))
+
+@Composable
+private fun AccountSection(state: SettingsState, onAction: (SettingsAction) -> Unit, isWide: Boolean) {
+    SectionHeader(stringResource(Res.string.settings_account_section), isWide)
+    FoldioSettingsCard {
+        when {
+            state.isAccountLoading -> FoldioSkeletonRow(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+            )
+            state.accountError -> SettingsActionRow(
+                icon = null,
+                label = stringResource(Res.string.settings_account_error),
+                value = stringResource(Res.string.settings_account_retry),
+                onClick = { onAction(SettingsAction.OnRetryAccount) },
+                testTag = "settings-account-retry-row",
+            )
+            else -> AccountRow(
+                email = state.accountEmail ?: stringResource(Res.string.settings_account_email_fallback),
+                initial = state.accountInitial,
+            )
+        }
+        SettingsActionRow(
+            icon = Icons.Outlined.VpnKey,
+            label = stringResource(Res.string.settings_change_master_password),
+            onClick = { onAction(SettingsAction.OnChangeMasterPasswordClick) },
+            testTag = "settings-change-password-row",
         )
-        state.accountError -> SettingsActionRow(
-            label = stringResource(Res.string.settings_account_error),
-            value = stringResource(Res.string.settings_account_retry),
-            onClick = { onAction(SettingsAction.OnRetryAccount) },
-            testTag = "settings-account-retry-row",
-        )
-        else -> AccountRow(
-            email = state.accountEmail ?: stringResource(Res.string.settings_account_email_fallback),
-            initial = state.accountInitial,
+        // Sign out lives INSIDE the Account card (Figma redesign) — NOT a pinned
+        // destructive footer row. Keeps the confirm dialog + spinner behavior.
+        SettingsActionRow(
+            icon = Icons.AutoMirrored.Outlined.Logout,
+            label = stringResource(Res.string.settings_sign_out),
+            onClick = { onAction(SettingsAction.OnSignOutClick) },
+            trailingLoading = state.signingOut,
+            testTag = "settings-sign-out-row",
         )
     }
-    SettingsActionRow(
-        label = stringResource(Res.string.settings_change_master_password),
-        onClick = { onAction(SettingsAction.OnChangeMasterPasswordClick) },
-        testTag = "settings-change-password-row",
-    )
+    SectionSpacer()
 }
 
 @Composable
-private fun SyncSection(state: SettingsState, onAction: (SettingsAction) -> Unit) {
-    FoldioListSectionHeader(label = stringResource(Res.string.settings_sync_section))
-    SettingsToggleRow(
-        label = stringResource(Res.string.settings_sync_wifi_only),
-        checked = state.syncWifiOnly,
-        onCheckedChange = { onAction(SettingsAction.OnSyncWifiOnlyChange(it)) },
-        testTag = "settings-wifi-only-toggle",
-    )
-    // Phase 6c device triage (issue #6): the "Background sync" toggle was
-    // dropped — the cadence/behavior it implied isn't designed yet and
-    // shipping a toggle that doesn't do anything specific was misleading.
-    // When Figma adds a real spec the toggle will come back; tracked in
-    // docs/pending/figma-impl-gaps.md.
+private fun SecuritySection(state: SettingsState, onAction: (SettingsAction) -> Unit, isWide: Boolean) {
+    SectionHeader(stringResource(Res.string.settings_security_section), isWide)
+    FoldioSettingsCard {
+        // Biometric toggle only shows when the device can actually do biometrics
+        // (UPG-001-034) — no point offering an unusable switch.
+        if (state.biometricAvailable) {
+            SettingsToggleRow(
+                icon = Icons.Outlined.VerifiedUser,
+                label = stringResource(Res.string.settings_biometric_unlock),
+                checked = state.biometricUnlockEnabled,
+                onCheckedChange = { onAction(SettingsAction.OnBiometricUnlockChange(it)) },
+                testTag = "settings-biometric-toggle",
+            )
+        }
+        SettingsActionRow(
+            icon = Icons.Outlined.Schedule,
+            label = stringResource(Res.string.settings_auto_lock),
+            value = autoLockLabel(state.autoLockTimeout),
+            onClick = { onAction(SettingsAction.OnAutoLockClick) },
+            testTag = "settings-auto-lock-row",
+        )
+    }
+    SectionSpacer()
 }
 
 @Composable
-private fun StorageSection(state: SettingsState, onAction: (SettingsAction) -> Unit) {
-    FoldioListSectionHeader(label = stringResource(Res.string.settings_storage_section))
+private fun SyncSection(state: SettingsState, onAction: (SettingsAction) -> Unit, isWide: Boolean) {
+    SectionHeader(stringResource(Res.string.settings_sync_section), isWide)
+    FoldioSettingsCard {
+        SettingsToggleRow(
+            icon = Icons.Outlined.Wifi,
+            label = stringResource(Res.string.settings_sync_wifi_only),
+            checked = state.syncWifiOnly,
+            onCheckedChange = { onAction(SettingsAction.OnSyncWifiOnlyChange(it)) },
+            testTag = "settings-wifi-only-toggle",
+        )
+    }
+    SectionSpacer()
+}
+
+@Composable
+private fun AppearanceSection(state: SettingsState, onAction: (SettingsAction) -> Unit, isWide: Boolean) {
+    SectionHeader(stringResource(Res.string.settings_appearance_section), isWide)
+    FoldioSettingsCard {
+        SettingsActionRow(
+            icon = Icons.Outlined.Brush,
+            label = stringResource(Res.string.settings_appearance_theme),
+            value = themeLabel(state.themeMode),
+            onClick = { onAction(SettingsAction.OnThemeClick) },
+            testTag = "settings-theme-row",
+        )
+    }
+    SectionSpacer()
+}
+
+@Composable
+private fun StorageSection(state: SettingsState, onAction: (SettingsAction) -> Unit, isWide: Boolean) {
+    SectionHeader(stringResource(Res.string.settings_storage_section), isWide)
     // Unit 2 (#162): the server-quota StorageIndicator is replaced here by the
     // physical device-storage breakdown card. StorageIndicator is preserved for
     // Home / the upload quota guard (U2-REG-001). Null report → skeleton (no zeros).
     val report = state.deviceStorageReport
-    DeviceStorageCard(
-        report = report?.let {
-            DeviceStorageCardData(
-                totalBytes = it.totalBytes,
-                freeBytes = it.freeBytes,
-                otherAppsBytes = it.otherAppsBytes,
-                foldioBytes = it.foldioBytes,
-                foldioCacheBytes = it.foldioCacheBytes,
-            )
-        },
-        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-    )
-    SettingsActionRow(
-        label = stringResource(Res.string.settings_manage_offline_files),
-        // Trailing value = sum of COMPLETED offline-download sizes (U2-FUNC-006).
-        value = report?.let { formatStorageBytes(it.manageOfflineBytes) },
-        onClick = { onAction(SettingsAction.OnManageOfflineFilesClick) },
-        testTag = "settings-offline-files-row",
-    )
-    SettingsActionRow(
-        label = stringResource(Res.string.settings_clear_cache),
-        value = formatStorageBytes(state.cacheSizeBytes),
-        onClick = { onAction(SettingsAction.OnClearCacheClick) },
-        trailingLoading = state.clearingCache,
-        testTag = "settings-clear-cache-row",
-    )
-}
-
-@Composable
-private fun SecuritySection(state: SettingsState, onAction: (SettingsAction) -> Unit) {
-    FoldioListSectionHeader(label = stringResource(Res.string.settings_security_section))
-    // Static encryption-status card (design cache Security · "all files encrypted").
-    FoldioEncryptionStatusCard(
-        state = EncryptionStatusState.OK,
-        onAction = {},
-        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-    )
-    // Biometric toggle only shows when the device can actually do biometrics
-    // (UPG-001-034) — no point offering an unusable switch.
-    if (state.biometricAvailable) {
-        SettingsToggleRow(
-            label = stringResource(Res.string.settings_biometric_unlock),
-            checked = state.biometricUnlockEnabled,
-            onCheckedChange = { onAction(SettingsAction.OnBiometricUnlockChange(it)) },
-            testTag = "settings-biometric-toggle",
+    FoldioSettingsCard {
+        DeviceStorageCard(
+            report = report?.let {
+                DeviceStorageCardData(
+                    totalBytes = it.totalBytes,
+                    freeBytes = it.freeBytes,
+                    otherAppsBytes = it.otherAppsBytes,
+                    foldioBytes = it.foldioBytes,
+                    foldioCacheBytes = it.foldioCacheBytes,
+                )
+            },
+        )
+        SettingsActionRow(
+            icon = Icons.Outlined.Folder,
+            label = stringResource(Res.string.settings_manage_offline_files),
+            // Trailing value = sum of COMPLETED offline-download sizes (U2-FUNC-006).
+            value = report?.let { formatStorageBytes(it.manageOfflineBytes) },
+            onClick = { onAction(SettingsAction.OnManageOfflineFilesClick) },
+            testTag = "settings-offline-files-row",
+        )
+        // Clear cache is a terminal action — NO chevron (showChevron = false).
+        SettingsActionRow(
+            icon = Icons.Outlined.Delete,
+            label = stringResource(Res.string.settings_clear_cache),
+            value = formatStorageBytes(state.cacheSizeBytes),
+            onClick = { onAction(SettingsAction.OnClearCacheClick) },
+            trailingLoading = state.clearingCache,
+            showChevron = false,
+            testTag = "settings-clear-cache-row",
         )
     }
-    SettingsActionRow(
-        label = stringResource(Res.string.settings_auto_lock),
-        value = autoLockLabel(state.autoLockTimeout),
-        onClick = { onAction(SettingsAction.OnAutoLockClick) },
-        testTag = "settings-auto-lock-row",
-    )
-}
-
-@Composable
-private fun AppearanceSection(state: SettingsState, onAction: (SettingsAction) -> Unit) {
-    FoldioListSectionHeader(label = stringResource(Res.string.settings_appearance_section))
-    SettingsActionRow(
-        label = stringResource(Res.string.settings_appearance_theme),
-        value = themeLabel(state.themeMode),
-        onClick = { onAction(SettingsAction.OnThemeClick) },
-        testTag = "settings-theme-row",
-    )
+    SectionSpacer()
 }
 
 // ----------------------------- Row primitives -----------------------------
 
-/** Account header row: avatar + email (design cache Account header). */
+/** Account header row (h64): avatar + email (no chevron). Inside the Account card. */
 @Composable
 private fun AccountRow(email: String, initial: String) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 64.dp)
-            .padding(horizontal = 16.dp, vertical = 8.dp),
+            .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        FoldioAvatar(initial = initial, size = 44.dp)
+        FoldioAvatar(initial = initial, size = 36.dp)
         HorizontalSpacer(width = 12.dp)
         Text(
             text = email,
-            style = MaterialTheme.typography.titleMedium,
+            style = MaterialTheme.typography.bodyLarge,
             color = MaterialTheme.colorScheme.onSurface,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -402,58 +459,91 @@ private fun AccountRow(email: String, initial: String) {
 }
 
 /**
- * Label + [FoldioSwitch] row. The whole row is the tap target so a tap anywhere
- * flips the toggle (the switch reports the new value). Side-effect-free: the flip is
- * dispatched as an Action, never mutated in place.
+ * Leading-icon slot for settings rows: 24dp box, 22dp glyph tinted onSurfaceVariant
+ * (Figma row icon #a8a8b3 has no exact token — onSurfaceVariant is the nearest neutral,
+ * design cache FLAG-2). [icon] null leaves the slot empty (label aligns to the icon
+ * gutter so a card's rows stay column-aligned regardless of which rows carry icons).
+ */
+@Composable
+private fun RowLeadingIcon(icon: ImageVector?) {
+    Box(modifier = Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+        if (icon != null) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(22.dp),
+            )
+        }
+    }
+    HorizontalSpacer(width = 12.dp)
+}
+
+/**
+ * Leading-icon + label (+ optional [subtitle]) + [FoldioSwitch] row. The whole row is
+ * the tap target so a tap anywhere flips the toggle. Side-effect-free: the flip is
+ * dispatched via [onCheckedChange], never mutated in place. A [subtitle] makes it a
+ * two-line h64 row (Background sync); otherwise h56.
  */
 @Composable
 private fun SettingsToggleRow(
+    icon: ImageVector?,
     label: String,
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
     testTag: String,
     modifier: Modifier = Modifier,
+    subtitle: String? = null,
 ) {
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .heightIn(min = 56.dp)
+            .heightIn(min = if (subtitle != null) 64.dp else 56.dp)
             .clickable { onCheckedChange(!checked) }
             .testTag(testTag)
             .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.onSurface,
+        RowLeadingIcon(icon)
+        Column(
             modifier = Modifier.weight(1f),
-        )
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            if (subtitle != null) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
         HorizontalSpacer(width = 12.dp)
         FoldioSwitch(checked = checked, onCheckedChange = onCheckedChange)
     }
 }
 
 /**
- * Label (+ optional [value]) + chevron action/picker row. [destructive] tints the
- * label red and drops the chevron (sign-out). [trailingLoading] swaps the chevron for
- * a spinner while an async action (sign-out, clear-cache) runs.
+ * Leading-icon + label (+ optional [value]) + chevron action/picker row.
+ * [trailingLoading] swaps the chevron for a spinner while an async action (sign-out,
+ * clear-cache) runs. [showChevron] = false drops the chevron for terminal actions
+ * (Clear cache).
  */
 @Composable
 private fun SettingsActionRow(
+    icon: ImageVector?,
     label: String,
     onClick: () -> Unit,
     testTag: String,
     modifier: Modifier = Modifier,
     value: String? = null,
-    destructive: Boolean = false,
     trailingLoading: Boolean = false,
+    showChevron: Boolean = true,
 ) {
-    val labelColor = if (destructive) {
-        MaterialTheme.colorScheme.error
-    } else {
-        MaterialTheme.colorScheme.onSurface
-    }
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -463,10 +553,11 @@ private fun SettingsActionRow(
             .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        RowLeadingIcon(icon)
         Text(
             text = label,
             style = MaterialTheme.typography.bodyLarge,
-            color = labelColor,
+            color = MaterialTheme.colorScheme.onSurface,
             modifier = Modifier.weight(1f),
         )
         if (value != null) {
@@ -485,11 +576,11 @@ private fun SettingsActionRow(
                 strokeWidth = 2.dp,
                 color = MaterialTheme.colorScheme.primary,
             )
-            !destructive -> Icon(
-                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+            showChevron -> Icon(
+                imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(24.dp),
+                modifier = Modifier.size(20.dp),
             )
         }
     }
@@ -548,3 +639,6 @@ private fun autoLockLabel(timeout: AutoLockTimeout): String = when (timeout) {
     AutoLockTimeout.FIFTEEN_MINUTES -> stringResource(Res.string.settings_auto_lock_15_minutes)
     AutoLockTimeout.NEVER -> stringResource(Res.string.settings_auto_lock_never)
 }
+
+private val SECTION_PADDING = 24.dp
+private val SECTION_PADDING_WIDE = 24.dp

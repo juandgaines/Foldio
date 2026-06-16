@@ -14,6 +14,7 @@ import com.plcoding.foldio.core.designsystem.components.FoldioRadioOption
 import com.plcoding.foldio.core.designsystem.components.FoldioRadioOptions
 import com.plcoding.foldio.core.designsystem.theme.FoldioTheme
 import com.plcoding.foldio.settings.domain.AutoLockTimeout
+import com.plcoding.foldio.settings.domain.DeviceStorageReport
 import com.plcoding.foldio.settings.domain.ThemeMode
 import com.plcoding.foldio.settings.presentation.SettingsScreenContent
 import com.plcoding.foldio.settings.presentation.SettingsState
@@ -41,6 +42,15 @@ private fun loadedState() = SettingsState(
     biometricAvailable = true,
     autoLockTimeout = AutoLockTimeout.ONE_MINUTE,
     themeMode = ThemeMode.SYSTEM,
+    backgroundSyncEnabled = true,
+    deviceStorageReport = DeviceStorageReport(
+        totalBytes = 128L * GB,
+        freeBytes = 84L * GB + 900L * 1024L * 1024L,
+        otherAppsBytes = 38L * GB + 100L * 1024L * 1024L,
+        foldioBytes = 4L * GB + 200L * 1024L * 1024L,
+        foldioCacheBytes = 820L * 1024L * 1024L,
+        manageOfflineBytes = 2L * GB + 100L * 1024L * 1024L,
+    ),
 )
 
 @PreviewTest
