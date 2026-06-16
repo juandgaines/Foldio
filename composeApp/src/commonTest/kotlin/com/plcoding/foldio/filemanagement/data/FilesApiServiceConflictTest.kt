@@ -35,7 +35,7 @@ class FilesApiServiceConflictTest {
         val result = service.updateItem("id-1", UpdateItemRequest(name = "x"))
 
         assertTrue(result is Result.Failure)
-        assertEquals(FileManagementError.DuplicateName, result.error)
+        assertTrue(result.error is FileManagementError.DuplicateName)
     }
 
     @Test

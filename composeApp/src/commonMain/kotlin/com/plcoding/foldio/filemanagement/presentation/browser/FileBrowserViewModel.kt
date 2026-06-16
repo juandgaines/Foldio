@@ -24,6 +24,7 @@ import com.plcoding.foldio.externaledit.domain.EditLaunchResult
 import com.plcoding.foldio.externaledit.domain.ExternalEditor
 import com.plcoding.foldio.filemanagement.domain.CopyOutcome
 import com.plcoding.foldio.filemanagement.domain.FileKind
+import com.plcoding.foldio.filemanagement.domain.FileManagementError
 import com.plcoding.foldio.filemanagement.domain.FileRepository
 import com.plcoding.foldio.filemanagement.domain.clipboard.CopyClipboard
 import com.plcoding.foldio.filemanagement.domain.Item
@@ -279,6 +280,12 @@ class FileBrowserViewModel(
      */
     private var pendingCollision: PendingCollision? = null
 
+    /**
+     * Held while the RENAME name-collision dialog is up: the item being renamed
+     * + the desired name + the colliding item's id (for Replace). VM-private.
+     */
+    private var pendingRenameCollision: PendingRenameCollision? = null
+
     private val parentIdFlow = MutableStateFlow<String?>(null)
     private val sortByFlow = MutableStateFlow(SortBy.NAME)
     private val sortOrderFlow = MutableStateFlow(SortOrder.ASC)
@@ -441,6 +448,10 @@ class FileBrowserViewModel(
             FileBrowserAction.OnKeepBothCollision -> onKeepBothCollision()
             FileBrowserAction.OnSkipCollision -> clearNameCollision()
             FileBrowserAction.OnDismissCollision -> clearNameCollision()
+            FileBrowserAction.OnReplaceRenameCollision -> onReplaceRenameCollision()
+            FileBrowserAction.OnKeepBothRenameCollision -> onKeepBothRenameCollision()
+            FileBrowserAction.OnSkipRenameCollision -> clearRenameCollision()
+            FileBrowserAction.OnDismissRenameCollision -> clearRenameCollision()
             // W5b / ADR-018/019: queue the file for offline download. Progress
             // surfaces in the unified Sync feed (this VM does not track it).
             is FileBrowserAction.OnDownloadClick -> onDownloadClick(action.item)
@@ -1294,33 +1305,136 @@ class FileBrowserViewModel(
     private fun renameItem(newName: String) {
         val item = _state.value.selectedItem ?: return
         if (newName.isBlank()) return
-
         viewModelScope.launch {
-            _state.update { it.copy(isDialogLoading = true, dialogError = null) }
+            performRename(
+                itemId = item.id,
+                currentVersionId = item.currentVersionId,
+                parentId = item.parentId,
+                newName = newName.trim(),
+            )
+        }
+    }
 
-            fileRepository.renameItem(
-                id = item.id,
-                name = newName.trim(),
-                baseVersionId = item.currentVersionId,
-            ).onSuccess {
+    /**
+     * Shared rename path for the text dialog, Keep both, and Replace. On
+     * `409 FILE_DUPLICATE_NAME` it surfaces the Replace / Keep both / Skip
+     * dialog instead of an inline error.
+     */
+    private suspend fun performRename(
+        itemId: String,
+        currentVersionId: String?,
+        parentId: String?,
+        newName: String,
+    ) {
+        _state.update { it.copy(isDialogLoading = true, dialogError = null) }
+        fileRepository.renameItem(id = itemId, name = newName, baseVersionId = currentVersionId)
+            .onSuccess {
+                pendingRenameCollision = null
+                _state.update {
+                    it.copy(
+                        showRenameDialog = false,
+                        selectedItem = null,
+                        isDialogLoading = false,
+                        dialogError = null,
+                        renameCollision = null,
+                    )
+                }
+                _refreshSignal.emit(Unit)
+            }
+            .onFailure { error ->
+                if (error is FileManagementError.DuplicateName) {
+                    showRenameCollisionDialog(itemId, currentVersionId, parentId, newName, error)
+                } else {
                     _state.update {
-                        it.copy(
-                            showRenameDialog = false,
-                            selectedItem = null,
-                            isDialogLoading = false,
-                            dialogError = null,
-                        )
+                        it.copy(isDialogLoading = false, dialogError = error.toDispatchedUiText())
                     }
-                    _refreshSignal.emit(Unit)
+                }
+            }
+    }
+
+    private fun showRenameCollisionDialog(
+        itemId: String,
+        currentVersionId: String?,
+        parentId: String?,
+        desiredName: String,
+        error: FileManagementError.DuplicateName,
+    ) {
+        pendingRenameCollision = PendingRenameCollision(
+            itemId = itemId,
+            parentId = parentId,
+            currentVersionId = currentVersionId,
+            desiredName = desiredName,
+            existingFileId = error.existingFileId,
+        )
+        val name = error.existingName ?: desiredName
+        _state.update {
+            it.copy(
+                isDialogLoading = false,
+                // Hide the text dialog while the Replace / Keep both / Skip dialog is up.
+                showRenameDialog = false,
+                renameCollision = NameCollisionUi(
+                    existingName = name,
+                    existingExtension = name.substringAfterLast('.', "").ifBlank { null },
+                    sizeLabel = error.sizeBytes?.let { bytes -> formatFileSize(bytes) },
+                ),
+            )
+        }
+    }
+
+    private fun clearRenameCollision() {
+        pendingRenameCollision = null
+        _state.update {
+            it.copy(renameCollision = null, showRenameDialog = false, selectedItem = null)
+        }
+    }
+
+    /**
+     * Replace on a rename collision: the backend has no replace-on-rename, so
+     * we delete the colliding item then rename ours into its place. Destructive
+     * (the existing item + its version history are permanently removed) — the
+     * user chose Replace. Delete-then-rename: if the rename fails after the
+     * delete, our item keeps its old name (recoverable by retrying).
+     */
+    private fun onReplaceRenameCollision() {
+        val pending = pendingRenameCollision ?: return
+        _state.update { it.copy(renameCollision = null) }
+        viewModelScope.launch {
+            val existingId = pending.existingFileId
+            if (existingId == null) {
+                pendingRenameCollision = null
+                _state.update { it.copy(showRenameDialog = false, selectedItem = null) }
+                eventChannel.send(
+                    FileBrowserEvent.ShowError(FileManagementError.DuplicateName().toDispatchedUiText()),
+                )
+                return@launch
+            }
+            _state.update { it.copy(isDialogLoading = true) }
+            fileRepository.deleteItem(existingId)
+                .onSuccess {
+                    performRename(pending.itemId, pending.currentVersionId, pending.parentId, pending.desiredName)
                 }
                 .onFailure { error ->
-                    _state.update {
-                        it.copy(
-                            isDialogLoading = false,
-                            dialogError = error.toDispatchedUiText(),
-                        )
-                    }
+                    pendingRenameCollision = null
+                    _state.update { it.copy(isDialogLoading = false, showRenameDialog = false, selectedItem = null) }
+                    eventChannel.send(FileBrowserEvent.ShowError(error.toDispatchedUiText()))
                 }
+        }
+    }
+
+    /**
+     * Keep both on a rename collision: rename ours to the next free `name (n)`
+     * (seeded with the desired name, so it always differs; the server stays the
+     * authoritative guard).
+     */
+    private fun onKeepBothRenameCollision() {
+        val pending = pendingRenameCollision ?: return
+        _state.update { it.copy(renameCollision = null) }
+        viewModelScope.launch {
+            val existingNames = fileRepository.getCachedChildren(pending.parentId)
+                .map { it.name }
+                .toSet() + pending.desiredName
+            val newName = nextAvailableName(pending.desiredName, existingNames)
+            performRename(pending.itemId, pending.currentVersionId, pending.parentId, newName)
         }
     }
 
@@ -2671,4 +2785,17 @@ private data class PendingCollision(
     val picked: PickedFile,
     val parentId: String?,
     val error: UploadError.DuplicateName,
+)
+
+/**
+ * VM-private context backing the RENAME name-collision dialog: the item being
+ * renamed, the desired (colliding) name, and the colliding item's id (for the
+ * Replace = delete-then-rename path).
+ */
+private data class PendingRenameCollision(
+    val itemId: String,
+    val parentId: String?,
+    val currentVersionId: String?,
+    val desiredName: String,
+    val existingFileId: String?,
 )

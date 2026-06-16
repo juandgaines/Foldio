@@ -57,7 +57,7 @@ class MovePickerViewModelTest {
         val repo = FakeMoveRepository(
             itemToMove = itemToMove,
             rootFolders = listOf(target),
-            moveResult = Result.Failure(FileManagementError.DuplicateName),
+            moveResult = Result.Failure(FileManagementError.DuplicateName()),
         )
         val vm = MovePickerViewModel(itemToMove.id, repo, FakeNetworkObserver(initial = true))
         vm.onStart()
@@ -77,7 +77,7 @@ class MovePickerViewModelTest {
         val repo = FakeMoveRepository(
             itemToMove = itemToMove,
             rootFolders = listOf(target),
-            moveResult = Result.Failure(FileManagementError.DuplicateName),
+            moveResult = Result.Failure(FileManagementError.DuplicateName()),
             renamedResult = Result.Success(itemToMove),
         )
         val vm = MovePickerViewModel(itemToMove.id, repo, FakeNetworkObserver(initial = true))

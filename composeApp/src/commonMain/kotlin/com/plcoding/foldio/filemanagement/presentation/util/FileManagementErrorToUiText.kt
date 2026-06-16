@@ -16,7 +16,7 @@ import foldio.composeapp.generated.resources.upload_error_storage_quota_exceeded
  * strings out of the core DataErrorToUiText.
  */
 fun FileManagementError.toUiText(): UiText = when (this) {
-    FileManagementError.DuplicateName -> UiText.Resource(Res.string.error_duplicate_name)
+    is FileManagementError.DuplicateName -> UiText.Resource(Res.string.error_duplicate_name)
     FileManagementError.CircularMove -> UiText.Resource(Res.string.error_circular_move)
     is FileManagementError.VersionConflict -> UiText.Resource(Res.string.error_version_conflict)
     FileManagementError.ActiveUpload -> UiText.Resource(Res.string.error_active_upload)
@@ -39,7 +39,7 @@ fun FileManagementError.toUiText(): UiText = when (this) {
  * (device-confirmed 2026-06-16). Inlining removes the ambiguity.
  */
 fun DataError.toDispatchedUiText(): UiText = when (this) {
-    FileManagementError.DuplicateName -> UiText.Resource(Res.string.error_duplicate_name)
+    is FileManagementError.DuplicateName -> UiText.Resource(Res.string.error_duplicate_name)
     FileManagementError.CircularMove -> UiText.Resource(Res.string.error_circular_move)
     is FileManagementError.VersionConflict -> UiText.Resource(Res.string.error_version_conflict)
     FileManagementError.ActiveUpload -> UiText.Resource(Res.string.error_active_upload)

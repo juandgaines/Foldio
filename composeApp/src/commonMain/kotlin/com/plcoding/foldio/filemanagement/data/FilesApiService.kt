@@ -39,6 +39,7 @@ import io.ktor.client.statement.HttpResponse
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
 
 // `open` so commonTest can subclass with a recording fake (mirrors the
 // `UploadApiService` open-for-testing pattern). Concrete production methods
@@ -372,7 +373,20 @@ internal open class FilesApiService(
         return try {
             val errorBody = response.body<ErrorResponseDto>()
             when (errorBody.code) {
-                "FILE_DUPLICATE_NAME" -> Result.Failure(FileManagementError.DuplicateName)
+                "FILE_DUPLICATE_NAME" -> Result.Failure(
+                    // Rename/move send the rich `details` (same shape as
+                    // upload-initiate); create/single-copy send a bare 409 (null
+                    // details → all fields null). Defensive parsing — never throw.
+                    FileManagementError.DuplicateName(
+                        existingFileId = errorBody.details?.get("existingFileId")
+                            ?.jsonPrimitive?.content?.takeIf { it.isNotBlank() },
+                        existingName = errorBody.details?.get("existingName")
+                            ?.jsonPrimitive?.content?.takeIf { it.isNotBlank() },
+                        currentVersionId = errorBody.details?.get("currentVersionId")
+                            ?.jsonPrimitive?.content?.takeIf { it.isNotBlank() },
+                        sizeBytes = errorBody.details?.get("size")?.jsonPrimitive?.longOrNull,
+                    ),
+                )
                 "FILE_CIRCULAR_MOVE" -> Result.Failure(FileManagementError.CircularMove)
                 "FILE_ACTIVE_UPLOAD" -> Result.Failure(FileManagementError.ActiveUpload)
                 // AC-DEK-API-004: STORAGE_QUOTA_EXCEEDED on a copy 409 must

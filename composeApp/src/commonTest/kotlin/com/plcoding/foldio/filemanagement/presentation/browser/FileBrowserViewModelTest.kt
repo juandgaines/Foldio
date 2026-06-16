@@ -1257,7 +1257,7 @@ class FileBrowserViewModelTest {
         val item = sampleItems(1).first()
         val repository = FakeFileRepository().apply {
             nextCopyFileResult = Result.Failure(
-                com.plcoding.foldio.filemanagement.domain.FileManagementError.DuplicateName,
+                com.plcoding.foldio.filemanagement.domain.FileManagementError.DuplicateName(),
             )
         }
         val viewModel = createViewModel(fileRepository = repository)
@@ -1477,6 +1477,97 @@ class FileBrowserViewModelTest {
         items.drop(1).forEach { viewModel.onAction(FileBrowserAction.ToggleItemSelected(it)) }
     }
 
+    // region Rename name-collision (Replace / Keep both / Skip) -----------------
+
+    @Test
+    fun `rename to a taken name shows the Replace KeepBoth Skip dialog not a generic error`() = runTest {
+        val item = sampleItems(1).first()
+        val repo = FakeFileRepository().apply {
+            renameHandler = { _, name, _ ->
+                if (name == "taken.txt") {
+                    Result.Failure(
+                        com.plcoding.foldio.filemanagement.domain.FileManagementError.DuplicateName(
+                            existingFileId = "existing-1",
+                        ),
+                    )
+                } else {
+                    Result.Success(item)
+                }
+            }
+        }
+        val viewModel = createViewModel(fileRepository = repo)
+        // state is stateIn(WhileSubscribed) — keep a live subscriber so state.value reflects updates.
+        backgroundScope.launch { viewModel.state.collect {} }
+        runCurrent()
+
+        viewModel.onAction(FileBrowserAction.ShowRenameDialog(item))
+        viewModel.onAction(FileBrowserAction.RenameItem("taken.txt"))
+        runCurrent()
+
+        assertTrue(viewModel.state.value.renameCollision != null, "collision dialog shown")
+        assertNull(viewModel.state.value.dialogError, "no generic inline error for a name collision")
+    }
+
+    @Test
+    fun `rename Keep both renames to the next free name`() = runTest {
+        val item = sampleItems(1).first()
+        val repo = FakeFileRepository().apply {
+            renameHandler = { _, name, _ ->
+                if (name == "taken.txt") {
+                    Result.Failure(
+                        com.plcoding.foldio.filemanagement.domain.FileManagementError.DuplicateName(
+                            existingFileId = "existing-1",
+                        ),
+                    )
+                } else {
+                    Result.Success(item)
+                }
+            }
+        }
+        val viewModel = createViewModel(fileRepository = repo)
+        runCurrent()
+
+        viewModel.onAction(FileBrowserAction.ShowRenameDialog(item))
+        viewModel.onAction(FileBrowserAction.RenameItem("taken.txt"))
+        runCurrent()
+        viewModel.onAction(FileBrowserAction.OnKeepBothRenameCollision)
+        runCurrent()
+
+        assertEquals("item-0" to "taken (1).txt", repo.renameCalls.last())
+        assertNull(viewModel.state.value.renameCollision, "dialog cleared after success")
+    }
+
+    @Test
+    fun `rename Replace deletes the colliding item then renames`() = runTest {
+        val item = sampleItems(1).first()
+        val repo = FakeFileRepository().apply {
+            renameHandler = { _, name, _ ->
+                // "taken.txt" collides until the existing item is deleted.
+                if (name == "taken.txt" && "existing-1" !in deletedIds) {
+                    Result.Failure(
+                        com.plcoding.foldio.filemanagement.domain.FileManagementError.DuplicateName(
+                            existingFileId = "existing-1",
+                        ),
+                    )
+                } else {
+                    Result.Success(item)
+                }
+            }
+        }
+        val viewModel = createViewModel(fileRepository = repo)
+        runCurrent()
+
+        viewModel.onAction(FileBrowserAction.ShowRenameDialog(item))
+        viewModel.onAction(FileBrowserAction.RenameItem("taken.txt"))
+        runCurrent()
+        viewModel.onAction(FileBrowserAction.OnReplaceRenameCollision)
+        runCurrent()
+
+        assertTrue("existing-1" in repo.deletedIds, "Replace deletes the colliding item")
+        assertEquals("item-0" to "taken.txt", repo.renameCalls.last(), "then renames into its place")
+        assertNull(viewModel.state.value.renameCollision)
+    }
+
     private fun sampleItems(count: Int): List<Item> = (0 until count).map { idx ->
         Item(
             id = "item-$idx",
@@ -1588,11 +1679,20 @@ internal class FakeFileRepository : FileRepository {
     override suspend fun createFolder(name: String, parentId: String?): Result<Item, DataError> =
         Result.Failure(DataError.Remote.UNKNOWN)
 
+    // Scriptable so rename name-collision tests can return DuplicateName then
+    // success. Records (id, name) per call. Default preserves prior behaviour.
+    val renameCalls = mutableListOf<Pair<String, String>>()
+    var renameHandler: (String, String, String?) -> Result<Item, DataError> =
+        { _, _, _ -> Result.Failure(DataError.Remote.UNKNOWN) }
+
     override suspend fun renameItem(
         id: String,
         name: String,
         baseVersionId: String?,
-    ): Result<Item, DataError> = Result.Failure(DataError.Remote.UNKNOWN)
+    ): Result<Item, DataError> {
+        renameCalls += id to name
+        return renameHandler(id, name, baseVersionId)
+    }
 
     override suspend fun moveItem(
         id: String,
@@ -1600,7 +1700,11 @@ internal class FakeFileRepository : FileRepository {
         baseVersionId: String?,
     ): Result<Item, DataError> = Result.Failure(DataError.Remote.UNKNOWN)
 
-    override suspend fun deleteItem(id: String): EmptyResult<DataError> = Result.Success(Unit)
+    val deletedIds = mutableListOf<String>()
+    override suspend fun deleteItem(id: String): EmptyResult<DataError> {
+        deletedIds += id
+        return Result.Success(Unit)
+    }
 
     override suspend fun batchDeleteAsync(
         itemIds: List<String>,
