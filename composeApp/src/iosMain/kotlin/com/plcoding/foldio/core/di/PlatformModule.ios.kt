@@ -24,8 +24,10 @@ import com.plcoding.foldio.core.preferences.OnboardingPreferences
 import com.plcoding.foldio.core.preferences.OnboardingPreferencesImpl
 import com.plcoding.foldio.settings.data.IosCacheManager
 import com.plcoding.foldio.settings.domain.CacheManager
+import com.plcoding.foldio.core.data.IosDeviceStorageProvider
 import com.plcoding.foldio.core.data.IosDiskSpaceProbe
 import com.plcoding.foldio.core.domain.DiskSpaceProbe
+import com.plcoding.foldio.core.domain.storage.DeviceStorageProvider
 import com.plcoding.foldio.downloads.data.IosBackgroundDownloadScheduler
 import com.plcoding.foldio.auth.di.ApplicationScopeQualifier
 import com.plcoding.foldio.downloads.data.IosBackgroundRefreshScheduler
@@ -182,6 +184,12 @@ actual val platformModule: Module = module {
 
     // W5b — free-disk probe for the resumable-download pre-flight space check.
     single<DiskSpaceProbe> { IosDiskSpaceProbe(get()) }
+
+    // Settings Storage redesign (#162, Unit 2) — device-storage breakdown.
+    // Reports raw volume size/free + Foldio app-data/cache footprint; the
+    // commonMain DeviceStorageRepository derives otherApps/foldio segments.
+    // appCacheBytes sums the SAME NSCachesDirectory dirs IosCacheManager clears.
+    single<DeviceStorageProvider> { IosDeviceStorageProvider(get()) }
 
     // W5b PR4 — silent BGProcessingTask-backed download scheduler. The launch
     // handler is registered on the Swift side in `iosApp/iosApp/iOSApp.swift`

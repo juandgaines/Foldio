@@ -7,6 +7,7 @@ import com.plcoding.foldio.core.domain.util.EmptyResult
 import com.plcoding.foldio.core.domain.util.Result
 import com.plcoding.foldio.core.database.EditEnvelopeDao
 import com.plcoding.foldio.externaledit.domain.EditEnvelopeCacheStore
+import com.plcoding.foldio.externaledit.domain.EditTempCleaner
 import com.plcoding.foldio.settings.domain.CacheManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
@@ -17,8 +18,12 @@ import kotlinx.coroutines.withContext
 import java.io.File
 
 /**
- * Android [CacheManager]. Operates on the evictable decrypt-on-access /
- * preview cache directory under `context.cacheDir/$DIR_NAME`.
+ * Android [CacheManager]. Clears the full transient-cache set that
+ * [com.plcoding.foldio.core.data.AndroidDeviceStorageProvider] counts as the
+ * "Foldio cache" bar (U5-FUNC-007): the evictable decrypt-on-access cache
+ * (`context.cacheDir/$DIR_NAME`), the ADR-026 warm edit-envelope cache + rows,
+ * and the ADR-020 transient decrypted plaintext temp
+ * (`noBackupFilesDir/edit_temp`, via [EditTempCleaner]).
  *
  * `cacheDir` (NOT `filesDir`) is deliberate and the inverse of
  * [com.plcoding.foldio.upload.data.AndroidFileTempCipherStore]: this content is
@@ -43,6 +48,7 @@ internal class AndroidCacheManager(
     private val context: Context,
     private val editEnvelopeCacheStore: EditEnvelopeCacheStore,
     private val editEnvelopeDao: EditEnvelopeDao,
+    private val editTempCleaner: EditTempCleaner,
     private val dispatchers: DispatcherProvider,
 ) : CacheManager {
 
@@ -50,6 +56,10 @@ internal class AndroidCacheManager(
 
     override val cacheSizeBytes: Flow<Long> = sizeState.onStart {
         sizeState.value = readSize()
+    }
+
+    override suspend fun refreshSize() {
+        sizeState.value = runCatching { readSize() }.getOrDefault(sizeState.value)
     }
 
     override suspend fun clearCache(): EmptyResult<DataError> =
@@ -74,6 +84,16 @@ internal class AndroidCacheManager(
             } catch (_: Exception) {
                 anyFailure = true
             }
+            // 3. ADR-020 transient decrypted plaintext temp (noBackupFilesDir/
+            //    edit_temp). Counted by AndroidDeviceStorageProvider.appCacheBytes,
+            //    so a clear must reach it too (U5-FUNC-007). Best-effort, never throws.
+            try {
+                editTempCleaner.deleteAll()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                anyFailure = true
+            }
             sizeState.value = if (anyFailure) {
                 runCatching { readSize() }.getOrDefault(0L)
             } else {
@@ -82,9 +102,25 @@ internal class AndroidCacheManager(
             if (anyFailure) Result.Failure(DataError.Local.UNKNOWN) else Result.Success(Unit)
         }
 
+    /**
+     * Size of the FULL clearable set — the exact dirs [clearCache] removes and
+     * [com.plcoding.foldio.core.data.AndroidDeviceStorageProvider] counts as
+     * "Foldio cache". Previously this read only [DIR_NAME] (decrypt_cache), so
+     * the "Clear cache (X)" row stayed ~0 even after opening/editing files
+     * populated the warm envelope cache + edit_temp. Each dir is best-effort.
+     */
     private suspend fun readSize(): Long = withContext(dispatchers.io) {
-        cacheDir().takeIf { it.exists() }?.sizeRecursively() ?: 0L
+        clearableDirs().sumOf { dir ->
+            runCatching { dir.takeIf { it.exists() }?.sizeRecursively() ?: 0L }
+                .getOrDefault(0L)
+        }
     }
+
+    private fun clearableDirs(): List<File> = listOf(
+        cacheDir(),
+        File(context.cacheDir, EDIT_ENVELOPE_CACHE_DIR),
+        File(context.noBackupFilesDir, EDIT_TEMP_DIR),
+    )
 
     private fun cacheDir(): File = File(context.cacheDir, DIR_NAME)
 
@@ -93,5 +129,10 @@ internal class AndroidCacheManager(
 
     private companion object {
         const val DIR_NAME = "decrypt_cache"
+        // Kept in sync with AndroidEditEnvelopeCacheStore.DIR_NAME and
+        // EditTempStore.EDIT_TEMP_DIR — the same set clearCache() removes and
+        // AndroidDeviceStorageProvider sums (the figures must stay in lockstep).
+        const val EDIT_ENVELOPE_CACHE_DIR = "edit_envelope_cache"
+        const val EDIT_TEMP_DIR = "edit_temp"
     }
 }

@@ -33,11 +33,16 @@ data class SettingsState(
     val accountError: Boolean = false,
     // Sync
     val syncWifiOnly: Boolean = false,
-    // backgroundSyncEnabled removed in Phase 6c (issue #6).
     // Storage
     val usedBytes: Long = 0L,
     val totalBytes: Long = 0L,
     val cacheSizeBytes: Long = 0L,
+    // Device storage breakdown (#162, Unit 2). Presentation view-data, mapped from
+    // the domain report in the VM (not the composable). Null while the report is in
+    // flight or on error — the card renders its skeleton, never zeros (REL / U2-ERR).
+    val deviceStorageCardData: DeviceStorageCardData? = null,
+    // "Manage offline files" trailing value (sum of COMPLETED download sizes).
+    val manageOfflineBytes: Long? = null,
     val clearingCache: Boolean = false,
     val showClearCacheDialog: Boolean = false,
     // Security

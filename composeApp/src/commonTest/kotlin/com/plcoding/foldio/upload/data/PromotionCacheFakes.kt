@@ -3,6 +3,7 @@ package com.plcoding.foldio.upload.data
 import com.plcoding.foldio.core.database.DownloadDao
 import com.plcoding.foldio.core.database.DownloadEntity
 import com.plcoding.foldio.downloads.domain.DownloadCacheStore
+import com.plcoding.foldio.downloads.domain.DownloadState
 import com.plcoding.foldio.core.database.EditEnvelopeDao
 import com.plcoding.foldio.core.database.EditEnvelopeEntity
 import com.plcoding.foldio.externaledit.domain.EditEnvelopeCacheStore
@@ -145,6 +146,9 @@ internal class FakeDownloadDao : DownloadDao {
             rows[it.downloadId] = it.copy(lastAccessedAt = timestamp)
         }
     }
+
+    override suspend fun completedSizeBytes(): Long =
+        rows.values.filter { it.state == DownloadState.COMPLETED.name }.sumOf { it.sizeBytes ?: 0L }
 
     override suspend fun updateDisplayNameIfPresent(fileId: String, displayName: String) {
         rows.values.firstOrNull { it.fileId == fileId }?.let {

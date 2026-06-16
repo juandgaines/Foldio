@@ -1234,6 +1234,7 @@ internal class FakeDownloadRepositoryForHome(
         fileId: String,
         versionId: String,
         displayName: String,
+        versionNumber: Int?,
     ): Result<Unit, DataError> {
         queueCallCount += 1
         lastQueuedFileId = fileId
@@ -1294,6 +1295,7 @@ internal fun homeVm(
     sessionManager = sessionManager,
     fileRepository = fileRepository,
     downloadRepository = downloadRepository,
+    versionRepository = com.plcoding.foldio.versioning.presentation.fakes.FakeVersionRepository(),
     copyClipboard = copyClipboard,
     externalEditor = externalEditor,
     conflictRepository = conflictRepository,

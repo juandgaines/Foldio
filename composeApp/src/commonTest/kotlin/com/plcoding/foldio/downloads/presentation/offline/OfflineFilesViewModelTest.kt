@@ -162,13 +162,18 @@ class OfflineFilesViewModelTest {
         }
     }
 
-    private fun status(fileId: String, state: DownloadState) = DownloadStatus(
+    private fun status(
+        fileId: String,
+        state: DownloadState,
+        versionNumber: Int? = null,
+    ) = DownloadStatus(
         fileId = fileId,
         versionId = "v-$fileId",
         displayName = "$fileId.pdf",
         state = state,
         progressFraction = if (state == DownloadState.COMPLETED) 1f else 0f,
         sizeBytes = 2_048L,
+        versionNumber = versionNumber,
     )
 
     // #163: a cached Item whose currentVersionId drives the stale-flag check.
@@ -200,6 +205,34 @@ class OfflineFilesViewModelTest {
             downloads.emit(listOf(status("f1", DownloadState.COMPLETED)))
             val row = expectMostRecentItem().files.single()
             assertTrue(row.isStale)
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `downloaded version number maps into the offline row`() = runTest {
+        val downloads = FakeDownloadRepository()
+        val vm = viewModel(downloadRepository = downloads)
+
+        vm.state.test {
+            awaitItem()
+            downloads.emit(listOf(status("done1", DownloadState.COMPLETED, versionNumber = 3)))
+            val row = expectMostRecentItem().files.single()
+            assertEquals(3, row.versionNumber)
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `null download version leaves the offline row version unset`() = runTest {
+        val downloads = FakeDownloadRepository()
+        val vm = viewModel(downloadRepository = downloads)
+
+        vm.state.test {
+            awaitItem()
+            downloads.emit(listOf(status("done1", DownloadState.COMPLETED, versionNumber = null)))
+            val row = expectMostRecentItem().files.single()
+            assertEquals(null, row.versionNumber)
             cancelAndIgnoreRemainingEvents()
         }
     }

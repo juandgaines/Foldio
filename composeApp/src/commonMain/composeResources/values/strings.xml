@@ -92,12 +92,15 @@
     <string name="login_email_verify_failed">This verification link is invalid or expired.</string>
 
     <!-- UPG-001: password change phase 1 (authenticated) -->
-    <string name="password_change_title">Change passphrase</string>
-    <string name="password_change_body">Enter your current passphrase and choose a new one.</string>
-    <string name="password_change_current_label">CURRENT PASSPHRASE</string>
-    <string name="password_change_new_label">NEW PASSPHRASE</string>
-    <string name="password_change_confirm_label">CONFIRM NEW PASSPHRASE</string>
-    <string name="password_change_submit">Change passphrase</string>
+    <string name="password_change_title">Change master password</string>
+    <string name="password_change_body">Your master password protects your account and encrypts every file. Foldio cannot recover it if you forget — choose something memorable but hard to guess.</string>
+    <string name="password_change_current_label">CURRENT PASSWORD</string>
+    <string name="password_change_new_label">NEW PASSWORD</string>
+    <string name="password_change_confirm_label">CONFIRM NEW PASSWORD</string>
+    <string name="password_change_submit">Change Password</string>
+    <!-- Two-phase backend: 202 stages the change; the user confirms via an emailed link. -->
+    <string name="password_change_staged">Check your email to confirm the change</string>
+    <string name="password_change_save_error">Couldn't save changes. Check your connection and try again.</string>
     <string name="password_change_pending_title">Check your email to confirm</string>
     <string name="password_change_pending_description">We sent a confirmation link to your email. Tap it to finish changing your passphrase.</string>
     <string name="password_change_pending_resend">Resend confirmation email</string>
@@ -667,15 +670,23 @@
     <string name="settings_sign_out_dialog_confirm">Sign out</string>
     <!-- Sync -->
     <string name="settings_sync_wifi_only">Sync on Wi-Fi only</string>
-    <!-- settings_background_sync removed in Phase 6c (issue #6) — see
-         docs/pending/figma-impl-gaps.md for the design follow-up. -->
     <!-- Storage -->
+    <!-- Device storage breakdown card (#162, Figma device-storage-card 2730:14321). -->
+    <string name="settings_device_storage_title">Device storage</string>
+    <string name="settings_device_storage_subtitle">Physical storage on this device</string>
+    <!-- "%1$s of %2$s used", e.g. "43.1 GB of 128 GB used". -->
+    <string name="settings_device_storage_used_of">%1$s of %2$s used</string>
+    <string name="settings_device_storage_legend_other_apps">Other apps</string>
+    <string name="settings_device_storage_legend_foldio">Foldio</string>
+    <string name="settings_device_storage_legend_foldio_cache">Foldio cache</string>
+    <string name="settings_device_storage_legend_free">Free</string>
     <string name="settings_manage_offline_files">Manage offline files</string>
     <string name="settings_clear_cache">Clear cache</string>
     <string name="settings_clear_cache_dialog_title">Clear cache?</string>
     <string name="settings_clear_cache_dialog_body">Cached files will be removed from this device. Your cloud data is unaffected.</string>
     <string name="settings_clear_cache_dialog_confirm">Clear</string>
     <string name="settings_clear_cache_error">Could not clear the cache. Please try again.</string>
+    <string name="settings_device_storage_error">Could not read device storage. Please try again.</string>
     <!-- Security -->
     <string name="settings_biometric_unlock">Unlock with biometrics</string>
     <!-- Phase 6c (PR #125-3): the biometric disable toggle silently no-ops when
@@ -713,6 +724,8 @@
     <!-- Offline Files screen (Settings → Manage offline files; Figma 1650:10319). -->
     <string name="offline_files_title">Offline files</string>
     <string name="offline_files_available">Available offline</string>
+    <!-- Unit 4: downloaded copy's version number in the row meta ("{size} · v{N} · Available offline", Figma 1650:10329). -->
+    <string name="offline_files_version_short">v%1$d</string>
     <string name="offline_files_badge_a11y">Downloaded and available offline</string>
     <string name="offline_files_row_a11y">%1$s, %2$s, available offline</string>
     <!-- #163: chip on an offline row whose pinned copy is behind the current version. -->
@@ -733,9 +746,15 @@
     <string name="external_edit_preparing">Preparing to edit %1$s…</string>
     <string name="external_edit_downloading">Downloading %1$s to edit…</string>
     <string name="external_edit_no_app">No app available to edit this file.</string>
-    <string name="external_edit_download_failed">Couldn't download %1$s for editing. Try again.</string>
+    <!-- Surfaced by GlobalExternalEditErrorHost when the warm-cache fetch/decrypt fails on edit/view open (no filename — the open happens while Foldio is backgrounded). -->
+    <string name="external_edit_open_failed">Couldn't open the file for editing. Try again.</string>
     <string name="external_edit_failed">Couldn't open %1$s for editing.</string>
     <string name="external_edit_offline_unavailable">Connect to the internet to edit this file.</string>
+    <!-- Large-file (>15 MB) edit-open confirmation. %1$s = formatted size, e.g. "23.4 MB". -->
+    <string name="external_edit_large_title">Large file</string>
+    <string name="external_edit_large_body">%1$s is large. Download it to edit?</string>
+    <string name="external_edit_large_download">Download</string>
+    <string name="external_edit_large_cancel">Cancel</string>
 
     <!-- ===== File Versioning (spec 005, Figma 1819:11221 / 1819:11261 / 1535:8723). =====
          AC-005 / docs/design-cache/versioning.md. Bare apostrophes only (no aapt2 escapes).

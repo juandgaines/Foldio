@@ -11,6 +11,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavController
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -753,6 +754,15 @@ fun NavGraphBuilder.homeNavGraph(navController: NavController) {
                 .collectAsStateWithLifecycle()
             LaunchedEffect(biometricPending) {
                 if (!biometricPending) viewModel.refreshBiometricState()
+            }
+
+            // Storage figures (device breakdown + "Foldio cache" size) are
+            // snapshots with no filesystem watcher, so they go stale after the
+            // user opens/edits a file (which grows the warm cache) and returns.
+            // Re-measure on every resume so the bar + Clear-cache row are live.
+            LifecycleResumeEffect(Unit) {
+                viewModel.refresh()
+                onPauseOrDispose { }
             }
 
             ObserveAsEvents(viewModel.events) { event ->

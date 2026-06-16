@@ -82,6 +82,10 @@ import foldio.composeapp.generated.resources.cd_new_folder
 import foldio.composeapp.generated.resources.cd_paste_here_with_name
 import foldio.composeapp.generated.resources.cd_upload_fab
 import foldio.composeapp.generated.resources.delete_file_body
+import foldio.composeapp.generated.resources.external_edit_large_body
+import foldio.composeapp.generated.resources.external_edit_large_cancel
+import foldio.composeapp.generated.resources.external_edit_large_download
+import foldio.composeapp.generated.resources.external_edit_large_title
 import foldio.composeapp.generated.resources.external_edit_preparing
 import foldio.composeapp.generated.resources.file_action_edit
 import foldio.composeapp.generated.resources.offline_files_remove_action
@@ -176,6 +180,7 @@ import com.plcoding.foldio.filemanagement.domain.Item
 import com.plcoding.foldio.filemanagement.domain.FileType
 import com.plcoding.foldio.filemanagement.domain.SortBy
 import com.plcoding.foldio.filemanagement.domain.SortOrder
+import com.plcoding.foldio.core.presentation.util.formatFileSize
 import com.plcoding.foldio.core.presentation.util.resolveRowSyncStatus
 import com.plcoding.foldio.filemanagement.presentation.util.formatFileMetadata
 import kotlinx.coroutines.flow.Flow
@@ -565,6 +570,23 @@ fun FileBrowserScreen(
             childCount = state.deleteTargetChildCount,
             onConfirm = { onAction(FileBrowserAction.ConfirmDelete(state.selectedItem)) },
             onCancel = { onAction(FileBrowserAction.DismissDialog) },
+        )
+    }
+
+    // Large-file (>15 MB) edit-open confirmation: opening pulls bytes into the
+    // warm cache, so confirm before launching the editor.
+    state.pendingLargeEditItem?.let { largeItem ->
+        FoldioDialog(
+            title = stringResource(Res.string.external_edit_large_title),
+            body = stringResource(
+                Res.string.external_edit_large_body,
+                formatFileSize(largeItem.sizeBytes),
+            ),
+            confirmText = stringResource(Res.string.external_edit_large_download),
+            cancelText = stringResource(Res.string.external_edit_large_cancel),
+            onConfirm = { onAction(FileBrowserAction.OnConfirmLargeEditDownload) },
+            onCancel = { onAction(FileBrowserAction.OnDismissLargeEditDialog) },
+            kind = FoldioDialogKind.INFO,
         )
     }
 

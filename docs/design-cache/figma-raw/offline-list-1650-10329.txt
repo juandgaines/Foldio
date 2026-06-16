@@ -1,0 +1,24 @@
+Figma get_design_context for node 1650:10329 (Offline list), fileKey p3GmbWG5ZFgHFM4BzXHzCw. Captured by team-lead.
+
+KEY FINDING: rows are the EXISTING DS component `file-list-item · v2` (DS node 1375:8169) with Sync=Available. The ONLY delta vs current app is the META SUBTITLE now includes the version: "{size} · v{N} · Available offline".
+
+ROW (file-list-item · v2, Sync=Available): bg #1a1a1f, h 72, rounded 12, px 16, py 12, gap 12, horizontal margin 16 (w 358 in a 390 frame). Rows stacked 80px apart (72 + 8 gap).
+- file-icon: 48x48, rounded 10, bg = file-kind tint at 0.18 alpha; glyph 22px:
+    pdf  -> bg rgba(242,77,77,0.18)  (#f24d4d), icon picture_as_pdf
+    doc/xls -> bg rgba(79,142,247,0.18) (#4f8ef7), icon description
+    zip  -> bg rgba(245,166,35,0.18) (#f5a623), icon folder_zip
+    image-> bg rgba(79,142,247,0.18), icon image
+- text col (gap 2, flex-1, ellipsis):
+    name: JetBrains Mono Medium 14px, #f2f2f7
+    meta: JetBrains Mono Regular 12px, #8e8e9a  ==> "{size} · v{N} · Available offline"
+      examples: "2.4 MB · v3 · Available offline", "412 KB · v5 · Available offline",
+                "18.7 MB · v2 · Available offline", "180 KB · v8 · Available offline",
+                "76 KB · v4 · Available offline", "3.1 MB · v6 · Available offline"
+- sync-badge (Available): bg #23c55e green, rounded 10, size 20, glyph cloud_done 12px white.
+- kebab: 32x32, more_vert 20px #8e8e9a.
+
+DS component descriptions (from Figma):
+- file-list-item · v2 (1375:8169): Sync property resolution priority Activity → Freshness → Offline readiness. Available = pinned AND bytes downloaded.
+- sync-badge (1001:472): Available = cloud_done; Unavailable = cloud_off; Stale uses inline "?" rendered by the row (NOT the badge).
+
+IMPLEMENTATION NOTE for Unit 4: render version as "v{versionNumber}" inserted between size and "Available offline". Keep the existing "Older version" stale chip (#163) behavior. The app's file row is FileItemRow.kt — confirm it already renders this meta line and just thread the version number in.

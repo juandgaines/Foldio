@@ -7,6 +7,7 @@ import com.plcoding.foldio.core.domain.crypto.FileDecryptor
 import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.Result
 import com.plcoding.foldio.core.logging.FoldioLogger
+import com.plcoding.foldio.externaledit.presentation.ExternalEditErrorSignal
 import com.plcoding.foldio.downloads.domain.DownloadCacheStore
 import com.plcoding.foldio.downloads.domain.DownloadRepository
 import com.plcoding.foldio.downloads.domain.FileContentResolver
@@ -56,6 +57,9 @@ internal class ExternalEditCoordinator(
     private val editEnvelopeCacheStore: EditEnvelopeCacheStore,
     private val editEnvelopeDao: EditEnvelopeDao,
     private val editEnvelopeSweeper: EditEnvelopeSweeper,
+    // #323 review — raise the global "couldn't open for editing" snackbar when an
+    // open fails on the SAF binder thread (Foldio backgrounded → no VM collecting).
+    private val editErrorSignal: ExternalEditErrorSignal,
     private val applicationScope: CoroutineScope,
     private val dispatchers: DispatcherProvider,
     private val logger: FoldioLogger,
@@ -443,7 +447,10 @@ internal class ExternalEditCoordinator(
             if (ciphertext != null) {
                 when (val r = tryDecrypt(docId, versionId, cacheRow.wrappedDek, ciphertext)) {
                     is DecryptOutcome.Success -> return r.plaintext
-                    DecryptOutcome.Terminal -> return null
+                    DecryptOutcome.Terminal -> {
+                        editErrorSignal.raiseOpenFailed()
+                        return null
+                    }
                     DecryptOutcome.FallThrough -> Unit
                 }
             }
@@ -482,7 +489,10 @@ internal class ExternalEditCoordinator(
                         }
                         return r.plaintext
                     }
-                    DecryptOutcome.Terminal -> return null
+                    DecryptOutcome.Terminal -> {
+                        editErrorSignal.raiseOpenFailed()
+                        return null
+                    }
                     DecryptOutcome.FallThrough -> Unit
                 }
             }
@@ -498,6 +508,9 @@ internal class ExternalEditCoordinator(
             }
             is Result.Failure -> {
                 logger.warn(tag = TAG, message = "edit open: decrypt/fetch failed for $docId (${r.error})")
+                // #323 — the open happens while Foldio is backgrounded, so surface
+                // the failure via the global signal (no VM is collecting here).
+                editErrorSignal.raiseOpenFailed()
                 null
             }
         }

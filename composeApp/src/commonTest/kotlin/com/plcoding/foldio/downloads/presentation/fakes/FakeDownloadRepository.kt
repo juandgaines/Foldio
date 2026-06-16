@@ -69,6 +69,7 @@ class FakeDownloadRepository(
         fileId: String,
         versionId: String,
         displayName: String,
+        versionNumber: Int?,
     ): Result<Unit, DataError> {
         queued += Triple(fileId, versionId, displayName)
         queueThrowable?.let { throw it }

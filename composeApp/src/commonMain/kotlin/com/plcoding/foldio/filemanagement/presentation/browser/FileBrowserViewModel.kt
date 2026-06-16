@@ -15,6 +15,8 @@ import com.plcoding.foldio.core.presentation.filepicker.PickResult
 import com.plcoding.foldio.core.presentation.filepicker.PickedFile
 import com.plcoding.foldio.conflicts.domain.ConflictRepository
 import com.plcoding.foldio.downloads.domain.DownloadRepository
+import com.plcoding.foldio.filemanagement.domain.EditPolicy
+import com.plcoding.foldio.versioning.domain.VersionRepository
 import com.plcoding.foldio.auth.domain.ChooserActivityCoordinator
 import com.plcoding.foldio.downloads.domain.DownloadState
 import com.plcoding.foldio.externaledit.domain.EditLaunchResult
@@ -49,7 +51,6 @@ import com.plcoding.foldio.upload.presentation.toUploadUiText
 import foldio.composeapp.generated.resources.Res
 import foldio.composeapp.generated.resources.batch_upload_too_large_template
 import foldio.composeapp.generated.resources.external_download_failed
-import foldio.composeapp.generated.resources.external_edit_download_failed
 import foldio.composeapp.generated.resources.external_edit_failed
 import foldio.composeapp.generated.resources.external_edit_no_app
 import foldio.composeapp.generated.resources.external_edit_offline_unavailable
@@ -105,6 +106,12 @@ class FileBrowserViewModel(
      * Koin binding belong to the Downloads feature.
      */
     private val downloadRepository: DownloadRepository,
+    /**
+     * Unit 4 — the VM coordinates the version-number lookup so the downloads
+     * data layer stays decoupled from the versioning feature. Resolves the
+     * pinned version's display number (`v{N}`) to pass into `queueDownload`.
+     */
+    private val versionRepository: VersionRepository,
     /**
      * Track D / ADR-020: hands a vault file to an external Android editor; the
      * edited result returns as a new encrypted version on CLOSE. The VM only
@@ -427,6 +434,8 @@ class FileBrowserViewModel(
             is FileBrowserAction.OnRemoveOfflineClick -> onRemoveOfflineClick(action.item)
             // Track D (ADR-020): download-gated SAF external-edit round-trip.
             is FileBrowserAction.OnEditClick -> onEditClick(action.item)
+            FileBrowserAction.OnConfirmLargeEditDownload -> onConfirmLargeEditDownload()
+            FileBrowserAction.OnDismissLargeEditDialog -> onDismissLargeEditDialog()
             // AC-005-003: open the per-file Version History screen.
             is FileBrowserAction.OnShowVersionsClick -> onShowVersionsClick(action.item)
             // Issue #194: stage the clipboard for the Copy → Paste here flow.
@@ -1450,14 +1459,32 @@ class FileBrowserViewModel(
             try {
                 // ARCH-001: the caller supplies the display name (we already have
                 // the Item) so the downloads layer never reaches into the
-                // file-management data layer to resolve it.
-                downloadRepository.queueDownload(item.id, versionId, item.name)
+                // file-management data layer to resolve it. Same for the version
+                // number — the VM coordinates the versioning lookup (Unit 4).
+                val versionNumber = resolveVersionNumber(item.id, versionId)
+                downloadRepository.queueDownload(item.id, versionId, item.name, versionNumber)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (_: Throwable) {
                 // Best-effort — the Sync feed surfaces a failed download row.
             }
         }
+    }
+
+    /**
+     * Resolves the pinned version's display number (`v{N}`) for the Offline list,
+     * coordinating with the versioning feature HERE (presentation) so the
+     * downloads data layer stays decoupled from it. Cache-first; on a miss (the
+     * file's version history was never opened, e.g. a directly-pinned image) it
+     * refreshes the list once and retries. Null when still unresolved — the row
+     * just renders without the version segment.
+     */
+    private suspend fun resolveVersionNumber(fileId: String, versionId: String): Int? {
+        versionRepository.getCachedVersions(fileId)
+            .firstOrNull { it.id == versionId }?.versionNumber?.let { return it }
+        versionRepository.refreshVersions(fileId)
+        return versionRepository.getCachedVersions(fileId)
+            .firstOrNull { it.id == versionId }?.versionNumber
     }
 
     /**
@@ -1655,40 +1682,65 @@ class FileBrowserViewModel(
             }
             return
         }
+        // Not-yet-downloaded files above the threshold pull bytes into the warm cache — confirm first.
+        if (item.sizeBytes != null &&
+            item.sizeBytes > EditPolicy.LARGE_EDIT_THRESHOLD_BYTES &&
+            !isDownloadedNow
+        ) {
+            _state.update { it.copy(pendingLargeEditItem = item, selectedItem = null) }
+            return
+        }
+        launchEdit(item, versionId)
+    }
+
+    /**
+     * Confirm "Download to edit" — START the download (persistent pin), do NOT
+     * open the editor. A large file is fetched explicitly via the same path as
+     * "Available offline" (progress + failure surface in the Sync feed); once
+     * it's local the user can edit it directly. We do not auto-launch the editor
+     * here — the dialog is purely a download trigger.
+     */
+    private fun onConfirmLargeEditDownload() {
+        val item = _state.value.pendingLargeEditItem ?: return
+        val versionId = item.currentVersionId ?: run {
+            _state.update { it.copy(pendingLargeEditItem = null) }
+            return
+        }
+        _state.update { it.copy(pendingLargeEditItem = null) }
+        viewModelScope.launch {
+            try {
+                val versionNumber = resolveVersionNumber(item.id, versionId)
+                downloadRepository.queueDownload(item.id, versionId, item.name, versionNumber)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                // Best-effort — the Sync feed surfaces a failed download row.
+            }
+        }
+    }
+
+    /** Cancel the large-file edit dialog without launching. */
+    private fun onDismissLargeEditDialog() {
+        _state.update { it.copy(pendingLargeEditItem = null, selectedItem = null) }
+    }
+
+    /** Shared launch path for the direct and large-file-confirm edit flows. */
+    private fun launchEdit(item: Item, versionId: String) {
         // Guard against a double-tap firing two concurrent gating coroutines.
         if (_state.value.editGatingItemId == item.id) return
         _state.update { it.copy(editGatingItemId = item.id) }
         viewModelScope.launch {
             try {
-                if (!isDownloaded(item.id)) {
-                    val queued = downloadRepository.queueDownload(item.id, versionId, item.name)
-                    if (queued is Result.Failure) {
-                        eventChannel.send(
-                            FileBrowserEvent.ShowError(
-                                UiText.Resource(
-                                    Res.string.external_edit_download_failed,
-                                    arrayOf(item.name),
-                                ),
-                            ),
-                        )
-                        return@launch
-                    }
-                    // AWAIT the download: the feed already renders progress
-                    // (ADR-018), so we just wait for a terminal row. A FAILED
-                    // row ends the gating with a download-failed snackbar.
-                    val ok = awaitDownloadTerminal(item.id)
-                    if (!ok) {
-                        eventChannel.send(
-                            FileBrowserEvent.ShowError(
-                                UiText.Resource(
-                                    Res.string.external_edit_download_failed,
-                                    arrayOf(item.name),
-                                ),
-                            ),
-                        )
-                        return@launch
-                    }
-                }
+                // Unit 5 / Defect 2: edit-open of a non-pinned file no longer
+                // PERSISTENTLY pins it. The old download-gate (queueDownload +
+                // awaitDownloadTerminal) minted a COMPLETED `downloads` row, so
+                // merely editing put the file in the Offline list. We removed it:
+                // ExternalEditCoordinator.resolvePlaintext already fetches to the
+                // OS-evictable WARM cache (ADR-026 §2) when the SAF provider reads,
+                // so edit-open works online without a downloads row. The explicit
+                // "Available offline" action (onAvailableOfflineClick) stays the
+                // only persistent-pin entry point; the offline guard above still
+                // bounces an uncached file while offline.
                 // mimeType / sizeBytes can be null on the Item; the editor needs
                 // concrete values to resolve an app + split the ciphertext.
                 // Fall back to an opaque binary type + 0 (the provider reads the
@@ -1751,15 +1803,6 @@ class FileBrowserViewModel(
             }
         }
     }
-
-    /**
-     * Track D: true when [fileId] has a COMPLETED row in the downloads feed
-     * right now (offline-available, no fresh fetch needed). A single snapshot
-     * read — the caller decides whether to queue + await.
-     */
-    private suspend fun isDownloaded(fileId: String): Boolean =
-        downloadRepository.observeDownloads().first()
-            .any { it.fileId == fileId && it.state == DownloadState.COMPLETED }
 
     /**
      * Issue #190 follow-up: continuously mirror the set of COMPLETED-state
@@ -1831,24 +1874,6 @@ class FileBrowserViewModel(
             }
             .launchIn(viewModelScope)
     }
-
-    /**
-     * Track D: suspend until [fileId] reaches a terminal download state.
-     * Returns `true` on COMPLETED, `false` on FAILED. Reads the durable
-     * downloads feed (ADR-018/019) which survives process death, so a download
-     * that finished while we were suspended is observed on the next emission.
-     */
-    private suspend fun awaitDownloadTerminal(fileId: String): Boolean =
-        downloadRepository.observeDownloads()
-            .mapNotNull { statuses ->
-                val row = statuses.firstOrNull { it.fileId == fileId }
-                when (row?.state) {
-                    DownloadState.COMPLETED -> true
-                    DownloadState.FAILED -> false
-                    else -> null
-                }
-            }
-            .first()
 
     /**
      * UPG-002-027 + external-review (fix-loop-1b): route by selection size.

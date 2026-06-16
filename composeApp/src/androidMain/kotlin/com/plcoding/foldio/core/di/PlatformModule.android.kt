@@ -31,8 +31,10 @@ import com.plcoding.foldio.core.preferences.OnboardingPreferences
 import com.plcoding.foldio.core.preferences.OnboardingPreferencesImpl
 import com.plcoding.foldio.settings.data.AndroidCacheManager
 import com.plcoding.foldio.settings.domain.CacheManager
+import com.plcoding.foldio.core.data.AndroidDeviceStorageProvider
 import com.plcoding.foldio.core.data.AndroidDiskSpaceProbe
 import com.plcoding.foldio.core.domain.DiskSpaceProbe
+import com.plcoding.foldio.core.domain.storage.DeviceStorageProvider
 import com.plcoding.foldio.downloads.data.AndroidBackgroundDownloadScheduler
 import com.plcoding.foldio.downloads.data.AndroidBackgroundRefreshScheduler
 import com.plcoding.foldio.downloads.data.DownloadRefreshReconciler
@@ -46,6 +48,7 @@ import com.plcoding.foldio.externaledit.data.AndroidEditEnvelopeCacheStore
 import com.plcoding.foldio.externaledit.domain.EditEnvelopeCacheStore
 import com.plcoding.foldio.externaledit.data.EditEnvelopeSweeperScheduler
 import com.plcoding.foldio.externaledit.data.EditTempStore
+import com.plcoding.foldio.externaledit.domain.EditTempCleaner
 import com.plcoding.foldio.externaledit.data.EditTempSweeper
 import com.plcoding.foldio.externaledit.data.ExternalEditCoordinator
 import com.plcoding.foldio.externaledit.domain.AndroidExternalEditor
@@ -177,6 +180,13 @@ actual val platformModule: Module = module {
     // W5b — free-disk probe for the resumable-download pre-flight space check.
     single<DiskSpaceProbe> { AndroidDiskSpaceProbe(androidContext(), get()) }
 
+    // Unit 2 (#162) — DeviceStorageProvider Android binding. Reads StatFs +
+    // StorageStatsManager (own uid only) for the Settings → Storage breakdown.
+    // Bound here (not in settingsModule) because the actual takes the Android
+    // Context — same convention as DiskSpaceProbe. settingsModule's
+    // DeviceStorageRepository autowires this provider.
+    single<DeviceStorageProvider> { AndroidDeviceStorageProvider(androidContext(), get()) }
+
     // W5b PR3 — BackgroundDownloadScheduler Android binding (WorkManager).
     // Replaced the PR2 NoOp placeholder. Bound here (not in downloadsModule)
     // because the actual takes the Android Context — same convention as
@@ -230,6 +240,11 @@ actual val platformModule: Module = module {
             // Files only.
             editEnvelopeCacheStore = get(),
             editEnvelopeDao = get(),
+            // U5-FUNC-007 — clear cache also drops the transient decrypted
+            // plaintext temp (noBackupFilesDir/edit_temp) so the device-storage
+            // "Foldio cache" bar drops to ~0 after a clear. Injected via the
+            // narrow EditTempCleaner seam (not the concrete sibling-feature class).
+            editTempCleaner = get(),
             dispatchers = get(),
         )
     }
@@ -239,6 +254,9 @@ actual val platformModule: Module = module {
     // takes the Context + the shared BiometricActivityHolder to reach the
     // foreground Activity.
     single { EditTempStore(androidContext(), get()) }
+    // Narrow seam for Settings "Clear cache" (constitution §II — no settings/data
+    // → externaledit/data dependency); same singleton instance, interface key.
+    single<EditTempCleaner> { get<EditTempStore>() }
     single {
         ExternalEditCoordinator(
             fileRepository = get(),
@@ -263,6 +281,7 @@ actual val platformModule: Module = module {
             editEnvelopeCacheStore = get(),
             editEnvelopeDao = get(),
             editEnvelopeSweeper = get(),
+            editErrorSignal = get(),
             applicationScope = get(qualifier = ApplicationScopeQualifier),
             dispatchers = get<DispatcherProvider>(),
             logger = get(),

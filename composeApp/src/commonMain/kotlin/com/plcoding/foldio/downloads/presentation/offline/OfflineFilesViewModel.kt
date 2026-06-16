@@ -217,5 +217,6 @@ private fun DownloadStatus.toOfflineFileRow(isStale: Boolean): OfflineFileRow = 
     versionId = versionId,
     displayName = displayName,
     sizeBytes = sizeBytes,
+    versionNumber = versionNumber,
     isStale = isStale,
 )
