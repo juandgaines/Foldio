@@ -25,12 +25,25 @@ fun FileManagementError.toUiText(): UiText = when (this) {
 }
 
 /**
- * Routes a `DataError` to the right mapping: `FileManagementError` variants
- * get the feature-specific string; everything else falls back to the core
+ * Routes a `DataError` to the right mapping: `FileManagementError` variants get
+ * the feature-specific string; everything else falls back to the core
  * `DataError.toUiText()`. Shared between `FileBrowserViewModel`,
  * `MovePickerViewModel`, and the `FileBrowserScreen` refresh-error snackbar.
+ *
+ * NOTE: the `FileManagementError` cases are inlined here ON PURPOSE. An earlier
+ * `is FileManagementError -> toUiText()` delegated to the wrong overload: with
+ * the core `DataError.toUiText()` imported, the implicit-receiver call resolved
+ * to the CORE mapping (whose `else` returns `error_unknown`) instead of
+ * [FileManagementError.toUiText], so EVERY dispatched file-management conflict
+ * (duplicate name, circular move, …) surfaced as "An unknown error occurred"
+ * (device-confirmed 2026-06-16). Inlining removes the ambiguity.
  */
 fun DataError.toDispatchedUiText(): UiText = when (this) {
-    is FileManagementError -> toUiText()
+    FileManagementError.DuplicateName -> UiText.Resource(Res.string.error_duplicate_name)
+    FileManagementError.CircularMove -> UiText.Resource(Res.string.error_circular_move)
+    is FileManagementError.VersionConflict -> UiText.Resource(Res.string.error_version_conflict)
+    FileManagementError.ActiveUpload -> UiText.Resource(Res.string.error_active_upload)
+    FileManagementError.StorageQuotaExceeded ->
+        UiText.Resource(Res.string.upload_error_storage_quota_exceeded)
     else -> toUiText()
 }
