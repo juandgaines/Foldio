@@ -16,6 +16,14 @@ data class DownloadStatus(
     val progressFraction: Float = 0f,
     /** Plaintext byte size when known (for the row metadata); null otherwise. */
     val sizeBytes: Long? = null,
+    /**
+     * Monotonic display number (1, 2, 3, …) of the cached version, surfaced as
+     * the `· v{N} ·` segment in the Offline Files row (#162 Unit 4). Best-effort:
+     * null when the version was never cached in the `versions` table at download
+     * time or for any pre-v17 row — the row then renders without the version
+     * segment.
+     */
+    val versionNumber: Int? = null,
 )
 
 /**

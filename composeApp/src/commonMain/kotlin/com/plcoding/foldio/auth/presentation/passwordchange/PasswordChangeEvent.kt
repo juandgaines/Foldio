@@ -1,13 +1,9 @@
 package com.plcoding.foldio.auth.presentation.passwordchange
 
-import com.plcoding.foldio.core.presentation.util.UiText
-
 sealed interface PasswordChangeEvent {
+    /** Back arrow / system back — pop without changing anything. */
     data object NavigateBack : PasswordChangeEvent
-    data object NavigateToSettings : PasswordChangeEvent
 
-    data class ShowError(
-        val error: UiText,
-        val isRetryable: Boolean = false,
-    ) : PasswordChangeEvent
+    /** Change staged (202) — host shows the "check your email to confirm" snackbar then pops to Settings; failures surface via [PasswordChangeState.inlineError]. */
+    data object Succeeded : PasswordChangeEvent
 }

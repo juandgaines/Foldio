@@ -169,6 +169,9 @@ internal class FileRepositoryImpl(
         itemDao.observeFoldersByParentId(parentId)
             .map { entities -> entities.map { it.toDomain() } }
 
+    override suspend fun getCachedChildren(parentId: String?): List<Item> =
+        itemDao.getByParentId(parentId).map { it.toDomain() }
+
     override suspend fun getItem(
         id: String,
     ): Result<Item, DataError> {

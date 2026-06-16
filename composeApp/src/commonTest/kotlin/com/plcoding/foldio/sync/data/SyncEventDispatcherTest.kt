@@ -600,12 +600,13 @@ internal object NoOpDownloadDao : com.plcoding.foldio.core.database.DownloadDao 
     override fun observeAll() = kotlinx.coroutines.flow.flowOf(emptyList<com.plcoding.foldio.core.database.DownloadEntity>())
     override suspend fun byFileId(fileId: String): com.plcoding.foldio.core.database.DownloadEntity? = null
     override suspend fun touchLastAccessed(fileId: String, timestamp: Long) = Unit
+    override suspend fun completedSizeBytes(): Long = 0L
     override suspend fun updateDisplayNameIfPresent(fileId: String, displayName: String) = Unit
     override suspend fun delete(fileId: String) = Unit
 }
 
 internal object NoOpDownloadRepository : com.plcoding.foldio.downloads.domain.DownloadRepository {
-    override suspend fun queueDownload(fileId: String, versionId: String, displayName: String) = Result.Success(Unit)
+    override suspend fun queueDownload(fileId: String, versionId: String, displayName: String, versionNumber: Int?) = Result.Success(Unit)
     override suspend fun refreshDownload(fileId: String, newVersionId: String) = Result.Success(Unit)
     override suspend fun resumeDownload(fileId: String) = Result.Success(Unit)
     override suspend fun pauseDownload(fileId: String) = Result.Success(Unit)

@@ -5,6 +5,7 @@ import com.plcoding.foldio.core.database.FoldioDatabase
 import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
 import com.plcoding.foldio.externaledit.data.EditEnvelopeAligner
 import com.plcoding.foldio.externaledit.data.EditEnvelopeSweeper
+import com.plcoding.foldio.externaledit.presentation.ExternalEditErrorSignal
 import org.koin.core.module.Module
 import org.koin.dsl.module
 
@@ -27,6 +28,10 @@ import org.koin.dsl.module
  */
 val externalEditModule: Module = module {
     single { get<FoldioDatabase>().editEnvelopeDao() }
+
+    // #323 review — process-wide signal for "couldn't open for editing" (raised by
+    // the coordinator on the SAF binder thread, shown by GlobalExternalEditErrorHost).
+    single { ExternalEditErrorSignal() }
 
     // ADR-026 §7 — cold-start sweep. `createdAtStart` constructs the sweeper
     // during initKoin; its init launches the orphan + TTL + LRU pass on the

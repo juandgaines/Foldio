@@ -325,6 +325,8 @@ private class RefreshTestDownloadDao : DownloadDao {
     override suspend fun byFileId(fileId: String): DownloadEntity? =
         rows.value.firstOrNull { it.fileId == fileId }
     override suspend fun touchLastAccessed(fileId: String, timestamp: Long) = Unit
+    override suspend fun completedSizeBytes(): Long =
+        rows.value.filter { it.state == DownloadState.COMPLETED.name }.sumOf { it.sizeBytes ?: 0L }
     override suspend fun updateDisplayNameIfPresent(fileId: String, displayName: String) = Unit
     override suspend fun delete(fileId: String) {
         rows.value = rows.value.filterNot { it.fileId == fileId }

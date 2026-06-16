@@ -66,6 +66,26 @@ sealed interface UploadError : DataError, Error {
     data object KeepBothTokenInvalid : UploadError
 
     /**
+     * `409 FILE_DUPLICATE_NAME` from `/uploads/initiate` for a NEW-file upload
+     * whose name already exists in the target folder. Server-authoritative
+     * name-collision detection — the presentation layer surfaces the
+     * name-collision dialog (Replace / Keep both / Skip) instead of a snackbar
+     * (`toUploadUiText()` returns `null` for this variant).
+     *
+     * [currentVersionId] is the existing file's head version; **Replace
+     * forwards it as `baseVersionId`**, which is mandatory at `/complete` for an
+     * existing-file upload (omitting it yields `400 INVALID_COMPLETE_REQUEST`).
+     * [existingName] / [sizeBytes] populate the dialog's file-preview row; both
+     * are best-effort (`null` on a partial server body).
+     */
+    data class DuplicateName(
+        val existingFileId: String,
+        val existingName: String?,
+        val currentVersionId: String?,
+        val sizeBytes: Long?,
+    ) : UploadError
+
+    /**
      * `400 FILE_TOO_LARGE` from `/uploads/initiate` — the encrypted-envelope
      * size exceeded the 1 GB limit.
      */

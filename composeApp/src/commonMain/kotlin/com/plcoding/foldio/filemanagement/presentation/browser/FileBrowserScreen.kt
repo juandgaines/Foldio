@@ -82,6 +82,10 @@ import foldio.composeapp.generated.resources.cd_new_folder
 import foldio.composeapp.generated.resources.cd_paste_here_with_name
 import foldio.composeapp.generated.resources.cd_upload_fab
 import foldio.composeapp.generated.resources.delete_file_body
+import foldio.composeapp.generated.resources.external_edit_large_body
+import foldio.composeapp.generated.resources.external_edit_large_cancel
+import foldio.composeapp.generated.resources.external_edit_large_download
+import foldio.composeapp.generated.resources.external_edit_large_title
 import foldio.composeapp.generated.resources.external_edit_preparing
 import foldio.composeapp.generated.resources.file_action_edit
 import foldio.composeapp.generated.resources.offline_files_remove_action
@@ -144,6 +148,7 @@ import com.plcoding.foldio.core.designsystem.components.FoldioDialog
 import com.plcoding.foldio.core.designsystem.components.FoldioDialogCancelVariant
 import com.plcoding.foldio.core.designsystem.components.FoldioDialogKind
 import com.plcoding.foldio.core.designsystem.components.FoldioItemRenameDialog
+import com.plcoding.foldio.core.designsystem.components.FoldioNameCollisionDialog
 import com.plcoding.foldio.core.designsystem.components.FoldioEmptyState
 import com.plcoding.foldio.core.designsystem.components.FoldioErrorState
 import com.plcoding.foldio.core.designsystem.components.FoldioFab
@@ -176,6 +181,7 @@ import com.plcoding.foldio.filemanagement.domain.Item
 import com.plcoding.foldio.filemanagement.domain.FileType
 import com.plcoding.foldio.filemanagement.domain.SortBy
 import com.plcoding.foldio.filemanagement.domain.SortOrder
+import com.plcoding.foldio.core.presentation.util.formatFileSize
 import com.plcoding.foldio.core.presentation.util.resolveRowSyncStatus
 import com.plcoding.foldio.filemanagement.presentation.util.formatFileMetadata
 import kotlinx.coroutines.flow.Flow
@@ -568,6 +574,23 @@ fun FileBrowserScreen(
         )
     }
 
+    // Large-file (>15 MB) edit-open confirmation: opening pulls bytes into the
+    // warm cache, so confirm before launching the editor.
+    state.pendingLargeEditItem?.let { largeItem ->
+        FoldioDialog(
+            title = stringResource(Res.string.external_edit_large_title),
+            body = stringResource(
+                Res.string.external_edit_large_body,
+                formatFileSize(largeItem.sizeBytes),
+            ),
+            confirmText = stringResource(Res.string.external_edit_large_download),
+            cancelText = stringResource(Res.string.external_edit_large_cancel),
+            onConfirm = { onAction(FileBrowserAction.OnConfirmLargeEditDownload) },
+            onCancel = { onAction(FileBrowserAction.OnDismissLargeEditDialog) },
+            kind = FoldioDialogKind.INFO,
+        )
+    }
+
     if (state.showSortFilterSheet) {
         SortFilterSheet(state = state, onAction = onAction)
     }
@@ -592,6 +615,21 @@ fun FileBrowserScreen(
             target = target,
             onConfirm = { onAction(FileBrowserAction.ConfirmPendingMove) },
             onCancel = { onAction(FileBrowserAction.CancelPendingMove) },
+        )
+    }
+
+    // Server-authoritative upload name collision (Figma 1167:4434). Raised when
+    // `/uploads/initiate` returns 409 FILE_DUPLICATE_NAME; the actions re-run
+    // the upload as Replace (new version) / Keep both (name (1)) / Skip (abort).
+    state.nameCollision?.let { collision ->
+        FoldioNameCollisionDialog(
+            existingName = collision.existingName,
+            existingExtension = collision.existingExtension,
+            sizeLabel = collision.sizeLabel,
+            onReplace = { onAction(FileBrowserAction.OnReplaceCollision) },
+            onKeepBoth = { onAction(FileBrowserAction.OnKeepBothCollision) },
+            onSkip = { onAction(FileBrowserAction.OnSkipCollision) },
+            onCancel = { onAction(FileBrowserAction.OnDismissCollision) },
         )
     }
 }

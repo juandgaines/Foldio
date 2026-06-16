@@ -15,3 +15,4 @@
 - [AC-W5'-Conflicts+Preview](ac_w5_prime_conflicts_preview.md) — 73 ACs (Part A=28 preview pivot closes #165/#172/#179; Part B=45 conflict UI D1/D2+3 resolve flows); 2 ambiguous; 7 OOS; output at docs/acceptance-criteria/AC-W5-prime-conflicts-preview.md
 - [AC-299 Quota Recovery Delta](ac_299_quota_recovery.md) — 67 additive ACs + 6 REGs + 7 OOS; 2 BLOCKER backend-doc gaps (GET /uploads absent, 409 details absent); output at docs/pending/299-quota-recovery-delta.md
 - [AC Versions History Polish](ac_versions_history_polish.md) — ~57 additive ACs (8 fix sections) + 12 REGs; worktree Foldio-versions-history; output at docs/acceptance-criteria/AC-versions-history-polish.md
+- [AC Settings Storage Redesign](ac_settings_storage_redesign.md) — 6 units, ~90 ACs; 1 HARD CONFLICT (change-pw snackbar over-promises), 3 ambiguous; Units 4+5 device-test-gated; output at docs/acceptance-criteria/AC-settings-storage-redesign.md

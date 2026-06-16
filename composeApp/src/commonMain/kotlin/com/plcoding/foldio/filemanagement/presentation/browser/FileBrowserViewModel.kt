@@ -13,8 +13,11 @@ import com.plcoding.foldio.core.domain.util.onFailure
 import com.plcoding.foldio.core.domain.util.onSuccess
 import com.plcoding.foldio.core.presentation.filepicker.PickResult
 import com.plcoding.foldio.core.presentation.filepicker.PickedFile
+import com.plcoding.foldio.core.presentation.util.formatFileSize
 import com.plcoding.foldio.conflicts.domain.ConflictRepository
 import com.plcoding.foldio.downloads.domain.DownloadRepository
+import com.plcoding.foldio.filemanagement.domain.EditPolicy
+import com.plcoding.foldio.versioning.domain.VersionRepository
 import com.plcoding.foldio.auth.domain.ChooserActivityCoordinator
 import com.plcoding.foldio.downloads.domain.DownloadState
 import com.plcoding.foldio.externaledit.domain.EditLaunchResult
@@ -42,6 +45,7 @@ import com.plcoding.foldio.upload.domain.UploadProgressObserver
 import com.plcoding.foldio.upload.domain.UploadTerminalEvent
 import com.plcoding.foldio.upload.domain.SourceFile
 import com.plcoding.foldio.upload.domain.SourceFileFactory
+import com.plcoding.foldio.upload.domain.RenamedSourceFile
 import com.plcoding.foldio.upload.domain.UploadError
 import com.plcoding.foldio.upload.domain.UploadProgress
 import com.plcoding.foldio.upload.domain.UploadRepository
@@ -49,7 +53,6 @@ import com.plcoding.foldio.upload.presentation.toUploadUiText
 import foldio.composeapp.generated.resources.Res
 import foldio.composeapp.generated.resources.batch_upload_too_large_template
 import foldio.composeapp.generated.resources.external_download_failed
-import foldio.composeapp.generated.resources.external_edit_download_failed
 import foldio.composeapp.generated.resources.external_edit_failed
 import foldio.composeapp.generated.resources.external_edit_no_app
 import foldio.composeapp.generated.resources.external_edit_offline_unavailable
@@ -105,6 +108,12 @@ class FileBrowserViewModel(
      * Koin binding belong to the Downloads feature.
      */
     private val downloadRepository: DownloadRepository,
+    /**
+     * Unit 4 — the VM coordinates the version-number lookup so the downloads
+     * data layer stays decoupled from the versioning feature. Resolves the
+     * pinned version's display number (`v{N}`) to pass into `queueDownload`.
+     */
+    private val versionRepository: VersionRepository,
     /**
      * Track D / ADR-020: hands a vault file to an external Android editor; the
      * edited result returns as a new encrypted version on CLOSE. The VM only
@@ -261,6 +270,14 @@ class FileBrowserViewModel(
      */
     private val uploadEventChannel = Channel<FileBrowserUploadEvent>()
     val uploadEvents = uploadEventChannel.receiveAsFlow()
+
+    /**
+     * Held while the name-collision dialog is up: the picked source + the
+     * server `409 FILE_DUPLICATE_NAME` payload needed to re-run the upload on
+     * Replace / Keep both. VM-private (not UI state) because [PickedFile] is an
+     * opaque platform handle, not display data. Cleared on every dialog exit.
+     */
+    private var pendingCollision: PendingCollision? = null
 
     private val parentIdFlow = MutableStateFlow<String?>(null)
     private val sortByFlow = MutableStateFlow(SortBy.NAME)
@@ -420,6 +437,10 @@ class FileBrowserViewModel(
             }
             is FileBrowserAction.PickerResult -> onPickerResult(action.result)
             FileBrowserAction.RetryUpload -> retryLastUpload()
+            FileBrowserAction.OnReplaceCollision -> onReplaceCollision()
+            FileBrowserAction.OnKeepBothCollision -> onKeepBothCollision()
+            FileBrowserAction.OnSkipCollision -> clearNameCollision()
+            FileBrowserAction.OnDismissCollision -> clearNameCollision()
             // W5b / ADR-018/019: queue the file for offline download. Progress
             // surfaces in the unified Sync feed (this VM does not track it).
             is FileBrowserAction.OnDownloadClick -> onDownloadClick(action.item)
@@ -427,6 +448,8 @@ class FileBrowserViewModel(
             is FileBrowserAction.OnRemoveOfflineClick -> onRemoveOfflineClick(action.item)
             // Track D (ADR-020): download-gated SAF external-edit round-trip.
             is FileBrowserAction.OnEditClick -> onEditClick(action.item)
+            FileBrowserAction.OnConfirmLargeEditDownload -> onConfirmLargeEditDownload()
+            FileBrowserAction.OnDismissLargeEditDialog -> onDismissLargeEditDialog()
             // AC-005-003: open the per-file Version History screen.
             is FileBrowserAction.OnShowVersionsClick -> onShowVersionsClick(action.item)
             // Issue #194: stage the clipboard for the Copy → Paste here flow.
@@ -1450,14 +1473,32 @@ class FileBrowserViewModel(
             try {
                 // ARCH-001: the caller supplies the display name (we already have
                 // the Item) so the downloads layer never reaches into the
-                // file-management data layer to resolve it.
-                downloadRepository.queueDownload(item.id, versionId, item.name)
+                // file-management data layer to resolve it. Same for the version
+                // number — the VM coordinates the versioning lookup (Unit 4).
+                val versionNumber = resolveVersionNumber(item.id, versionId)
+                downloadRepository.queueDownload(item.id, versionId, item.name, versionNumber)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (_: Throwable) {
                 // Best-effort — the Sync feed surfaces a failed download row.
             }
         }
+    }
+
+    /**
+     * Resolves the pinned version's display number (`v{N}`) for the Offline list,
+     * coordinating with the versioning feature HERE (presentation) so the
+     * downloads data layer stays decoupled from it. Cache-first; on a miss (the
+     * file's version history was never opened, e.g. a directly-pinned image) it
+     * refreshes the list once and retries. Null when still unresolved — the row
+     * just renders without the version segment.
+     */
+    private suspend fun resolveVersionNumber(fileId: String, versionId: String): Int? {
+        versionRepository.getCachedVersions(fileId)
+            .firstOrNull { it.id == versionId }?.versionNumber?.let { return it }
+        versionRepository.refreshVersions(fileId)
+        return versionRepository.getCachedVersions(fileId)
+            .firstOrNull { it.id == versionId }?.versionNumber
     }
 
     /**
@@ -1655,40 +1696,65 @@ class FileBrowserViewModel(
             }
             return
         }
+        // Not-yet-downloaded files above the threshold pull bytes into the warm cache — confirm first.
+        if (item.sizeBytes != null &&
+            item.sizeBytes > EditPolicy.LARGE_EDIT_THRESHOLD_BYTES &&
+            !isDownloadedNow
+        ) {
+            _state.update { it.copy(pendingLargeEditItem = item, selectedItem = null) }
+            return
+        }
+        launchEdit(item, versionId)
+    }
+
+    /**
+     * Confirm "Download to edit" — START the download (persistent pin), do NOT
+     * open the editor. A large file is fetched explicitly via the same path as
+     * "Available offline" (progress + failure surface in the Sync feed); once
+     * it's local the user can edit it directly. We do not auto-launch the editor
+     * here — the dialog is purely a download trigger.
+     */
+    private fun onConfirmLargeEditDownload() {
+        val item = _state.value.pendingLargeEditItem ?: return
+        val versionId = item.currentVersionId ?: run {
+            _state.update { it.copy(pendingLargeEditItem = null) }
+            return
+        }
+        _state.update { it.copy(pendingLargeEditItem = null) }
+        viewModelScope.launch {
+            try {
+                val versionNumber = resolveVersionNumber(item.id, versionId)
+                downloadRepository.queueDownload(item.id, versionId, item.name, versionNumber)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                // Best-effort — the Sync feed surfaces a failed download row.
+            }
+        }
+    }
+
+    /** Cancel the large-file edit dialog without launching. */
+    private fun onDismissLargeEditDialog() {
+        _state.update { it.copy(pendingLargeEditItem = null, selectedItem = null) }
+    }
+
+    /** Shared launch path for the direct and large-file-confirm edit flows. */
+    private fun launchEdit(item: Item, versionId: String) {
         // Guard against a double-tap firing two concurrent gating coroutines.
         if (_state.value.editGatingItemId == item.id) return
         _state.update { it.copy(editGatingItemId = item.id) }
         viewModelScope.launch {
             try {
-                if (!isDownloaded(item.id)) {
-                    val queued = downloadRepository.queueDownload(item.id, versionId, item.name)
-                    if (queued is Result.Failure) {
-                        eventChannel.send(
-                            FileBrowserEvent.ShowError(
-                                UiText.Resource(
-                                    Res.string.external_edit_download_failed,
-                                    arrayOf(item.name),
-                                ),
-                            ),
-                        )
-                        return@launch
-                    }
-                    // AWAIT the download: the feed already renders progress
-                    // (ADR-018), so we just wait for a terminal row. A FAILED
-                    // row ends the gating with a download-failed snackbar.
-                    val ok = awaitDownloadTerminal(item.id)
-                    if (!ok) {
-                        eventChannel.send(
-                            FileBrowserEvent.ShowError(
-                                UiText.Resource(
-                                    Res.string.external_edit_download_failed,
-                                    arrayOf(item.name),
-                                ),
-                            ),
-                        )
-                        return@launch
-                    }
-                }
+                // Unit 5 / Defect 2: edit-open of a non-pinned file no longer
+                // PERSISTENTLY pins it. The old download-gate (queueDownload +
+                // awaitDownloadTerminal) minted a COMPLETED `downloads` row, so
+                // merely editing put the file in the Offline list. We removed it:
+                // ExternalEditCoordinator.resolvePlaintext already fetches to the
+                // OS-evictable WARM cache (ADR-026 §2) when the SAF provider reads,
+                // so edit-open works online without a downloads row. The explicit
+                // "Available offline" action (onAvailableOfflineClick) stays the
+                // only persistent-pin entry point; the offline guard above still
+                // bounces an uncached file while offline.
                 // mimeType / sizeBytes can be null on the Item; the editor needs
                 // concrete values to resolve an app + split the ciphertext.
                 // Fall back to an opaque binary type + 0 (the provider reads the
@@ -1751,15 +1817,6 @@ class FileBrowserViewModel(
             }
         }
     }
-
-    /**
-     * Track D: true when [fileId] has a COMPLETED row in the downloads feed
-     * right now (offline-available, no fresh fetch needed). A single snapshot
-     * read — the caller decides whether to queue + await.
-     */
-    private suspend fun isDownloaded(fileId: String): Boolean =
-        downloadRepository.observeDownloads().first()
-            .any { it.fileId == fileId && it.state == DownloadState.COMPLETED }
 
     /**
      * Issue #190 follow-up: continuously mirror the set of COMPLETED-state
@@ -1831,24 +1888,6 @@ class FileBrowserViewModel(
             }
             .launchIn(viewModelScope)
     }
-
-    /**
-     * Track D: suspend until [fileId] reaches a terminal download state.
-     * Returns `true` on COMPLETED, `false` on FAILED. Reads the durable
-     * downloads feed (ADR-018/019) which survives process death, so a download
-     * that finished while we were suspended is observed on the next emission.
-     */
-    private suspend fun awaitDownloadTerminal(fileId: String): Boolean =
-        downloadRepository.observeDownloads()
-            .mapNotNull { statuses ->
-                val row = statuses.firstOrNull { it.fileId == fileId }
-                when (row?.state) {
-                    DownloadState.COMPLETED -> true
-                    DownloadState.FAILED -> false
-                    else -> null
-                }
-            }
-            .first()
 
     /**
      * UPG-002-027 + external-review (fix-loop-1b): route by selection size.
@@ -2094,70 +2133,180 @@ class FileBrowserViewModel(
             it.copy(lastUploadAttempt = UploadAttempt(picked = picked, parentId = parentId))
         }
         viewModelScope.launch {
-            sourceFileFactory.create(picked)
-                .onFailure { error ->
-                    error.toUploadUiText()?.let { reason ->
-                        uploadEventChannel.send(
-                            FileBrowserUploadEvent.UploadFailed(
-                                displayName = picked.displayName,
-                                reason = reason,
-                            ),
-                        )
-                    }
-                }
-                .onSuccess { source ->
-                    // Fire `UploadStarted` BEFORE calling upload() so the
-                    // "Uploading…" snackbar appears the moment the file is
-                    // picked, not 1-3s later after the inline encryption
-                    // pass + /uploads/initiate round-trip finishes. The
-                    // user is otherwise staring at a quiet screen for the
-                    // duration of the encrypt-to-temp-file work even
-                    // though nothing is wrong.
-                    //
-                    // If upload() then fails synchronously (VaultLocked,
-                    // SourceUnreadable on stream-open, initiate 4xx/5xx),
-                    // the UploadFailed snackbar dismisses + replaces the
-                    // Started one in HomeNavGraph's ObserveAsEvents
-                    // handler — same net UX as the prior "wait then
-                    // succeed/fail" order, but immediate feedback on the
-                    // happy path.
+            performUpload(
+                picked = picked,
+                parentId = parentId,
+                baseVersionId = null,
+                existingFileId = null,
+            )
+        }
+    }
+
+    /**
+     * Single upload entry point shared by the new-file path ([startUpload]) and
+     * the name-collision resolutions ([onReplaceCollision] / [onKeepBothCollision]).
+     * Centralising it means EVERY path gets the same failure handling — the
+     * `409 FILE_DUPLICATE_NAME` → dialog branch, the #299 quota-recovery overlay,
+     * and the generic `UploadFailed` snackbar — and the `source.close()` cleanup.
+     *
+     * - [baseVersionId] + [existingFileId] are set for **Replace** (upload a new
+     *   version of the existing file). Replace MUST pass a non-null [baseVersionId]
+     *   (the server rejects an existing-file `/complete` that omits it with
+     *   `400 INVALID_COMPLETE_REQUEST`); the caller guarantees this.
+     * - [displayNameOverride] is set for **Keep both** — the picked source is
+     *   wrapped in [RenamedSourceFile] so it uploads under `name (1).ext`.
+     */
+    private suspend fun performUpload(
+        picked: PickedFile,
+        parentId: String?,
+        baseVersionId: String?,
+        existingFileId: String?,
+        displayNameOverride: String? = null,
+    ) {
+        sourceFileFactory.create(picked)
+            .onFailure { error ->
+                error.toUploadUiText()?.let { reason ->
                     uploadEventChannel.send(
-                        FileBrowserUploadEvent.UploadStarted(picked.displayName),
+                        FileBrowserUploadEvent.UploadFailed(
+                            displayName = displayNameOverride ?: picked.displayName,
+                            reason = reason,
+                        ),
                     )
-                    try {
-                        uploadRepository.upload(
-                            source = source,
-                            parentId = parentId,
-                            baseVersionId = null,
-                            keepBothToken = null,
-                        )
-                            .onFailure { error ->
-                                // Synchronous enqueue-time failure
-                                // (VaultLocked, SourceUnreadable, initiate
-                                // 4xx/5xx). The Worker never started, so no
-                                // terminal event will arrive — surface
-                                // UploadFailed directly here. This will
-                                // replace the optimistic Started snackbar
-                                // (HomeNavGraph dismisses the current one
-                                // before showing the new visual).
-                                //
+                }
+            }
+            .onSuccess { source ->
+                val effectiveSource =
+                    if (displayNameOverride != null) {
+                        RenamedSourceFile(source, displayNameOverride)
+                    } else {
+                        source
+                    }
+                val effectiveName = displayNameOverride ?: picked.displayName
+                // Fire `UploadStarted` BEFORE upload() so the "Uploading…"
+                // snackbar appears immediately, not 1-3s later after the inline
+                // encryption pass + /uploads/initiate round-trip. On a
+                // DuplicateName 409 the dialog replaces it; on other failures
+                // the UploadFailed snackbar dismisses + replaces it.
+                uploadEventChannel.send(
+                    FileBrowserUploadEvent.UploadStarted(effectiveName),
+                )
+                try {
+                    uploadRepository.upload(
+                        source = effectiveSource,
+                        parentId = parentId,
+                        baseVersionId = baseVersionId,
+                        keepBothToken = null,
+                        existingFileId = existingFileId,
+                    )
+                        .onFailure { error ->
+                            when {
+                                // Server-authoritative name collision — surface
+                                // the Replace / Keep both / Skip dialog instead
+                                // of a snackbar. May recur (a keep-both guess
+                                // that still collides) → dialog simply re-opens.
+                                error is UploadError.DuplicateName ->
+                                    showCollisionDialog(picked, parentId, error)
                                 // #299 — a quota 409 with `details` opens the
                                 // recovery overlay instead of a snackbar.
-                                if (!maybeShowQuotaRecovery(error)) {
-                                    error.toUploadUiText()?.let { reason ->
-                                        uploadEventChannel.send(
-                                            FileBrowserUploadEvent.UploadFailed(
-                                                displayName = picked.displayName,
-                                                reason = reason,
-                                            ),
-                                        )
-                                    }
+                                maybeShowQuotaRecovery(error) -> Unit
+                                else -> error.toUploadUiText()?.let { reason ->
+                                    uploadEventChannel.send(
+                                        FileBrowserUploadEvent.UploadFailed(
+                                            displayName = effectiveName,
+                                            reason = reason,
+                                        ),
+                                    )
                                 }
                             }
-                    } finally {
-                        source.close()
-                    }
+                        }
+                } finally {
+                    effectiveSource.close()
                 }
+            }
+    }
+
+    private fun showCollisionDialog(
+        picked: PickedFile,
+        parentId: String?,
+        error: UploadError.DuplicateName,
+    ) {
+        pendingCollision = PendingCollision(picked = picked, parentId = parentId, error = error)
+        val name = error.existingName ?: picked.displayName
+        _state.update {
+            it.copy(
+                nameCollision = NameCollisionUi(
+                    existingName = name,
+                    existingExtension = name.substringAfterLast('.', "").ifBlank { null },
+                    sizeLabel = error.sizeBytes?.let { bytes -> formatFileSize(bytes) },
+                ),
+            )
+        }
+    }
+
+    private fun clearNameCollision() {
+        pendingCollision = null
+        _state.update { it.copy(nameCollision = null) }
+    }
+
+    /**
+     * Replace = upload the picked file as a NEW VERSION of the existing file.
+     * Resolves a non-null `baseVersionId` (server payload, else local cache) and
+     * NEVER starts an existing-file upload without one — that combination hits
+     * `400 INVALID_COMPLETE_REQUEST` at `/complete`.
+     */
+    private fun onReplaceCollision() {
+        val pending = pendingCollision ?: return
+        clearNameCollision()
+        viewModelScope.launch {
+            val baseVersionId = pending.error.currentVersionId
+                ?: fileRepository.getCachedItem(pending.error.existingFileId)?.currentVersionId
+            if (baseVersionId == null) {
+                // Cannot do an existing-file upload without a head version id.
+                UploadError.FatalUploadProtocol.toUploadUiText()?.let { reason ->
+                    uploadEventChannel.send(
+                        FileBrowserUploadEvent.UploadFailed(
+                            displayName = pending.error.existingName ?: pending.picked.displayName,
+                            reason = reason,
+                        ),
+                    )
+                }
+                return@launch
+            }
+            performUpload(
+                picked = pending.picked,
+                parentId = pending.parentId,
+                baseVersionId = baseVersionId,
+                existingFileId = pending.error.existingFileId,
+            )
+        }
+    }
+
+    /**
+     * Keep both = upload as a brand-new file under the next free `name (n).ext`.
+     * The candidate is computed from the local folder listing (best-effort); the
+     * server `409 FILE_DUPLICATE_NAME` remains the authoritative guard, so a
+     * stale-cache collision just re-opens the dialog.
+     */
+    private fun onKeepBothCollision() {
+        val pending = pendingCollision ?: return
+        clearNameCollision()
+        viewModelScope.launch {
+            val desired = pending.error.existingName ?: pending.picked.displayName
+            // ALL cached children (files + folders), not folders-only. Seed the
+            // taken set with `desired` itself: the server already told us it
+            // collides, so the candidate MUST differ — otherwise keep-both would
+            // re-upload the same name and the dialog loops forever.
+            val existingNames = fileRepository.getCachedChildren(pending.parentId)
+                .map { it.name }
+                .toSet() + desired
+            val newName = nextAvailableName(desired, existingNames)
+            performUpload(
+                picked = pending.picked,
+                parentId = pending.parentId,
+                baseVersionId = null,
+                existingFileId = null,
+                displayNameOverride = newName,
+            )
         }
     }
 
@@ -2490,3 +2639,14 @@ class FileBrowserViewModel(
  * open. Top-level (not function-local) so the type is nameable and reusable.
  */
 private data class OpenedSource(val picked: PickedFile, val source: SourceFile)
+
+/**
+ * VM-private snapshot backing the upload name-collision dialog: the picked
+ * source to re-upload plus the server `409 FILE_DUPLICATE_NAME` payload (which
+ * carries the existing file's id + head version for the Replace path).
+ */
+private data class PendingCollision(
+    val picked: PickedFile,
+    val parentId: String?,
+    val error: UploadError.DuplicateName,
+)

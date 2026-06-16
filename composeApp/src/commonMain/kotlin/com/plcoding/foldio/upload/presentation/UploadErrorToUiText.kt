@@ -38,6 +38,10 @@ import foldio.composeapp.generated.resources.upload_error_version_conflict
  */
 fun UploadError.toUploadUiText(): UiText? = when (this) {
     UploadError.PickerCancelled -> null
+    // Server-authoritative name collision — handled by the name-collision
+    // dialog (Replace / Keep both / Skip), never a snackbar. Returning null
+    // lets the `?.let { showSnackbar(it) }` call sites short-circuit cleanly.
+    is UploadError.DuplicateName -> null
 
     UploadError.VaultLocked -> UiText.Resource(Res.string.upload_error_vault_locked)
     is UploadError.SourceUnreadable ->

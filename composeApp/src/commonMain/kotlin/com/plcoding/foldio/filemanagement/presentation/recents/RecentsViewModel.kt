@@ -12,6 +12,8 @@ import com.plcoding.foldio.core.domain.util.onSuccess
 import com.plcoding.foldio.core.presentation.util.buildItemSyncStatusMap
 import com.plcoding.foldio.core.presentation.util.toDownloadFacet
 import com.plcoding.foldio.downloads.domain.DownloadRepository
+import com.plcoding.foldio.filemanagement.domain.EditPolicy
+import com.plcoding.foldio.versioning.domain.VersionRepository
 import com.plcoding.foldio.downloads.domain.DownloadState
 import com.plcoding.foldio.core.presentation.util.UiText
 import com.plcoding.foldio.externaledit.domain.EditLaunchResult
@@ -38,7 +40,6 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import foldio.composeapp.generated.resources.Res
-import foldio.composeapp.generated.resources.external_edit_download_failed
 import foldio.composeapp.generated.resources.external_edit_failed
 import foldio.composeapp.generated.resources.external_edit_no_app
 import foldio.composeapp.generated.resources.external_edit_offline_unavailable
@@ -79,6 +80,9 @@ class RecentsViewModel(
     // progress + failures per ADR-018, so a queue failure is best-effort
     // and does NOT raise a snackbar here).
     private val downloadRepository: DownloadRepository,
+    // Unit 4 — VM-coordinated version-number lookup for the Offline `v{N}` label
+    // (keeps the downloads data layer decoupled from the versioning feature).
+    private val versionRepository: VersionRepository,
     /**
      * Issue #194 (scope correction) — Copy on the Recents action-sheet stages
      * the item into the app-global clipboard. Like Home, Recents does NOT
@@ -218,6 +222,8 @@ class RecentsViewModel(
             is RecentsAction.OnMovePickerResult -> onMovePickerResult(action.moved)
             RecentsAction.DismissActionDialog -> dismissActionDialogs()
             is RecentsAction.OnItemEditClick -> onItemEditClick(action.item)
+            RecentsAction.OnConfirmLargeEditDownload -> onConfirmLargeEditDownload()
+            RecentsAction.OnDismissLargeEditDialog -> onDismissLargeEditDialog()
         }
     }
 
@@ -319,7 +325,8 @@ class RecentsViewModel(
         val versionId = item.currentVersionId ?: return
         viewModelScope.launch {
             try {
-                downloadRepository.queueDownload(item.id, versionId, item.name)
+                val versionNumber = resolveVersionNumber(item.id, versionId)
+                downloadRepository.queueDownload(item.id, versionId, item.name, versionNumber)
                 eventChannel.send(RecentsEvent.ShowAvailableOfflineStartedSnackbar(item.name))
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
@@ -327,6 +334,20 @@ class RecentsViewModel(
                 // Best-effort — the Sync feed surfaces a failed download row.
             }
         }
+    }
+
+    /**
+     * Resolves the pinned version's display number (`v{N}`) for the Offline list,
+     * coordinating with the versioning feature HERE (presentation) so the
+     * downloads data layer stays decoupled. Cache-first; refreshes the list once
+     * on a miss (history never opened, e.g. a directly-pinned image) and retries.
+     */
+    private suspend fun resolveVersionNumber(fileId: String, versionId: String): Int? {
+        versionRepository.getCachedVersions(fileId)
+            .firstOrNull { it.id == versionId }?.versionNumber?.let { return it }
+        versionRepository.refreshVersions(fileId)
+        return versionRepository.getCachedVersions(fileId)
+            .firstOrNull { it.id == versionId }?.versionNumber
     }
 
     /**
@@ -476,82 +497,105 @@ class RecentsViewModel(
         if (item.type == FileType.FOLDER) return
         val versionId = item.currentVersionId ?: return
         if (editGatingItemId == item.id) return
-        editGatingItemId = item.id
+        viewModelScope.launch {
+            val downloadedNow = isDownloaded(item.id)
+            if (_state.value.isOffline && !downloadedNow) {
+                eventChannel.send(
+                    RecentsEvent.ShowError(
+                        UiText.Resource(Res.string.external_edit_offline_unavailable),
+                    ),
+                )
+                return@launch
+            }
+            // Not-yet-downloaded files above the threshold pull bytes into the warm cache — confirm first.
+            if (item.sizeBytes != null &&
+                item.sizeBytes > EditPolicy.LARGE_EDIT_THRESHOLD_BYTES &&
+                !downloadedNow
+            ) {
+                _state.update { it.copy(pendingLargeEditItem = item) }
+                return@launch
+            }
+            launchEdit(item, versionId)
+        }
+    }
+
+    /**
+     * Confirm "Download to edit" — START the download (persistent pin), do NOT
+     * open the editor. The large file is fetched explicitly via the same path as
+     * "Available offline" (progress + failure surface in the Sync feed); once
+     * local the user can edit it directly.
+     */
+    private fun onConfirmLargeEditDownload() {
+        val item = _state.value.pendingLargeEditItem ?: return
+        val versionId = item.currentVersionId ?: run {
+            _state.update { it.copy(pendingLargeEditItem = null) }
+            return
+        }
+        _state.update { it.copy(pendingLargeEditItem = null) }
         viewModelScope.launch {
             try {
-                val downloadedNow = isDownloaded(item.id)
-                if (_state.value.isOffline && !downloadedNow) {
-                    eventChannel.send(
-                        RecentsEvent.ShowError(
-                            UiText.Resource(Res.string.external_edit_offline_unavailable),
-                        ),
-                    )
-                    return@launch
-                }
-                if (!downloadedNow) {
-                    val queued = downloadRepository.queueDownload(item.id, versionId, item.name)
-                    if (queued is Result.Failure || !awaitDownloadTerminal(item.id)) {
-                        eventChannel.send(
-                            RecentsEvent.ShowError(
-                                UiText.Resource(
-                                    Res.string.external_edit_download_failed,
-                                    arrayOf(item.name),
-                                ),
-                            ),
-                        )
-                        return@launch
-                    }
-                }
-                chooserActivityCoordinator.onChooserLaunched()
-                val result = externalEditor.edit(
-                    fileId = item.id,
-                    versionId = versionId,
-                    displayName = item.name,
-                    mimeType = item.mimeType ?: RECENTS_DEFAULT_VIEW_MIME_TYPE,
-                    plaintextSize = item.sizeBytes ?: 0L,
-                )
-                if (result != EditLaunchResult.LAUNCHED) {
-                    chooserActivityCoordinator.onChooserResultConsumed()
-                }
-                when (result) {
-                    EditLaunchResult.LAUNCHED -> Unit
-                    EditLaunchResult.NO_APP -> eventChannel.send(
-                        RecentsEvent.ShowError(UiText.Resource(Res.string.external_edit_no_app)),
-                    )
-                    EditLaunchResult.FAILED -> eventChannel.send(
-                        RecentsEvent.ShowError(
-                            UiText.Resource(Res.string.external_edit_failed, arrayOf(item.name)),
-                        ),
-                    )
-                }
+                val versionNumber = resolveVersionNumber(item.id, versionId)
+                downloadRepository.queueDownload(item.id, versionId, item.name, versionNumber)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (_: Throwable) {
-                eventChannel.send(
+                // Best-effort — the Sync feed surfaces a failed download row.
+            }
+        }
+    }
+
+    /** Cancel the large-file edit dialog without launching. */
+    private fun onDismissLargeEditDialog() {
+        _state.update { it.copy(pendingLargeEditItem = null) }
+    }
+
+    /** Shared launch path for the direct and large-file-confirm edit flows. */
+    private suspend fun launchEdit(item: Item, versionId: String) {
+        if (editGatingItemId == item.id) return
+        editGatingItemId = item.id
+        try {
+            // Unit 5 / Defect 2: removed the persistent download-gate — edit-open
+            // no longer pins a non-cached file (no spurious Offline entry); bytes
+            // resolve via the warm cache (ADR-026 §2). Explicit "Available offline"
+            // stays the only persistent-pin path.
+            chooserActivityCoordinator.onChooserLaunched()
+            val result = externalEditor.edit(
+                fileId = item.id,
+                versionId = versionId,
+                displayName = item.name,
+                mimeType = item.mimeType ?: RECENTS_DEFAULT_VIEW_MIME_TYPE,
+                plaintextSize = item.sizeBytes ?: 0L,
+            )
+            if (result != EditLaunchResult.LAUNCHED) {
+                chooserActivityCoordinator.onChooserResultConsumed()
+            }
+            when (result) {
+                EditLaunchResult.LAUNCHED -> Unit
+                EditLaunchResult.NO_APP -> eventChannel.send(
+                    RecentsEvent.ShowError(UiText.Resource(Res.string.external_edit_no_app)),
+                )
+                EditLaunchResult.FAILED -> eventChannel.send(
                     RecentsEvent.ShowError(
                         UiText.Resource(Res.string.external_edit_failed, arrayOf(item.name)),
                     ),
                 )
-            } finally {
-                if (editGatingItemId == item.id) editGatingItemId = null
             }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            eventChannel.send(
+                RecentsEvent.ShowError(
+                    UiText.Resource(Res.string.external_edit_failed, arrayOf(item.name)),
+                ),
+            )
+        } finally {
+            if (editGatingItemId == item.id) editGatingItemId = null
         }
     }
 
     private suspend fun isDownloaded(fileId: String): Boolean =
         downloadRepository.observeDownloads().first()
             .any { it.fileId == fileId && it.state == DownloadState.COMPLETED }
-
-    private suspend fun awaitDownloadTerminal(fileId: String): Boolean =
-        downloadRepository.observeDownloads()
-            .mapNotNull { statuses ->
-                when (statuses.firstOrNull { it.fileId == fileId }?.state) {
-                    DownloadState.COMPLETED -> true
-                    DownloadState.FAILED -> false
-                    else -> null
-                }
-            }
-            .first()
 
     private companion object {
         /**

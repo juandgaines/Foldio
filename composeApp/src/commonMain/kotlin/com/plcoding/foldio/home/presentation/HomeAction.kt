@@ -64,6 +64,16 @@ sealed interface HomeAction {
     /** Sheet "Edit" row — deferred on Home (External-Edit download-gating lives in FileBrowser). */
     data class OnItemEditClick(val item: Item) : HomeAction
 
+    /**
+     * Confirm "Download to edit" on the large-file (>15 MB) edit dialog. Reads
+     * [HomeState.pendingLargeEditItem], clears it, and proceeds with the SAME
+     * warm-cache `edit()` launch as the direct path (never a persistent pin).
+     */
+    data object OnConfirmLargeEditDownload : HomeAction
+
+    /** Cancel the large-file edit dialog — clears [HomeState.pendingLargeEditItem]. */
+    data object OnDismissLargeEditDialog : HomeAction
+
     // PR #63 fix-loop-2 additions
     /** Tap on the top-bar avatar — opens the account / settings surface. */
     data object OnAccountClick : HomeAction

@@ -53,6 +53,10 @@ internal class IosCacheManager(
         sizeState.value = readSize()
     }
 
+    override suspend fun refreshSize() {
+        sizeState.value = runCatching { readSize() }.getOrDefault(sizeState.value)
+    }
+
     override suspend fun clearCache(): EmptyResult<DataError> =
         withContext(dispatchers.io + NonCancellable) {
             var anyFailure = false
@@ -85,10 +89,23 @@ internal class IosCacheManager(
             if (anyFailure) Result.Failure(DataError.Local.UNKNOWN) else Result.Success(Unit)
         }
 
+    /**
+     * Size of the FULL clearable set [clearCache] removes: the decrypt-on-access
+     * cache ([DIR_NAME]) AND the ADR-026 warm edit-envelope cache
+     * ([EDIT_ENVELOPE_CACHE_DIR]). Previously this read only [DIR_NAME], so the
+     * "Clear cache (X)" row stayed ~0 even after opening/editing files populated
+     * the warm cache. Each dir is best-effort (absent reads as 0).
+     */
     private suspend fun readSize(): Long = withContext(dispatchers.io) {
-        val dir = cacheDir()
         val manager = NSFileManager.defaultManager
-        if (!manager.fileExistsAtPath(dir)) 0L else dirSize(dir)
+        clearableDirs().sumOf { dir ->
+            if (manager.fileExistsAtPath(dir)) dirSize(dir) else 0L
+        }
+    }
+
+    private fun clearableDirs(): List<String> {
+        val caches = directoryPath(NSCachesDirectory)
+        return listOf("$caches/$DIR_NAME", "$caches/$EDIT_ENVELOPE_CACHE_DIR")
     }
 
     private fun dirSize(dir: String): Long {
@@ -121,5 +138,8 @@ internal class IosCacheManager(
 
     private companion object {
         const val DIR_NAME = "decrypt_cache"
+        // Kept in sync with IosEditEnvelopeCacheStore.DIR_NAME — the warm cache
+        // clearCache() also removes, so the size figure stays in lockstep.
+        const val EDIT_ENVELOPE_CACHE_DIR = "edit_envelope_cache"
     }
 }
