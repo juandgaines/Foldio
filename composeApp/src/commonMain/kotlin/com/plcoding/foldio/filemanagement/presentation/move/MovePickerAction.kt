@@ -33,4 +33,10 @@ sealed interface MovePickerAction {
 
     /** Dismiss the picker without confirming (cancel button, outside tap, system back). */
     data object Cancel : MovePickerAction
+
+    /** Keep both on a move name collision — retry the move under a free `name (n)`. */
+    data object ConfirmKeepBoth : MovePickerAction
+
+    /** Dismiss the duplicate-name "Keep both / Cancel" dialog; picker stays open. */
+    data object DismissDuplicate : MovePickerAction
 }

@@ -26,6 +26,9 @@ import foldio.composeapp.generated.resources.cancel_button
 import foldio.composeapp.generated.resources.create_button
 import foldio.composeapp.generated.resources.folder_name_label
 import foldio.composeapp.generated.resources.folder_name_placeholder
+import foldio.composeapp.generated.resources.move_duplicate_body
+import foldio.composeapp.generated.resources.move_duplicate_keep_both
+import foldio.composeapp.generated.resources.move_duplicate_title
 import foldio.composeapp.generated.resources.move_picker_offline_hint
 import foldio.composeapp.generated.resources.new_folder_title
 import org.jetbrains.compose.resources.stringResource
@@ -171,6 +174,18 @@ fun ItemMovePickerHost(
                 error = state.createFolderError?.asString(),
                 onConfirm = { name -> viewModel.onAction(MovePickerAction.SubmitCreateFolder(name)) },
                 onCancel = { viewModel.onAction(MovePickerAction.DismissCreateFolder) },
+            )
+        }
+
+        // Move name-collision (409 FILE_DUPLICATE_NAME): Keep both / Cancel.
+        state.duplicateName?.let { collidingName ->
+            FoldioDialog(
+                title = stringResource(Res.string.move_duplicate_title),
+                body = stringResource(Res.string.move_duplicate_body, collidingName),
+                confirmText = stringResource(Res.string.move_duplicate_keep_both),
+                cancelText = stringResource(Res.string.cancel_button),
+                onConfirm = { viewModel.onAction(MovePickerAction.ConfirmKeepBoth) },
+                onCancel = { viewModel.onAction(MovePickerAction.DismissDuplicate) },
             )
         }
     }
