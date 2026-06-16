@@ -55,7 +55,9 @@ fun MovePickerDialogHost(
     // refreshes via its action contract.
     ItemMovePickerHost(
         itemId = itemId,
-        onMoved = { onAction(FileBrowserAction.OnMovePickerSucceeded) },
+        onMoved = { folderName ->
+            onAction(FileBrowserAction.OnMovePickerSucceeded(folderName))
+        },
         onDismiss = { onAction(FileBrowserAction.DismissMovePicker) },
     )
 }
@@ -70,7 +72,7 @@ fun MovePickerDialogHost(
 @Composable
 fun ItemMovePickerHost(
     itemId: String,
-    onMoved: () -> Unit,
+    onMoved: (folderName: String) -> Unit,
     onDismiss: () -> Unit,
 ) {
     key(itemId) {
@@ -83,8 +85,8 @@ fun ItemMovePickerHost(
 
         ObserveAsEvents(viewModel.events) { event ->
             when (event) {
-                MovePickerEvent.MoveSucceeded -> {
-                    onMoved()
+                is MovePickerEvent.MoveSucceeded -> {
+                    onMoved(event.folderName)
                 }
                 MovePickerEvent.Cancelled -> {
                     onDismiss()

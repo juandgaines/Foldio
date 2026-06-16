@@ -1167,11 +1167,11 @@ class FileBrowserViewModelTest {
             // Navigate into destination folder (no event).
             viewModel.onAction(FileBrowserAction.NavigateToFolder(destinationFolder))
             // polish-5: paste fires the upfront "Copying…" inflight snackbar
-            // synchronously with the pasteInFlight flag flipping on, then
-            // the terminal success snackbar once copyFile returns.
+            // synchronously with the pasteInFlight flag flipping on. There is
+            // no terminal success snackbar (policy) — the copied row appears in
+            // the pager on its own.
             viewModel.onAction(FileBrowserAction.OnPasteHereClick)
             assertIs<FileBrowserEvent.ShowCopyInflightSnackbar>(awaitItem())
-            assertIs<FileBrowserEvent.ShowCopySuccessSnackbar>(awaitItem())
             expectNoEvents()
         }
 
@@ -1207,11 +1207,10 @@ class FileBrowserViewModelTest {
             viewModel.onAction(FileBrowserAction.OnPasteHereClick)
             // polish-5: inflight snackbar fires AND pasteInFlight flips to
             // true before copyFile returns; the eager state update is what
-            // the screen reads to hide the Paste here pill mid-call.
+            // the screen reads to hide the Paste here pill mid-call. No success
+            // snackbar (policy) — the copied row appears on its own; pasteInFlight
+            // still flips back to false on the success branch.
             assertIs<FileBrowserEvent.ShowCopyInflightSnackbar>(awaitItem())
-            // Terminal: success snackbar replaces the inflight one once
-            // copyFile resolves. pasteInFlight flips back to false here too.
-            assertIs<FileBrowserEvent.ShowCopySuccessSnackbar>(awaitItem())
             expectNoEvents()
         }
 
@@ -1372,9 +1371,9 @@ class FileBrowserViewModelTest {
 
         viewModel.events.test {
             viewModel.onAction(FileBrowserAction.OnPasteHereClick)
-            // polish-5: inflight then terminal success.
+            // polish-5: inflight only — no success snackbar (policy); the copied
+            // row appears in the pager on its own.
             assertIs<FileBrowserEvent.ShowCopyInflightSnackbar>(awaitItem())
-            assertIs<FileBrowserEvent.ShowCopySuccessSnackbar>(awaitItem())
             expectNoEvents()
         }
 

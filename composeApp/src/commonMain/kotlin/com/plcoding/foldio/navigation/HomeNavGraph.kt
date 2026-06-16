@@ -5,8 +5,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
@@ -31,24 +33,19 @@ import foldio.composeapp.generated.resources.files_batch_delete_error_plural
 import foldio.composeapp.generated.resources.files_batch_delete_error_singular
 import foldio.composeapp.generated.resources.files_batch_delete_inflight_plural
 import foldio.composeapp.generated.resources.files_batch_delete_inflight_singular
-import foldio.composeapp.generated.resources.files_batch_delete_success_plural
-import foldio.composeapp.generated.resources.files_batch_delete_success_singular
 import foldio.composeapp.generated.resources.files_batch_move_error_plural
 import foldio.composeapp.generated.resources.files_batch_move_error_singular
 import foldio.composeapp.generated.resources.files_batch_move_inflight_plural
 import foldio.composeapp.generated.resources.files_batch_move_inflight_singular
 import foldio.composeapp.generated.resources.files_batch_move_success
 import foldio.composeapp.generated.resources.file_copy_staged_snackbar
-import foldio.composeapp.generated.resources.file_copy_success
 import foldio.composeapp.generated.resources.file_paste_inflight_snackbar
 import foldio.composeapp.generated.resources.external_download_failed
 import foldio.composeapp.generated.resources.snackbar_available_offline_started
-import foldio.composeapp.generated.resources.home_item_deleted
 import foldio.composeapp.generated.resources.action_retry
 import foldio.composeapp.generated.resources.files_batch_retry
 import foldio.composeapp.generated.resources.snackbar_upload_failed_template
 import foldio.composeapp.generated.resources.snackbar_upload_started_template
-import foldio.composeapp.generated.resources.snackbar_upload_success
 import org.jetbrains.compose.resources.getString
 import com.plcoding.foldio.core.designsystem.components.FoldioSnackbarKind
 import com.plcoding.foldio.core.designsystem.components.FoldioSnackbarVisuals
@@ -83,6 +80,7 @@ import com.plcoding.foldio.auth.domain.BiometricEnrolmentSignal
 import com.plcoding.foldio.core.domain.crypto.EnrolmentKind
 import com.plcoding.foldio.core.domain.crypto.MasterKeyStore
 import com.plcoding.foldio.core.domain.crypto.MasterKeyVault
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import org.koin.compose.koinInject
 import com.plcoding.foldio.downloads.presentation.offline.OfflineFilesEvent
@@ -92,6 +90,34 @@ import com.plcoding.foldio.versioning.presentation.FileVersionsScreenRoot
 import com.plcoding.foldio.versioning.presentation.FileVersionsViewModel
 import org.koin.compose.viewmodel.koinViewModel
 import org.koin.core.parameter.parametersOf
+
+/**
+ * Latest-wins snackbar dispatcher shared by the Home / Files / Recents event
+ * blocks. `SnackbarHostState.showSnackbar()` suspends for the snackbar's full
+ * duration, and `ObserveAsEvents` collects sequentially — so awaiting it inside
+ * the collector serialized a burst of events back-to-back (seconds of bottom
+ * overlay over the FAB). Instead, each call cancels the in-flight snackbar's job
+ * (which dismisses it) and launches the new one, so a burst collapses to the
+ * most recent. [onResult] (if supplied) runs with the [SnackbarResult] when the
+ * snackbar finishes on its own — used by error snackbars to drive Retry; it is
+ * NOT invoked when a newer snackbar cancels this one.
+ */
+@Composable
+private fun rememberSnackbarDispatch(
+    hostState: SnackbarHostState,
+): (FoldioSnackbarVisuals, ((SnackbarResult) -> Unit)?) -> Unit {
+    val scope = rememberCoroutineScope()
+    val jobHolder = remember { mutableStateOf<Job?>(null) }
+    return remember(hostState, scope) {
+        { visuals, onResult ->
+            jobHolder.value?.cancel()
+            jobHolder.value = scope.launch {
+                val result = hostState.showSnackbar(visuals)
+                onResult?.invoke(result)
+            }
+        }
+    }
+}
 
 fun NavGraphBuilder.homeNavGraph(navController: NavController) {
     navigation<HomeGraph>(startDestination = HomeRoute) {
@@ -105,8 +131,9 @@ fun NavGraphBuilder.homeNavGraph(navController: NavController) {
             // Issue #182 — per-row action-sheet outcomes surface as snackbars
             // here (mirrors FileBrowser's snackbarHostState wiring). Home
             // didn't previously expose a snackbar host because no action
-            // dispatched from Home; now Copy / Delete / Download do.
+            // dispatched from Home; now Copy / Move / Download do.
             val snackbarHostState = remember { SnackbarHostState() }
+            val showSnackbar = rememberSnackbarDispatch(snackbarHostState)
 
             ObserveAsEvents(viewModel.events) { event ->
                 when (event) {
@@ -168,13 +195,13 @@ fun NavGraphBuilder.homeNavGraph(navController: NavController) {
                             restoreState = true
                         }
                     }
-                    // Issue #182 — per-row action snackbars (Delete /
-                    // Download / Share-not-yet / Open-in-Files). All short
-                    // duration; failures use Long like FileBrowser.
+                    // Issue #182 — per-row action snackbars. Errors + essential
+                    // info only (delete success dropped — the row disappears on
+                    // its own). Latest-wins dispatch so a burst can't serialize
+                    // and block the UI.
                     // Issue #194 polish-1: stage-time Info snackbar.
                     is HomeEvent.ShowClipboardStagedSnackbar -> {
-                        snackbarHostState.currentSnackbarData?.dismiss()
-                        snackbarHostState.showSnackbar(
+                        showSnackbar(
                             FoldioSnackbarVisuals(
                                 message = getString(
                                     Res.string.file_copy_staged_snackbar,
@@ -183,21 +210,26 @@ fun NavGraphBuilder.homeNavGraph(navController: NavController) {
                                 kind = FoldioSnackbarKind.INFO,
                                 duration = SnackbarDuration.Short,
                             ),
+                            null,
                         )
                     }
-                    HomeEvent.ShowDeleteSuccessSnackbar -> {
-                        snackbarHostState.currentSnackbarData?.dismiss()
-                        snackbarHostState.showSnackbar(
+                    // The one kept "success" — the destination folder isn't on
+                    // screen, so "Moved to X" carries info the list doesn't.
+                    is HomeEvent.ShowMoveSuccessSnackbar -> {
+                        showSnackbar(
                             FoldioSnackbarVisuals(
-                                message = getString(Res.string.home_item_deleted),
-                                kind = FoldioSnackbarKind.SUCCESS,
+                                message = getString(
+                                    Res.string.files_batch_move_success,
+                                    event.folderName,
+                                ),
+                                kind = FoldioSnackbarKind.MOVE,
                                 duration = SnackbarDuration.Short,
                             ),
+                            null,
                         )
                     }
                     is HomeEvent.ShowAvailableOfflineStartedSnackbar -> {
-                        snackbarHostState.currentSnackbarData?.dismiss()
-                        snackbarHostState.showSnackbar(
+                        showSnackbar(
                             FoldioSnackbarVisuals(
                                 message = getString(
                                     Res.string.snackbar_available_offline_started,
@@ -206,14 +238,14 @@ fun NavGraphBuilder.homeNavGraph(navController: NavController) {
                                 kind = FoldioSnackbarKind.INFO,
                                 duration = SnackbarDuration.Short,
                             ),
+                            null,
                         )
                     }
                     is HomeEvent.ShowDownloadFailedSnackbar -> {
                         // W5' preview pivot — mirrors the
                         // `external_download_failed` snackbar from
                         // FileVersionsViewModel for the SAF Download path.
-                        snackbarHostState.currentSnackbarData?.dismiss()
-                        snackbarHostState.showSnackbar(
+                        showSnackbar(
                             FoldioSnackbarVisuals(
                                 message = getString(
                                     Res.string.external_download_failed,
@@ -222,16 +254,17 @@ fun NavGraphBuilder.homeNavGraph(navController: NavController) {
                                 kind = FoldioSnackbarKind.ERROR,
                                 duration = SnackbarDuration.Short,
                             ),
+                            null,
                         )
                     }
                     is HomeEvent.ShowError -> {
-                        snackbarHostState.currentSnackbarData?.dismiss()
-                        snackbarHostState.showSnackbar(
+                        showSnackbar(
                             FoldioSnackbarVisuals(
                                 message = event.message.asStringAsync(),
                                 kind = FoldioSnackbarKind.ERROR,
                                 duration = SnackbarDuration.Long,
                             ),
+                            null,
                         )
                     }
                     is HomeEvent.NavigateToVersions -> {
@@ -260,7 +293,11 @@ fun NavGraphBuilder.homeNavGraph(navController: NavController) {
             if (moveTarget != null && state.showMovePicker) {
                 ItemMovePickerHost(
                     itemId = moveTarget.id,
-                    onMoved = { viewModel.onAction(HomeAction.OnMovePickerResult(moved = true)) },
+                    onMoved = { folderName ->
+                        viewModel.onAction(
+                            HomeAction.OnMovePickerResult(moved = true, folderName = folderName),
+                        )
+                    },
                     onDismiss = { viewModel.onAction(HomeAction.OnMovePickerResult(moved = false)) },
                 )
             }
@@ -273,6 +310,7 @@ fun NavGraphBuilder.homeNavGraph(navController: NavController) {
             // (network gate, sync status, storage usage) on first collection.
             val state by viewModel.state.collectAsStateWithLifecycle()
             val snackbarHostState = remember { SnackbarHostState() }
+            val showSnackbar = rememberSnackbarDispatch(snackbarHostState)
 
             // AC-002-057 / AC-002-063: deep-link into a folder when arriving
             // from a Search result or a Recents entry. Keyed on the id so a
@@ -312,162 +350,167 @@ fun NavGraphBuilder.homeNavGraph(navController: NavController) {
                         )
                     }
                     is FileBrowserEvent.ShowError -> {
-                        // UPG-010-032: error snackbars (delete + move + open-folder
-                        // failures + batch SSE failures) display for 10 s so the
-                        // user has time to read recovery details. Material 3
-                        // `SnackbarDuration.Long` is the 10 s preset; success
-                        // snackbars keep the default Short (4 s) convention.
-                        snackbarHostState.currentSnackbarData?.dismiss()
-                        snackbarHostState.showSnackbar(
-                            message = event.message.asStringAsync(),
-                            duration = SnackbarDuration.Long,
+                        // Errors display for 10 s (Long) so the user can read
+                        // recovery details. ERROR kind (red glyph) per Figma;
+                        // latest-wins so a burst can't serialize over the FAB.
+                        showSnackbar(
+                            FoldioSnackbarVisuals(
+                                message = event.message.asStringAsync(),
+                                kind = FoldioSnackbarKind.ERROR,
+                                duration = SnackbarDuration.Long,
+                            ),
+                            null,
                         )
                     }
-                    // UPG-010 E-flow-1: batch-outcome snackbars. The screen-level
-                    // SnackbarHost shows the string via Material3 default rendering
-                    // today; a follow-up will route these through `FoldioSnackbar`
-                    // Kind=Success/Error/Move once the host supports the custom
-                    // snackbar slot. For now we surface localized copy so the
-                    // user gets the correct outcome message and ACs UPG-010-015 /
-                    // UPG-010-026 are observable in code.
-                    is FileBrowserEvent.ShowDeleteSuccessSnackbar -> {
-                        snackbarHostState.currentSnackbarData?.dismiss()
-                        val resId = if (event.deletedCount == 1) {
-                            Res.string.files_batch_delete_success_singular
-                        } else {
-                            Res.string.files_batch_delete_success_plural
-                        }
-                        snackbarHostState.showSnackbar(
-                            getString(resId, event.deletedCount),
-                        )
-                    }
-                    is FileBrowserEvent.ShowDeleteErrorSnackbar -> {
-                        snackbarHostState.currentSnackbarData?.dismiss()
-                        val resId = if (event.failedCount == 1) {
-                            Res.string.files_batch_delete_error_singular
-                        } else {
-                            Res.string.files_batch_delete_error_plural
-                        }
-                        val result = snackbarHostState.showSnackbar(
-                            message = getString(resId, event.failedCount),
-                            actionLabel = getString(Res.string.files_batch_retry),
-                            withDismissAction = true,
-                            duration = SnackbarDuration.Long,
-                        )
-                        if (result == SnackbarResult.ActionPerformed) {
-                            viewModel.onAction(
-                                FileBrowserAction.RetryBatchDelete(event.retryIds),
-                            )
-                        } else {
-                            viewModel.onAction(FileBrowserAction.DismissErrorSnackbar)
-                        }
-                    }
-                    is FileBrowserEvent.ShowMoveSuccessSnackbar -> {
-                        snackbarHostState.currentSnackbarData?.dismiss()
-                        snackbarHostState.showSnackbar(
-                            getString(Res.string.files_batch_move_success, event.folderName),
-                        )
-                    }
-                    is FileBrowserEvent.ShowMoveErrorSnackbar -> {
-                        snackbarHostState.currentSnackbarData?.dismiss()
-                        val resId = if (event.failedCount == 1) {
-                            Res.string.files_batch_move_error_singular
-                        } else {
-                            Res.string.files_batch_move_error_plural
-                        }
-                        val result = snackbarHostState.showSnackbar(
-                            message = getString(resId, event.failedCount),
-                            actionLabel = getString(Res.string.files_batch_retry),
-                            withDismissAction = true,
-                            duration = SnackbarDuration.Long,
-                        )
-                        if (result == SnackbarResult.ActionPerformed) {
-                            viewModel.onAction(
-                                FileBrowserAction.RetryBatchMove(
-                                    itemIds = event.retryIds,
-                                    targetParentId = event.targetParentId,
-                                ),
-                            )
-                        } else {
-                            viewModel.onAction(FileBrowserAction.DismissErrorSnackbar)
-                        }
-                    }
+                    // Batch delete: in-flight INFO only. There is no success
+                    // snackbar (policy) — the list emptying via SSE ITEM_DELETED
+                    // is the success signal.
                     is FileBrowserEvent.ShowDeleteInflightSnackbar -> {
-                        // Optimistic in-flight snackbar; auto-dismisses. The
-                        // list emptying via SSE ITEM_DELETED is the
-                        // completion signal — no second snackbar.
-                        snackbarHostState.currentSnackbarData?.dismiss()
                         val resId = if (event.count == 1) {
                             Res.string.files_batch_delete_inflight_singular
                         } else {
                             Res.string.files_batch_delete_inflight_plural
                         }
-                        snackbarHostState.showSnackbar(
-                            message = if (event.count == 1) {
-                                getString(resId)
+                        showSnackbar(
+                            FoldioSnackbarVisuals(
+                                message = if (event.count == 1) {
+                                    getString(resId)
+                                } else {
+                                    getString(resId, event.count)
+                                },
+                                kind = FoldioSnackbarKind.INFO,
+                                duration = SnackbarDuration.Short,
+                            ),
+                            null,
+                        )
+                    }
+                    is FileBrowserEvent.ShowDeleteErrorSnackbar -> {
+                        val resId = if (event.failedCount == 1) {
+                            Res.string.files_batch_delete_error_singular
+                        } else {
+                            Res.string.files_batch_delete_error_plural
+                        }
+                        showSnackbar(
+                            FoldioSnackbarVisuals(
+                                message = getString(resId, event.failedCount),
+                                kind = FoldioSnackbarKind.ERROR,
+                                actionLabel = getString(Res.string.files_batch_retry),
+                                withDismissAction = true,
+                                duration = SnackbarDuration.Long,
+                            ),
+                        ) { result ->
+                            if (result == SnackbarResult.ActionPerformed) {
+                                viewModel.onAction(
+                                    FileBrowserAction.RetryBatchDelete(event.retryIds),
+                                )
                             } else {
-                                getString(resId, event.count)
-                            },
-                            duration = SnackbarDuration.Short,
+                                viewModel.onAction(FileBrowserAction.DismissErrorSnackbar)
+                            }
+                        }
+                    }
+                    // The one kept "success": the destination folder isn't on
+                    // screen, so "Moved to X" carries info the list doesn't.
+                    is FileBrowserEvent.ShowMoveSuccessSnackbar -> {
+                        showSnackbar(
+                            FoldioSnackbarVisuals(
+                                message = getString(
+                                    Res.string.files_batch_move_success,
+                                    event.folderName,
+                                ),
+                                kind = FoldioSnackbarKind.MOVE,
+                                duration = SnackbarDuration.Short,
+                            ),
+                            null,
                         )
                     }
                     is FileBrowserEvent.ShowMoveInflightSnackbar -> {
-                        snackbarHostState.currentSnackbarData?.dismiss()
                         val resId = if (event.count == 1) {
                             Res.string.files_batch_move_inflight_singular
                         } else {
                             Res.string.files_batch_move_inflight_plural
                         }
                         val targetName = event.targetFolderName.asStringAsync()
-                        snackbarHostState.showSnackbar(
-                            message = if (event.count == 1) {
-                                getString(resId, targetName)
+                        showSnackbar(
+                            FoldioSnackbarVisuals(
+                                message = if (event.count == 1) {
+                                    getString(resId, targetName)
+                                } else {
+                                    getString(resId, event.count, targetName)
+                                },
+                                kind = FoldioSnackbarKind.MOVE,
+                                duration = SnackbarDuration.Short,
+                            ),
+                            null,
+                        )
+                    }
+                    is FileBrowserEvent.ShowMoveErrorSnackbar -> {
+                        val resId = if (event.failedCount == 1) {
+                            Res.string.files_batch_move_error_singular
+                        } else {
+                            Res.string.files_batch_move_error_plural
+                        }
+                        showSnackbar(
+                            FoldioSnackbarVisuals(
+                                message = getString(resId, event.failedCount),
+                                kind = FoldioSnackbarKind.ERROR,
+                                actionLabel = getString(Res.string.files_batch_retry),
+                                withDismissAction = true,
+                                duration = SnackbarDuration.Long,
+                            ),
+                        ) { result ->
+                            if (result == SnackbarResult.ActionPerformed) {
+                                viewModel.onAction(
+                                    FileBrowserAction.RetryBatchMove(
+                                        itemIds = event.retryIds,
+                                        targetParentId = event.targetParentId,
+                                    ),
+                                )
                             } else {
-                                getString(resId, event.count, targetName)
-                            },
-                            duration = SnackbarDuration.Short,
-                        )
+                                viewModel.onAction(FileBrowserAction.DismissErrorSnackbar)
+                            }
+                        }
                     }
-                    // Issue #149: file copy (200 sync) — success snackbar
-                    // ("Copy created"). Short duration; the new row is already
-                    // visible in the pager (FileRepositoryImpl upserts Room
-                    // before returning).
-                    FileBrowserEvent.ShowCopySuccessSnackbar -> {
-                        snackbarHostState.currentSnackbarData?.dismiss()
-                        snackbarHostState.showSnackbar(
-                            message = getString(Res.string.file_copy_success),
-                            duration = SnackbarDuration.Short,
-                        )
-                    }
-                    // Issue #194 polish-5 — generic inflight "Copying…"
-                    // snackbar fired by [FileBrowserViewModel.onPasteHereClick]
-                    // the moment the user taps Paste here. Replaces the old
-                    // folder-only "Copying folder…" copy — the inflight
-                    // surface is now identical for file (200 sync) and
-                    // folder (202 async) sources. Once the operation
-                    // terminates, the file path's success/failure snackbar
-                    // replaces this one; the folder path's progress is
-                    // surfaced separately in the Sync feed via
-                    // `operationType="COPY"` SSE events.
+                    // Issue #194 polish-5 — generic in-flight "Copying…" fired
+                    // when the user taps Paste here. For a file (200 sync) the
+                    // copied row then appears on its own (no success snackbar);
+                    // for a folder (202 async) the Sync feed surfaces progress.
                     FileBrowserEvent.ShowCopyInflightSnackbar -> {
-                        snackbarHostState.currentSnackbarData?.dismiss()
-                        snackbarHostState.showSnackbar(
-                            message = getString(Res.string.file_paste_inflight_snackbar),
-                            duration = SnackbarDuration.Short,
+                        showSnackbar(
+                            FoldioSnackbarVisuals(
+                                message = getString(Res.string.file_paste_inflight_snackbar),
+                                kind = FoldioSnackbarKind.INFO,
+                                duration = SnackbarDuration.Short,
+                            ),
+                            null,
                         )
                     }
                     // Issue #194 polish-1: stage-time Info snackbar fired the
-                    // moment the user taps Copy on a Files row. Confirms the
-                    // clipboard is armed before the user navigates to the
-                    // destination folder + taps Paste here.
+                    // moment the user taps Copy on a Files row.
                     is FileBrowserEvent.ShowClipboardStagedSnackbar -> {
-                        snackbarHostState.currentSnackbarData?.dismiss()
-                        snackbarHostState.showSnackbar(
-                            message = getString(
-                                Res.string.file_copy_staged_snackbar,
-                                event.displayName,
+                        showSnackbar(
+                            FoldioSnackbarVisuals(
+                                message = getString(
+                                    Res.string.file_copy_staged_snackbar,
+                                    event.displayName,
+                                ),
+                                kind = FoldioSnackbarKind.INFO,
+                                duration = SnackbarDuration.Short,
                             ),
-                            duration = SnackbarDuration.Short,
+                            null,
+                        )
+                    }
+                    // Available-offline pin queued (parity with Home/Recents).
+                    is FileBrowserEvent.ShowAvailableOfflineStartedSnackbar -> {
+                        showSnackbar(
+                            FoldioSnackbarVisuals(
+                                message = getString(
+                                    Res.string.snackbar_available_offline_started,
+                                    event.displayName,
+                                ),
+                                kind = FoldioSnackbarKind.INFO,
+                                duration = SnackbarDuration.Short,
+                            ),
+                            null,
                         )
                     }
                 }
@@ -516,12 +559,11 @@ fun NavGraphBuilder.homeNavGraph(navController: NavController) {
                         pickerLauncher.launch()
                     }
                     is FileBrowserUploadEvent.UploadStarted -> {
-                        // R5.2a: terminal-state snackbars only at this PR; this
-                        // transient "Uploading…" snackbar is the user's only cue
-                        // that work started. R5.2b/c will replace it with a true
-                        // progress indicator (linear progress bar / notification).
-                        snackbarHostState.currentSnackbarData?.dismiss()
-                        snackbarHostState.showSnackbar(
+                        // Single-file uploads only (batch progress is owned by
+                        // the global ops pill). The transient "Uploading…" cue
+                        // is the user's only signal that work started; there is
+                        // no success snackbar — the row appears on completion.
+                        showSnackbar(
                             FoldioSnackbarVisuals(
                                 message = getString(
                                     Res.string.snackbar_upload_started_template,
@@ -530,33 +572,25 @@ fun NavGraphBuilder.homeNavGraph(navController: NavController) {
                                 kind = FoldioSnackbarKind.INFO,
                                 duration = SnackbarDuration.Short,
                             ),
-                        )
-                    }
-                    is FileBrowserUploadEvent.UploadCompleted -> {
-                        snackbarHostState.currentSnackbarData?.dismiss()
-                        snackbarHostState.showSnackbar(
-                            FoldioSnackbarVisuals(
-                                message = getString(Res.string.snackbar_upload_success),
-                                kind = FoldioSnackbarKind.SUCCESS,
-                            ),
+                            null,
                         )
                     }
                     is FileBrowserUploadEvent.UploadFailed -> {
-                        snackbarHostState.currentSnackbarData?.dismiss()
                         val body = getString(
                             Res.string.snackbar_upload_failed_template,
                             event.reason.asStringAsync(),
                         )
-                        val result = snackbarHostState.showSnackbar(
+                        showSnackbar(
                             FoldioSnackbarVisuals(
                                 message = body,
                                 kind = FoldioSnackbarKind.ERROR,
                                 actionLabel = getString(Res.string.action_retry),
                                 duration = SnackbarDuration.Long,
                             ),
-                        )
-                        if (result == SnackbarResult.ActionPerformed) {
-                            viewModel.onAction(FileBrowserAction.RetryUpload)
+                        ) { result ->
+                            if (result == SnackbarResult.ActionPerformed) {
+                                viewModel.onAction(FileBrowserAction.RetryUpload)
+                            }
                         }
                     }
                 }
@@ -608,6 +642,7 @@ fun NavGraphBuilder.homeNavGraph(navController: NavController) {
             // Issue #182 — per-row action-sheet outcomes surface as snackbars
             // (mirrors the Home wiring).
             val snackbarHostState = remember { SnackbarHostState() }
+            val showSnackbar = rememberSnackbarDispatch(snackbarHostState)
 
             LaunchedEffect(Unit) { viewModel.onStart() }
 
@@ -632,10 +667,11 @@ fun NavGraphBuilder.homeNavGraph(navController: NavController) {
                         }
                     }
                     // Issue #182 — per-row action snackbars (same shapes as Home).
+                    // Errors + essential info only (delete success dropped — the
+                    // row disappears on its own). Latest-wins dispatch.
                     // Issue #194 polish-1: stage-time Info snackbar.
                     is RecentsEvent.ShowClipboardStagedSnackbar -> {
-                        snackbarHostState.currentSnackbarData?.dismiss()
-                        snackbarHostState.showSnackbar(
+                        showSnackbar(
                             FoldioSnackbarVisuals(
                                 message = getString(
                                     Res.string.file_copy_staged_snackbar,
@@ -644,21 +680,25 @@ fun NavGraphBuilder.homeNavGraph(navController: NavController) {
                                 kind = FoldioSnackbarKind.INFO,
                                 duration = SnackbarDuration.Short,
                             ),
+                            null,
                         )
                     }
-                    RecentsEvent.ShowDeleteSuccessSnackbar -> {
-                        snackbarHostState.currentSnackbarData?.dismiss()
-                        snackbarHostState.showSnackbar(
+                    // The one kept "success" — destination folder isn't on screen.
+                    is RecentsEvent.ShowMoveSuccessSnackbar -> {
+                        showSnackbar(
                             FoldioSnackbarVisuals(
-                                message = getString(Res.string.home_item_deleted),
-                                kind = FoldioSnackbarKind.SUCCESS,
+                                message = getString(
+                                    Res.string.files_batch_move_success,
+                                    event.folderName,
+                                ),
+                                kind = FoldioSnackbarKind.MOVE,
                                 duration = SnackbarDuration.Short,
                             ),
+                            null,
                         )
                     }
                     is RecentsEvent.ShowAvailableOfflineStartedSnackbar -> {
-                        snackbarHostState.currentSnackbarData?.dismiss()
-                        snackbarHostState.showSnackbar(
+                        showSnackbar(
                             FoldioSnackbarVisuals(
                                 message = getString(
                                     Res.string.snackbar_available_offline_started,
@@ -667,11 +707,11 @@ fun NavGraphBuilder.homeNavGraph(navController: NavController) {
                                 kind = FoldioSnackbarKind.INFO,
                                 duration = SnackbarDuration.Short,
                             ),
+                            null,
                         )
                     }
                     is RecentsEvent.ShowDownloadFailedSnackbar -> {
-                        snackbarHostState.currentSnackbarData?.dismiss()
-                        snackbarHostState.showSnackbar(
+                        showSnackbar(
                             FoldioSnackbarVisuals(
                                 message = getString(
                                     Res.string.external_download_failed,
@@ -680,16 +720,17 @@ fun NavGraphBuilder.homeNavGraph(navController: NavController) {
                                 kind = FoldioSnackbarKind.ERROR,
                                 duration = SnackbarDuration.Short,
                             ),
+                            null,
                         )
                     }
                     is RecentsEvent.ShowError -> {
-                        snackbarHostState.currentSnackbarData?.dismiss()
-                        snackbarHostState.showSnackbar(
+                        showSnackbar(
                             FoldioSnackbarVisuals(
                                 message = event.message.asStringAsync(),
                                 kind = FoldioSnackbarKind.ERROR,
                                 duration = SnackbarDuration.Long,
                             ),
+                            null,
                         )
                     }
                     is RecentsEvent.NavigateToVersions -> {
@@ -718,7 +759,11 @@ fun NavGraphBuilder.homeNavGraph(navController: NavController) {
             if (recentsMoveTarget != null && state.showMovePicker) {
                 ItemMovePickerHost(
                     itemId = recentsMoveTarget.id,
-                    onMoved = { viewModel.onAction(RecentsAction.OnMovePickerResult(moved = true)) },
+                    onMoved = { folderName ->
+                        viewModel.onAction(
+                            RecentsAction.OnMovePickerResult(moved = true, folderName = folderName),
+                        )
+                    },
                     onDismiss = { viewModel.onAction(RecentsAction.OnMovePickerResult(moved = false)) },
                 )
             }

@@ -19,7 +19,12 @@ sealed interface RecentsEvent {
      * Files yet.
      */
     data class ShowClipboardStagedSnackbar(val displayName: String) : RecentsEvent
-    data object ShowDeleteSuccessSnackbar : RecentsEvent
+    /**
+     * Move succeeded — the one kept "success" snackbar ("Moved to X"). The
+     * destination folder isn't on screen. Delete success was dropped (the row
+     * disappears on its own).
+     */
+    data class ShowMoveSuccessSnackbar(val folderName: String) : RecentsEvent
     /**
      * W5' preview pivot — emitted by [OnItemAvailableOfflineClick]. Renamed
      * from `ShowDownloadStartedSnackbar` (the old kebab Download semantic
