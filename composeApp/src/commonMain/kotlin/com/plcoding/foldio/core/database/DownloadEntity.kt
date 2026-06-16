@@ -64,6 +64,14 @@ import androidx.room.PrimaryKey
  *    COMPLETED / FAILED rows and any pre-v14 row (the v13→v14 migration adds the
  *    column nullable, no default). The partial bytes themselves live on disk via
  *    `DownloadCacheStore.appendPartial`; this column only records where.
+ *  - `versionNumber` — monotonic display number (1, 2, 3, …) of the cached
+ *    `versionId`, surfaced as the `· v{N} ·` segment in the Offline Files row
+ *    (#162 Unit 4). Best-effort: resolved from the `versions` cache at the
+ *    COMPLETED transition (`VersionDao.getById(versionId).versionNumber`) and
+ *    null when that version was never cached (e.g. a pin elevated from the warm
+ *    edit cache before the version list was fetched) or for any pre-v17 row (the
+ *    v16→v17 migration adds the column nullable, no default). Null renders the
+ *    row without the version segment — never blocks the download.
  *
  * The whole `FoldioDatabase` is SQLCipher-encrypted at rest (see
  * `DatabaseFactory.android.kt` / `.ios.kt`), so these file names / structure
@@ -89,4 +97,5 @@ data class DownloadEntity(
     val errorReason: String?,
     val wrappedDek: String,
     val partialPath: String? = null,
+    val versionNumber: Int? = null,
 )

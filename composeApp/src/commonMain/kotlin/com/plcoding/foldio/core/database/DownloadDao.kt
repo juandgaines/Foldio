@@ -51,6 +51,21 @@ interface DownloadDao {
     suspend fun touchLastAccessed(fileId: String, timestamp: Long)
 
     /**
+     * Sum of plaintext sizes across all COMPLETED downloads — the bytes the
+     * Offline Files screen manages. Drives the Settings → Storage "Manage
+     * offline files" trailing value (Unit 2 / issue #162,
+     * `DeviceStorageReport.manageOfflineBytes`).
+     *
+     * Filters on `COMPLETED` because only completed rows have a cached envelope
+     * on disk; in-flight rows have `sizeBytes = NULL`. `COALESCE(..., 0)` so an
+     * empty table returns `0`, not `NULL`. The literal `'COMPLETED'` matches
+     * [com.plcoding.foldio.downloads.domain.DownloadState.COMPLETED] stored as
+     * its enum `name` (see [DownloadEntity.state]).
+     */
+    @Query("SELECT COALESCE(SUM(sizeBytes), 0) FROM downloads WHERE state = 'COMPLETED'")
+    suspend fun completedSizeBytes(): Long
+
+    /**
      * Updates [DownloadEntity.displayName] if a row exists for [fileId],
      * no-op otherwise. Called by `DownloadsAligner` from the SSE
      * `ITEM_UPDATED` handler so the Offline Files list reflects renames

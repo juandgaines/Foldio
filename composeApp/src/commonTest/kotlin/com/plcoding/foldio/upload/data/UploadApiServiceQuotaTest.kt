@@ -159,6 +159,49 @@ class UploadApiServiceQuotaTest {
     }
 
     @Test
+    fun `409 FILE_DUPLICATE_NAME parses the existing-file details`() = runTest {
+        val service = serviceReturning(
+            HttpStatusCode.Conflict,
+            """
+            {
+              "code": "FILE_DUPLICATE_NAME",
+              "message": "A file with this name already exists",
+              "details": {
+                "existingFileId": "file-abc",
+                "existingName": "report.pdf",
+                "currentVersionId": "ver-123",
+                "size": 52428800
+              }
+            }
+            """.trimIndent(),
+        )
+
+        val result = service.initiate(request)
+
+        assertTrue(result is Result.Failure, "expected failure, got $result")
+        val error = result.error
+        assertTrue(error is UploadErrorCode.DuplicateName, "expected DuplicateName, got $error")
+        assertEquals("file-abc", error.existingFileId)
+        assertEquals("report.pdf", error.existingName)
+        assertEquals("ver-123", error.currentVersionId)
+        assertEquals(52428800, error.sizeBytes)
+    }
+
+    @Test
+    fun `409 FILE_DUPLICATE_NAME without existingFileId falls back to generic conflict`() = runTest {
+        val service = serviceReturning(
+            HttpStatusCode.Conflict,
+            """{"code":"FILE_DUPLICATE_NAME","message":"dup","details":null}""",
+        )
+
+        val result = service.initiate(request)
+
+        assertTrue(result is Result.Failure)
+        // No existingFileId → can't drive the dialog → generic CONFLICT, not DuplicateName.
+        assertTrue(result.error !is UploadErrorCode.DuplicateName, "got ${result.error}")
+    }
+
+    @Test
     fun `GET uploads decodes array including null deviceName and parentId`() = runTest {
         val service = serviceReturning(
             HttpStatusCode.OK,

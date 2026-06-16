@@ -86,12 +86,15 @@ class FileBrowserViewModelUpg010Test {
         uploadProgressObserver = uploadProgressObserver.asObserver(),
         batchUploadAggregator = BatchUploadAggregator(),
         downloadRepository = FakeDownloadRepository(),
+        versionRepository = com.plcoding.foldio.versioning.presentation.fakes.FakeVersionRepository(),
         externalEditor = FakeExternalEditor(),
         copyClipboard = com.plcoding.foldio.filemanagement.domain.clipboard.InMemoryCopyClipboard(),
         chooserActivityCoordinator = com.plcoding.foldio.auth.domain.ChooserActivityCoordinator(),
         conflictRepository = com.plcoding.foldio.conflicts.presentation.fakes.FakeConflictRepository(),
         settingsPreferences = com.plcoding.foldio.settings.fakes.FakeSettingsPreferences(),
         quotaRecoverySignal = com.plcoding.foldio.quotarecovery.presentation.QuotaRecoverySignal(),
+            fileContentResolver = FakeFileContentResolver(),
+            masterKeyVault = com.plcoding.foldio.auth.test.FakeMasterKeyVault(initial = com.plcoding.foldio.core.domain.crypto.MasterKey(ByteArray(com.plcoding.foldio.core.domain.crypto.MasterKey.BYTES) { 1 })),
     )
 
     // -------------------------------------------------------------------------
@@ -311,7 +314,7 @@ class FileBrowserViewModelUpg010Test {
     }
 
     @Test
-    fun `ConfirmBatchDelete success clears selection emits success snackbar and refresh`() = runTest {
+    fun `ConfirmBatchDelete success clears selection emits in-flight snackbar`() = runTest {
         val repository = Upg010FakeFileRepository().apply {
             nextBatchDeleteResult = Result.Success(Unit)
         }
@@ -334,11 +337,15 @@ class FileBrowserViewModelUpg010Test {
         assertTrue(state.selectedIds.isEmpty())
         assertTrue(state.batchDeleteRetryIds.isEmpty())
 
-        val successSnackbar = emittedEvents.filterIsInstance<FileBrowserEvent.ShowDeleteSuccessSnackbar>()
-        assertEquals(1, successSnackbar.size, "must emit one Kind=Success snackbar")
-        assertEquals(3, successSnackbar.single().deletedCount)
-
-        assertEquals(1, emittedRefresh.size, "must emit one refresh signal")
+        // Async batch delete: optimistic in-flight snackbar (no success snackbar
+        // — the list empties via SSE ITEM_DELETED, which also drives refresh).
+        val inflight = emittedEvents.filterIsInstance<FileBrowserEvent.ShowDeleteInflightSnackbar>()
+        assertEquals(1, inflight.size, "must emit one in-flight snackbar")
+        assertEquals(3, inflight.single().count)
+        assertTrue(
+            emittedEvents.none { it is FileBrowserEvent.ShowError },
+            "successful enqueue must not emit an error",
+        )
 
         eventJob.cancel()
         refreshJob.cancel()
@@ -696,10 +703,10 @@ class FileBrowserViewModelUpg010Test {
         assertTrue(state.selectedIds.isEmpty())
         assertTrue(state.batchDeleteRetryIds.isEmpty())
 
-        val success = emittedEvents.filterIsInstance<FileBrowserEvent.ShowDeleteSuccessSnackbar>()
-        assertEquals(1, success.size)
-        assertEquals(3, success.single().deletedCount)
-        assertEquals(1, emittedRefresh.size)
+        val inflight = emittedEvents.filterIsInstance<FileBrowserEvent.ShowDeleteInflightSnackbar>()
+        assertEquals(1, inflight.size)
+        assertEquals(3, inflight.single().count)
+        assertTrue(emittedEvents.none { it is FileBrowserEvent.ShowError })
 
         eventJob.cancel()
         refreshJob.cancel()

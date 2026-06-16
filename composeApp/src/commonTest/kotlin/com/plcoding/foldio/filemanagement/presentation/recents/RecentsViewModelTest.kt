@@ -85,6 +85,7 @@ class RecentsViewModelTest {
             fileRepository = repository,
             networkObserver = networkObserver,
             downloadRepository = downloadRepository,
+            versionRepository = com.plcoding.foldio.versioning.presentation.fakes.FakeVersionRepository(),
             copyClipboard = copyClipboard,
             externalEditor = externalEditor,
             conflictRepository = com.plcoding.foldio.conflicts.presentation.fakes.FakeConflictRepository(),
@@ -126,6 +127,7 @@ class RecentsViewModelTest {
             fileRepository = RecordingFileRepository(),
             networkObserver = FakeNetworkObserver(initial = true),
             downloadRepository = FakeDownloadRepositoryForRecents(),
+            versionRepository = com.plcoding.foldio.versioning.presentation.fakes.FakeVersionRepository(),
             copyClipboard = com.plcoding.foldio.filemanagement.domain.clipboard.InMemoryCopyClipboard(),
             externalEditor = fakeEditor,
             conflictRepository = com.plcoding.foldio.conflicts.presentation.fakes.FakeConflictRepository(),
@@ -158,6 +160,7 @@ class RecentsViewModelTest {
             fileRepository = RecordingFileRepository(),
             networkObserver = FakeNetworkObserver(initial = true),
             downloadRepository = FakeDownloadRepositoryForRecents(),
+            versionRepository = com.plcoding.foldio.versioning.presentation.fakes.FakeVersionRepository(),
             copyClipboard = com.plcoding.foldio.filemanagement.domain.clipboard.InMemoryCopyClipboard(),
             externalEditor = fakeEditor,
             conflictRepository = com.plcoding.foldio.conflicts.presentation.fakes.FakeConflictRepository(),
@@ -282,38 +285,52 @@ class RecentsViewModelTest {
     }
 
     @Test
-    fun `ConfirmDelete on Success emits ShowDeleteSuccessSnackbar`() = runTest(dispatcher) {
+    fun `ConfirmDelete on Success emits no snackbar - row disappears`() = runTest(dispatcher) {
         val item = sampleItem(id = "i1", parentId = "p1")
         val repo = RecordingFileRepository().apply {
             deleteResult = Result.Success(Unit)
         }
         val (vm, _, _) = viewModel(repository = repo)
 
-        val eventDeferred = launch {
-            val event = vm.events.first()
-            assertEquals(RecentsEvent.ShowDeleteSuccessSnackbar, event)
-        }
+        val events = mutableListOf<RecentsEvent>()
+        val eventJob = launch { vm.events.collect { events.add(it) } }
         vm.onAction(RecentsAction.ConfirmDelete(item))
         dispatcher.scheduler.advanceUntilIdle()
-        eventDeferred.join()
 
         assertEquals(1, repo.deleteCallCount)
         assertEquals(item.id, repo.lastDeleteId)
+        // Policy: delete success is silent — the row disappears on refresh.
+        assertTrue(events.isEmpty(), "delete success must not emit a snackbar")
+        eventJob.cancel()
     }
 
     @Test
-    fun `ConfirmDelete on NOT_FOUND is treated as success`() = runTest(dispatcher) {
+    fun `ConfirmDelete on NOT_FOUND is treated as success - no snackbar`() = runTest(dispatcher) {
         val item = sampleItem(id = "i1", parentId = "p1")
         val repo = RecordingFileRepository().apply {
             deleteResult = Result.Failure(DataError.Remote.NOT_FOUND)
         }
         val (vm, _, _) = viewModel(repository = repo)
 
+        val events = mutableListOf<RecentsEvent>()
+        val eventJob = launch { vm.events.collect { events.add(it) } }
+        vm.onAction(RecentsAction.ConfirmDelete(item))
+        dispatcher.scheduler.advanceUntilIdle()
+
+        assertTrue(events.isEmpty(), "NOT_FOUND delete must not emit a snackbar")
+        eventJob.cancel()
+    }
+
+    @Test
+    fun `OnMovePickerResult moved emits ShowMoveSuccessSnackbar`() = runTest(dispatcher) {
+        val repo = RecordingFileRepository()
+        val (vm, _, _) = viewModel(repository = repo)
+
         val eventDeferred = launch {
             val event = vm.events.first()
-            assertEquals(RecentsEvent.ShowDeleteSuccessSnackbar, event)
+            assertEquals(RecentsEvent.ShowMoveSuccessSnackbar("Documents"), event)
         }
-        vm.onAction(RecentsAction.ConfirmDelete(item))
+        vm.onAction(RecentsAction.OnMovePickerResult(moved = true, folderName = "Documents"))
         dispatcher.scheduler.advanceUntilIdle()
         eventDeferred.join()
     }
@@ -632,6 +649,7 @@ internal class FakeDownloadRepositoryForRecents(
         fileId: String,
         versionId: String,
         displayName: String,
+        versionNumber: Int?,
     ): Result<Unit, DataError> {
         queueCallCount += 1
         lastQueuedFileId = fileId

@@ -1,0 +1,40 @@
+Figma get_design_context for node 2730:14321 (device-storage-card), fileKey p3GmbWG5ZFgHFM4BzXHzCw.
+Captured by team-lead (designer subagent had no Figma MCP access). React+Tailwind reference — convert to Compose.
+
+Card: flex col, gap 12, items start, px 16 / py 14, width 358.
+
+HEADER (row, gap 12, items center):
+- Icon frame h24, centered: Material Icons "storage", size 22px, color #a8a8b3
+- Text column (gap 2):
+  - "Device storage" — Inter SemiBold 13px, #f2f2f4
+  - "Physical storage on this device" — Inter Regular 11px, #7c7c84
+
+TITLE LINE:
+- "43.1 GB of 128 GB used" — Inter SemiBold 14px, #f2f2f4, full width
+
+SEGMENTED BAR (segbar): bg #2a2a32, h 8, rounded 4, gap 2 between segments, full width, overflow clip
+  - segment "Other apps": bg #64748b, h8, w96 (proportional)
+  - segment "Foldio": bg #4f8ef7, h8, w11
+  - segment "Foldio cache": bg #f5a623, h8, w5
+  - segment "Free": bg #2a2a32 (= track color, i.e. the empty remainder), flex-1
+  NOTE: widths are proportional to bytes; the "Free" portion renders as the bare track (#2a2a32), not a filled segment.
+
+LEGEND (col, gap 10): each legend-row = row gap 8, h20, items center:
+  - dot: size 8, rounded 2
+  - label: Inter Regular 13px #f2f2f4 (flex-1)
+  - value: Inter SemiBold 13px #f2f2f4, right-aligned
+  Rows:
+  - dot #64748b · "Other apps" · "38.1 GB"
+  - dot #4f8ef7 · "Foldio" · "4.2 GB"
+  - dot #f5a623 · "Foldio cache" · "820 MB"
+  - dot #5b5b66 · "Free" · "84.9 GB"   (legend dot is #5b5b66 even though the bar's free remainder is the #2a2a32 track)
+
+COLOR TOKEN MAPPING (suggest for Compose; confirm against ds-components-inventory.md):
+  #64748b slate  -> Other apps (neutral/onSurfaceVariant-ish)
+  #4f8ef7 blue   -> Foldio (primary)
+  #f5a623 amber  -> Foldio cache (extended warning)
+  #5b5b66 grey   -> Free legend dot (outline/neutral)
+  #2a2a32        -> segbar track / Free remainder (surfaceVariant/surfaceElevated)
+  #f2f2f4        -> primary text (onSurface)
+  #7c7c84        -> secondary text (onSurfaceVariant)
+  #a8a8b3        -> header icon tint

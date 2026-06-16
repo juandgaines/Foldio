@@ -25,12 +25,17 @@ sealed interface FileBrowserEvent {
 
     // UPG-010 E-flow-1: batch-outcome snackbars
 
+    // Post-delete success snackbar dropped (policy: errors + essential-info
+    // only) — the list emptying via SSE ITEM_DELETED is the success signal.
+    // Batch delete now only surfaces the in-flight [ShowDeleteInflightSnackbar]
+    // and, on enqueue failure, [ShowDeleteErrorSnackbar] + Retry.
+
     /**
-     * UPG-010-015: post-delete `FoldioSnackbar(Kind=Success)` — "N items
-     * deleted". No Undo action (deferred per GAP-010-002 — backend has no
-     * soft-delete/restore endpoint).
+     * Available-offline pin queued (parity with Home / Recents). The Sync feed
+     * surfaces progress; this is the immediate "Downloading … for offline"
+     * acknowledgement. `Kind=Info`, short.
      */
-    data class ShowDeleteSuccessSnackbar(val deletedCount: Int) : FileBrowserEvent
+    data class ShowAvailableOfflineStartedSnackbar(val displayName: String) : FileBrowserEvent
 
     /**
      * UPG-010-016/029: post-delete `FoldioSnackbar(Kind=Error)` + Retry. Carries
@@ -90,16 +95,11 @@ sealed interface FileBrowserEvent {
         val itemName: String,
     ) : FileBrowserEvent
 
-    /**
-     * Issue #149 — file-copy success (`POST /files/{sourceFileId}/copy` → 200
-     * sync). Fired the moment the repository returns
-     * [com.plcoding.foldio.filemanagement.domain.CopyOutcome.SyncFileCopy]; the
-     * new item is already upserted in Room by [FileRepositoryImpl] so the
-     * pager surfaces it without waiting for SSE.
-     *
-     * `Kind=Success`, short duration ("Copy created").
-     */
-    data object ShowCopySuccessSnackbar : FileBrowserEvent
+    // Issue #149 — file-copy success (200 sync) no longer fires a snackbar:
+    // the copied row is upserted to Room by [FileRepositoryImpl] and appears
+    // in the pager on its own, so a success snackbar is redundant (policy:
+    // errors + essential-info only). The upfront [ShowCopyInflightSnackbar]
+    // remains the single in-app cue.
 
     /**
      * Issue #149 — folder-copy accepted (`POST /files/{sourceFileId}/copy` →

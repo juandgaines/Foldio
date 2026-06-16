@@ -60,6 +60,27 @@ sealed interface FileBrowserAction {
      */
     data object RetryUpload : FileBrowserAction
 
+    /**
+     * Name-collision dialog (`FoldioNameCollisionDialog`) actions, raised when
+     * `/uploads/initiate` returned `409 FILE_DUPLICATE_NAME` for a new-file
+     * upload. Replace re-uploads as a new version of the existing file;
+     * KeepBoth re-uploads under `name (1).ext`; Skip/Dismiss abort.
+     */
+    data object OnReplaceCollision : FileBrowserAction
+    data object OnKeepBothCollision : FileBrowserAction
+    data object OnSkipCollision : FileBrowserAction
+    data object OnDismissCollision : FileBrowserAction
+
+    /**
+     * RENAME name-collision dialog actions, raised when `PATCH /files/{id}`
+     * returns `409 FILE_DUPLICATE_NAME`. Replace deletes the colliding item then
+     * renames; KeepBoth renames to `name (1)`; Skip/Dismiss abandon the rename.
+     */
+    data object OnReplaceRenameCollision : FileBrowserAction
+    data object OnKeepBothRenameCollision : FileBrowserAction
+    data object OnSkipRenameCollision : FileBrowserAction
+    data object OnDismissRenameCollision : FileBrowserAction
+
     // -----------------------------------------------------------------
     // R5.2d — batch-upload control actions
     //
@@ -154,6 +175,16 @@ sealed interface FileBrowserAction {
      * No-op until the External-Edit feature lands.
      */
     data class OnEditClick(val item: Item) : FileBrowserAction
+
+    /**
+     * Confirm "Download to edit" on the large-file (>15 MB) edit dialog. Reads
+     * [FileBrowserState.pendingLargeEditItem], clears it, and proceeds with the
+     * SAME warm-cache `edit()` launch as the direct path (never a persistent pin).
+     */
+    data object OnConfirmLargeEditDownload : FileBrowserAction
+
+    /** Cancel the large-file edit dialog — clears [FileBrowserState.pendingLargeEditItem]. */
+    data object OnDismissLargeEditDialog : FileBrowserAction
 
     /**
      * AC-005-003: open the per-file Version History screen for [item]. The VM
@@ -320,8 +351,10 @@ sealed interface FileBrowserAction {
      * itself. Dismisses the dialog (clears [FileBrowserState.showMovePickerFor])
      * and triggers a Refresh so secondary state (storage usage, pager cursors)
      * re-syncs. Paging item list updates via Room observation regardless.
+     * [folderName] is the destination folder's display name for the unified
+     * "Moved to X" snackbar.
      */
-    data object OnMovePickerSucceeded : FileBrowserAction
+    data class OnMovePickerSucceeded(val folderName: String) : FileBrowserAction
 
     /**
      * Dismiss the live async batch progress card (after completion or after

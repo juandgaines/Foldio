@@ -75,6 +75,10 @@ val downloadsModule: Module = module {
         DownloadRepositoryImpl(
             apiService = get(),
             downloadDao = get(),
+            // #162 Unit 4 — resolves the cached version's display number (v{N})
+            // for the Offline Files row label at the COMPLETED transition. Bound
+            // in VersioningModule from the shared FoldioDatabase.
+            versionDao = get(),
             // Issue #281 — observe the proactive-refresh queue so a pinned file
             // refreshing to a new version surfaces a SYNCING badge while its
             // `downloads` row stays COMPLETED (old version readable offline).

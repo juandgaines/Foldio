@@ -7,6 +7,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.plcoding.foldio.core.logging.FoldioLogger
 import com.plcoding.foldio.externaledit.domain.composeDocId
 import com.plcoding.foldio.externaledit.domain.parseDocId
+import com.plcoding.foldio.externaledit.presentation.ExternalEditErrorSignal
 import com.plcoding.foldio.filemanagement.domain.FileRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
@@ -120,6 +121,7 @@ class ExternalEditInstrumentedTest {
                 dispatchers = dispatchers,
                 logger = silentLogger,
             ),
+            editErrorSignal = ExternalEditErrorSignal(),
             applicationScope = applicationScope,
             dispatchers = dispatchers,
             logger = silentLogger,

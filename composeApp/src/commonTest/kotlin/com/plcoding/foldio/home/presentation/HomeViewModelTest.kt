@@ -469,7 +469,7 @@ class HomeViewModelTest {
     }
 
     @Test
-    fun `ConfirmDelete on Success emits ShowDeleteSuccessSnackbar`() = runTest {
+    fun `ConfirmDelete on Success emits no snackbar - row disappears`() = runTest {
         val item = sampleItem()
         val fileRepo = FakeFileRepositoryForHome(
             deleteResult = Result.Success(Unit),
@@ -485,6 +485,8 @@ class HomeViewModelTest {
             fileRepository = fileRepo,
         )
         val job = subscribe(vm, this)
+        val events = mutableListOf<HomeEvent>()
+        val eventJob = launch { vm.events.collect { events.add(it) } }
         advanceUntilIdle()
 
         vm.onAction(HomeAction.OnItemDeleteClick(item))
@@ -493,12 +495,14 @@ class HomeViewModelTest {
 
         assertEquals(1, fileRepo.deleteCallCount)
         assertEquals(item.id, fileRepo.lastDeleteId)
-        assertEquals(HomeEvent.ShowDeleteSuccessSnackbar, vm.events.first())
+        // Policy: delete success is silent — the row disappears on reload.
+        assertTrue(events.isEmpty(), "delete success must not emit a snackbar")
+        eventJob.cancel()
         job.cancel()
     }
 
     @Test
-    fun `ConfirmDelete on NOT_FOUND is treated as success`() = runTest {
+    fun `ConfirmDelete on NOT_FOUND is treated as success - no snackbar`() = runTest {
         val item = sampleItem()
         val fileRepo = FakeFileRepositoryForHome(
             deleteResult = Result.Failure(DataError.Remote.NOT_FOUND),
@@ -514,12 +518,64 @@ class HomeViewModelTest {
             fileRepository = fileRepo,
         )
         val job = subscribe(vm, this)
+        val events = mutableListOf<HomeEvent>()
+        val eventJob = launch { vm.events.collect { events.add(it) } }
         advanceUntilIdle()
 
         vm.onAction(HomeAction.ConfirmDelete(item))
         advanceUntilIdle()
 
-        assertEquals(HomeEvent.ShowDeleteSuccessSnackbar, vm.events.first())
+        // NOT_FOUND is treated as success — no error and no success snackbar.
+        assertTrue(events.isEmpty(), "NOT_FOUND delete must not emit a snackbar")
+        eventJob.cancel()
+        job.cancel()
+    }
+
+    @Test
+    fun `OnMovePickerResult moved emits ShowMoveSuccessSnackbar with folder name`() = runTest {
+        val item = sampleItem()
+        val vm = homeVm(
+            homeRepository = FakeHomeRepository(
+                storageResult = Result.Success(sampleStorage()),
+                recentsResult = Result.Success(listOf(item)),
+            ),
+            networkObserver = FakeNetworkObserver(connected = true),
+            syncRepository = FakeSyncRepository(SyncStatus.SYNCED),
+            sessionManager = FakeSessionManager(email = "jane@example.com"),
+            fileRepository = FakeFileRepositoryForHome(),
+        )
+        val job = subscribe(vm, this)
+        advanceUntilIdle()
+
+        vm.onAction(HomeAction.OnMovePickerResult(moved = true, folderName = "Documents"))
+
+        assertEquals(HomeEvent.ShowMoveSuccessSnackbar("Documents"), vm.events.first())
+        job.cancel()
+    }
+
+    @Test
+    fun `OnMovePickerResult cancelled emits no snackbar`() = runTest {
+        val item = sampleItem()
+        val vm = homeVm(
+            homeRepository = FakeHomeRepository(
+                storageResult = Result.Success(sampleStorage()),
+                recentsResult = Result.Success(listOf(item)),
+            ),
+            networkObserver = FakeNetworkObserver(connected = true),
+            syncRepository = FakeSyncRepository(SyncStatus.SYNCED),
+            sessionManager = FakeSessionManager(email = "jane@example.com"),
+            fileRepository = FakeFileRepositoryForHome(),
+        )
+        val job = subscribe(vm, this)
+        val events = mutableListOf<HomeEvent>()
+        val eventJob = launch { vm.events.collect { events.add(it) } }
+        advanceUntilIdle()
+
+        vm.onAction(HomeAction.OnMovePickerResult(moved = false))
+        advanceUntilIdle()
+
+        assertTrue(events.isEmpty(), "cancelled move must not emit a snackbar")
+        eventJob.cancel()
         job.cancel()
     }
 
@@ -1234,6 +1290,7 @@ internal class FakeDownloadRepositoryForHome(
         fileId: String,
         versionId: String,
         displayName: String,
+        versionNumber: Int?,
     ): Result<Unit, DataError> {
         queueCallCount += 1
         lastQueuedFileId = fileId
@@ -1294,6 +1351,7 @@ internal fun homeVm(
     sessionManager = sessionManager,
     fileRepository = fileRepository,
     downloadRepository = downloadRepository,
+    versionRepository = com.plcoding.foldio.versioning.presentation.fakes.FakeVersionRepository(),
     copyClipboard = copyClipboard,
     externalEditor = externalEditor,
     conflictRepository = conflictRepository,

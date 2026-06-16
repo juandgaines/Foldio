@@ -57,12 +57,29 @@ sealed interface HomeAction {
     data class ConfirmRename(val newName: String) : HomeAction
     /** Sheet "Move" row — opens the inline move-folder picker (parity with Files). */
     data class OnItemMoveClick(val item: Item) : HomeAction
-    /** Move picker result — `moved = true` after a successful move, `false` on cancel. */
-    data class OnMovePickerResult(val moved: Boolean) : HomeAction
+    /**
+     * Move picker result — `moved = true` after a successful move, `false` on
+     * cancel. [folderName] is the destination folder's display name on success
+     * (for the unified "Moved to X" snackbar); null on cancel.
+     */
+    data class OnMovePickerResult(
+        val moved: Boolean,
+        val folderName: String? = null,
+    ) : HomeAction
     /** Cancels the rename / delete dialog and clears the active item selection. */
     data object DismissActionDialog : HomeAction
     /** Sheet "Edit" row — deferred on Home (External-Edit download-gating lives in FileBrowser). */
     data class OnItemEditClick(val item: Item) : HomeAction
+
+    /**
+     * Confirm "Download to edit" on the large-file (>15 MB) edit dialog. Reads
+     * [HomeState.pendingLargeEditItem], clears it, and proceeds with the SAME
+     * warm-cache `edit()` launch as the direct path (never a persistent pin).
+     */
+    data object OnConfirmLargeEditDownload : HomeAction
+
+    /** Cancel the large-file edit dialog — clears [HomeState.pendingLargeEditItem]. */
+    data object OnDismissLargeEditDialog : HomeAction
 
     // PR #63 fix-loop-2 additions
     /** Tap on the top-bar avatar — opens the account / settings surface. */

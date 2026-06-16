@@ -48,6 +48,13 @@ data class MovePickerState(
     val showCreateFolderDialog: Boolean = false,
     val isCreatingFolder: Boolean = false,
     val createFolderError: UiText? = null,
+    /**
+     * Non-null when the move hit a `409 FILE_DUPLICATE_NAME` (an item of the
+     * same name already exists in the target) — holds that name and drives the
+     * "Keep both / Cancel" dialog. Keep both retries the move under a free
+     * `name (n)`; Cancel clears this and leaves the picker open.
+     */
+    val duplicateName: String? = null,
 )
 
 // UPG-014: legacy `FolderNode` (expand-tree node) removed — the picker is

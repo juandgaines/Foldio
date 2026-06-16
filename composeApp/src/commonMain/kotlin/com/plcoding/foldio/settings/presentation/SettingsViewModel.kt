@@ -11,6 +11,7 @@ import com.plcoding.foldio.core.presentation.util.UiText
 import com.plcoding.foldio.settings.domain.AccountRepository
 import com.plcoding.foldio.settings.domain.AutoLockTimeout
 import com.plcoding.foldio.settings.domain.CacheManager
+import com.plcoding.foldio.settings.domain.DeviceStorageRepository
 import com.plcoding.foldio.settings.domain.SettingsPreferences
 import com.plcoding.foldio.settings.domain.StorageRepository
 import com.plcoding.foldio.settings.domain.ThemeMode
@@ -31,6 +32,7 @@ import kotlinx.coroutines.launch
 import foldio.composeapp.generated.resources.Res
 import foldio.composeapp.generated.resources.settings_biometric_disable_failed
 import foldio.composeapp.generated.resources.settings_clear_cache_error
+import foldio.composeapp.generated.resources.settings_device_storage_error
 
 /**
  * ViewModel for the Settings screen (design cache Row 1.1; spec 011 + 015).
@@ -60,6 +62,7 @@ import foldio.composeapp.generated.resources.settings_clear_cache_error
 class SettingsViewModel(
     private val accountRepository: AccountRepository,
     private val storageRepository: StorageRepository,
+    private val deviceStorageRepository: DeviceStorageRepository,
     private val cacheManager: CacheManager,
     private val settingsPreferences: SettingsPreferences,
     private val syncPreferences: SyncPreferences,
@@ -76,6 +79,7 @@ class SettingsViewModel(
             if (!hasLoadedInitialData) {
                 loadAccount()
                 loadStorage()
+                loadDeviceStorage()
                 observeCacheSize()
                 observeSyncWifiOnly()
                 observeSettingsPreferences()
@@ -168,8 +172,6 @@ class SettingsViewModel(
         viewModelScope.launch { syncPreferences.setSyncWifiOnly(enabled) }
     }
 
-    // setBackgroundSync(...) removed in Phase 6c (issue #6).
-
     // ---------------- Storage ----------------
 
     private fun loadStorage() {
@@ -180,6 +182,52 @@ class SettingsViewModel(
                 }
             }
         }
+    }
+
+    /**
+     * One-shot device-storage breakdown read (#162, Unit 2). On the IO-bound
+     * repository read failing, the report stays null (card keeps its skeleton —
+     * REL-001/U2-ERR-001) and a recoverable snackbar fires; the screen never blanks.
+     */
+    private fun loadDeviceStorage() {
+        viewModelScope.launch {
+            deviceStorageRepository.getReport()
+                .onSuccess { report ->
+                    // Map the domain report to presentation view-data here so the
+                    // composable stays a pure function of state (no mapping in the UI).
+                    _state.update {
+                        it.copy(
+                            deviceStorageCardData = DeviceStorageCardData(
+                                totalBytes = report.totalBytes,
+                                freeBytes = report.freeBytes,
+                                otherAppsBytes = report.otherAppsBytes,
+                                foldioBytes = report.foldioBytes,
+                                foldioCacheBytes = report.foldioCacheBytes,
+                            ),
+                            manageOfflineBytes = report.manageOfflineBytes,
+                        )
+                    }
+                }
+                .onFailure {
+                    eventChannel.send(
+                        SettingsEvent.ShowError(
+                            UiText.Resource(Res.string.settings_device_storage_error),
+                        ),
+                    )
+                }
+        }
+    }
+
+    /**
+     * Re-measures the device-storage breakdown + evictable cache size. Called by
+     * the host on screen resume (returning from opening/editing a file, which
+     * grows the warm cache): neither figure has a filesystem watcher, so without
+     * this the "Foldio cache" segment and the "Clear cache (X)" row stay frozen
+     * at their first-load snapshot.
+     */
+    fun refresh() {
+        loadDeviceStorage()
+        viewModelScope.launch { cacheManager.refreshSize() }
     }
 
     private fun clearCache() {
@@ -280,7 +328,6 @@ class SettingsViewModel(
             .launchIn(viewModelScope)
 
     private fun observeSettingsPreferences() {
-        // backgroundSyncEnabled observer removed in Phase 6c (issue #6).
         settingsPreferences.autoLockTimeout
             .onEach { timeout -> _state.update { it.copy(autoLockTimeout = timeout) } }
             .launchIn(viewModelScope)

@@ -169,6 +169,9 @@ internal class FileRepositoryImpl(
         itemDao.observeFoldersByParentId(parentId)
             .map { entities -> entities.map { it.toDomain() } }
 
+    override suspend fun getCachedChildren(parentId: String?): List<Item> =
+        itemDao.getByParentId(parentId).map { it.toDomain() }
+
     override suspend fun getItem(
         id: String,
     ): Result<Item, DataError> {
@@ -270,6 +273,30 @@ internal class FileRepositoryImpl(
                 // Drop the item's remote-keys row: after a move, the RemoteKeysDao
                 // JOIN-on-parentId would let the old parent's cursor history bleed
                 // into the new parent's paging (PR #12 review).
+                remoteKeysDao.deleteById(id)
+            }
+    }
+
+    override suspend fun moveItemRenamed(
+        id: String,
+        targetParentId: String,
+        newName: String,
+        baseVersionId: String?,
+    ): Result<Item, DataError> {
+        // Keep-both on a move name collision: PATCH sets `name` + `parentId`
+        // together so the item lands renamed in the target folder.
+        val request = UpdateItemRequest(
+            name = newName,
+            parentId = targetParentId,
+            baseVersionId = baseVersionId,
+        )
+        return filesApiService.updateItem(id, request)
+            .map { it.toDomain() }
+            .onSuccess { item ->
+                itemDao.upsert(item.toEntity())
+                // Mirror moveItem: repoint to the known target so the row drops
+                // from the source PagingSource immediately (PATCH may not echo parentId).
+                itemDao.updateParentId(id, targetParentId)
                 remoteKeysDao.deleteById(id)
             }
     }

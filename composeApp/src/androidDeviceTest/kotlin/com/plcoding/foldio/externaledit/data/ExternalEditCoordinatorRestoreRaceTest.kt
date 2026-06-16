@@ -5,6 +5,7 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.logging.FoldioLogger
+import com.plcoding.foldio.externaledit.presentation.ExternalEditErrorSignal
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
@@ -128,6 +129,7 @@ class ExternalEditCoordinatorRestoreRaceTest {
                 dispatchers = dispatchers,
                 logger = silentLogger,
             ),
+            editErrorSignal = ExternalEditErrorSignal(),
             applicationScope = applicationScope,
             dispatchers = dispatchers,
             logger = silentLogger,

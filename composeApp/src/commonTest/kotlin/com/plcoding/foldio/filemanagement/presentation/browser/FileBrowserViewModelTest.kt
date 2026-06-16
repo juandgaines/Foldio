@@ -101,12 +101,15 @@ class FileBrowserViewModelTest {
         uploadProgressObserver = uploadProgressObserver.asObserver(),
         batchUploadAggregator = BatchUploadAggregator(),
         downloadRepository = downloadRepository,
+        versionRepository = com.plcoding.foldio.versioning.presentation.fakes.FakeVersionRepository(),
         externalEditor = externalEditor,
         copyClipboard = copyClipboard,
         chooserActivityCoordinator = chooserActivityCoordinator,
         conflictRepository = conflictRepository,
         settingsPreferences = settingsPreferences,
         quotaRecoverySignal = com.plcoding.foldio.quotarecovery.presentation.QuotaRecoverySignal(),
+            fileContentResolver = FakeFileContentResolver(),
+            masterKeyVault = com.plcoding.foldio.auth.test.FakeMasterKeyVault(initial = com.plcoding.foldio.core.domain.crypto.MasterKey(ByteArray(com.plcoding.foldio.core.domain.crypto.MasterKey.BYTES) { 1 })),
     )
 
     // --- #106: server breadcrumb mirrored into state -------------------------
@@ -513,38 +516,71 @@ class FileBrowserViewModelTest {
         assertNull(viewModel.state.value.editGatingItemId)
     }
 
+    // --- Defect 2 (Unit 5): edit-open must NOT pin a persistent download ------
+    //
+    // The Offline list is the set of COMPLETED `downloads` rows. Before the
+    // reroute, FileBrowserViewModel.onEditClick called
+    // `downloadRepository.queueDownload(...)` (a PERSISTENT pin) as a pre-open
+    // download-gate for a non-cached file, so merely tapping Edit wrongly added
+    // the file to the Offline list with the "Available offline" badge. The
+    // reroute removes that gate: ExternalEditCoordinator.resolvePlaintext
+    // already fetches to the OS-evictable WARM cache (ADR-026 §2) on a miss, so
+    // edit-open works online WITHOUT a `downloads` row. The explicit
+    // "Available offline" action (OnAvailableOfflineClick → queueDownload) stays
+    // the ONLY persistent-pin entry point.
+    //
+    // Regression guard (Bugfix rule 10): editing a non-pinned ONLINE file must
+    // leave the downloads feed empty AND launch the editor directly (no await on
+    // a terminal download row).
+
     @Test
-    fun `edit when not downloaded queues the download then edits once it completes`() = runTest {
-        val item = sampleItems(1).first()
-        val downloads = FakeDownloadRepository() // empty feed → not downloaded
+    fun `edit-open of a non-pinned online file never creates a downloads row and edits directly`() = runTest {
+        val item = sampleItems(1).first() // not in any downloads feed → non-pinned
+        val downloads = FakeDownloadRepository() // empty feed
         val editor = FakeExternalEditor()
-        val viewModel = createViewModel(downloadRepository = downloads, externalEditor = editor)
+        val viewModel = createViewModel(
+            networkObserver = FakeNetworkObserver(initial = true),
+            downloadRepository = downloads,
+            externalEditor = editor,
+        )
 
         viewModel.onAction(FileBrowserAction.OnEditClick(item))
         runCurrent()
 
-        // Queued, awaiting a terminal row — editor not invoked yet.
-        assertEquals(1, downloads.queued.size)
-        assertEquals(Triple(item.id, item.currentVersionId!!, item.name), downloads.queued.single())
-        assertTrue(editor.edited.isEmpty(), "must not edit before the download completes")
-        assertEquals(item.id, viewModel.state.value.editGatingItemId)
-
-        // Download completes — gating resolves and the editor fires.
-        downloads.emit(
-            listOf(
-                DownloadStatus(
-                    fileId = item.id,
-                    versionId = item.currentVersionId!!,
-                    displayName = item.name,
-                    state = DownloadState.COMPLETED,
-                ),
-            ),
+        // The bug: a persistent pin was created on edit-open. The fix: no pin.
+        assertTrue(
+            downloads.queued.isEmpty(),
+            "edit-open must NOT call queueDownload (no persistent pin / Offline-list entry)",
         )
+        // The editor launches straight away — no await on a terminal download row.
+        assertEquals(1, editor.edited.size, "edit-open must launch the editor directly via the warm-cache path")
+        val call = editor.edited.single()
+        assertEquals(item.id, call.fileId)
+        assertEquals(item.currentVersionId, call.versionId)
+        // Gating affordance cleared after launch.
+        assertNull(viewModel.state.value.editGatingItemId)
+    }
+
+    @Test
+    fun `explicit Available offline pin DOES create a downloads row - only persistent-pin entry point`() = runTest {
+        // Counterpart to the edit-open test: confirm the explicit pin path still
+        // pins, so the reroute didn't disable the legitimate offline-pin action.
+        val item = sampleItems(1).first()
+        val downloads = FakeDownloadRepository()
+        val editor = FakeExternalEditor()
+        val viewModel = createViewModel(downloadRepository = downloads, externalEditor = editor)
+
+        viewModel.onAction(FileBrowserAction.OnAvailableOfflineClick(item))
         runCurrent()
 
-        assertEquals(1, editor.edited.size)
-        assertEquals(item.id, editor.edited.single().fileId)
-        assertNull(viewModel.state.value.editGatingItemId)
+        assertEquals(1, downloads.queued.size, "explicit Available offline must queue a persistent download")
+        assertEquals(
+            Triple(item.id, item.currentVersionId!!, item.name),
+            downloads.queued.single(),
+        )
+        // The pin path must not touch the editor.
+        assertTrue(editor.edited.isEmpty())
+        assertTrue(editor.downloaded.isEmpty())
     }
 
     @Test
@@ -688,33 +724,6 @@ class FileBrowserViewModelTest {
         assertNull(viewModel.state.value.syncStatusByItemId[items[0].id])
 
         collector.cancel()
-    }
-
-    @Test
-    fun `edit aborts and clears gating when the queued download fails`() = runTest {
-        val item = sampleItems(1).first()
-        val downloads = FakeDownloadRepository()
-        val editor = FakeExternalEditor()
-        val viewModel = createViewModel(downloadRepository = downloads, externalEditor = editor)
-
-        viewModel.onAction(FileBrowserAction.OnEditClick(item))
-        runCurrent()
-
-        // The download terminates FAILED — gating must abort without editing.
-        downloads.emit(
-            listOf(
-                DownloadStatus(
-                    fileId = item.id,
-                    versionId = item.currentVersionId!!,
-                    displayName = item.name,
-                    state = DownloadState.FAILED,
-                ),
-            ),
-        )
-        runCurrent()
-
-        assertTrue(editor.edited.isEmpty(), "a failed download must not reach the editor")
-        assertNull(viewModel.state.value.editGatingItemId)
     }
 
     @Test
@@ -1160,11 +1169,11 @@ class FileBrowserViewModelTest {
             // Navigate into destination folder (no event).
             viewModel.onAction(FileBrowserAction.NavigateToFolder(destinationFolder))
             // polish-5: paste fires the upfront "Copying…" inflight snackbar
-            // synchronously with the pasteInFlight flag flipping on, then
-            // the terminal success snackbar once copyFile returns.
+            // synchronously with the pasteInFlight flag flipping on. There is
+            // no terminal success snackbar (policy) — the copied row appears in
+            // the pager on its own.
             viewModel.onAction(FileBrowserAction.OnPasteHereClick)
             assertIs<FileBrowserEvent.ShowCopyInflightSnackbar>(awaitItem())
-            assertIs<FileBrowserEvent.ShowCopySuccessSnackbar>(awaitItem())
             expectNoEvents()
         }
 
@@ -1200,11 +1209,10 @@ class FileBrowserViewModelTest {
             viewModel.onAction(FileBrowserAction.OnPasteHereClick)
             // polish-5: inflight snackbar fires AND pasteInFlight flips to
             // true before copyFile returns; the eager state update is what
-            // the screen reads to hide the Paste here pill mid-call.
+            // the screen reads to hide the Paste here pill mid-call. No success
+            // snackbar (policy) — the copied row appears on its own; pasteInFlight
+            // still flips back to false on the success branch.
             assertIs<FileBrowserEvent.ShowCopyInflightSnackbar>(awaitItem())
-            // Terminal: success snackbar replaces the inflight one once
-            // copyFile resolves. pasteInFlight flips back to false here too.
-            assertIs<FileBrowserEvent.ShowCopySuccessSnackbar>(awaitItem())
             expectNoEvents()
         }
 
@@ -1251,7 +1259,7 @@ class FileBrowserViewModelTest {
         val item = sampleItems(1).first()
         val repository = FakeFileRepository().apply {
             nextCopyFileResult = Result.Failure(
-                com.plcoding.foldio.filemanagement.domain.FileManagementError.DuplicateName,
+                com.plcoding.foldio.filemanagement.domain.FileManagementError.DuplicateName(),
             )
         }
         val viewModel = createViewModel(fileRepository = repository)
@@ -1365,9 +1373,9 @@ class FileBrowserViewModelTest {
 
         viewModel.events.test {
             viewModel.onAction(FileBrowserAction.OnPasteHereClick)
-            // polish-5: inflight then terminal success.
+            // polish-5: inflight only — no success snackbar (policy); the copied
+            // row appears in the pager on its own.
             assertIs<FileBrowserEvent.ShowCopyInflightSnackbar>(awaitItem())
-            assertIs<FileBrowserEvent.ShowCopySuccessSnackbar>(awaitItem())
             expectNoEvents()
         }
 
@@ -1471,6 +1479,115 @@ class FileBrowserViewModelTest {
         items.drop(1).forEach { viewModel.onAction(FileBrowserAction.ToggleItemSelected(it)) }
     }
 
+    // region Rename name-collision (Replace / Keep both / Skip) -----------------
+
+    @Test
+    fun `rename to a taken name shows the Replace KeepBoth Skip dialog not a generic error`() = runTest {
+        val item = sampleItems(1).first()
+        val repo = FakeFileRepository().apply {
+            renameHandler = { _, name, _ ->
+                if (name == "taken.txt") {
+                    Result.Failure(
+                        com.plcoding.foldio.filemanagement.domain.FileManagementError.DuplicateName(
+                            existingFileId = "existing-1",
+                        ),
+                    )
+                } else {
+                    Result.Success(item)
+                }
+            }
+        }
+        val viewModel = createViewModel(fileRepository = repo)
+        // state is stateIn(WhileSubscribed) — keep a live subscriber so state.value reflects updates.
+        backgroundScope.launch { viewModel.state.collect {} }
+        runCurrent()
+
+        viewModel.onAction(FileBrowserAction.ShowRenameDialog(item))
+        viewModel.onAction(FileBrowserAction.RenameItem("taken.txt"))
+        runCurrent()
+
+        assertTrue(viewModel.state.value.renameCollision != null, "collision dialog shown")
+        assertNull(viewModel.state.value.dialogError, "no generic inline error for a name collision")
+    }
+
+    @Test
+    fun `rename Keep both renames to the next free name`() = runTest {
+        val item = sampleItems(1).first()
+        val repo = FakeFileRepository().apply {
+            renameHandler = { _, name, _ ->
+                if (name == "taken.txt") {
+                    Result.Failure(
+                        com.plcoding.foldio.filemanagement.domain.FileManagementError.DuplicateName(
+                            existingFileId = "existing-1",
+                        ),
+                    )
+                } else {
+                    Result.Success(item)
+                }
+            }
+        }
+        val viewModel = createViewModel(fileRepository = repo)
+        runCurrent()
+
+        viewModel.onAction(FileBrowserAction.ShowRenameDialog(item))
+        viewModel.onAction(FileBrowserAction.RenameItem("taken.txt"))
+        runCurrent()
+        viewModel.onAction(FileBrowserAction.OnKeepBothRenameCollision)
+        runCurrent()
+
+        assertEquals("item-0" to "taken (1).txt", repo.renameCalls.last())
+        assertNull(viewModel.state.value.renameCollision, "dialog cleared after success")
+    }
+
+    @Test
+    fun `rename Replace migrates content as a new version then deletes the renamed file on completion`() = runTest {
+        val item = sampleItems(1).first() // id=item-0, currentVersionId=v-0
+        val repo = FakeFileRepository().apply {
+            renameHandler = { _, name, _ ->
+                if (name == "taken.txt") {
+                    Result.Failure(
+                        com.plcoding.foldio.filemanagement.domain.FileManagementError.DuplicateName(
+                            existingFileId = "existing-1",
+                            currentVersionId = "b-v1",
+                        ),
+                    )
+                } else {
+                    Result.Success(item)
+                }
+            }
+        }
+        val upload = FakeUploadRepository()
+        val progress = FakeUploadProgressObserver()
+        val viewModel = createViewModel(
+            fileRepository = repo,
+            uploadRepository = upload,
+            uploadProgressObserver = progress,
+        )
+        backgroundScope.launch { viewModel.state.collect {} } // activate onStart observers
+        // Drain the rendezvous uploadEvents channel so UploadStarted's send() doesn't park.
+        backgroundScope.launch { viewModel.uploadEvents.collect {} }
+        runCurrent()
+
+        viewModel.onAction(FileBrowserAction.ShowRenameDialog(item))
+        viewModel.onAction(FileBrowserAction.RenameItem("taken.txt"))
+        runCurrent()
+        viewModel.onAction(FileBrowserAction.OnReplaceRenameCollision)
+        runCurrent()
+
+        // Migrated as a NEW VERSION of the existing file (not delete-then-rename).
+        assertEquals(1, upload.externalEditCalls.size, "uploads as a new version of the existing file")
+        val call = upload.externalEditCalls.single()
+        assertEquals("existing-1", call.existingFileId)
+        assertEquals("b-v1", call.baseVersionId, "OCC base = existing file's head version")
+        assertTrue("item-0" !in repo.deletedIds, "renamed file is NOT deleted until migration completes")
+
+        // Once the migration upload completes, the renamed file is removed.
+        progress.emitCompleted(uploadId = "upload-external-edit-1", displayName = "taken.txt")
+        runCurrent()
+        assertTrue("item-0" in repo.deletedIds, "renamed file deleted after migration completes")
+        assertNull(viewModel.state.value.renameCollision)
+    }
+
     private fun sampleItems(count: Int): List<Item> = (0 until count).map { idx ->
         Item(
             id = "item-$idx",
@@ -1542,7 +1659,12 @@ internal class FakeFileRepository : FileRepository {
 
     override fun searchPaged(query: String, parentId: String?): Flow<PagingData<Item>> = flowOf(PagingData.empty())
     override fun pagedRecents(): Flow<PagingData<Item>> = flowOf(PagingData.empty())
-    override fun observeFolderChildren(parentId: String?): Flow<List<Item>> = flowOf(emptyList())
+    // Seedable so name-collision keep-both tests can supply the folder's
+    // existing names that `nextAvailableName` dedups against. `folderChildren`
+    // backs BOTH observeFolderChildren and getCachedChildren for convenience.
+    var folderChildren: List<Item> = emptyList()
+    override fun observeFolderChildren(parentId: String?): Flow<List<Item>> = flowOf(folderChildren)
+    override suspend fun getCachedChildren(parentId: String?): List<Item> = folderChildren
 
     // #106: per-parent breadcrumb trail the fake returns from getItems.
     var breadcrumbByParent: Map<String, List<FolderCrumb>> = emptyMap()
@@ -1577,11 +1699,20 @@ internal class FakeFileRepository : FileRepository {
     override suspend fun createFolder(name: String, parentId: String?): Result<Item, DataError> =
         Result.Failure(DataError.Remote.UNKNOWN)
 
+    // Scriptable so rename name-collision tests can return DuplicateName then
+    // success. Records (id, name) per call. Default preserves prior behaviour.
+    val renameCalls = mutableListOf<Pair<String, String>>()
+    var renameHandler: (String, String, String?) -> Result<Item, DataError> =
+        { _, _, _ -> Result.Failure(DataError.Remote.UNKNOWN) }
+
     override suspend fun renameItem(
         id: String,
         name: String,
         baseVersionId: String?,
-    ): Result<Item, DataError> = Result.Failure(DataError.Remote.UNKNOWN)
+    ): Result<Item, DataError> {
+        renameCalls += id to name
+        return renameHandler(id, name, baseVersionId)
+    }
 
     override suspend fun moveItem(
         id: String,
@@ -1589,7 +1720,11 @@ internal class FakeFileRepository : FileRepository {
         baseVersionId: String?,
     ): Result<Item, DataError> = Result.Failure(DataError.Remote.UNKNOWN)
 
-    override suspend fun deleteItem(id: String): EmptyResult<DataError> = Result.Success(Unit)
+    val deletedIds = mutableListOf<String>()
+    override suspend fun deleteItem(id: String): EmptyResult<DataError> {
+        deletedIds += id
+        return Result.Success(Unit)
+    }
 
     override suspend fun batchDeleteAsync(
         itemIds: List<String>,

@@ -223,6 +223,22 @@ data class FileBrowserState(
      */
     val lastUploadAttempt: UploadAttempt? = null,
     /**
+     * Non-null while the server-authoritative name-collision dialog is up
+     * (Figma `1167:4434`). Populated when `/uploads/initiate` returns
+     * `409 FILE_DUPLICATE_NAME` for a new-file upload; drives
+     * `FoldioNameCollisionDialog`. The picked source + the resolution payload
+     * live in a VM-private field — this holds display data only.
+     */
+    val nameCollision: NameCollisionUi? = null,
+    /**
+     * Non-null while the RENAME name-collision dialog is up — renaming an item
+     * to a name already taken in its folder (`409 FILE_DUPLICATE_NAME` from
+     * `PATCH /files/{id}`). Drives the same `FoldioNameCollisionDialog`
+     * (Replace / Keep both / Skip). The pending rename context lives in a
+     * VM-private field; this holds display data only.
+     */
+    val renameCollision: NameCollisionUi? = null,
+    /**
      * Track D (ADR-020): the file currently being prepared for external edit,
      * or `null` when no edit is gating. While non-null the file-actions sheet's
      * Edit row shows a "Preparing…/Downloading…" affordance and is non-tappable
@@ -232,6 +248,14 @@ data class FileBrowserState(
      * selected item.
      */
     val editGatingItemId: String? = null,
+    /**
+     * Set when the user taps Edit on a file larger than
+     * [com.plcoding.foldio.filemanagement.domain.EditPolicy.LARGE_EDIT_THRESHOLD_BYTES]
+     * that is not yet downloaded — drives the ">15 MB, download to edit?" confirmation dialog.
+     * Confirm proceeds to the same `edit()` launch (still warm, never a
+     * persistent pin); Cancel clears this without launching. Null = no dialog.
+     */
+    val pendingLargeEditItem: Item? = null,
     /**
      * Issue #194 — armed clipboard item for the Copy → Paste here flow per Figma
      * `1173:5025`. Non-null = floating Paste here button renders (above bottom-
@@ -277,6 +301,18 @@ data class FileBrowserState(
 data class UploadAttempt(
     val picked: PickedFile,
     val parentId: String?,
+)
+
+/**
+ * Display data for the upload name-collision dialog (`FoldioNameCollisionDialog`,
+ * Figma `1167:4434`). All values come from the server `409 FILE_DUPLICATE_NAME`
+ * payload — no local cache read. The picked source + resolution payload needed
+ * to actually re-run the upload live in a VM-private field, not here.
+ */
+data class NameCollisionUi(
+    val existingName: String,
+    val existingExtension: String?,
+    val sizeLabel: String?,
 )
 
 /**

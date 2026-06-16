@@ -5,19 +5,18 @@ import androidx.lifecycle.viewModelScope
 import com.plcoding.foldio.auth.domain.AuthError
 import com.plcoding.foldio.auth.domain.AuthRepository
 import com.plcoding.foldio.auth.domain.AuthValidator
-import com.plcoding.foldio.auth.presentation.toAuthUiText
 import com.plcoding.foldio.core.data.network.NetworkObserver
 import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.EmptyResult
 import com.plcoding.foldio.core.domain.util.onFailure
 import com.plcoding.foldio.core.domain.util.onSuccess
 import com.plcoding.foldio.core.presentation.util.UiText
-import com.plcoding.foldio.core.presentation.util.isRetryable
 import foldio.composeapp.generated.resources.Res
 import foldio.composeapp.generated.resources.error_current_password_incorrect
 import foldio.composeapp.generated.resources.error_current_password_required
 import foldio.composeapp.generated.resources.error_password_requirements
 import foldio.composeapp.generated.resources.error_passwords_dont_match
+import foldio.composeapp.generated.resources.password_change_save_error
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -30,16 +29,12 @@ import kotlinx.coroutines.launch
 /**
  * UPG-001 phase 1 — authenticated password change.
  *
- * Form lifecycle: user enters current/new/confirm; on submit we POST
- * `/auth/password-change` and the server returns 202 (pending email confirm).
- * The VM transitions to [PasswordChangeState.Stage.Pending] which is rendered
- * as a "Check your email to confirm" panel.
- *
- * NOTE: this VM currently calls [AuthRepository.confirmPasswordReset] as a
- * placeholder until shared-dev-r2 lands the new `changePassword` surface
- * (their commit 3 — `AuthRepository rewrite (Argon2id flow + master key)`).
- * That landing will swap the call site only — the state machine and error
- * mapping stay unchanged.
+ * Form lifecycle: user enters current/new/confirm; on submit (gated by the
+ * passphrase-saved dialog) we call [AuthRepository.changePassword], which is
+ * synchronous. On success the VM emits [PasswordChangeEvent.Succeeded] (host
+ * shows the "Master password changed" snackbar then pops to Settings); a wrong
+ * current password is a field error, any other failure fills the top inline
+ * error banner ([PasswordChangeState.inlineError]).
  */
 class PasswordChangeViewModel(
     private val authRepository: AuthRepository,
@@ -122,9 +117,6 @@ class PasswordChangeViewModel(
             PasswordChangeAction.OnBackClick -> {
                 viewModelScope.launch { eventChannel.send(PasswordChangeEvent.NavigateBack) }
             }
-            PasswordChangeAction.OnBackToSettingsClick -> {
-                viewModelScope.launch { eventChannel.send(PasswordChangeEvent.NavigateToSettings) }
-            }
             // FIX-LOOP-5: passphrase-saved gate.
             PasswordChangeAction.OnPassphraseSavedConfirm -> {
                 _state.update { it.copy(showPassphraseSavedDialog = false) }
@@ -185,13 +177,9 @@ class PasswordChangeViewModel(
             result
                 .onSuccess {
                     _state.update {
-                        it.copy(
-                            stage = PasswordChangeState.Stage.Pending,
-                            currentPassword = "",
-                            newPassword = "",
-                            confirmPassword = "",
-                        )
+                        it.copy(currentPassword = "", newPassword = "", confirmPassword = "")
                     }
+                    eventChannel.send(PasswordChangeEvent.Succeeded)
                 }
                 .onFailure { error -> handleFailure(error) }
         }
@@ -200,7 +188,7 @@ class PasswordChangeViewModel(
     private fun handleFailure(error: DataError) {
         when {
             // UPG-001-040: AUTH_INVALID_CREDENTIALS on the current password is a
-            // field-level error, not a snackbar.
+            // field-level error, not the top banner.
             error is AuthError.InvalidCredentials || error == DataError.Remote.UNAUTHORIZED -> {
                 _state.update {
                     it.copy(
@@ -210,14 +198,12 @@ class PasswordChangeViewModel(
                     )
                 }
             }
+            // Any other save/network failure surfaces in the top inline error
+            // banner ("Couldn't save changes…", Figma 1667:10504) rather than a
+            // snackbar — the user retries by tapping the CTA again.
             else -> {
-                viewModelScope.launch {
-                    eventChannel.send(
-                        PasswordChangeEvent.ShowError(
-                            error = error.toAuthUiText(),
-                            isRetryable = error.isRetryable(),
-                        )
-                    )
+                _state.update {
+                    it.copy(inlineError = UiText.Resource(Res.string.password_change_save_error))
                 }
             }
         }

@@ -13,17 +13,19 @@ import com.plcoding.foldio.core.presentation.util.UiText
  *  - [OpenUploadPicker] — Screen invokes `rememberFilePickerLauncher().launch()`.
  *    No snackbar.
  *  - [UploadStarted] — `FoldioSnackbarKind.INFO` with template
- *    "Uploading <name>…".
- *  - [UploadCompleted] — `FoldioSnackbarKind.SUCCESS` with
- *    `snackbar_upload_success` ("File uploaded").
+ *    "Uploading <name>…". Single-file uploads only.
  *  - [UploadFailed] — `FoldioSnackbarKind.ERROR` with
  *    `snackbar_upload_failed_template` body + "Retry" action that fires
  *    [FileBrowserAction.RetryUpload].
+ *
+ * There is no upload-success event: the uploaded row appears in the list on
+ * its own, so a success snackbar is redundant (and, for multi-file batches,
+ * caused a FAB-blocking snackbar storm). Batch progress + failures are owned
+ * by the global ops pill (`GlobalBatchUploadSheetHost`) instead.
  */
 sealed interface FileBrowserUploadEvent {
     data object OpenUploadPicker : FileBrowserUploadEvent
     data class UploadStarted(val displayName: String) : FileBrowserUploadEvent
-    data class UploadCompleted(val displayName: String) : FileBrowserUploadEvent
     data class UploadFailed(
         val displayName: String,
         val reason: UiText,

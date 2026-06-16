@@ -59,6 +59,7 @@ import foldio.composeapp.generated.resources.offline_files_empty_title
 import foldio.composeapp.generated.resources.offline_files_remove_action
 import foldio.composeapp.generated.resources.offline_files_row_a11y
 import foldio.composeapp.generated.resources.offline_files_title
+import foldio.composeapp.generated.resources.offline_files_version_short
 import org.jetbrains.compose.resources.stringResource
 
 /**
@@ -187,9 +188,17 @@ private fun OfflineFileItem(
 ) {
     val available = stringResource(Res.string.offline_files_available)
     val olderVersion = stringResource(Res.string.offline_files_older_version)
-    val metadata = row.sizeBytes
-        ?.let { "${formatFileSize(it)} · $available" }
-        ?: available
+    // "{size} · v{N} · Available offline" (Figma 1650:10329). Each segment is
+    // optional: a null size or null version drops just its own "· …" part, so the
+    // line degrades to "v{N} · Available offline" / "{size} · Available offline" /
+    // "Available offline".
+    val versionLabel = row.versionNumber
+        ?.let { stringResource(Res.string.offline_files_version_short, it) }
+    val metadata = listOfNotNull(
+        row.sizeBytes?.let { formatFileSize(it) },
+        versionLabel,
+        available,
+    ).joinToString(" · ")
     // #163: fold the stale flag into the a11y line — the Row sets one
     // contentDescription, so the chip's own text isn't read separately.
     val a11yMetadata = if (row.isStale) "$metadata · $olderVersion" else metadata

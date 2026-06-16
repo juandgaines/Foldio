@@ -36,6 +36,7 @@ import com.plcoding.foldio.auth.platform.AuthDeepLinkRouter
 import com.plcoding.foldio.auth.presentation.biometric.BiometricEnrolmentDialog
 import com.plcoding.foldio.core.designsystem.components.FoldioLoadingIndicator
 import com.plcoding.foldio.core.presentation.batch.GlobalBatchUploadSheetHost
+import com.plcoding.foldio.externaledit.presentation.GlobalExternalEditErrorHost
 import com.plcoding.foldio.quotarecovery.presentation.GlobalQuotaRecoveryHost
 import com.plcoding.foldio.core.designsystem.theme.FoldioTheme
 import com.plcoding.foldio.core.designsystem.util.DeviceConfiguration
@@ -53,6 +54,7 @@ import com.plcoding.foldio.navigation.LoginRoute
 import com.plcoding.foldio.navigation.NotificationsRationaleRoute
 import com.plcoding.foldio.navigation.OnboardingRoute
 import com.plcoding.foldio.navigation.PasswordChangeConfirmRoute
+import com.plcoding.foldio.navigation.PasswordChangeRoute
 import com.plcoding.foldio.navigation.RecentsRoute
 import com.plcoding.foldio.navigation.SettingsRoute
 import com.plcoding.foldio.navigation.SyncRoute
@@ -156,12 +158,15 @@ fun App() {
                 // on the 5 top-level shell destinations:
                 // Home / Files / Recents / Sync / Settings. Auth flows,
                 // MovePicker, Search etc. remain chromeless.
+                // Unit 6 — Change master password is an authenticated Settings
+                // sub-screen, so it keeps the bottom nav (Figma 1614:9737).
                 val showChrome = currentDestination?.hierarchy?.any {
                     it.hasRoute(HomeRoute::class) ||
                         it.hasRoute(FileBrowserRoute::class) ||
                         it.hasRoute(RecentsRoute::class) ||
                         it.hasRoute(SyncRoute::class) ||
-                        it.hasRoute(SettingsRoute::class)
+                        it.hasRoute(SettingsRoute::class) ||
+                        it.hasRoute(PasswordChangeRoute::class)
                 } == true
 
                 // UPG-001 — process-wide auth deep-link consumer.
@@ -490,6 +495,11 @@ fun App() {
                             }
                         },
                     )
+
+                    // #323 — surface external edit/view open failures (decrypt /
+                    // fetch on the SAF binder thread, while Foldio is backgrounded)
+                    // via a global snackbar on the root host.
+                    GlobalExternalEditErrorHost(snackbarHostState = rootSnackbarHostState)
                 }
             }
         }

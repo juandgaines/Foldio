@@ -1,0 +1,19 @@
+Figma get_design_context for node 1658:10551 (Settings landscape, 2-col). fileKey p3GmbWG5ZFgHFM4BzXHzCw. Captured by team-lead.
+
+LAYOUT "cols": flex ROW, gap 24, pt 8 pb 24 px 24. Two columns, each flex-1 (col width ~360 in capture).
+- LEFT col (1658:10552): Account card, Security card, Appearance card.
+- RIGHT col (1658:10553): Sync card, Storage card.
+
+Per-section in landscape: section-header pt 18 pb 8 px 4 (note px 4, not 32 like portrait); label same style (Inter SemiBold 11px #6b6b75 uppercase tracking 1px). card-wrap pb 4 (no horizontal px — the col + cols px 24 handle insets). card bg #1a1a1f rounded 14.
+
+Row anatomy + colors IDENTICAL to portrait (see settings-portrait-1658-10423.txt). Account row h64, other rows h56, px16 gap12, leading icon #a8a8b3 22px, label #f2f2f7 14px, value #6b6b75 11px, chevron #6b6b75 20px, toggle on #4f8ef7 / knob #e9e9ee.
+
+NEW ROW (Sync card) — BACKGROUND SYNC (h64, two-line):
+- icon "schedule" 22px #a8a8b3
+- label col gap2: "Background sync" Inter Regular 14px #f2f2f7 + subtitle "Foldio decides the cadence to save your battery." Inter Regular 11px #6b6b75
+- toggle On.
+Sync card rows (landscape): [Sync on Wi-Fi only] + [Background sync].
+
+DISCREPANCY TO FLAG: the PORTRAIT node (1658:10423) Sync card shows ONLY "Sync on Wi-Fi only" (no Background sync row). Landscape shows BOTH. Recommend including Background sync in the Sync card for BOTH orientations for consistency (plan Unit 3 adds it, wired to SyncPreferences.autoRefreshOffline). Confirm with user/designer if portrait should omit it.
+
+ADAPTIVE RULE: portrait = single column, section order Account→Security→Sync→Appearance→Storage. Landscape/wide = two columns: LEFT Account, Security, Appearance; RIGHT Sync, Storage. Use the app's existing WindowSizeClass / isWide adaptive pattern already in SettingsScreenContent.

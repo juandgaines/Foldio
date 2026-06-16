@@ -2,6 +2,7 @@ package com.plcoding.foldio.externaledit.data
 
 import android.content.Context
 import com.plcoding.foldio.core.logging.FoldioLogger
+import com.plcoding.foldio.externaledit.domain.EditTempCleaner
 import java.io.File
 import java.security.SecureRandom
 
@@ -22,7 +23,7 @@ import java.security.SecureRandom
 internal class EditTempStore(
     context: Context,
     private val logger: FoldioLogger,
-) {
+) : EditTempCleaner {
 
     private val appContext = context.applicationContext
     private val random = SecureRandom()
@@ -82,6 +83,26 @@ internal class EditTempStore(
         }
         if (swept > 0) {
             logger.info(tag = TAG, message = "swept $swept orphaned edit temp(s)")
+        }
+    }
+
+    /**
+     * Unconditional clear — deletes every edit temp regardless of age. Backs the
+     * Settings → "Clear cache" affordance (U5-FUNC-007): the transient decrypted
+     * plaintext temp is part of the clearable cache set
+     * [com.plcoding.foldio.core.data.AndroidDeviceStorageProvider] counts, so a
+     * clear must reach it too. Best-effort plain delete (same rationale as
+     * [sweepOrphans]) — never throws into the caller.
+     */
+    override fun deleteAll() {
+        val dir = editTempDir
+        val children = dir.listFiles() ?: return
+        var deleted = 0
+        for (child in children) {
+            if (runCatching { child.delete() }.getOrDefault(false)) deleted++
+        }
+        if (deleted > 0) {
+            logger.info(tag = TAG, message = "cleared $deleted edit temp(s) on cache clear")
         }
     }
 

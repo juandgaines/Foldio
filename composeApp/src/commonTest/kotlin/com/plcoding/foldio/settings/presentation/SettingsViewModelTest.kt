@@ -13,6 +13,8 @@ import com.plcoding.foldio.settings.domain.Account
 import com.plcoding.foldio.settings.domain.AccountRepository
 import com.plcoding.foldio.settings.domain.AutoLockTimeout
 import com.plcoding.foldio.settings.domain.CacheManager
+import com.plcoding.foldio.settings.domain.DeviceStorageReport
+import com.plcoding.foldio.settings.domain.DeviceStorageRepository
 import com.plcoding.foldio.settings.domain.SettingsPreferences
 import com.plcoding.foldio.settings.domain.StorageRepository
 import com.plcoding.foldio.settings.domain.ThemeMode
@@ -34,6 +36,7 @@ import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Instant
 
@@ -108,10 +111,6 @@ class SettingsViewModelTest {
         job.cancel()
     }
 
-    // background_sync_toggle_writes_setting deleted in Phase 6c (issue #6) —
-    // the toggle it covered is gone from Settings. Per kmp-improvement-pipeline
-    // Upgrade-track rule 11, deleting a test is allowed when the underlying
-    // contract intentionally changes.
 
     @Test
     fun theme_select_writes_preference_and_closes_picker() = runTest {
@@ -121,6 +120,9 @@ class SettingsViewModelTest {
         advanceUntilIdle()
 
         vm.onAction(SettingsAction.OnThemeClick)
+        // stateIn(WhileSubscribed) propagates _state writes on the next dispatcher
+        // tick — read state.value only after advancing (matches the other tests).
+        advanceUntilIdle()
         assertTrue(vm.state.value.showThemePicker)
 
         vm.onAction(SettingsAction.OnThemeSelected(ThemeMode.DARK))
@@ -156,6 +158,7 @@ class SettingsViewModelTest {
 
         vm.events.test {
             vm.onAction(SettingsAction.OnSignOutClick)
+            advanceUntilIdle()
             assertTrue(vm.state.value.showSignOutDialog)
 
             vm.onAction(SettingsAction.OnConfirmSignOut)
@@ -178,6 +181,7 @@ class SettingsViewModelTest {
         assertEquals(5000L, vm.state.value.cacheSizeBytes)
 
         vm.onAction(SettingsAction.OnClearCacheClick)
+        advanceUntilIdle()
         assertTrue(vm.state.value.showClearCacheDialog)
 
         vm.onAction(SettingsAction.OnConfirmClearCache)
@@ -187,6 +191,36 @@ class SettingsViewModelTest {
         assertEquals(0L, vm.state.value.cacheSizeBytes)
         assertFalse(vm.state.value.clearingCache)
         assertFalse(vm.state.value.showClearCacheDialog)
+        job.cancel()
+    }
+
+    @Test
+    fun subscribe_loads_device_storage_report() = runTest {
+        val vm = buildVm()
+        val job = subscribe(vm, this)
+        advanceUntilIdle()
+
+        val card = vm.state.value.deviceStorageCardData
+        assertEquals(128_000_000_000L, card?.totalBytes)
+        assertEquals(820_000_000L, card?.foldioCacheBytes)
+        assertEquals(1_000_000_000L, vm.state.value.manageOfflineBytes)
+        job.cancel()
+    }
+
+    @Test
+    fun device_storage_failure_keeps_report_null_and_emits_error() = runTest {
+        val vm = buildVm(
+            deviceStorageRepository = FakeDeviceStorageRepository(
+                Result.Failure(DataError.Local.UNKNOWN),
+            ),
+        )
+        val job = subscribe(vm, this)
+
+        vm.events.test {
+            advanceUntilIdle()
+            assertTrue(awaitItem() is SettingsEvent.ShowError)
+        }
+        assertNull(vm.state.value.deviceStorageCardData)
         job.cancel()
     }
 
@@ -242,6 +276,7 @@ class SettingsViewModelTest {
             Result.Success(Account(email = "user@example.com", createdAt = Instant.DISTANT_PAST)),
         ),
         storageRepository: StorageRepository = FakeStorageRepository(usage(0L, 0L)),
+        deviceStorageRepository: DeviceStorageRepository = FakeDeviceStorageRepository(),
         cacheManager: CacheManager = FakeCacheManager(0L),
         settingsPreferences: SettingsPreferences = FakeSettingsPreferences(),
         syncPreferences: SyncPreferences = FakeSyncPreferences(),
@@ -250,6 +285,7 @@ class SettingsViewModelTest {
     ) = SettingsViewModel(
         accountRepository = accountRepository,
         storageRepository = storageRepository,
+        deviceStorageRepository = deviceStorageRepository,
         cacheManager = cacheManager,
         settingsPreferences = settingsPreferences,
         syncPreferences = syncPreferences,
@@ -275,10 +311,26 @@ class SettingsViewModelTest {
         override suspend fun getUsage(): Result<StorageUsage, DataError> = Result.Success(usage)
     }
 
+    private class FakeDeviceStorageRepository(
+        private val result: Result<DeviceStorageReport, DataError> = Result.Success(
+            DeviceStorageReport(
+                totalBytes = 128_000_000_000L,
+                freeBytes = 84_900_000_000L,
+                otherAppsBytes = 38_100_000_000L,
+                foldioBytes = 4_200_000_000L,
+                foldioCacheBytes = 820_000_000L,
+                manageOfflineBytes = 1_000_000_000L,
+            ),
+        ),
+    ) : DeviceStorageRepository {
+        override suspend fun getReport(): Result<DeviceStorageReport, DataError> = result
+    }
+
     private class FakeCacheManager(size: Long) : CacheManager {
         val sizeFlow = MutableStateFlow(size)
         var cleared = false
         override val cacheSizeBytes: Flow<Long> = sizeFlow
+        override suspend fun refreshSize() { /* fake snapshot is already live */ }
         override suspend fun clearCache(): EmptyResult<DataError> {
             cleared = true
             sizeFlow.value = 0L
@@ -300,13 +352,14 @@ class SettingsViewModelTest {
 
     private class FakeSyncPreferences : SyncPreferences {
         val wifiOnly = MutableStateFlow(false)
+        val autoRefresh = MutableStateFlow(true)
         override val lastEventId: Flow<String?> = MutableStateFlow(null)
         override val syncWifiOnly: Flow<Boolean> = wifiOnly
-        override val autoRefreshOffline: Flow<Boolean> = MutableStateFlow(true)
+        override val autoRefreshOffline: Flow<Boolean> = autoRefresh
         override suspend fun setLastEventId(eventId: String) = Unit
         override suspend fun clearLastEventId() = Unit
         override suspend fun setSyncWifiOnly(enabled: Boolean) { wifiOnly.value = enabled }
-        override suspend fun setAutoRefreshOffline(enabled: Boolean) = Unit
+        override suspend fun setAutoRefreshOffline(enabled: Boolean) { autoRefresh.value = enabled }
     }
 
     private class FakeMasterKeyStore(

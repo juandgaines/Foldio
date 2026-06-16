@@ -123,6 +123,15 @@ interface FileRepository {
      */
     suspend fun getCachedItem(id: String): Item?
 
+    /**
+     * Cache-only read of ALL children (files AND folders) under [parentId].
+     * Never touches the network. Unlike [observeFolderChildren] (folders only,
+     * for the tablet rail), this includes files — used by the upload
+     * name-collision "Keep both" flow to pick the next free `name (n)` against
+     * the real sibling set. Default empty so test fakes need no override.
+     */
+    suspend fun getCachedChildren(parentId: String?): List<Item> = emptyList()
+
     suspend fun getRecents(limit: Int = 20): Result<List<Item>, DataError>
 
     /**
@@ -158,6 +167,21 @@ interface FileRepository {
         targetParentId: String,
         baseVersionId: String?,
     ): Result<Item, DataError>
+
+    /**
+     * Move + rename in a single PATCH — the "Keep both" resolution of a move
+     * name-collision (`409 FILE_DUPLICATE_NAME` from [moveItem]): the item lands
+     * in [targetParentId] under the non-colliding [newName]. Default impl
+     * delegates to [moveItem] (ignoring [newName]) so test fakes need no
+     * override; [com.plcoding.foldio.filemanagement.data.FileRepositoryImpl]
+     * sends `name` + `parentId` together.
+     */
+    suspend fun moveItemRenamed(
+        id: String,
+        targetParentId: String,
+        newName: String,
+        baseVersionId: String?,
+    ): Result<Item, DataError> = moveItem(id, targetParentId, baseVersionId)
 
     suspend fun deleteItem(id: String): EmptyResult<DataError>
 

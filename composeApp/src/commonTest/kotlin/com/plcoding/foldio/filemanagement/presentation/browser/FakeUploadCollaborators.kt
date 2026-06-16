@@ -38,6 +38,14 @@ internal class FakeUploadRepository : UploadRepository {
     var nextUploadResult: Result<String, UploadError> =
         Result.Success("uploaded-item-id")
 
+    /**
+     * Optional per-call result override. When non-null it is consulted with the
+     * recorded [UploadCall] BEFORE falling back to [nextUploadResult]; lets a
+     * name-collision test return `DuplicateName` on the first (new-file) attempt
+     * and `Success` on the Replace / Keep-both re-upload.
+     */
+    var uploadResultFor: ((UploadCall) -> Result<String, UploadError>)? = null
+
     var cancelAllUploadsCallCount: Int = 0
         private set
 
@@ -49,15 +57,17 @@ internal class FakeUploadRepository : UploadRepository {
         existingFileId: String?,
         overwrite: Boolean,
     ): Result<String, UploadError> {
-        uploadCalls += UploadCall(
+        val call = UploadCall(
             displayName = source.displayName,
             mimeType = source.mimeType,
             length = source.length,
             parentId = parentId,
             baseVersionId = baseVersionId,
             keepBothToken = keepBothToken,
+            existingFileId = existingFileId,
         )
-        return nextUploadResult
+        uploadCalls += call
+        return uploadResultFor?.invoke(call) ?: nextUploadResult
     }
 
     /**
@@ -96,13 +106,25 @@ internal class FakeUploadRepository : UploadRepository {
         masterKey: MasterKey,
     ): Result<Item, UploadError> = Result.Failure(UploadError.SessionExpired)
 
+    data class ExternalEditCall(
+        val displayName: String,
+        val parentId: String?,
+        val baseVersionId: String,
+        val existingFileId: String,
+    )
+    val externalEditCalls = mutableListOf<ExternalEditCall>()
+    var nextExternalEditResult: Result<String, UploadError> = Result.Success("upload-external-edit-1")
+
     override suspend fun uploadExternalEdit(
         source: SourceFile,
         parentId: String?,
         baseVersionId: String,
         existingFileId: String,
         masterKey: MasterKey,
-    ): Result<String, UploadError> = Result.Success("upload-external-edit-1")
+    ): Result<String, UploadError> {
+        externalEditCalls += ExternalEditCall(source.displayName, parentId, baseVersionId, existingFileId)
+        return nextExternalEditResult
+    }
 
     override suspend fun reinitiate(uploadId: String): Result<String, UploadError> =
         Result.Success("reinitiated-upload-id")
@@ -159,6 +181,7 @@ internal class FakeUploadRepository : UploadRepository {
         val parentId: String?,
         val baseVersionId: String?,
         val keepBothToken: String?,
+        val existingFileId: String?,
     )
 }
 

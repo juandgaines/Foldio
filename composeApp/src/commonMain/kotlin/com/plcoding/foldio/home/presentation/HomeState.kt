@@ -76,6 +76,14 @@ data class HomeState(
     val dialogError: UiText? = null,
     val isDialogLoading: Boolean = false,
     /**
+     * Set when the user taps Edit on a file larger than
+     * [com.plcoding.foldio.filemanagement.domain.EditPolicy.LARGE_EDIT_THRESHOLD_BYTES]
+     * that is not yet downloaded — drives the ">15 MB, download to edit?" dialog. Confirm
+     * proceeds to the same warm-cache `edit()` launch; Cancel clears this. Null
+     * = no dialog.
+     */
+    val pendingLargeEditItem: Item? = null,
+    /**
      * #197 — per-item sync badge state, keyed by item id. Computed in
      * [HomeViewModel] from the download/offline-readiness flows via
      * [com.plcoding.foldio.core.designsystem.components.resolveItemSyncStatus].
@@ -93,6 +101,13 @@ data class HomeState(
      * activity, not whether the event stream is connected.
      */
     val isPinnedSyncing: Boolean = false,
+    /**
+     * `true` while ≥1 file UPLOAD is in flight (new file or new version, from
+     * anywhere in the app). Also drives the storage-card "Syncing" badge —
+     * uploading is content-sync activity just like a pinned re-download. Driven
+     * by [com.plcoding.foldio.upload.domain.UploadRepository.observeUploadsByFileId].
+     */
+    val isUploading: Boolean = false,
 )
 
 /**
