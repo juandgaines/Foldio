@@ -3,8 +3,10 @@ package com.plcoding.foldio.settings.di
 import com.plcoding.foldio.settings.data.AccountApiService
 import com.plcoding.foldio.settings.data.AccountRepositoryImpl
 import com.plcoding.foldio.settings.data.DataStoreSettingsPreferences
+import com.plcoding.foldio.settings.data.DeviceStorageRepositoryImpl
 import com.plcoding.foldio.settings.data.StorageRepositoryImpl
 import com.plcoding.foldio.settings.domain.AccountRepository
+import com.plcoding.foldio.settings.domain.DeviceStorageRepository
 import com.plcoding.foldio.settings.domain.SettingsPreferences
 import com.plcoding.foldio.settings.domain.StorageRepository
 import com.plcoding.foldio.settings.presentation.SettingsViewModel
@@ -39,6 +41,11 @@ val settingsModule: Module = module {
     singleOf(::AccountRepositoryImpl) bind AccountRepository::class
 
     singleOf(::StorageRepositoryImpl) bind StorageRepository::class
+
+    // Unit 2 (#162) — physical device-storage breakdown. The DeviceStorageProvider
+    // actual (AndroidDeviceStorageProvider / IosDeviceStorageProvider) is bound in
+    // the platform modules; DownloadDao + DispatcherProvider are autowired.
+    singleOf(::DeviceStorageRepositoryImpl) bind DeviceStorageRepository::class
 
     // Track B / dev-b-ui — Settings ViewModel. AuthRepository, MasterKeyStore and
     // SyncPreferences are autowired from their own modules.

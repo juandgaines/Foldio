@@ -146,6 +146,9 @@ internal class FakeDownloadDao : DownloadDao {
         }
     }
 
+    override suspend fun completedSizeBytes(): Long =
+        rows.values.filter { it.state == "COMPLETED" }.sumOf { it.sizeBytes ?: 0L }
+
     override suspend fun updateDisplayNameIfPresent(fileId: String, displayName: String) {
         rows.values.firstOrNull { it.fileId == fileId }?.let {
             rows[it.downloadId] = it.copy(displayName = displayName)
