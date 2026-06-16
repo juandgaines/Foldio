@@ -205,6 +205,18 @@ class SettingsViewModel(
         }
     }
 
+    /**
+     * Re-measures the device-storage breakdown + evictable cache size. Called by
+     * the host on screen resume (returning from opening/editing a file, which
+     * grows the warm cache): neither figure has a filesystem watcher, so without
+     * this the "Foldio cache" segment and the "Clear cache (X)" row stay frozen
+     * at their first-load snapshot.
+     */
+    fun refresh() {
+        loadDeviceStorage()
+        viewModelScope.launch { cacheManager.refreshSize() }
+    }
+
     private fun clearCache() {
         _state.update { it.copy(clearingCache = true, showClearCacheDialog = false) }
         viewModelScope.launch {

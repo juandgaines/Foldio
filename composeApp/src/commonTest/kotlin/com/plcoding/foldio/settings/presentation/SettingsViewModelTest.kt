@@ -330,6 +330,7 @@ class SettingsViewModelTest {
         val sizeFlow = MutableStateFlow(size)
         var cleared = false
         override val cacheSizeBytes: Flow<Long> = sizeFlow
+        override suspend fun refreshSize() { /* fake snapshot is already live */ }
         override suspend fun clearCache(): EmptyResult<DataError> {
             cleared = true
             sizeFlow.value = 0L

@@ -58,6 +58,10 @@ internal class AndroidCacheManager(
         sizeState.value = readSize()
     }
 
+    override suspend fun refreshSize() {
+        sizeState.value = runCatching { readSize() }.getOrDefault(sizeState.value)
+    }
+
     override suspend fun clearCache(): EmptyResult<DataError> =
         withContext(dispatchers.io + NonCancellable) {
             var anyFailure = false
@@ -98,9 +102,25 @@ internal class AndroidCacheManager(
             if (anyFailure) Result.Failure(DataError.Local.UNKNOWN) else Result.Success(Unit)
         }
 
+    /**
+     * Size of the FULL clearable set — the exact dirs [clearCache] removes and
+     * [com.plcoding.foldio.core.data.AndroidDeviceStorageProvider] counts as
+     * "Foldio cache". Previously this read only [DIR_NAME] (decrypt_cache), so
+     * the "Clear cache (X)" row stayed ~0 even after opening/editing files
+     * populated the warm envelope cache + edit_temp. Each dir is best-effort.
+     */
     private suspend fun readSize(): Long = withContext(dispatchers.io) {
-        cacheDir().takeIf { it.exists() }?.sizeRecursively() ?: 0L
+        clearableDirs().sumOf { dir ->
+            runCatching { dir.takeIf { it.exists() }?.sizeRecursively() ?: 0L }
+                .getOrDefault(0L)
+        }
     }
+
+    private fun clearableDirs(): List<File> = listOf(
+        cacheDir(),
+        File(context.cacheDir, EDIT_ENVELOPE_CACHE_DIR),
+        File(context.noBackupFilesDir, EDIT_TEMP_DIR),
+    )
 
     private fun cacheDir(): File = File(context.cacheDir, DIR_NAME)
 
@@ -109,5 +129,10 @@ internal class AndroidCacheManager(
 
     private companion object {
         const val DIR_NAME = "decrypt_cache"
+        // Kept in sync with AndroidEditEnvelopeCacheStore.DIR_NAME and
+        // EditTempStore.EDIT_TEMP_DIR — the same set clearCache() removes and
+        // AndroidDeviceStorageProvider sums (the figures must stay in lockstep).
+        const val EDIT_ENVELOPE_CACHE_DIR = "edit_envelope_cache"
+        const val EDIT_TEMP_DIR = "edit_temp"
     }
 }

@@ -44,6 +44,16 @@ interface CacheManager {
     val cacheSizeBytes: Flow<Long>
 
     /**
+     * Re-snapshots the on-disk cache size and re-emits it on [cacheSizeBytes].
+     * Because decrypt/warm-cache writes aren't observed by a filesystem watcher,
+     * the [cacheSizeBytes] snapshot goes stale after a file is opened/edited; the
+     * Settings host calls this on screen resume so the "Clear cache (X)" row and
+     * the storage breakdown reflect the current footprint. Best-effort: a failed
+     * read leaves the last value in place rather than throwing.
+     */
+    suspend fun refreshSize()
+
+    /**
      * Deletes all evictable cache content and re-emits the new size (`0`) on
      * [cacheSizeBytes]. Idempotent — clearing an already-empty cache succeeds.
      *
