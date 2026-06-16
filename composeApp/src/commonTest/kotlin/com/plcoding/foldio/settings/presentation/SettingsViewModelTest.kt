@@ -13,6 +13,8 @@ import com.plcoding.foldio.settings.domain.Account
 import com.plcoding.foldio.settings.domain.AccountRepository
 import com.plcoding.foldio.settings.domain.AutoLockTimeout
 import com.plcoding.foldio.settings.domain.CacheManager
+import com.plcoding.foldio.settings.domain.DeviceStorageReport
+import com.plcoding.foldio.settings.domain.DeviceStorageRepository
 import com.plcoding.foldio.settings.domain.SettingsPreferences
 import com.plcoding.foldio.settings.domain.StorageRepository
 import com.plcoding.foldio.settings.domain.ThemeMode
@@ -34,6 +36,7 @@ import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Instant
 
@@ -191,6 +194,36 @@ class SettingsViewModelTest {
     }
 
     @Test
+    fun subscribe_loads_device_storage_report() = runTest {
+        val vm = buildVm()
+        val job = subscribe(vm, this)
+        advanceUntilIdle()
+
+        val report = vm.state.value.deviceStorageReport
+        assertEquals(128_000_000_000L, report?.totalBytes)
+        assertEquals(820_000_000L, report?.foldioCacheBytes)
+        assertEquals(1_000_000_000L, report?.manageOfflineBytes)
+        job.cancel()
+    }
+
+    @Test
+    fun device_storage_failure_keeps_report_null_and_emits_error() = runTest {
+        val vm = buildVm(
+            deviceStorageRepository = FakeDeviceStorageRepository(
+                Result.Failure(DataError.Local.UNKNOWN),
+            ),
+        )
+        val job = subscribe(vm, this)
+
+        vm.events.test {
+            advanceUntilIdle()
+            assertTrue(awaitItem() is SettingsEvent.ShowError)
+        }
+        assertNull(vm.state.value.deviceStorageReport)
+        job.cancel()
+    }
+
+    @Test
     fun biometric_state_reflects_enrolled_kind() = runTest {
         val store = FakeMasterKeyStore(
             available = true,
@@ -242,6 +275,7 @@ class SettingsViewModelTest {
             Result.Success(Account(email = "user@example.com", createdAt = Instant.DISTANT_PAST)),
         ),
         storageRepository: StorageRepository = FakeStorageRepository(usage(0L, 0L)),
+        deviceStorageRepository: DeviceStorageRepository = FakeDeviceStorageRepository(),
         cacheManager: CacheManager = FakeCacheManager(0L),
         settingsPreferences: SettingsPreferences = FakeSettingsPreferences(),
         syncPreferences: SyncPreferences = FakeSyncPreferences(),
@@ -250,6 +284,7 @@ class SettingsViewModelTest {
     ) = SettingsViewModel(
         accountRepository = accountRepository,
         storageRepository = storageRepository,
+        deviceStorageRepository = deviceStorageRepository,
         cacheManager = cacheManager,
         settingsPreferences = settingsPreferences,
         syncPreferences = syncPreferences,
@@ -273,6 +308,21 @@ class SettingsViewModelTest {
         private val usage: StorageUsage,
     ) : StorageRepository {
         override suspend fun getUsage(): Result<StorageUsage, DataError> = Result.Success(usage)
+    }
+
+    private class FakeDeviceStorageRepository(
+        private val result: Result<DeviceStorageReport, DataError> = Result.Success(
+            DeviceStorageReport(
+                totalBytes = 128_000_000_000L,
+                freeBytes = 84_900_000_000L,
+                otherAppsBytes = 38_100_000_000L,
+                foldioBytes = 4_200_000_000L,
+                foldioCacheBytes = 820_000_000L,
+                manageOfflineBytes = 1_000_000_000L,
+            ),
+        ),
+    ) : DeviceStorageRepository {
+        override suspend fun getReport(): Result<DeviceStorageReport, DataError> = result
     }
 
     private class FakeCacheManager(size: Long) : CacheManager {

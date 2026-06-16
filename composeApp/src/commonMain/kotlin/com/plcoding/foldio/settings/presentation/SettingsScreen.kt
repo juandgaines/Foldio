@@ -42,7 +42,6 @@ import com.plcoding.foldio.core.designsystem.components.FoldioSnackbarKind
 import com.plcoding.foldio.core.designsystem.components.FoldioSnackbarVisuals
 import com.plcoding.foldio.core.designsystem.components.FoldioSwitch
 import com.plcoding.foldio.core.designsystem.components.HorizontalSpacer
-import com.plcoding.foldio.core.designsystem.components.StorageIndicator
 import com.plcoding.foldio.core.designsystem.components.VerticalSpacer
 import com.plcoding.foldio.core.designsystem.components.formatStorageBytes
 import com.plcoding.foldio.core.designsystem.util.currentDeviceConfiguration
@@ -308,13 +307,26 @@ private fun SyncSection(state: SettingsState, onAction: (SettingsAction) -> Unit
 @Composable
 private fun StorageSection(state: SettingsState, onAction: (SettingsAction) -> Unit) {
     FoldioListSectionHeader(label = stringResource(Res.string.settings_storage_section))
-    StorageIndicator(
-        usedBytes = state.usedBytes,
-        totalBytes = state.totalBytes,
-        modifier = Modifier.padding(vertical = 4.dp),
+    // Unit 2 (#162): the server-quota StorageIndicator is replaced here by the
+    // physical device-storage breakdown card. StorageIndicator is preserved for
+    // Home / the upload quota guard (U2-REG-001). Null report → skeleton (no zeros).
+    val report = state.deviceStorageReport
+    DeviceStorageCard(
+        report = report?.let {
+            DeviceStorageCardData(
+                totalBytes = it.totalBytes,
+                freeBytes = it.freeBytes,
+                otherAppsBytes = it.otherAppsBytes,
+                foldioBytes = it.foldioBytes,
+                foldioCacheBytes = it.foldioCacheBytes,
+            )
+        },
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
     )
     SettingsActionRow(
         label = stringResource(Res.string.settings_manage_offline_files),
+        // Trailing value = sum of COMPLETED offline-download sizes (U2-FUNC-006).
+        value = report?.let { formatStorageBytes(it.manageOfflineBytes) },
         onClick = { onAction(SettingsAction.OnManageOfflineFilesClick) },
         testTag = "settings-offline-files-row",
     )

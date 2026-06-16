@@ -1,6 +1,7 @@
 package com.plcoding.foldio.settings.presentation
 
 import com.plcoding.foldio.settings.domain.AutoLockTimeout
+import com.plcoding.foldio.settings.domain.DeviceStorageReport
 import com.plcoding.foldio.settings.domain.ThemeMode
 
 /**
@@ -38,6 +39,9 @@ data class SettingsState(
     val usedBytes: Long = 0L,
     val totalBytes: Long = 0L,
     val cacheSizeBytes: Long = 0L,
+    // Device storage breakdown (#162, Unit 2). Null while the one-shot report is in
+    // flight or on error — the card renders its skeleton, never zeros (REL / U2-ERR).
+    val deviceStorageReport: DeviceStorageReport? = null,
     val clearingCache: Boolean = false,
     val showClearCacheDialog: Boolean = false,
     // Security
