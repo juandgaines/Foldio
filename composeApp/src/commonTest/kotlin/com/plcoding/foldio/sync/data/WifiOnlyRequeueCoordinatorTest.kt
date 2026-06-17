@@ -6,6 +6,7 @@ import com.plcoding.foldio.sync.data.fakes.FakeSyncPreferences
 import com.plcoding.foldio.sync.data.fakes.NoOpLogger
 import com.plcoding.foldio.upload.domain.BackgroundUploadScheduler
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
@@ -21,7 +22,7 @@ import kotlin.test.assertEquals
 class WifiOnlyRequeueCoordinatorTest {
 
     @Test
-    fun `does not reschedule on the initial preference value`() = runTest {
+    fun `does not reschedule on the initial preference value`() = runTest(UnconfinedTestDispatcher()) {
         val prefs = FakeSyncPreferences(initialWifiOnly = false)
         val upload = RecordingUploadScheduler()
         val download = RecordingDownloadScheduler()
@@ -34,7 +35,7 @@ class WifiOnlyRequeueCoordinatorTest {
     }
 
     @Test
-    fun `reschedules both schedulers when the preference flips`() = runTest {
+    fun `reschedules both schedulers when the preference flips`() = runTest(UnconfinedTestDispatcher()) {
         val prefs = FakeSyncPreferences(initialWifiOnly = false)
         val upload = RecordingUploadScheduler()
         val download = RecordingDownloadScheduler()
@@ -50,7 +51,7 @@ class WifiOnlyRequeueCoordinatorTest {
     }
 
     @Test
-    fun `reschedules once per distinct change ignoring duplicate writes`() = runTest {
+    fun `reschedules once per distinct change ignoring duplicate writes`() = runTest(UnconfinedTestDispatcher()) {
         val prefs = FakeSyncPreferences(initialWifiOnly = false)
         val upload = RecordingUploadScheduler()
         val download = RecordingDownloadScheduler()
@@ -68,7 +69,7 @@ class WifiOnlyRequeueCoordinatorTest {
     }
 
     @Test
-    fun `a scheduler failure does not tear down the collector`() = runTest {
+    fun `a scheduler failure does not tear down the collector`() = runTest(UnconfinedTestDispatcher()) {
         val prefs = FakeSyncPreferences(initialWifiOnly = false)
         val upload = RecordingUploadScheduler(throwOnReschedule = true)
         val download = RecordingDownloadScheduler()
@@ -94,7 +95,6 @@ class WifiOnlyRequeueCoordinatorTest {
         uploadScheduler = upload,
         downloadScheduler = download,
         applicationScope = backgroundScope,
-        dispatchers = TestDispatcherProvider(),
         logger = NoOpLogger,
     )
 }

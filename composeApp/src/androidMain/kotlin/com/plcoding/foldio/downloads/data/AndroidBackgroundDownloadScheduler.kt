@@ -13,6 +13,9 @@ import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
 import com.plcoding.foldio.downloads.domain.BackgroundDownloadScheduler
 import com.plcoding.foldio.downloads.domain.DownloadState
 import com.plcoding.foldio.sync.domain.SyncPreferences
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import java.util.concurrent.TimeUnit
@@ -99,28 +102,35 @@ internal class AndroidBackgroundDownloadScheduler(
         val active = downloadDao.observeAll().first().filter {
             it.state == DownloadState.QUEUED.name || it.state == DownloadState.DOWNLOADING.name
         }
-        active.forEach { row ->
-            val constraints = Constraints.Builder()
-                .setRequiredNetworkType(networkType)
-                .setRequiresStorageNotLow(true)
-                .build()
-            val request = OneTimeWorkRequestBuilder<DownloadWorker>()
-                .setInputData(
-                    workDataOf(
-                        DownloadWorker.KEY_FILE_ID to row.fileId,
-                        DownloadWorker.KEY_VERSION_ID to row.versionId,
-                    )
-                )
-                .addTag(DownloadWorker.TAG)
-                .setConstraints(constraints)
-                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, BACKOFF_INITIAL_SECONDS, TimeUnit.SECONDS)
-                .build()
-            workManager.enqueueUniqueWork(
-                uniqueName(row.fileId, row.versionId),
-                ExistingWorkPolicy.REPLACE,
-                request,
-            ).result.get()
+        // Each enqueue's Operation.result.get() blocks until WorkManager commits;
+        // re-enqueue the rows concurrently rather than serially (review #336).
+        coroutineScope {
+            active.map { row ->
+                async {
+                    val constraints = Constraints.Builder()
+                        .setRequiredNetworkType(networkType)
+                        .setRequiresStorageNotLow(true)
+                        .build()
+                    val request = OneTimeWorkRequestBuilder<DownloadWorker>()
+                        .setInputData(
+                            workDataOf(
+                                DownloadWorker.KEY_FILE_ID to row.fileId,
+                                DownloadWorker.KEY_VERSION_ID to row.versionId,
+                            )
+                        )
+                        .addTag(DownloadWorker.TAG)
+                        .setConstraints(constraints)
+                        .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, BACKOFF_INITIAL_SECONDS, TimeUnit.SECONDS)
+                        .build()
+                    workManager.enqueueUniqueWork(
+                        uniqueName(row.fileId, row.versionId),
+                        ExistingWorkPolicy.REPLACE,
+                        request,
+                    ).result.get()
+                }
+            }.awaitAll()
         }
+        Unit
     }
 
     private fun uniqueName(fileId: String, versionId: String): String =

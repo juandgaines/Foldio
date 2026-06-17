@@ -1,6 +1,5 @@
 package com.plcoding.foldio.sync.data
 
-import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
 import com.plcoding.foldio.core.logging.FoldioLogger
 import com.plcoding.foldio.downloads.domain.BackgroundDownloadScheduler
 import com.plcoding.foldio.sync.domain.SyncPreferences
@@ -9,7 +8,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.onEach
 
 /**
  * App-scoped observer that re-drives active upload / download work when the
@@ -44,31 +45,32 @@ internal class WifiOnlyRequeueCoordinator(
     uploadScheduler: BackgroundUploadScheduler,
     downloadScheduler: BackgroundDownloadScheduler,
     applicationScope: CoroutineScope,
-    dispatchers: DispatcherProvider,
     logger: FoldioLogger,
 ) {
     init {
-        applicationScope.launch(dispatchers.io) {
-            syncPreferences.syncWifiOnly
-                .drop(1)
-                .distinctUntilChanged()
-                .collect { wifiOnly ->
-                    try {
-                        uploadScheduler.rescheduleActiveWork()
-                        downloadScheduler.rescheduleActiveWork()
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Throwable) {
-                        // Best-effort: a failed requeue must not tear down the
-                        // collector — the next flip (or app restart) retries.
-                        logger.warn(
-                            tag = TAG,
-                            message = "rescheduleActiveWork failed for wifiOnly=$wifiOnly",
-                            throwable = e,
-                        )
-                    }
+        syncPreferences.syncWifiOnly
+            .drop(1)
+            .distinctUntilChanged()
+            .onEach { wifiOnly ->
+                try {
+                    uploadScheduler.rescheduleActiveWork()
+                    downloadScheduler.rescheduleActiveWork()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Throwable) {
+                    // Best-effort: a failed requeue must not tear down the
+                    // collector — the next flip (or app restart) retries.
+                    logger.warn(
+                        tag = TAG,
+                        message = "rescheduleActiveWork failed for wifiOnly=$wifiOnly",
+                        throwable = e,
+                    )
                 }
-        }
+            }
+            // Collector runs on [applicationScope]; the actual requeue work hops
+            // to IO inside each scheduler's rescheduleActiveWork (withContext(io)),
+            // so no dispatcher is needed here.
+            .launchIn(applicationScope)
     }
 
     private companion object {

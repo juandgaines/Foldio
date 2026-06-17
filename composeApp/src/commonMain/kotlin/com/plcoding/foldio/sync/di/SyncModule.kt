@@ -115,7 +115,6 @@ val syncModule = module {
             uploadScheduler = get<BackgroundUploadScheduler>(),
             downloadScheduler = get<BackgroundDownloadScheduler>(),
             applicationScope = get(qualifier = ApplicationScopeQualifier),
-            dispatchers = get(),
             logger = get(),
         )
     }

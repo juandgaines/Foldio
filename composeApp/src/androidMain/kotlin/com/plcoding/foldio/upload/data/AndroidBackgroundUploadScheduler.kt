@@ -16,6 +16,9 @@ import androidx.work.WorkManager
 import androidx.work.workDataOf
 import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
 import com.plcoding.foldio.sync.domain.SyncPreferences
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import java.util.concurrent.TimeUnit
@@ -143,24 +146,31 @@ internal class AndroidBackgroundUploadScheduler(
         // Only IN_FLIGHT rows — AWAITING_CONFLICT_RESOLUTION rows hold unresolved
         // ciphertext and must not be re-driven (ADR-025).
         val rows = pendingUploadDao.findAllByStatus(PendingUploadEntity.STATUS_IN_FLIGHT)
-        rows.forEach { row ->
-            val constraints = Constraints.Builder()
-                .setRequiredNetworkType(networkType)
-                .setRequiresStorageNotLow(true)
-                .build()
-            val request = OneTimeWorkRequestBuilder<UploadWorker>()
-                .setInputData(workDataOf(UploadWorker.KEY_UPLOAD_ID to row.uploadId))
-                .addTag(UploadWorker.TAG)
-                .addTag("${UploadWorker.UPLOAD_ID_TAG_PREFIX}${row.uploadId}")
-                .setConstraints(constraints)
-                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, BACKOFF_INITIAL_SECONDS, TimeUnit.SECONDS)
-                .build()
-            workManager.enqueueUniqueWork(
-                row.uploadId,
-                ExistingWorkPolicy.REPLACE,
-                request,
-            ).result.get()
+        // Each enqueue's Operation.result.get() blocks until WorkManager commits;
+        // re-enqueue the rows concurrently rather than serially (review #336).
+        coroutineScope {
+            rows.map { row ->
+                async {
+                    val constraints = Constraints.Builder()
+                        .setRequiredNetworkType(networkType)
+                        .setRequiresStorageNotLow(true)
+                        .build()
+                    val request = OneTimeWorkRequestBuilder<UploadWorker>()
+                        .setInputData(workDataOf(UploadWorker.KEY_UPLOAD_ID to row.uploadId))
+                        .addTag(UploadWorker.TAG)
+                        .addTag("${UploadWorker.UPLOAD_ID_TAG_PREFIX}${row.uploadId}")
+                        .setConstraints(constraints)
+                        .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, BACKOFF_INITIAL_SECONDS, TimeUnit.SECONDS)
+                        .build()
+                    workManager.enqueueUniqueWork(
+                        row.uploadId,
+                        ExistingWorkPolicy.REPLACE,
+                        request,
+                    ).result.get()
+                }
+            }.awaitAll()
         }
+        Unit
     }
 
     /**
