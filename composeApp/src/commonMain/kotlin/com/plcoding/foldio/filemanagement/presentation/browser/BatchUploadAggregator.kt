@@ -251,9 +251,9 @@ class BatchUploadAggregator {
      * mutate the row map silently — the sheet just stays hidden.
      */
     fun dismiss() {
-        // Sync-UI corrections: also latch userDismissed so the persistent ops
-        // pill (which ignores isVisible and shows whenever rows exist) hides
-        // until the next batch. Rows are NOT mutated (AC-R5-2d-028).
+        // Latch userDismissed too: the ops pill ignores isVisible and shows
+        // whenever rows exist, so it needs this flag to hide until the next
+        // batch. Rows are NOT mutated (AC-R5-2d-028).
         _state.update { it.copy(isVisible = false, userDismissed = true) }
     }
 

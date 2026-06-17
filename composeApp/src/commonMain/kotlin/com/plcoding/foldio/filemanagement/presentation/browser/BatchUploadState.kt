@@ -31,9 +31,8 @@ data class BatchUploadState(
     val failedCount: Int,
     val inProgressCount: Int,
     val isVisible: Boolean,
-    // Sync-UI corrections: the persistent ops pill stays visible after a clean
-    // completion until the user taps its × (no auto-hide). This flag latches that
-    // dismissal; a new batch ([BatchUploadAggregator.beginBatch] / [startBatch])
+    // Latches the user's × dismissal of the persistent ops pill (which has no
+    // auto-hide). A new batch ([BatchUploadAggregator.beginBatch] / [startBatch])
     // clears it. Distinct from [isVisible] (the retired sheet's >1-row gate).
     val userDismissed: Boolean = false,
 ) {

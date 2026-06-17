@@ -278,8 +278,8 @@
          the transfer queue is empty AND status is OFFLINE / ERROR / PAUSED. -->
     <string name="sync_empty_nothing_to_sync_title">Nothing to sync right now</string>
     <string name="sync_empty_nothing_to_sync_subtitle">Sync will resume when your connection is back.</string>
-    <!-- Sync-UI corrections: distinct OFFLINE empty body (grey download/tray icon,
-         no subtitle) — distinct from the generic degraded "Nothing to sync" copy. -->
+    <!-- Distinct OFFLINE empty body (grey tray icon, no subtitle) — separate from
+         the generic degraded "Nothing to sync" copy. -->
     <string name="sync_empty_offline_title">No files saved for offline</string>
 
     <!-- W5a-2 active-transfers feed (AC-W5a-2-001..023). -->
@@ -321,21 +321,21 @@
     <!-- Fallback row title when the conflicting file is not yet in the local cache. -->
     <string name="sync_conflict_unknown_file">Conflicted file</string>
     <string name="sync_conflict_row_a11y">Conflict: %1$s, 2 versions, tap to resolve</string>
-    <!-- Sync-UI corrections: × discard on a conflict row → discardLocal (accept server, drop local edit). -->
+    <!-- × discard on a conflict row → discardLocal (accept server, drop local edit). -->
     <string name="sync_conflict_discard_a11y">Discard local changes for %1$s</string>
 
-    <!-- Sync-UI corrections: failed row is whole-row tap-to-retry (no inline chip). -->
+    <!-- Failed row is whole-row tap-to-retry (no inline chip). -->
     <string name="sync_failed_tap_to_retry">Upload failed · tap to retry</string>
     <string name="sync_failed_row_retry_a11y">%1$s failed to upload, tap to retry</string>
     <string name="sync_download_failed_row_retry_a11y">%1$s failed to download, tap to retry</string>
 
-    <!-- Sync-UI corrections: cancel-upload confirm dialog (before OnCancelTransfer). -->
+    <!-- Cancel-upload confirm dialog (gates OnCancelTransfer). -->
     <string name="sync_cancel_upload_dialog_title">Cancel upload?</string>
     <string name="sync_cancel_upload_dialog_body">"%1$s" won't finish uploading. The file stays on this device.</string>
     <string name="sync_cancel_upload_confirm">Cancel</string>
     <string name="sync_cancel_upload_dismiss">Keep uploading</string>
 
-    <!-- Sync-UI corrections: retry-upload confirm dialog (on the failed-row tap). -->
+    <!-- Retry-upload confirm dialog (gates the failed-row tap). -->
     <string name="sync_retry_upload_dialog_title">Upload failed</string>
     <string name="sync_retry_upload_dialog_body">%1$s couldn't finish uploading. Retry, or cancel this upload?</string>
     <string name="sync_retry_upload_confirm">Retry upload</string>
@@ -598,7 +598,7 @@
     <string name="ds_operations_pill_failed">%1$d failed</string>
     <string name="ds_operations_pill_partial">Syncing %1$d of %2$d · %3$d failed</string>
     <string name="ds_operations_pill_action_progress">%1$s %2$d of %3$d items</string>
-    <!-- Sync-UI corrections: persistent upload pill states + close affordance. -->
+    <!-- Persistent upload pill states + close affordance. -->
     <string name="ds_operations_pill_uploading">Uploading %1$d items</string>
     <string name="ds_operations_pill_complete">Upload complete</string>
     <string name="ds_operations_pill_some_failed">Some uploads failed</string>

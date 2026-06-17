@@ -224,11 +224,10 @@ fun SyncScreenContent(
     modifier: Modifier = Modifier,
     snackbarHostState: SnackbarHostState? = null,
 ) {
-    // Sync-UI corrections (items 4a/4b): the destructive cancel and the failed-row
-    // retry are gated behind confirm dialogs. Gating lives in the UI layer (a
-    // pending-target holder) so the VM contract stays unchanged — confirm just
-    // dispatches the existing action. The displayName for the dialog body is
-    // resolved from the row that triggered it.
+    // The destructive cancel and the failed-row retry are gated behind confirm
+    // dialogs at the UI layer (a pending-target holder) so the VM contract stays
+    // unchanged — confirm just dispatches the existing action. The dialog body's
+    // displayName is resolved from the row that triggered it.
     var pendingCancel by remember { mutableStateOf<SyncCancelTarget?>(null) }
     var pendingRetry by remember { mutableStateOf<SyncRetryTarget?>(null) }
 
@@ -879,10 +878,9 @@ private fun SyncFailedItem(
     // string; null (or an unrecognized code) falls back to the generic
     // "Upload failed" copy inside uploadErrorCodeToUiText.
     val errorMessage = uploadErrorCodeToUiText(row.errorCode).asString()
-    // Sync-UI corrections: the failed row drops the per-row reason for the
-    // canonical "Upload failed · tap to retry" prompt — the whole row is the
-    // retry target (the inline chip is gone). The mapped error still feeds the
-    // a11y description so screen-reader users hear the reason.
+    // The whole row is the retry target (no inline chip), so the subtitle carries
+    // the canonical "Upload failed · tap to retry" prompt; the mapped error still
+    // feeds the a11y description so screen-reader users hear the reason.
     val metadata = stringResource(Res.string.sync_failed_tap_to_retry)
     val rowDescription =
         stringResource(Res.string.sync_failed_row_retry_a11y, row.displayName)
@@ -890,8 +888,8 @@ private fun SyncFailedItem(
     SyncRowCard(
         modifier = Modifier
             .testTag("sync-failed-row")
-            // Whole-row tap opens the retry-confirm dialog (item 4b); confirm
-            // dispatches the existing OnRetryFailed. The × clear stays separate.
+            // Whole-row tap → retry-confirm dialog → existing OnRetryFailed. The
+            // × clear stays a separate affordance.
             .clickable { onAction(SyncAction.OnRetryFailed(row.uploadId)) }
             .semantics { contentDescription = rowDescription },
     ) {
@@ -1073,9 +1071,8 @@ private fun SyncDownloadItem(
         },
         modifier = Modifier
             .testTag("sync-download-row")
-            // Sync-UI corrections: a FAILED download row is whole-row tap-to-retry
-            // (the inline chip is gone) — confirm dispatches the existing
-            // OnRetryDownload. Other states are not row-tappable.
+            // A FAILED download row is whole-row tap-to-retry (no inline chip) →
+            // existing OnRetryDownload. Other states are not row-tappable.
             .then(
                 if (isFailed) {
                     Modifier.clickable {
@@ -1646,9 +1643,9 @@ private fun SyncEmptyBody(state: SyncState) {
         val iconTint: Color? = null,
     )
 
-    // Sync-UI corrections: OFFLINE gets its OWN empty body (grey download/tray
-    // glyph + "No files saved for offline", no subtitle) — distinct from the
-    // generic ERROR/PAUSED degraded "Nothing to sync" copy.
+    // OFFLINE gets its OWN empty body (grey tray glyph + "No files saved for
+    // offline", no subtitle) — distinct from the generic ERROR/PAUSED degraded
+    // "Nothing to sync" copy.
     val degraded = state.status == SyncStatus.ERROR || state.status == SyncStatus.PAUSED
 
     val copy = when {
@@ -1691,9 +1688,9 @@ private fun SyncEmptyBody(state: SyncState) {
 }
 
 /**
- * UI-only holder for a pending cancel-upload confirm dialog (item 4a). Carries
- * the resolved [displayName] for the dialog body and the original [action] to
- * dispatch on confirm — the VM contract stays unchanged.
+ * UI-only holder for a pending cancel-upload confirm dialog. Carries the resolved
+ * [displayName] for the dialog body and the original [action] to dispatch on
+ * confirm — the VM contract stays unchanged.
  */
 private data class SyncCancelTarget(
     val displayName: String,
@@ -1701,8 +1698,8 @@ private data class SyncCancelTarget(
 )
 
 /**
- * UI-only holder for a pending retry confirm dialog (item 4b). [action] is the
- * existing retry action (upload [SyncAction.OnRetryFailed] OR download
+ * UI-only holder for a pending retry confirm dialog. [action] is the existing
+ * retry action (upload [SyncAction.OnRetryFailed] OR download
  * [SyncAction.OnRetryDownload]) to dispatch on confirm.
  */
 private data class SyncRetryTarget(

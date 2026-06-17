@@ -58,8 +58,8 @@ enum class OperationsPillState {
     ACTIVE,
     HAS_FAILURES,
     PARTIAL_FAILURE,
-    // Sync-UI corrections: the batch finished with zero failures and persists
-    // (green check, "Upload complete") until the user dismisses it via the X.
+    // Finished with zero failures — green check, "Upload complete"; persists
+    // until the caller dismisses it.
     COMPLETE,
 }
 
@@ -72,8 +72,7 @@ fun FoldioOperationsPill(
     doneCount: Int = 0,
     totalCount: Int = 0,
     failedCount: Int = 0,
-    // Sync-UI corrections: when non-null a trailing close (×) is rendered after
-    // the chevron and the pill persists until the caller dismisses it. Stateless
+    // When non-null a trailing close (×) is rendered after the chevron. Stateless
     // — the persistence flag lives in the caller (the aggregator), not here.
     onDismiss: (() -> Unit)? = null,
 ) {
@@ -144,8 +143,7 @@ fun FoldioOperationsPill(
             tint = tint,
             modifier = Modifier.size(20.dp),
         )
-        // Sync-UI corrections: trailing close (×) — dismisses the persistent pill
-        // without affecting in-flight work. Rendered only when the caller opts in.
+        // Trailing close (×) — dismisses the pill without affecting in-flight work.
         if (onDismiss != null) {
             IconButton(
                 onClick = onDismiss,

@@ -78,11 +78,9 @@ fun GlobalBatchUploadSheetHost(
     // in-progress.
     val pendingCount = totalCount - state.doneCount - failedCount
 
-    // Sync-UI corrections: the pill PERSISTS after a clean completion until the
-    // user taps × — it no longer auto-hides when the counts go quiet. Visibility
-    // is driven by the aggregator's userDismissed flag (the user-intent flag),
-    // not by the live counts. It shows whenever a batch has rows AND has not been
-    // dismissed; a new batch clears the flag.
+    // Persist after a clean completion until the user taps × — visibility is
+    // driven by the aggregator's userDismissed intent flag, NOT the live counts
+    // (which go quiet on success). A new batch clears the flag.
     if (totalCount == 0 || state.userDismissed) return
 
     val pillState = when {
