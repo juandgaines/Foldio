@@ -29,6 +29,13 @@ import org.koin.dsl.module
 val externalEditModule: Module = module {
     single { get<FoldioDatabase>().editEnvelopeDao() }
 
+    // #298 — iOS background-URLSession export queue DAO. iOS-only consumer
+    // (IosBackgroundExportScheduler / its URLSession delegate / the foreground
+    // resume scan); Android's export uses WorkManager's own durable queue and
+    // never reads it. Bound here (commonMain) because the DAO + entity are
+    // common (Room KMP code-gen requirement); the binding is harmless on Android.
+    single { get<FoldioDatabase>().exportJobDao() }
+
     // #323 review — process-wide signal for "couldn't open for editing" (raised by
     // the coordinator on the SAF binder thread, shown by GlobalExternalEditErrorHost).
     single { ExternalEditErrorSignal() }
