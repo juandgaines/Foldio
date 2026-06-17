@@ -2,6 +2,8 @@ package com.plcoding.foldio.externaledit.data
 
 import com.plcoding.foldio.core.logging.FoldioLogger
 import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import platform.Foundation.NSError
 import platform.Foundation.NSFileManager
 import platform.Foundation.NSURL
@@ -60,6 +62,12 @@ internal class IosExportUrlSession(
 
     private val delegate = Delegate(logger)
 
+    // Tasks created but not yet resumed, keyed by taskIdentifier — so the engine
+    // can persist the id BEFORE resume() starts the out-of-process download (else
+    // a fast finish races the still-NO_TASK row).
+    private val pendingMutex = Mutex()
+    private val pendingTasks = mutableMapOf<Long, NSURLSessionDownloadTask>()
+
     // The background session. `lazy` so construction (which the Koin
     // `createdAtStart` engine triggers) eagerly recreates the same-identifier
     // session at launch.
@@ -79,19 +87,17 @@ internal class IosExportUrlSession(
         session
     }
 
-    /**
-     * Starts a background download of [url] and returns the OS-assigned
-     * `NSURLSessionTask.taskIdentifier` (stable within the session), or
-     * [NO_TASK] if the URL is malformed.
-     */
-    override fun startDownload(url: String): Long {
+    override suspend fun createDownload(url: String): Long {
         val nsUrl = NSURL.URLWithString(url) ?: return NO_TASK
         val task: NSURLSessionDownloadTask = session.downloadTaskWithRequest(NSURLRequest.requestWithURL(nsUrl))
-        // countOfBytesClientExpectsToReceive lets iOS schedule the transfer
-        // smarter; we don't know the exact size up front so leave it unset
-        // (kept here intentionally — the envelope size isn't known pre-fetch).
-        task.resume()
-        return task.taskIdentifier.toLong()
+        val id = task.taskIdentifier.toLong()
+        pendingMutex.withLock { pendingTasks[id] = task }
+        return id
+    }
+
+    override suspend fun resume(taskId: Long) {
+        val task = pendingMutex.withLock { pendingTasks.remove(taskId) }
+        task?.resume()
     }
 
     /** Stash the Swift `handleEventsForBackgroundURLSession` completion handler. */

@@ -224,10 +224,11 @@ class IosExportEngineTest {
 
     private class RecordingTransfer(private val nextTaskId: Long = 1L) : ExportTransfer {
         val startedUrls = mutableListOf<String>()
-        override fun startDownload(url: String): Long {
+        override suspend fun createDownload(url: String): Long {
             startedUrls += url
             return nextTaskId
         }
+        override suspend fun resume(taskId: Long) {}
     }
 
     private class RecordingSink(private val nextResult: String? = "/Documents/Downloads/doc.txt") : ExportPlaintextSink {

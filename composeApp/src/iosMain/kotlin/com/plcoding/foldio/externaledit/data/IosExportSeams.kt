@@ -9,9 +9,13 @@ package com.plcoding.foldio.externaledit.data
  * test supplies fakes.
  */
 
-/** Starts a background ciphertext download; returns the OS task id (or NO_TASK). */
+/** Two-step so the engine can persist the task id before the transfer starts. */
 internal interface ExportTransfer {
-    fun startDownload(url: String): Long
+    /** Creates a background ciphertext download WITHOUT starting it; returns its id (or NO_TASK). */
+    suspend fun createDownload(url: String): Long
+
+    /** Starts a task previously created by [createDownload]. */
+    suspend fun resume(taskId: Long)
 }
 
 /**

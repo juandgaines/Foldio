@@ -179,15 +179,17 @@ internal class IosExportEngine(
         )
         // Start the background download; record the OS-assigned task id so the
         // delegate can map the finished task back to this row after a relaunch.
-        val taskId = urlSession.startDownload(urlInfo.url)
+        // Create the task to get its id, persist it, THEN resume — so a fast
+        // finish can't fire onBytesLanded against a row still holding NO_TASK.
+        val taskId = urlSession.createDownload(urlInfo.url)
         if (taskId == NO_TASK) {
-            // URLSession refused to create the task (rare — e.g. malformed URL).
             markFailed(jobId, displayName, "URLSESSION_REJECTED")
             return@withContext
         }
         exportJobDao.byJobId(jobId)?.let {
             exportJobDao.upsert(it.copy(urlSessionTaskId = taskId))
         }
+        urlSession.resume(taskId)
         notifier.postProgress(jobId, displayName, percent = 0)
         logger.info(tag = TAG, message = "export $jobId: started background download task=$taskId")
     }
@@ -382,13 +384,15 @@ internal class IosExportEngine(
                 return
             }
         }
-        val taskId = urlSession.startDownload(urlInfo.url)
+        val taskId = urlSession.createDownload(urlInfo.url)
         if (taskId == NO_TASK) {
             markFailed(row.jobId, row.displayName, "URLSESSION_REJECTED")
             return
         }
-        // wrappedDek may have rotated server-side between attempts — refresh it.
+        // Persist the id before resume (race guard); wrappedDek may have rotated
+        // server-side between attempts — refresh it too.
         exportJobDao.upsert(row.copy(urlSessionTaskId = taskId, wrappedDek = urlInfo.wrappedDek))
+        urlSession.resume(taskId)
         logger.info(tag = TAG, message = "export resume ${row.jobId}: re-enqueued task=$taskId")
     }
 
