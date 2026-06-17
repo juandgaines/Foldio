@@ -10,14 +10,27 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.plcoding.foldio.core.designsystem.components.FoldioDialog
+import com.plcoding.foldio.core.designsystem.components.FoldioDialogCancelVariant
+import com.plcoding.foldio.core.designsystem.components.FoldioDialogKind
+import com.plcoding.foldio.core.designsystem.components.FoldioDialogLayout
 import com.plcoding.foldio.core.designsystem.components.FoldioOperationsPill
 import com.plcoding.foldio.core.designsystem.components.OperationsPillState
 import com.plcoding.foldio.core.presentation.util.ObserveAsEvents
+import foldio.composeapp.generated.resources.Res
+import foldio.composeapp.generated.resources.sync_cancel_all_uploads_body
+import foldio.composeapp.generated.resources.sync_cancel_upload_confirm
+import foldio.composeapp.generated.resources.sync_cancel_upload_dialog_title
+import foldio.composeapp.generated.resources.sync_cancel_upload_dismiss
+import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.viewmodel.koinViewModel
 
 /**
@@ -92,6 +105,31 @@ fun GlobalBatchUploadSheetHost(
         else -> OperationsPillState.ACTIVE
     }
 
+    // Device feedback: tapping the pill's × while uploads are in flight used to
+    // silently dismiss the pill (Workers kept running), so cancelling an upload
+    // from outside the Sync screen showed no confirmation. Now the × routes
+    // through the same "Cancel upload?" confirm as the Sync row × (#344) when
+    // there is pending work — confirm cancels ALL in-flight uploads. With no
+    // pending work (clean/failed-only pill) the × stays a plain UI dismiss.
+    var showCancelConfirm by remember { mutableStateOf(false) }
+
+    if (showCancelConfirm) {
+        FoldioDialog(
+            title = stringResource(Res.string.sync_cancel_upload_dialog_title),
+            body = stringResource(Res.string.sync_cancel_all_uploads_body),
+            confirmText = stringResource(Res.string.sync_cancel_upload_confirm),
+            cancelText = stringResource(Res.string.sync_cancel_upload_dismiss),
+            kind = FoldioDialogKind.DESTRUCTIVE,
+            cancelButtonVariant = FoldioDialogCancelVariant.GHOST,
+            layout = FoldioDialogLayout.STACKED,
+            onConfirm = {
+                viewModel.onCancelAll()
+                showCancelConfirm = false
+            },
+            onCancel = { showCancelConfirm = false },
+        )
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -111,9 +149,15 @@ fun GlobalBatchUploadSheetHost(
             doneCount = 0,
             totalCount = totalCount,
             failedCount = failedCount,
-            // Trailing × dismisses the persistent pill (UI-only; in-flight
-            // Workers keep running) — reuses the existing aggregator.dismiss().
-            onDismiss = viewModel::onDismiss,
+            // Trailing ×: while uploads are pending, confirm-then-cancel-all;
+            // otherwise (clean/failed-only) dismiss the persistent pill (UI-only).
+            onDismiss = {
+                if (pendingCount > 0) {
+                    showCancelConfirm = true
+                } else {
+                    viewModel.onDismiss()
+                }
+            },
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag(BatchUploadPillTags.ROOT),

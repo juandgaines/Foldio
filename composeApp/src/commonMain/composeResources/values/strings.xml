@@ -336,6 +336,8 @@
     <string name="sync_cancel_upload_dialog_body">"%1$s" won't finish uploading. The file stays on this device.</string>
     <string name="sync_cancel_upload_confirm">Cancel</string>
     <string name="sync_cancel_upload_dismiss">Keep uploading</string>
+    <!-- Global ops-pill × cancels ALL in-flight uploads (no single file name). -->
+    <string name="sync_cancel_all_uploads_body">In-progress uploads won't finish. The files stay on this device.</string>
 
     <!-- Retry-upload confirm dialog (gates the failed-row tap). -->
     <string name="sync_retry_upload_dialog_title">Upload failed</string>

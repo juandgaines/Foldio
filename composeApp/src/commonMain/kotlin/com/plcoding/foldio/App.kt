@@ -6,10 +6,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.SnackbarHostState
@@ -390,7 +392,24 @@ fun App() {
                                     startDestination = rootStartDestination,
                                     modifier = Modifier
                                         .weight(1f)
-                                        .fillMaxWidth(),
+                                        .fillMaxWidth()
+                                        // When the sibling FoldioBottomBar is present it
+                                        // sits over the system navigation-bar inset, so the
+                                        // content above it must NOT also reserve that inset
+                                        // (each tab screen's FoldioScaffold uses safeDrawing,
+                                        // which would otherwise leave a phantom bottom gap).
+                                        // The bottom bar is outside this consume, so it still
+                                        // pads itself. Chromeless screens (auth) keep the
+                                        // inset so they don't underlap the system bar.
+                                        .then(
+                                            if (useBottomBar) {
+                                                Modifier.consumeWindowInsets(
+                                                    WindowInsets.navigationBars,
+                                                )
+                                            } else {
+                                                Modifier
+                                            },
+                                        ),
                                 ) {
                                     authNavGraph(
                                         navController = navController,

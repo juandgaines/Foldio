@@ -17,3 +17,12 @@ data class FoldioSpacing(
 )
 
 val LocalFoldioSpacing = staticCompositionLocalOf { FoldioSpacing() }
+
+/**
+ * Aesthetic bottom contentPadding for scrollable lists on the shell tabs
+ * (Home / Files / Recents). The bottom-nav-bar inset is handled at the layout
+ * layer — App.kt's phone branch consumes WindowInsets.navigationBars on the
+ * NavHost above the sibling FoldioBottomBar — so this is just breathing room
+ * above the bar, not inset compensation.
+ */
+val ListBottomBarClearance: Dp = 16.dp

@@ -58,6 +58,9 @@ fun FoldioGridCard(
     modifier: Modifier = Modifier,
     isSelected: Boolean = false,
     syncStatus: ItemSyncStatus? = null,
+    // Files section suppresses the corner sync badge (device feedback) by
+    // passing false; mirrors FileItemRow.showSyncBadge.
+    showSyncBadge: Boolean = true,
     isFolder: Boolean = false,
     onOverflowClick: (() -> Unit)? = null,
 ) {
@@ -65,6 +68,7 @@ fun FoldioGridCard(
     // mirror FileItemRow; the badge is file-only.
     val effectiveSyncStatus: ItemSyncStatus? = when {
         syncStatus == null -> null
+        !showSyncBadge -> null
         isFolder -> null
         else -> syncStatus
     }

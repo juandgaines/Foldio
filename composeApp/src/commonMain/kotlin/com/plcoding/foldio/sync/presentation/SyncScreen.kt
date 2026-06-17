@@ -57,11 +57,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.plcoding.foldio.core.designsystem.components.BrowseTopBarVariant
-import com.plcoding.foldio.core.designsystem.components.ConnectionPinState
 import com.plcoding.foldio.core.designsystem.components.FileTypeIcon
 import com.plcoding.foldio.core.designsystem.components.FoldioBrowseTopBar
 import com.plcoding.foldio.core.designsystem.components.FoldioButtonSize
-import com.plcoding.foldio.core.designsystem.components.FoldioConnectionPin
 import com.plcoding.foldio.core.designsystem.components.FoldioDialog
 import com.plcoding.foldio.core.designsystem.components.FoldioDialogCancelVariant
 import com.plcoding.foldio.core.designsystem.components.FoldioDialogKind
@@ -1430,10 +1428,10 @@ private fun SyncTransfersPill(
 }
 
 /**
- * Connection-pin + status label rendered in the browse top bar's trailing
- * `actions` slot (AC-006-107). The pin only renders for non-healthy states
- * (RECONNECTING / OFFLINE per [ConnectionPinState]); for SYNCED the label
- * colour (green) carries the "up to date" cue.
+ * Connection-status dot rendered in the browse top bar's trailing `actions`
+ * slot (AC-006-107). A single colour-coded circle (no text label): green when
+ * synced, orange while connecting/paused, red on error/offline. The status name
+ * is carried in the contentDescription for screen readers.
  *
  * Confined to this composable so a status-only change doesn't recompose the
  * chip row or the empty body (PERF-W5a-002).
@@ -1454,37 +1452,26 @@ private fun SyncStatusIndicator(
         SyncStatus.ERROR -> stringResource(Res.string.sync_header_error)
         SyncStatus.OFFLINE -> stringResource(Res.string.sync_header_offline)
     }
-    val pinState = when (status) {
-        SyncStatus.CONNECTING -> ConnectionPinState.RECONNECTING
-        SyncStatus.OFFLINE -> ConnectionPinState.OFFLINE
-        SyncStatus.ERROR -> ConnectionPinState.OFFLINE
-        SyncStatus.PAUSED -> ConnectionPinState.RECONNECTING
-        SyncStatus.SYNCED -> ConnectionPinState.HIDDEN
-    }
-    val labelColor = when (status) {
+    // Device feedback: the top-bar connection status is now a colour-coded dot
+    // only (no text label). green = synced, orange = connecting/syncing,
+    // red = error/offline. Per-status colour:
+    val dotColor = when (status) {
         SyncStatus.SYNCED -> MaterialTheme.colorScheme.extended.success
+        SyncStatus.CONNECTING, SyncStatus.PAUSED -> MaterialTheme.colorScheme.extended.warning
         SyncStatus.ERROR, SyncStatus.OFFLINE -> MaterialTheme.colorScheme.error
-        SyncStatus.PAUSED -> MaterialTheme.colorScheme.extended.warning
-        SyncStatus.CONNECTING -> MaterialTheme.colorScheme.onSurfaceVariant
     }
+    // Keep the status name in the contentDescription so screen readers still
+    // announce the connection state even though the visible label is gone.
     val indicatorDescription = stringResource(Res.string.sync_status_indicator_a11y, label)
 
-    Row(
+    Box(
         modifier = Modifier
             .padding(end = 12.dp)
+            .size(10.dp)
+            .clip(CircleShape)
+            .background(dotColor)
             .semantics { contentDescription = indicatorDescription },
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        FoldioConnectionPin(state = pinState)
-        if (pinState != ConnectionPinState.HIDDEN) {
-            HorizontalSpacer(width = 8.dp)
-        }
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelLarge,
-            color = labelColor,
-        )
-    }
+    )
 }
 
 /**
