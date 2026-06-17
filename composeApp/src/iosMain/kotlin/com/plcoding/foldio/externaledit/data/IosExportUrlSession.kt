@@ -136,7 +136,11 @@ internal class IosExportUrlSession(
             val taskId = downloadTask.taskIdentifier.toLong()
             val destPath = moveTempToCipherDir(didFinishDownloadingToURL)
             if (destPath == null) {
+                // Non-recoverable: the OS temp is deleted on return, so there's
+                // nothing to retry. Surface a failure instead of leaving the job
+                // frozen in AWAITING_BYTES with a stuck notification.
                 logger.warn(tag = DELEGATE_TAG, message = "export: could not move finished temp for task=$taskId")
+                engine?.onTransferError(taskId, recoverable = false, reason = "MOVE_FAILED")
                 return
             }
             engine?.onBytesLanded(taskId, destPath)

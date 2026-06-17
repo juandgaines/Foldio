@@ -8,6 +8,8 @@ import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.convert
 import kotlinx.cinterop.usePinned
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import platform.Foundation.NSDocumentDirectory
 import platform.Foundation.NSFileManager
@@ -51,14 +53,19 @@ internal class IosDownloadsFolderWriter(
     private val logger: FoldioLogger,
 ) : ExportPlaintextSink {
 
+    // Serializes the collision-check → rename publish so two concurrent exports
+    // sharing a displayName can't both resolve the same free path and clobber.
+    private val publishLock = Mutex()
+
     override suspend fun writeStreaming(
         displayName: String,
         produce: suspend (appender: suspend (buf: ByteArray, len: Int) -> Unit) -> Unit,
     ): String? = withContext(dispatchers.io) {
         val dir = ensureDownloadsDir()
         val safeName = displayName.substringAfterLast('/').ifEmpty { "file" }
-        val finalPath = nonCollidingPath(dir, safeName)
-        val tmpPath = "$finalPath.${NSUUID().UUIDString()}.partial"
+        // Name-independent temp; the collision-free final name is chosen under
+        // publishLock at rename time so concurrent same-name exports don't race.
+        val tmpPath = "$dir/.${NSUUID().UUIDString()}.partial"
 
         val manager = NSFileManager.defaultManager
         if (manager.fileExistsAtPath(tmpPath)) manager.removeItemAtPath(tmpPath, null)
@@ -96,17 +103,23 @@ internal class IosDownloadsFolderWriter(
 
         // fclose flushes + fsync's the bytes before the atomic rename publishes.
         fclose(file)
-        if (rename(tmpPath, finalPath) != 0) {
-            logger.warn(tag = TAG, message = "export: atomic rename failed for ${finalPath.substringAfterLast('/')}")
-            remove(tmpPath)
-            return@withContext null
+        // Pick the collision-free name + publish under the lock so a sibling
+        // export sharing this displayName can't rename onto the same path.
+        publishLock.withLock {
+            val finalPath = nonCollidingPath(dir, safeName)
+            if (rename(tmpPath, finalPath) != 0) {
+                logger.warn(tag = TAG, message = "export: atomic rename failed for ${finalPath.substringAfterLast('/')}")
+                remove(tmpPath)
+                null
+            } else {
+                logger.info(
+                    tag = TAG,
+                    message = "export: wrote $written-byte plaintext to Downloads/" +
+                        finalPath.substringAfterLast('/'),
+                )
+                finalPath
+            }
         }
-        logger.info(
-            tag = TAG,
-            message = "export: wrote $written-byte plaintext to Downloads/" +
-                finalPath.substringAfterLast('/'),
-        )
-        finalPath
     }
 
     /**
