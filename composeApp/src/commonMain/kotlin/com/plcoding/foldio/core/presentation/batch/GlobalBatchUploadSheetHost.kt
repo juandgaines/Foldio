@@ -73,16 +73,24 @@ fun GlobalBatchUploadSheetHost(
     val failedCount = state.failedCount
     val totalCount = state.totalCount
 
-    // Pill only summarises live/failed work. "Active" here counts everything
-    // not yet terminal (Queued + Uploading) so a freshly-seeded batch that
-    // hasn't streamed a chunk yet still reads as in-progress.
+    // "Active" here counts everything not yet terminal (Queued + Uploading) so a
+    // freshly-seeded batch that hasn't streamed a chunk yet still reads as
+    // in-progress.
     val pendingCount = totalCount - state.doneCount - failedCount
-    val hasSummary = pendingCount > 0 || failedCount > 0
-    if (!hasSummary) return
+
+    // Sync-UI corrections: the pill PERSISTS after a clean completion until the
+    // user taps × — it no longer auto-hides when the counts go quiet. Visibility
+    // is driven by the aggregator's userDismissed flag (the user-intent flag),
+    // not by the live counts. It shows whenever a batch has rows AND has not been
+    // dismissed; a new batch clears the flag.
+    if (totalCount == 0 || state.userDismissed) return
 
     val pillState = when {
         failedCount > 0 && pendingCount == 0 -> OperationsPillState.HAS_FAILURES
         failedCount > 0 -> OperationsPillState.PARTIAL_FAILURE
+        // No failures, nothing pending → the batch finished cleanly. Persist as
+        // a "complete" pill until the user dismisses it.
+        pendingCount == 0 -> OperationsPillState.COMPLETE
         else -> OperationsPillState.ACTIVE
     }
 
@@ -105,6 +113,9 @@ fun GlobalBatchUploadSheetHost(
             doneCount = 0,
             totalCount = totalCount,
             failedCount = failedCount,
+            // Trailing × dismisses the persistent pill (UI-only; in-flight
+            // Workers keep running) — reuses the existing aggregator.dismiss().
+            onDismiss = viewModel::onDismiss,
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag(BatchUploadPillTags.ROOT),

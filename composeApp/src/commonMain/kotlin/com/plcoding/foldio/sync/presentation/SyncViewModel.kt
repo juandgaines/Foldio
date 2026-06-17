@@ -207,6 +207,27 @@ class SyncViewModel(
             is SyncAction.OnCancelDownload -> cancelDownload(action.fileId)
             is SyncAction.OnRetryDownload ->
                 retryDownload(action.fileId, action.versionId, action.displayName)
+            is SyncAction.OnDiscardConflict -> discardConflict(action.fileId)
+        }
+    }
+
+    /**
+     * One-tap discard (×) on a Conflicts-section row — accepts the server's
+     * version and drops the local edit via [ConflictRepository.discardLocal]
+     * (purely local cleanup, no server call). Best-effort: the durable conflict
+     * feed reconciles on the next `observeConflicts()` emission, so a transient
+     * failure leaves the row intact and the user can discard again. No optimistic
+     * removal (ADR-017 — feed is the SoT). `CancellationException` propagates so
+     * VM teardown cancels cleanly.
+     */
+    private fun discardConflict(fileId: String) {
+        viewModelScope.launch {
+            try {
+                conflictRepository.discardLocal(fileId)
+            } catch (e: Throwable) {
+                coroutineContext.ensureActive()
+                // Best-effort — the durable feed reconciles on the next emission.
+            }
         }
     }
 

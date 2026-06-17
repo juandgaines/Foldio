@@ -43,6 +43,14 @@ sealed interface SyncAction {
     data class OnConflictClick(val fileId: String) : SyncAction
 
     /**
+     * User tapped the × on a Conflicts-section row — one-tap, local-only discard
+     * (`ConflictRepository.discardLocal`): accept the server's version and drop
+     * the local edit. No server call, no confirm dialog. The row leaves the feed
+     * on the next `observeConflicts()` emission (ADR-017 — feed is the SoT).
+     */
+    data class OnDiscardConflict(val fileId: String) : SyncAction
+
+    /**
      * User tapped the × on an in-flight download row (W5b / ADR-018). Aborts the
      * download and drops partial bytes (`DownloadRepository.cancelDownload`). The
      * row disappears on the next `observeDownloads()` emission — no optimistic

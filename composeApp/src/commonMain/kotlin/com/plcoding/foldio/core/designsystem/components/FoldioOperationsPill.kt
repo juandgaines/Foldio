@@ -10,10 +10,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -21,11 +24,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
+import com.plcoding.foldio.core.designsystem.theme.extended
 import foldio.composeapp.generated.resources.Res
 import foldio.composeapp.generated.resources.ds_operations_pill_active_syncing
-import foldio.composeapp.generated.resources.ds_operations_pill_failed
+import foldio.composeapp.generated.resources.ds_operations_pill_complete
+import foldio.composeapp.generated.resources.ds_operations_pill_dismiss_a11y
 import foldio.composeapp.generated.resources.ds_operations_pill_in_progress
 import foldio.composeapp.generated.resources.ds_operations_pill_partial
+import foldio.composeapp.generated.resources.ds_operations_pill_some_failed
 import org.jetbrains.compose.resources.stringResource
 
 /**
@@ -52,6 +58,9 @@ enum class OperationsPillState {
     ACTIVE,
     HAS_FAILURES,
     PARTIAL_FAILURE,
+    // Sync-UI corrections: the batch finished with zero failures and persists
+    // (green check, "Upload complete") until the user dismisses it via the X.
+    COMPLETE,
 }
 
 @Composable
@@ -63,6 +72,10 @@ fun FoldioOperationsPill(
     doneCount: Int = 0,
     totalCount: Int = 0,
     failedCount: Int = 0,
+    // Sync-UI corrections: when non-null a trailing close (×) is rendered after
+    // the chevron and the pill persists until the caller dismisses it. Stateless
+    // — the persistence flag lives in the caller (the aggregator), not here.
+    onDismiss: (() -> Unit)? = null,
 ) {
     val (icon, tint, label) = when (state) {
         OperationsPillState.ACTIVE ->
@@ -84,9 +97,7 @@ fun FoldioOperationsPill(
             Triple(
                 Icons.Default.ErrorOutline,
                 MaterialTheme.colorScheme.error,
-                // Durable feed (ADR-017): completed uploads leave the feed, so
-                // there is no surviving "done" count — surface only failures.
-                stringResource(Res.string.ds_operations_pill_failed, failedCount),
+                stringResource(Res.string.ds_operations_pill_some_failed),
             )
         OperationsPillState.PARTIAL_FAILURE ->
             Triple(
@@ -94,6 +105,12 @@ fun FoldioOperationsPill(
                 MaterialTheme.colorScheme.primary,
                 // Active + failed (no "done" under the durable model).
                 stringResource(Res.string.ds_operations_pill_partial, activeCount, totalCount, failedCount),
+            )
+        OperationsPillState.COMPLETE ->
+            Triple(
+                Icons.Default.CheckCircle,
+                MaterialTheme.colorScheme.extended.success,
+                stringResource(Res.string.ds_operations_pill_complete),
             )
     }
 
@@ -127,5 +144,20 @@ fun FoldioOperationsPill(
             tint = tint,
             modifier = Modifier.size(20.dp),
         )
+        // Sync-UI corrections: trailing close (×) — dismisses the persistent pill
+        // without affecting in-flight work. Rendered only when the caller opts in.
+        if (onDismiss != null) {
+            IconButton(
+                onClick = onDismiss,
+                modifier = Modifier.size(20.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Close,
+                    contentDescription = stringResource(Res.string.ds_operations_pill_dismiss_a11y),
+                    tint = tint,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        }
     }
 }

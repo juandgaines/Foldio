@@ -92,9 +92,11 @@ class BatchUploadAggregator {
                 ?.applyTo(baseRow)
                 ?: baseRow
         }
+        // A new batch clears any prior persistent-pill dismissal.
         _state.value = BatchUploadState.fromRows(
             rows = rows,
             isVisible = rows.size > 1,
+            userDismissed = false,
         )
     }
 
@@ -114,6 +116,8 @@ class BatchUploadAggregator {
         _state.value = BatchUploadState.fromRows(
             rows = linkedMapOf(),
             isVisible = expectedTotal > 1,
+            // A new batch clears any prior persistent-pill dismissal.
+            userDismissed = false,
         )
     }
 
@@ -137,6 +141,7 @@ class BatchUploadAggregator {
             BatchUploadState.fromRows(
                 rows = current.rows.toMutableMap().apply { put(seed.uploadId, row) },
                 isVisible = current.isVisible,
+                userDismissed = current.userDismissed,
             )
         }
     }
@@ -165,6 +170,7 @@ class BatchUploadAggregator {
             BatchUploadState.fromRows(
                 rows = current.rows.toMutableMap().apply { put(uploadId, newRow) },
                 isVisible = current.isVisible,
+                userDismissed = current.userDismissed,
             )
         }
     }
@@ -199,6 +205,7 @@ class BatchUploadAggregator {
             BatchUploadState.fromRows(
                 rows = current.rows.toMutableMap().apply { put(event.uploadId, newRow) },
                 isVisible = current.isVisible,
+                userDismissed = current.userDismissed,
             )
         }
     }
@@ -233,6 +240,7 @@ class BatchUploadAggregator {
                     put(uploadId, row.copy(status = UploadRowStatus.Failed))
                 },
                 isVisible = current.isVisible,
+                userDismissed = current.userDismissed,
             )
         }
     }
@@ -243,7 +251,10 @@ class BatchUploadAggregator {
      * mutate the row map silently — the sheet just stays hidden.
      */
     fun dismiss() {
-        _state.update { it.copy(isVisible = false) }
+        // Sync-UI corrections: also latch userDismissed so the persistent ops
+        // pill (which ignores isVisible and shows whenever rows exist) hides
+        // until the next batch. Rows are NOT mutated (AC-R5-2d-028).
+        _state.update { it.copy(isVisible = false, userDismissed = true) }
     }
 
     /**
@@ -256,7 +267,7 @@ class BatchUploadAggregator {
      */
     fun show() {
         _state.update {
-            if (it.rows.isEmpty()) it else it.copy(isVisible = true)
+            if (it.rows.isEmpty()) it else it.copy(isVisible = true, userDismissed = false)
         }
     }
 
