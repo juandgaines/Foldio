@@ -69,9 +69,13 @@ fun GlobalBatchUploadSheetHost(
     }
 
     val hasLiveWork = state.activeCount > 0 || state.failedCount > 0 || state.queuedCount > 0
-    val showComplete = state.complete && !state.userDismissed
 
-    // Nothing in flight and no (undismissed) completion to surface → render nothing.
+    // × dismisses the pill even mid-transfer; the VM clears userDismissed on the next
+    // idle→busy transition so a fresh transfer re-opens it.
+    if (state.userDismissed) return
+    val showComplete = state.complete
+
+    // Nothing in flight and no completion to surface → render nothing.
     if (!hasLiveWork && !showComplete) return
 
     val pendingCount = state.activeCount + state.queuedCount

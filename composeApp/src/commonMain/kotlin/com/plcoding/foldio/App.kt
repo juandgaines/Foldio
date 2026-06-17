@@ -171,6 +171,12 @@ fun App() {
                         it.hasRoute(PasswordChangeRoute::class)
                 } == true
 
+                // The sync pill hides on the Sync screen itself (that IS the transfers
+                // view — a "go to Sync" pill there is redundant); shows on the others.
+                val onSyncRoute = currentDestination?.hierarchy?.any {
+                    it.hasRoute(SyncRoute::class)
+                } == true
+
                 // UPG-001 — process-wide auth deep-link consumer.
                 //
                 // EmailVerify: the dedicated verify screen was removed, so we run
@@ -472,15 +478,15 @@ fun App() {
                     // Gated on `showChrome` (the same flag that drives the bottom
                     // bar / rail) so it never appears on chromeless auth /
                     // onboarding / biometric screens — only on the authed shell.
-                    // The Sync screen no longer renders its own pill, so this one
-                    // global pill is the single canonical pill on every shell tab
-                    // including Sync (no stacking, no SyncRoute hide gate).
+                    // Hidden on the Sync screen itself (that's the transfers detail
+                    // view — a "go to Sync" pill there is redundant); shows on the
+                    // other shell tabs only. The Sync screen renders no pill of its own.
                     //
                     // The body tap is "drill into transfers": the host emits a
                     // one-shot NavigateToSync event which we map to SyncRoute here,
                     // so the ViewModel never learns nav types exist. launchSingleTop
                     // avoids stacking duplicate Sync entries on repeated taps.
-                    if (showChrome) {
+                    if (showChrome && !onSyncRoute) {
                         GlobalBatchUploadSheetHost(
                             onNavigateToSync = {
                                 navController.navigate(SyncRoute) {

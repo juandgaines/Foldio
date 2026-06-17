@@ -179,7 +179,7 @@ fun FoldioOperationsPill(
                 fontSize = 14.sp,
             ),
             color = textColor,
-            modifier = Modifier.weight(1f, fill = false),
+            modifier = Modifier.weight(1f),
         )
         // The trailing affordances pin to the end when the caller stretches the bar.
         // Chevron: ACTIVE + FAILED only (complete has nothing to drill into).
