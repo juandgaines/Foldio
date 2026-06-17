@@ -71,6 +71,9 @@ internal class IosBackgroundDownloadScheduler(
     // (DownloadRepositoryImpl depends on BackgroundDownloadScheduler).
     private val downloadRepository: DownloadRepository by inject()
 
+    // #145 — runtime Wi-Fi-only gate (lazy; see upload scheduler).
+    private val wifiOnlySyncGate: com.plcoding.foldio.sync.domain.WifiOnlySyncGate by inject()
+
     // Process-wide scope for the foreground-fallback drain. Survives ViewModel
     // clears. SupervisorJob so one failed download doesn't tear down siblings.
     private val fallbackScope = CoroutineScope(SupervisorJob() + dispatchers.io)
@@ -97,6 +100,14 @@ internal class IosBackgroundDownloadScheduler(
     override suspend fun cancelAllDownloads() = withContext(dispatchers.io) {
         cancelRequest()
     }
+
+    /**
+     * No-op on iOS (#145). `BGProcessingTaskRequest` carries no metered flag, so
+     * the Wi-Fi-only preference is enforced at RUNTIME inside the drain
+     * ([IosDownloadBGTaskHandler] / [launchForegroundDrain]) via [WifiOnlySyncGate],
+     * which re-reads the preference on every wake — nothing to re-enqueue.
+     */
+    override suspend fun rescheduleActiveWork() = Unit
 
     /**
      * Returns `true` when the BGTask request was scheduled, `false` when iOS
@@ -134,6 +145,15 @@ internal class IosBackgroundDownloadScheduler(
     private fun launchForegroundDrain(fileId: String) {
         fallbackScope.launch {
             try {
+                // #145 — defer on a metered link when Wi-Fi-only is ON. The
+                // durable QUEUED row stays; the next wake / launch re-attempts.
+                if (!wifiOnlySyncGate.isSyncAllowed()) {
+                    logger.info(
+                        tag = TAG,
+                        message = "Wi-Fi-only ON + metered link — deferring foreground download drain",
+                    )
+                    return@launch
+                }
                 downloadRepository.resumeDownload(fileId)
             } catch (e: CancellationException) {
                 throw e

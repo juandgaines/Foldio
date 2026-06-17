@@ -37,6 +37,19 @@ interface BackgroundDownloadScheduler {
 
     /** Cancel every in-flight download Worker / BGTask. Best-effort. */
     suspend fun cancelAllDownloads()
+
+    /**
+     * #145 — re-enqueue every active download so a change to the Wi-Fi-only sync
+     * preference takes effect on work already in flight. Called by the app-scoped
+     * `WifiOnlyRequeueCoordinator` when `SyncPreferences.syncWifiOnly` flips.
+     *
+     * Android re-enqueues each QUEUED / DOWNLOADING row with
+     * `ExistingWorkPolicy.REPLACE` so the freshly-chosen `NetworkType` constraint
+     * applies. Safe because downloads resume from their durable `.part` cursor.
+     * iOS is a no-op: the runtime metered gate inside the BGTask drain already
+     * re-reads the preference on every wake.
+     */
+    suspend fun rescheduleActiveWork()
 }
 
 /**
@@ -52,4 +65,5 @@ internal object NoOpBackgroundDownloadScheduler : BackgroundDownloadScheduler {
     override suspend fun enqueueDownload(fileId: String, versionId: String) = Unit
     override suspend fun cancelDownload(fileId: String, versionId: String) = Unit
     override suspend fun cancelAllDownloads() = Unit
+    override suspend fun rescheduleActiveWork() = Unit
 }

@@ -97,4 +97,18 @@ interface BackgroundUploadScheduler {
         tempFilePath: String,
         baseVersionId: String,
     )
+
+    /**
+     * #145 — re-enqueue every active upload so a change to the Wi-Fi-only sync
+     * preference takes effect on work already in flight. Called by the app-scoped
+     * `WifiOnlyRequeueCoordinator` when `SyncPreferences.syncWifiOnly` flips.
+     *
+     * Android re-enqueues each IN_FLIGHT row with `ExistingWorkPolicy.REPLACE` so
+     * the freshly-chosen `NetworkType` constraint applies (WorkManager freezes
+     * constraints at enqueue time — a KEEP re-enqueue would not update them).
+     * Safe because uploads resume from the last persisted chunk. iOS is a no-op:
+     * the runtime metered gate inside the BGTask drain already re-reads the
+     * preference on every wake, so there is nothing to re-enqueue.
+     */
+    suspend fun rescheduleActiveWork()
 }

@@ -475,6 +475,7 @@ private class FakeBackgroundDownloadScheduler : BackgroundDownloadScheduler {
     override suspend fun enqueueDownload(fileId: String, versionId: String) { enqueued += fileId to versionId }
     override suspend fun cancelDownload(fileId: String, versionId: String) { cancelled += fileId to versionId }
     override suspend fun cancelAllDownloads() = Unit
+    override suspend fun rescheduleActiveWork() = Unit
 }
 
 private class FakeDiskSpaceProbe : DiskSpaceProbe {

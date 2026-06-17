@@ -163,7 +163,14 @@ actual val platformModule: Module = module {
 
     // R5.2c — BackgroundUploadScheduler Android binding. Bound here (not in
     // uploadModule) because the actual takes the Android Context.
-    single<BackgroundUploadScheduler> { AndroidBackgroundUploadScheduler(androidContext(), get()) }
+    single<BackgroundUploadScheduler> {
+        AndroidBackgroundUploadScheduler(
+            context = androidContext(),
+            dispatchers = get(),
+            syncPreferences = get(),
+            pendingUploadDao = get(),
+        )
+    }
 
     // R5.2c — TempCipherStore Android binding. File-backed, replaces R5.1's
     // InMemoryTempCipherStore. Required for resume-after-process-death per
@@ -191,7 +198,14 @@ actual val platformModule: Module = module {
     // Replaced the PR2 NoOp placeholder. Bound here (not in downloadsModule)
     // because the actual takes the Android Context — same convention as
     // BackgroundUploadScheduler.
-    single<BackgroundDownloadScheduler> { AndroidBackgroundDownloadScheduler(androidContext(), get()) }
+    single<BackgroundDownloadScheduler> {
+        AndroidBackgroundDownloadScheduler(
+            context = androidContext(),
+            dispatchers = get(),
+            syncPreferences = get(),
+            downloadDao = get(),
+        )
+    }
 
     // Phase J (issue #199) — BackgroundRefreshScheduler Android binding
     // (WorkManager). Replaces the commonMain NoOpBackgroundRefreshScheduler
@@ -200,7 +214,13 @@ actual val platformModule: Module = module {
     // the Android Context — same convention as BackgroundDownloadScheduler. The
     // unique-work key is `refresh-$fileId` (versionless), which can NEVER collide
     // with the W5b `download-$fileId-$versionId` key.
-    single<BackgroundRefreshScheduler> { AndroidBackgroundRefreshScheduler(androidContext(), get()) }
+    single<BackgroundRefreshScheduler> {
+        AndroidBackgroundRefreshScheduler(
+            context = androidContext(),
+            logger = get(),
+            syncPreferences = get(),
+        )
+    }
 
     // Phase J (issue #199) — OpenEditGuard Android binding. Delegates to the
     // process-heap pin map in ExternalEditCoordinator so a proactive background

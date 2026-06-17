@@ -101,6 +101,7 @@ internal class FakeBackgroundDownloadScheduler : BackgroundDownloadScheduler {
     override suspend fun enqueueDownload(fileId: String, versionId: String) = Unit
     override suspend fun cancelDownload(fileId: String, versionId: String) = Unit
     override suspend fun cancelAllDownloads() = Unit
+    override suspend fun rescheduleActiveWork() = Unit
 }
 
 /** Always-ample free space — disk-full paths are covered in commonTest. */

@@ -92,6 +92,8 @@ object IosDownloadBGTaskHandler {
         val downloadDao = koin.get<DownloadDao>()
         val downloadRepository = koin.get<DownloadRepository>()
         val scheduler = koin.get<BackgroundDownloadScheduler>()
+        // #145 — runtime Wi-Fi-only gate (BGProcessingTask has no metered flag).
+        val wifiOnlySyncGate = koin.get<com.plcoding.foldio.sync.domain.WifiOnlySyncGate>()
 
         val scope = CoroutineScope(SupervisorJob() + dispatchers.io)
         val completed = CompletableDeferred<Boolean>()
@@ -118,6 +120,18 @@ object IosDownloadBGTaskHandler {
             if (pending.isEmpty()) {
                 logger.info(tag = TAG, message = "No pending downloads — completing")
                 completed.complete(true)
+                return@launch
+            }
+
+            // #145 — Wi-Fi-only ON + metered link: defer the drain. Rows stay
+            // QUEUED; complete false so the end-of-task reschedule re-submits a
+            // BGTask for a later (hopefully Wi-Fi) wake.
+            if (!wifiOnlySyncGate.isSyncAllowed()) {
+                logger.info(
+                    tag = TAG,
+                    message = "Wi-Fi-only ON + metered link — deferring download drain (${pending.size} pending)",
+                )
+                completed.complete(false)
                 return@launch
             }
 

@@ -102,6 +102,9 @@ object UploadBGTaskHandler {
         val workerMasterKeyProvider = koin.get<WorkerMasterKeyProvider>()
         val uploadRepository = koin.get<UploadRepository>()
         val scheduler = koin.get<BackgroundUploadScheduler>()
+        // #145 — runtime Wi-Fi-only gate (BGContinuedProcessingTask has no
+        // metered flag, so enforce it here before spending bytes).
+        val wifiOnlySyncGate = koin.get<com.plcoding.foldio.sync.domain.WifiOnlySyncGate>()
 
         val scope = CoroutineScope(SupervisorJob() + dispatchers.io)
         val completed = CompletableDeferred<Boolean>()
@@ -144,6 +147,20 @@ object UploadBGTaskHandler {
             if (pending.isEmpty()) {
                 logger.info(tag = TAG, message = "No pending uploads — completing")
                 completed.complete(true)
+                return@launch
+            }
+
+            // #145 — Wi-Fi-only ON + metered link: defer the whole drain. The
+            // durable pending_uploads rows stay put; re-submit a fresh BGTask so
+            // iOS wakes us again (hopefully on Wi-Fi). Complete THIS task false so
+            // iOS doesn't penalise future launches.
+            if (!wifiOnlySyncGate.isSyncAllowed()) {
+                logger.info(
+                    tag = TAG,
+                    message = "Wi-Fi-only ON + metered link — deferring upload drain (${pending.size} pending)",
+                )
+                runCatching { scheduler.enqueueUpload(pending.first().uploadId) }
+                completed.complete(false)
                 return@launch
             }
 

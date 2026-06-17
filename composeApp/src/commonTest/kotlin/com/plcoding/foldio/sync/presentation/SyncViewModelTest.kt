@@ -1318,6 +1318,8 @@ private class FakeBackgroundUploadScheduler : BackgroundUploadScheduler {
         tempFilePath: String,
         baseVersionId: String,
     ) = Unit
+
+    override suspend fun rescheduleActiveWork() = Unit
 }
 
 /**

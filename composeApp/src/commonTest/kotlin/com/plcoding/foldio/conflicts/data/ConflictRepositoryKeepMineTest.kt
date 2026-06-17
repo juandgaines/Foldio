@@ -263,6 +263,7 @@ internal object NoOpBackgroundUploadScheduler : BackgroundUploadScheduler {
         tempFilePath: String,
         baseVersionId: String,
     ) = Unit
+    override suspend fun rescheduleActiveWork() = Unit
 }
 
 internal class StaticPreservedTempDecoder(

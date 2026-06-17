@@ -337,6 +337,8 @@ private class BatchFakeBackgroundUploadScheduler : BackgroundUploadScheduler {
         tempFilePath: String,
         baseVersionId: String,
     ) = Unit
+
+    override suspend fun rescheduleActiveWork() = Unit
 }
 
 private class BatchFakeUploadApiService : UploadApiService(io.ktor.client.HttpClient { }) {

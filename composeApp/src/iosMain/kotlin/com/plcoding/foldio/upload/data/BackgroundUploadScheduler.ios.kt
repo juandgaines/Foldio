@@ -10,6 +10,7 @@ import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
 import com.plcoding.foldio.core.domain.util.Result as DomainResult
 import com.plcoding.foldio.core.logging.FoldioLogger
 import com.plcoding.foldio.core.database.PendingUploadDao
+import com.plcoding.foldio.sync.domain.WifiOnlySyncGate
 import com.plcoding.foldio.upload.domain.UploadRepository
 import kotlinx.cinterop.BetaInteropApi
 import kotlinx.cinterop.ExperimentalForeignApi
@@ -90,6 +91,10 @@ internal class IosBackgroundUploadScheduler(
     private val uploadRepository: UploadRepository by inject()
     private val pendingUploadDao: PendingUploadDao by inject()
 
+    // #145 — runtime Wi-Fi-only gate. Lazy so it doesn't widen the constructor
+    // (this scheduler is bound before SyncModule in some init orders).
+    private val wifiOnlySyncGate: WifiOnlySyncGate by inject()
+
     // Process-wide scope for the foreground-fallback drain. Survives
     // ViewModel clears (the global sheet host's LaunchedEffect would lose
     // its drain on screen leave). Uses a SupervisorJob so one failed
@@ -116,6 +121,16 @@ internal class IosBackgroundUploadScheduler(
     override suspend fun cancelAllUploads() = withContext(dispatchers.io) {
         cancelRequest()
     }
+
+    /**
+     * No-op on iOS (#145). There is no frozen-constraint problem to fix:
+     * `BGContinuedProcessingTaskRequest` carries no metered flag, so the
+     * Wi-Fi-only preference is enforced at RUNTIME inside the drain
+     * ([UploadBGTaskHandler] / [launchForegroundDrain]) via [WifiOnlySyncGate],
+     * which re-reads the preference on every wake. A toggle flip therefore takes
+     * effect on the next drain without any re-enqueue.
+     */
+    override suspend fun rescheduleActiveWork() = Unit
 
     /**
      * No-op on iOS — External Edit is Android-only per ADR-020. iOS would
@@ -185,6 +200,18 @@ internal class IosBackgroundUploadScheduler(
      */
     private fun launchForegroundDrain(uploadId: String) {
         fallbackScope.launch {
+            // #145 — runtime Wi-Fi-only gate. BGContinuedProcessingTask has no
+            // metered flag, so enforce the preference here: on a metered link
+            // with Wi-Fi-only ON, skip the drain (the next BGTask wake / app
+            // launch re-attempts once on Wi-Fi). The durable pending_uploads row
+            // stays put, so nothing is lost.
+            if (!wifiOnlySyncGate.isSyncAllowed()) {
+                logger.info(
+                    tag = TAG,
+                    message = "Wi-Fi-only ON + metered link — deferring foreground upload drain",
+                )
+                return@launch
+            }
             // Capture displayName before resume runs — on success the repo
             // deletes the pending_uploads row, so a post-resume lookup
             // would return null. Empty fallback is acceptable: aggregator

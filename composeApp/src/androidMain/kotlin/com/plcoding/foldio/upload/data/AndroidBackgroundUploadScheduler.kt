@@ -4,6 +4,8 @@ import com.plcoding.foldio.upload.domain.UploadProgressObserver
 
 import com.plcoding.foldio.upload.domain.BackgroundUploadScheduler
 
+import com.plcoding.foldio.core.database.PendingUploadDao
+import com.plcoding.foldio.core.database.PendingUploadEntity
 import android.content.Context
 import androidx.work.BackoffPolicy
 import androidx.work.Constraints
@@ -13,6 +15,8 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.workDataOf
 import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
+import com.plcoding.foldio.sync.domain.SyncPreferences
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import java.util.concurrent.TimeUnit
 
@@ -25,10 +29,17 @@ import java.util.concurrent.TimeUnit
  *
  * The Worker is tagged `"upload"` so logout can call [cancelAllUploads]
  * before clearing the worker master key slot (ADR-011).
+ *
+ * The network constraint is chosen per-enqueue from [SyncPreferences.syncWifiOnly]
+ * (#145): UNMETERED when the user opted into Wi-Fi-only sync, else CONNECTED. A
+ * later toggle flip re-enqueues active work via [rescheduleActiveWork] so the new
+ * constraint takes effect on rows already in flight.
  */
 internal class AndroidBackgroundUploadScheduler(
     private val context: Context,
     private val dispatchers: DispatcherProvider,
+    private val syncPreferences: SyncPreferences,
+    private val pendingUploadDao: PendingUploadDao,
 ) : BackgroundUploadScheduler {
 
     private val workManager: WorkManager
@@ -36,7 +47,7 @@ internal class AndroidBackgroundUploadScheduler(
 
     override suspend fun enqueueUpload(uploadId: String) = withContext(dispatchers.io) {
         val constraints = Constraints.Builder()
-            .setRequiredNetworkType(NetworkType.CONNECTED)
+            .setRequiredNetworkType(resolveNetworkType())
             .setRequiresStorageNotLow(true)
             .build()
 
@@ -89,7 +100,7 @@ internal class AndroidBackgroundUploadScheduler(
         baseVersionId: String,
     ) = withContext(dispatchers.io) {
         val constraints = Constraints.Builder()
-            .setRequiredNetworkType(NetworkType.CONNECTED)
+            .setRequiredNetworkType(resolveNetworkType())
             .setRequiresStorageNotLow(true)
             .build()
 
@@ -116,6 +127,49 @@ internal class AndroidBackgroundUploadScheduler(
         ).result.get()
         Unit
     }
+
+    /**
+     * #145 — re-enqueue every IN_FLIGHT upload so a Wi-Fi-only toggle flip takes
+     * effect on work already queued. WorkManager freezes a request's constraints
+     * at enqueue time; an [ExistingWorkPolicy.KEEP] re-enqueue is a no-op, so the
+     * only way to swap NetworkType on an existing unique work is [REPLACE]
+     * (cancel-then-enqueue). Safe because uploads are resumable: the chunk loop
+     * resumes from `pending_uploads.lastSuccessfulChunk`, so cancelling an
+     * actively-uploading Worker and re-enqueuing it just resumes from the last
+     * persisted chunk. Driven from the app-scoped [WifiOnlyRequeueCoordinator].
+     */
+    override suspend fun rescheduleActiveWork() = withContext(dispatchers.io) {
+        val networkType = resolveNetworkType()
+        // Only IN_FLIGHT rows — AWAITING_CONFLICT_RESOLUTION rows hold unresolved
+        // ciphertext and must not be re-driven (ADR-025).
+        val rows = pendingUploadDao.findAllByStatus(PendingUploadEntity.STATUS_IN_FLIGHT)
+        rows.forEach { row ->
+            val constraints = Constraints.Builder()
+                .setRequiredNetworkType(networkType)
+                .setRequiresStorageNotLow(true)
+                .build()
+            val request = OneTimeWorkRequestBuilder<UploadWorker>()
+                .setInputData(workDataOf(UploadWorker.KEY_UPLOAD_ID to row.uploadId))
+                .addTag(UploadWorker.TAG)
+                .addTag("${UploadWorker.UPLOAD_ID_TAG_PREFIX}${row.uploadId}")
+                .setConstraints(constraints)
+                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, BACKOFF_INITIAL_SECONDS, TimeUnit.SECONDS)
+                .build()
+            workManager.enqueueUniqueWork(
+                row.uploadId,
+                ExistingWorkPolicy.REPLACE,
+                request,
+            ).result.get()
+        }
+    }
+
+    /**
+     * UNMETERED when the user opted into Wi-Fi-only sync (#145), else CONNECTED.
+     * Read fresh per enqueue so a Settings change is picked up by new work without
+     * an app restart; existing work is re-driven by [rescheduleActiveWork].
+     */
+    private suspend fun resolveNetworkType(): NetworkType =
+        if (syncPreferences.syncWifiOnly.first()) NetworkType.UNMETERED else NetworkType.CONNECTED
 
     companion object {
         private const val BACKOFF_INITIAL_SECONDS = 30L

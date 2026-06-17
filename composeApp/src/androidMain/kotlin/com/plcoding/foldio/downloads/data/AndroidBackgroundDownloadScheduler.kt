@@ -8,8 +8,12 @@ import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.workDataOf
+import com.plcoding.foldio.core.database.DownloadDao
 import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
 import com.plcoding.foldio.downloads.domain.BackgroundDownloadScheduler
+import com.plcoding.foldio.downloads.domain.DownloadState
+import com.plcoding.foldio.sync.domain.SyncPreferences
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import java.util.concurrent.TimeUnit
 
@@ -26,10 +30,15 @@ import java.util.concurrent.TimeUnit
  *
  * The Worker is tagged `"download"` so [cancelAllDownloads] (and any future
  * logout hook) can drop every in-flight download in one call.
+ *
+ * The network constraint is chosen per-enqueue from [SyncPreferences.syncWifiOnly]
+ * (#145): UNMETERED when the user opted into Wi-Fi-only sync, else CONNECTED.
  */
 internal class AndroidBackgroundDownloadScheduler(
     private val context: Context,
     private val dispatchers: DispatcherProvider,
+    private val syncPreferences: SyncPreferences,
+    private val downloadDao: DownloadDao,
 ) : BackgroundDownloadScheduler {
 
     private val workManager: WorkManager
@@ -40,7 +49,7 @@ internal class AndroidBackgroundDownloadScheduler(
         versionId: String,
     ) = withContext(dispatchers.io) {
         val constraints = Constraints.Builder()
-            .setRequiredNetworkType(NetworkType.CONNECTED)
+            .setRequiredNetworkType(resolveNetworkType())
             .setRequiresStorageNotLow(true)
             .build()
 
@@ -77,8 +86,52 @@ internal class AndroidBackgroundDownloadScheduler(
         Unit
     }
 
+    /**
+     * #145 — re-enqueue every active download so a Wi-Fi-only toggle flip takes
+     * effect on work already queued. Re-enqueues QUEUED / DOWNLOADING rows with
+     * [ExistingWorkPolicy.REPLACE] (the only policy that swaps the frozen
+     * NetworkType constraint). Resume-safe: a download resumes from its durable
+     * `.part` + row cursor, so cancelling and re-enqueuing a mid-stream Worker
+     * just continues the ranged fetch. Driven from [WifiOnlyRequeueCoordinator].
+     */
+    override suspend fun rescheduleActiveWork() = withContext(dispatchers.io) {
+        val networkType = resolveNetworkType()
+        val active = downloadDao.observeAll().first().filter {
+            it.state == DownloadState.QUEUED.name || it.state == DownloadState.DOWNLOADING.name
+        }
+        active.forEach { row ->
+            val constraints = Constraints.Builder()
+                .setRequiredNetworkType(networkType)
+                .setRequiresStorageNotLow(true)
+                .build()
+            val request = OneTimeWorkRequestBuilder<DownloadWorker>()
+                .setInputData(
+                    workDataOf(
+                        DownloadWorker.KEY_FILE_ID to row.fileId,
+                        DownloadWorker.KEY_VERSION_ID to row.versionId,
+                    )
+                )
+                .addTag(DownloadWorker.TAG)
+                .setConstraints(constraints)
+                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, BACKOFF_INITIAL_SECONDS, TimeUnit.SECONDS)
+                .build()
+            workManager.enqueueUniqueWork(
+                uniqueName(row.fileId, row.versionId),
+                ExistingWorkPolicy.REPLACE,
+                request,
+            ).result.get()
+        }
+    }
+
     private fun uniqueName(fileId: String, versionId: String): String =
         "download-$fileId-$versionId"
+
+    /**
+     * UNMETERED when the user opted into Wi-Fi-only sync (#145), else CONNECTED.
+     * Read fresh per enqueue; existing work is re-driven by [rescheduleActiveWork].
+     */
+    private suspend fun resolveNetworkType(): NetworkType =
+        if (syncPreferences.syncWifiOnly.first()) NetworkType.UNMETERED else NetworkType.CONNECTED
 
     companion object {
         private const val BACKOFF_INITIAL_SECONDS = 30L

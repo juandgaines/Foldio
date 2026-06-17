@@ -292,6 +292,8 @@ internal class RecordingBackgroundUploadScheduler : BackgroundUploadScheduler {
         lastExternalEditTempFilePath = tempFilePath
         lastExternalEditBaseVersionId = baseVersionId
     }
+
+    override suspend fun rescheduleActiveWork() = Unit
 }
 
 /** Records every upload() so the read-only / no-version path can be asserted. */

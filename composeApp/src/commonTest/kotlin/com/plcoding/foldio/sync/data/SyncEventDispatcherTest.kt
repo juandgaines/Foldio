@@ -871,6 +871,7 @@ internal class RecordingBackgroundUploadScheduler :
         tempFilePath: String,
         baseVersionId: String,
     ) = Unit
+    override suspend fun rescheduleActiveWork() = Unit
 }
 
 /** #299 — returns a single pending row for [uploadId]; null otherwise. */
