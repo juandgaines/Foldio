@@ -1573,15 +1573,17 @@ class FileBrowserViewModel(
     }
 
     /**
-     * W5' preview pivot — kebab Download is now an SAF export via
-     * [ExternalEditor.download], NOT a pin to the internal cache. The
-     * plaintext lands at the user-chosen OS location. Mirrors the past-version
-     * `launchExternalDownload` path in `FileVersionsViewModel:359` —
-     * LAUNCHED / CANCELLED are silent (picker cancellation is a non-failure),
-     * FAILED surfaces an `external_download_failed` error snackbar.
-     * `CancellationException` propagates so VM teardown cancels cleanly. The
-     * internal-cache pin (the OLD body of this method) is now triggered by
-     * [FileBrowserAction.OnAvailableOfflineClick] → [onAvailableOfflineClick].
+     * #298 — kebab Download exports the decrypted plaintext DIRECTLY into the
+     * device's `Download/Foldio/` folder via [ExternalEditor.download], NOT a
+     * pin to the internal cache. Drive-style: no "Save as" picker, so the app
+     * never backgrounds and there is no chooser round-trip to suppress
+     * auto-lock for (the [chooserActivityCoordinator] dance is gone). On
+     * LAUNCHED a success snackbar confirms where the file landed; FAILED
+     * surfaces `external_download_failed`. CANCELLED is no longer produced by
+     * this path (no picker to dismiss). `CancellationException` propagates so
+     * VM teardown cancels cleanly. The internal-cache pin (the OLD body of this
+     * method) is triggered by [FileBrowserAction.OnAvailableOfflineClick] →
+     * [onAvailableOfflineClick].
      */
     private fun onDownloadClick(item: Item) {
         dismissDialogs()
@@ -1591,11 +1593,6 @@ class FileBrowserViewModel(
         val plaintextSize = item.sizeBytes ?: 0L
         viewModelScope.launch {
             try {
-                // Issue #275: SAF "Save as" export backgrounds the app for an
-                // app-initiated operation. Raise the chooser-in-flight flag so
-                // AutoLockController suppresses the re-lock; the one-shot clear
-                // in onForeground lowers it on return (no result callback here).
-                chooserActivityCoordinator.onChooserLaunched()
                 val result = externalEditor.download(
                     fileId = item.id,
                     versionId = versionId,
@@ -1603,15 +1600,11 @@ class FileBrowserViewModel(
                     mimeType = mimeType,
                     plaintextSize = plaintextSize,
                 )
-                if (result != com.plcoding.foldio.externaledit.domain.DownloadLaunchResult.LAUNCHED) {
-                    // No hand-off happened (CANCELLED/FAILED) — the app never
-                    // backgrounded, so the one-shot onForeground clear will never
-                    // fire. Lower the flag now so a later real background still
-                    // re-locks the vault (#279 review).
-                    chooserActivityCoordinator.onChooserResultConsumed()
-                }
                 when (result) {
-                    com.plcoding.foldio.externaledit.domain.DownloadLaunchResult.LAUNCHED -> Unit
+                    com.plcoding.foldio.externaledit.domain.DownloadLaunchResult.LAUNCHED ->
+                        eventChannel.send(
+                            FileBrowserEvent.ShowDownloadSavedSnackbar(item.name),
+                        )
                     com.plcoding.foldio.externaledit.domain.DownloadLaunchResult.CANCELLED -> Unit
                     com.plcoding.foldio.externaledit.domain.DownloadLaunchResult.FAILED ->
                         eventChannel.send(

@@ -1162,10 +1162,11 @@ class FileVersionsViewModelTest {
 
     @Test
     fun onDownloadVersionInvokesExternalEditorDownload() = runTest {
-        // W5' preview pivot — download tap invokes ExternalEditor.download
-        // (SAF save-as flow). Closes #172.
+        // #298 — download tap invokes ExternalEditor.download, which now places
+        // the file directly into Download/Foldio/ (no SAF picker). On LAUNCHED
+        // the VM surfaces a SUCCESS "Saved to Downloads" snackbar.
         val past = sampleVersion(id = "past", versionNumber = 2, isCurrent = false)
-        val fakeEditor = FakeExternalEditor()
+        val fakeEditor = FakeExternalEditor() // default LAUNCHED
         val vm = FileVersionsViewModel(
             fileId = FILE_ID,
             fileName = FILE_NAME,
@@ -1176,7 +1177,9 @@ class FileVersionsViewModelTest {
             chooserActivityCoordinator = com.plcoding.foldio.auth.domain.ChooserActivityCoordinator(),
         )
 
+        val events = mutableListOf<FileVersionsEvent>()
         val job = subscribe(vm, this)
+        val eventJob = launch { vm.events.toList(events) }
         advanceUntilIdle()
 
         vm.onAction(FileVersionsAction.OnDownloadVersion(past))
@@ -1186,11 +1189,16 @@ class FileVersionsViewModelTest {
         val call = fakeEditor.downloaded.first()
         assertEquals(FILE_ID, call.fileId)
         assertEquals(past.id, call.versionId)
-        // Device-test 2.4 — SAF pre-fill is the original filename suffixed with
-        // `-v<N>` so multiple historical versions don't clobber each other in
-        // the user's Downloads folder. FILE_NAME = "Report.pdf"; past = v2.
+        // The version-suffixed name (`-v<N>`) keeps multiple historical versions
+        // distinct in the user's Downloads folder. FILE_NAME = "Report.pdf";
+        // past = v2.
         assertEquals("Report-v2.pdf", call.displayName)
 
+        // #298: LAUNCHED surfaces a SUCCESS snackbar confirming the save.
+        val snackbar = events.filterIsInstance<FileVersionsEvent.ShowSnackbar>().single()
+        assertEquals(FoldioSnackbarKind.SUCCESS, snackbar.kind)
+
+        eventJob.cancel()
         job.cancel()
     }
 

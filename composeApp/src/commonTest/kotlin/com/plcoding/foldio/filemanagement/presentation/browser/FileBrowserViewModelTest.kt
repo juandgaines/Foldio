@@ -1426,17 +1426,21 @@ class FileBrowserViewModelTest {
 
     @Test
     fun `OnDownloadClick dispatches externalEditor download and does not queue offline pin`() = runTest {
-        // W5' preview pivot — kebab Download is SAF export (ExternalEditor.download).
-        // The internal-cache pin (the old behavior) moved to OnAvailableOfflineClick.
+        // #298 — kebab Download is a direct-to-Downloads export
+        // (ExternalEditor.download). The internal-cache pin (the old behavior)
+        // moved to OnAvailableOfflineClick.
         val item = sampleItems(1).first()
         val downloads = FakeDownloadRepository()
-        val editor = FakeExternalEditor()
+        val editor = FakeExternalEditor() // default LAUNCHED
         val viewModel = createViewModel(downloadRepository = downloads, externalEditor = editor)
+
+        val events = mutableListOf<FileBrowserEvent>()
+        val job = launch { viewModel.events.toList(events) }
 
         viewModel.onAction(FileBrowserAction.OnDownloadClick(item))
         runCurrent()
 
-        // SAF export fired with the right ids + name + mime + size.
+        // Export fired with the right ids + name + mime + size.
         assertEquals(1, editor.downloaded.size)
         val call = editor.downloaded.single()
         assertEquals(item.id, call.fileId)
@@ -1445,8 +1449,43 @@ class FileBrowserViewModelTest {
         assertEquals(item.mimeType, call.mimeType)
         assertEquals(item.sizeBytes, call.plaintextSize)
 
+        // #298: LAUNCHED now surfaces a success "Saved to Downloads" snackbar.
+        assertTrue(
+            events.any {
+                it is FileBrowserEvent.ShowDownloadSavedSnackbar && it.displayName == item.name
+            },
+            "expected a ShowDownloadSavedSnackbar on LAUNCHED",
+        )
+
         // The internal-cache pin path must NOT have been touched.
         assertTrue(downloads.queued.isEmpty(), "kebab Download must not call queueDownload")
+        job.cancel()
+    }
+
+    @Test
+    fun `OnDownloadClick surfaces an error snackbar when the export fails`() = runTest {
+        // #298 — FAILED (e.g. MediaStore insert failed / copy blew up) → the VM
+        // raises a ShowError; no offline pin is created.
+        val item = sampleItems(1).first()
+        val downloads = FakeDownloadRepository()
+        val editor = FakeExternalEditor().apply {
+            downloadResult = com.plcoding.foldio.externaledit.domain.DownloadLaunchResult.FAILED
+        }
+        val viewModel = createViewModel(downloadRepository = downloads, externalEditor = editor)
+
+        val events = mutableListOf<FileBrowserEvent>()
+        val job = launch { viewModel.events.toList(events) }
+
+        viewModel.onAction(FileBrowserAction.OnDownloadClick(item))
+        runCurrent()
+
+        assertEquals(1, editor.downloaded.size)
+        assertTrue(
+            events.any { it is FileBrowserEvent.ShowError },
+            "expected a ShowError on FAILED",
+        )
+        assertTrue(downloads.queued.isEmpty())
+        job.cancel()
     }
 
     @Test

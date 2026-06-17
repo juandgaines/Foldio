@@ -287,29 +287,17 @@ actual val platformModule: Module = module {
             logger = get(),
         )
     }
-    // SAF save-as bridge for AndroidExternalEditor.download (W5' preview
-    // pivot, closes #172). Process-scoped because the picker launch is bound
-    // to a short-lived Activity, but the editor is a `single` — same
-    // indirection precedent as BiometricActivityHolder.
-    //
-    // Two domain contracts share the same concrete (Koin resolves to the same
-    // instance for both keys):
-    //  - `SaveAsPicker` (EXT-005) — the request surface AndroidExternalEditor
-    //    sees from `domain/`.
-    //  - `ActivitySaveAsBridge` (EXT-018) — the Activity-lifecycle surface
-    //    MainActivity binds onto. Split from `SaveAsPicker` by audience so
-    //    presentation depends on a domain contract, not the data-layer
-    //    concrete; the concrete itself is `internal` to data/.
-    single { com.plcoding.foldio.externaledit.data.SafSaveAsBridge(get()) } binds
-        arrayOf(
-            com.plcoding.foldio.externaledit.domain.SaveAsPicker::class,
-            com.plcoding.foldio.externaledit.domain.ActivitySaveAsBridge::class,
-        )
+    // #298: AndroidExternalEditor.download now writes decrypted exports
+    // directly into the public Download/Foldio/ folder via MediaStore (no SAF
+    // "Save as" picker). The DownloadsFolderWriter is process-scoped — it owns
+    // no Activity reference, so no SafSaveAsBridge / ActivitySaveAsBridge
+    // plumbing is needed any more.
+    single { com.plcoding.foldio.externaledit.domain.DownloadsFolderWriter(androidContext()) }
     single<ExternalEditor> {
         AndroidExternalEditor(
             context = androidContext(),
             activityHolder = get<BiometricActivityHolder>(),
-            saveAsPicker = get<com.plcoding.foldio.externaledit.domain.SaveAsPicker>(),
+            downloadsFolderWriter = get(),
             applicationScope = get(qualifier = ApplicationScopeQualifier),
             dispatchers = get<DispatcherProvider>(),
             logger = get(),

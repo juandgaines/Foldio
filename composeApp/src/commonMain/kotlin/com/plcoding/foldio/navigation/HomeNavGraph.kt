@@ -41,6 +41,7 @@ import foldio.composeapp.generated.resources.files_batch_move_success
 import foldio.composeapp.generated.resources.file_copy_staged_snackbar
 import foldio.composeapp.generated.resources.file_paste_inflight_snackbar
 import foldio.composeapp.generated.resources.external_download_failed
+import foldio.composeapp.generated.resources.external_download_saved_to_downloads
 import foldio.composeapp.generated.resources.snackbar_available_offline_started
 import foldio.composeapp.generated.resources.action_retry
 import foldio.composeapp.generated.resources.files_batch_retry
@@ -508,6 +509,20 @@ fun NavGraphBuilder.homeNavGraph(navController: NavController) {
                                     event.displayName,
                                 ),
                                 kind = FoldioSnackbarKind.INFO,
+                                duration = SnackbarDuration.Short,
+                            ),
+                            null,
+                        )
+                    }
+                    // #298: direct-to-Downloads export succeeded.
+                    is FileBrowserEvent.ShowDownloadSavedSnackbar -> {
+                        showSnackbar(
+                            FoldioSnackbarVisuals(
+                                message = getString(
+                                    Res.string.external_download_saved_to_downloads,
+                                    event.displayName,
+                                ),
+                                kind = FoldioSnackbarKind.SUCCESS,
                                 duration = SnackbarDuration.Short,
                             ),
                             null,

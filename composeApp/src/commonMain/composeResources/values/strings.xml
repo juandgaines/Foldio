@@ -888,6 +888,8 @@
     <string name="external_view_failed">Couldn't open %1$s.</string>
     <string name="external_view_offline_unavailable">Connect to view this file.</string>
     <string name="external_download_failed">Couldn't download %1$s.</string>
+    <!-- #298: success confirmation now that exports land automatically in Downloads (no picker). -->
+    <string name="external_download_saved_to_downloads">Saved "%1$s" to Downloads</string>
 
     <!-- Quota-exceeded upload recovery (#299). All copy bare-apostrophe (not \') per
          cmp-resources rule. -->

@@ -38,6 +38,13 @@ sealed interface FileBrowserEvent {
     data class ShowAvailableOfflineStartedSnackbar(val displayName: String) : FileBrowserEvent
 
     /**
+     * #298: kebab Download now places the file directly into `Download/Foldio/`
+     * (no SAF picker). Since placement is automatic and silent, this success
+     * confirmation tells the user where the file went. `Kind=Success`, short.
+     */
+    data class ShowDownloadSavedSnackbar(val displayName: String) : FileBrowserEvent
+
+    /**
      * UPG-010-016/029: post-delete `FoldioSnackbar(Kind=Error)` + Retry. Carries
      * [retryIds] so the Retry tap can dispatch [FileBrowserAction.RetryBatchDelete]
      * with the same set.

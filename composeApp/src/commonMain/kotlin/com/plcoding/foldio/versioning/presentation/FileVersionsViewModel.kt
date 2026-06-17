@@ -21,6 +21,7 @@ import com.plcoding.foldio.versioning.domain.VersionError
 import com.plcoding.foldio.versioning.domain.VersionRepository
 import foldio.composeapp.generated.resources.Res
 import foldio.composeapp.generated.resources.external_download_failed
+import foldio.composeapp.generated.resources.external_download_saved_to_downloads
 import foldio.composeapp.generated.resources.external_view_failed
 import foldio.composeapp.generated.resources.external_view_no_app
 import foldio.composeapp.generated.resources.external_view_offline_unavailable
@@ -69,11 +70,12 @@ internal class FileVersionsViewModel(
     private val externalEditor: ExternalEditor,
     private val fileRepository: FileRepository,
     /**
-     * Issue #275 — past-version View and SAF Download both hand off to another
-     * app / the SAF picker, backgrounding Foldio. Raising
-     * [com.plcoding.foldio.auth.domain.ChooserActivityCoordinator] before the
-     * launch makes [com.plcoding.foldio.auth.data.AutoLockController] suppress
-     * the auto-lock re-lock for that round-trip (one-shot clear on return).
+     * Issue #275 — past-version View hands off to another app, backgrounding
+     * Foldio. Raising [com.plcoding.foldio.auth.domain.ChooserActivityCoordinator]
+     * before the launch makes [com.plcoding.foldio.auth.data.AutoLockController]
+     * suppress the auto-lock re-lock for that round-trip (one-shot clear on
+     * return). (#298: Download no longer backgrounds the app — it writes
+     * directly into Downloads — so only View uses this now.)
      */
     private val chooserActivityCoordinator: com.plcoding.foldio.auth.domain.ChooserActivityCoordinator,
 ) : ViewModel() {
@@ -384,16 +386,17 @@ internal class FileVersionsViewModel(
     }
 
     /**
-     * Launch the SAF save-as flow for [version]. Same fallback pattern as
-     * [launchExternalEdit]; `LAUNCHED` and `CANCELLED` surface no snackbar
-     * (success and "user dismissed picker" are both non-failures), `FAILED`
-     * surfaces `external_download_failed` parameterised with the filename.
+     * #298: download [version] DIRECTLY into the device's `Download/Foldio/`
+     * folder (Drive-style, no SAF picker). LAUNCHED surfaces a SUCCESS snackbar
+     * confirming the file landed in Downloads; FAILED surfaces
+     * `external_download_failed`. CANCELLED is no longer produced (no picker to
+     * dismiss). Since the export is fully in-process and never backgrounds the
+     * app, the [chooserActivityCoordinator] auto-lock-suppression dance is gone.
      */
     private suspend fun launchExternalDownload(version: Version) {
         val item = fileRepository.getCachedItem(fileId)
         val mimeType = item?.mimeType ?: DEFAULT_VIEW_MIME_TYPE
         val originalName = item?.name ?: fileName
-        // Device-test 2.4: SAF save-as pre-fills the picker with this string.
         // Suffix with the version number ("v1 = oldest, vN = current" per
         // Version.versionNumber, monotonic per the spec) so users can keep
         // multiple historical versions distinct in their Downloads folder.
@@ -401,9 +404,6 @@ internal class FileVersionsViewModel(
         // the current version, for naming consistency across the list.
         val displayName = versionedDisplayName(originalName, version.versionNumber)
         try {
-            // Issue #275: past-version SAF save-as export backgrounds the app.
-            // Suppress the auto-lock re-lock for this app-initiated round-trip.
-            chooserActivityCoordinator.onChooserLaunched()
             val result = externalEditor.download(
                 fileId = fileId,
                 versionId = version.id,
@@ -411,15 +411,16 @@ internal class FileVersionsViewModel(
                 mimeType = mimeType,
                 plaintextSize = version.plaintextSize,
             )
-            if (result != DownloadLaunchResult.LAUNCHED) {
-                // No hand-off happened (CANCELLED/FAILED) — the app never
-                // backgrounded, so the one-shot onForeground clear will never
-                // fire. Lower the flag now so a later real background still
-                // re-locks the vault (#279 review).
-                chooserActivityCoordinator.onChooserResultConsumed()
-            }
             when (result) {
-                DownloadLaunchResult.LAUNCHED -> Unit
+                DownloadLaunchResult.LAUNCHED -> dispatch(
+                    FileVersionsEvent.ShowSnackbar(
+                        UiText.Resource(
+                            Res.string.external_download_saved_to_downloads,
+                            arrayOf(displayName),
+                        ),
+                        FoldioSnackbarKind.SUCCESS,
+                    ),
+                )
                 DownloadLaunchResult.CANCELLED -> Unit
                 DownloadLaunchResult.FAILED -> dispatch(
                     FileVersionsEvent.ShowSnackbar(

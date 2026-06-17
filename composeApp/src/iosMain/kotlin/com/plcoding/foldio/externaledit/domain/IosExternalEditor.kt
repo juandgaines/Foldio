@@ -152,11 +152,15 @@ internal class IosExternalEditor(
 
     /**
      * "Save as / open with" via the system share sheet (`UIActivityViewController`).
-     * The iOS equivalent of Android's SAF `ACTION_CREATE_DOCUMENT` — the user
-     * picks Files / AirDrop / another app as the destination. We always report
-     * [DownloadLaunchResult.LAUNCHED] on a successful present; iOS gives no
+     * The user picks Files / AirDrop / another app as the destination. We always
+     * report [DownloadLaunchResult.LAUNCHED] on a successful present; iOS gives no
      * synchronous "user cancelled" signal we need to surface here (the existing
      * Android contract treats CANCELLED as optional).
+     *
+     * Platform parity note (#298): Android now places the file DIRECTLY into the
+     * device's public `Download/Foldio/` folder (Drive-style, no picker). iOS has
+     * no public "external Downloads" folder, so it keeps the platform-idiomatic
+     * share sheet ("Save to Files / share"). Same capability, idiomatic surface.
      */
     override suspend fun download(
         fileId: String,

@@ -24,11 +24,11 @@ import kotlinx.coroutines.withContext
  *  - [view] fires `ACTION_VIEW` with a read-only grant. Closing the viewer
  *    NEVER mints a version (the provider's `openDocument(MODE_READ_ONLY)`
  *    path runs the discard branch).
- *  - [download] launches `ACTION_CREATE_DOCUMENT` through a [SaveAsPicker]
- *    (since this class is process-scoped and the SAF picker needs an
- *    Activity-registered launcher; the data-layer `SafSaveAsBridge` impl
- *    owns that Activity plumbing), copies the decrypted plaintext via the
- *    same provider into the user-picked destination, and returns.
+ *  - [download] places the decrypted plaintext DIRECTLY into the public
+ *    `Download/Foldio/` folder via [DownloadsFolderWriter] (MediaStore) —
+ *    Google-Drive style, no "Save as" picker (#298). The fetch/decrypt/
+ *    cache-reuse stays identical (the same provider stream); only the
+ *    destination moved. iOS keeps its platform-idiomatic share-sheet.
  *
  * All three reuse the [resolveMimeFor]/`buildDocumentUri` helpers so the
  * chooser MIME, the provider's reported MIME, and the grant flags agree. The
@@ -39,7 +39,7 @@ import kotlinx.coroutines.withContext
 internal class AndroidExternalEditor(
     private val context: Context,
     private val activityHolder: BiometricActivityHolder,
-    private val saveAsPicker: SaveAsPicker,
+    private val downloadsFolderWriter: DownloadsFolderWriter,
     private val applicationScope: CoroutineScope,
     private val dispatchers: DispatcherProvider,
     private val logger: FoldioLogger,
@@ -155,39 +155,31 @@ internal class AndroidExternalEditor(
         plaintextSize: Long,
     ): DownloadLaunchResult {
         val effectiveMime = resolveMimeFor(mimeType, displayName)
-        // Ask the user for a destination via SAF. Suspends until the picker
-        // resolves; returns null on cancel or when no Activity is bound (see
-        // the SafSaveAsBridge impl for the bound-launcher contract).
-        val destination: Uri = try {
-            saveAsPicker.requestSave(displayName, effectiveMime)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            logger.warn(
-                tag = TAG,
-                message = "external-download saveAs request failed for $fileId",
-                throwable = e,
-            )
-            return DownloadLaunchResult.FAILED
-        } ?: run {
-            logger.info(
-                tag = TAG,
-                message = "external-download cancelled by user for $fileId",
-            )
-            return DownloadLaunchResult.CANCELLED
-        }
+        // Create a PENDING destination in the public Downloads collection (no
+        // picker). Null = the MediaStore insert failed → surface as FAILED.
+        val destination: Uri = downloadsFolderWriter
+            .newDownloadDestination(displayName, effectiveMime)
+            ?: run {
+                logger.warn(
+                    tag = TAG,
+                    message = "external-download could not create Downloads " +
+                        "destination for $fileId",
+                )
+                return DownloadLaunchResult.FAILED
+            }
 
         // Copy decrypted plaintext from the SAF provider's read-only stream
-        // into the user's destination. The provider's openDocument decrypts
-        // on-the-fly so no plaintext lands in any shared location — only the
-        // user-selected destination. IO runs off the main thread (Ktor/Room
-        // would be main-safe but this is plain InputStream/OutputStream).
-        // Versioned doc URI so the provider opens the requested historical
-        // version (cf. view() above).
+        // into the pending Downloads entry. The provider's openDocument decrypts
+        // on-the-fly so no plaintext lands in any shared location until the file
+        // is finalized into the user's Downloads. IO runs off the main thread
+        // (plain InputStream/OutputStream). Versioned doc URI so the provider
+        // opens the requested historical version (cf. view() above).
         val source = buildDocumentUri(fileId, versionId)
         return withContext(dispatchers.io) {
             try {
                 copyDecryptedTo(context.contentResolver, source, destination)
+                // Publish the row so other apps can see the completed file.
+                downloadsFolderWriter.finalizePending(destination)
                 logger.info(
                     tag = TAG,
                     message = "external-download saved $fileId → $destination " +
@@ -195,8 +187,11 @@ internal class AndroidExternalEditor(
                 )
                 DownloadLaunchResult.LAUNCHED
             } catch (e: CancellationException) {
+                // Remove the pending entry so a cancelled copy leaves no ghost.
+                downloadsFolderWriter.abandon(destination)
                 throw e
             } catch (e: Exception) {
+                downloadsFolderWriter.abandon(destination)
                 logger.warn(
                     tag = TAG,
                     message = "external-download copy failed for $fileId → $destination",
@@ -208,9 +203,9 @@ internal class AndroidExternalEditor(
     }
 
     /**
-     * Streams the SAF provider's decrypted plaintext into the user-picked
-     * destination. Closes both streams deterministically; never reads or logs
-     * plaintext bytes.
+     * Streams the SAF provider's decrypted plaintext into the [destination]
+     * (a pending MediaStore Downloads entry). Closes both streams
+     * deterministically; never reads or logs plaintext bytes.
      */
     private fun copyDecryptedTo(
         resolver: ContentResolver,
@@ -235,11 +230,10 @@ internal class AndroidExternalEditor(
      * backgrounded between tap and launch). The `FLAG_ACTIVITY_NEW_TASK` on
      * the intent makes the app-context launch valid.
      *
-     * Centralised here so all three launches (edit / view / download-picker)
-     * agree on the exception → outcome mapping. The download flow does NOT
-     * use this helper — it goes through [SaveAsPicker] instead because
-     * `ACTION_CREATE_DOCUMENT` needs an `ActivityResultLauncher`, not a raw
-     * `startActivity`.
+     * Centralised here so both intent launches (edit / view) agree on the
+     * exception → outcome mapping. The download flow does NOT use this helper —
+     * it writes directly into the public Downloads folder via
+     * [DownloadsFolderWriter] (no Activity hand-off, no intent).
      */
     private fun launchFromForegroundOrAppContext(intent: Intent): LaunchOutcome {
         val activity = activityHolder.current()
