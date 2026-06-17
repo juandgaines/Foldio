@@ -22,7 +22,7 @@ import io.ktor.client.statement.HttpResponse
  * Exposed from here so [constructRoute] can turn relative paths like `/auth/login`
  * into a full URL without callers having to know the base URL.
  */
-const val BASE_URL_HTTP: String = "https://poetastrical-anisa-vasoconstrictive.ngrok-free.dev/api/v1"
+const val BASE_URL_HTTP: String = "https://foldio.pl-coding.com/api/v1"
 
 /**
  * Request marker header that opts a request OUT of Ktor body logging. The
