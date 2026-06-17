@@ -1731,7 +1731,7 @@ private fun FileGridContent(
         columns = GridCells.Fixed(fileBrowserGridColumns(currentDeviceConfiguration())),
         modifier = Modifier.fillMaxSize(),
         // contentPadding (not Modifier.padding) lets the last row scroll clear of the bottom bar.
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+        contentPadding = PaddingValues(horizontal = 16.dp, bottom = 16.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {

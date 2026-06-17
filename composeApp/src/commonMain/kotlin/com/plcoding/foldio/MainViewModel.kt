@@ -225,9 +225,8 @@ class MainViewModel(
  * routing decisions. [App] maps each to the appropriate top-level graph + inner
  * start destination:
  *  - NotLoggedIn → AuthGraph (Onboarding or Login depending on flag)
- *  - LoggedInLocked + hasBiometricEnrolment → AuthGraph (BiometricUnlockRoute)
- *  - LoggedInLocked + !hasBiometricEnrolment → AuthGraph (LoginRoute) — user
- *    re-derives the master key from password
+ *  - LoggedInLocked → AuthGraph (BiometricUnlockRoute) — offline password unlock
+ *    always works there, so routing no longer branches on biometric enrolment
  *  - LoggedInUnlocked → HomeGraph
  */
 sealed interface MainUiState {
@@ -244,8 +243,8 @@ sealed interface MainUiState {
     /**
      * Tokens are present but the master key is not in memory. Happens on every
      * cold start since the master key never persists in plaintext (UPG-001-022).
-     * `hasBiometricEnrolment` chooses between the biometric and the password
-     * fallback paths.
+     * `hasBiometricEnrolment` only gates the biometric CTA on the unlock screen;
+     * routing always goes to BiometricUnlockRoute (offline password unlock there).
      */
     data class LoggedInLocked(
         val hasBiometricEnrolment: Boolean,
