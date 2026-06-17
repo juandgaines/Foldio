@@ -11,6 +11,7 @@ import com.plcoding.foldio.core.logging.FoldioLogger
 import com.plcoding.foldio.core.database.DownloadDao
 import com.plcoding.foldio.downloads.domain.DownloadCacheStore
 import com.plcoding.foldio.downloads.domain.DownloadRepository
+import com.plcoding.foldio.downloads.domain.DownloadState
 import com.plcoding.foldio.downloads.domain.DownloadStatus
 import com.plcoding.foldio.downloads.domain.FileContentResolver
 import com.plcoding.foldio.core.database.DownloadEntity
@@ -130,7 +131,7 @@ internal class FakeDownloadDao : DownloadDao {
             fileId = fileId,
             versionId = versionId,
             displayName = "fake.bin",
-            state = "COMPLETED",
+            state = DownloadState.COMPLETED.name,
             bytesDownloaded = 0L,
             totalBytes = null,
             localCiphertextPath = "file://fake/$fileId-$versionId",
@@ -152,7 +153,7 @@ internal class FakeDownloadDao : DownloadDao {
         rows.value.firstOrNull { it.fileId == fileId }
 
     override suspend fun completedSizeBytes(): Long =
-        rows.value.filter { it.state == "COMPLETED" }.sumOf { it.sizeBytes ?: 0L }
+        rows.value.filter { it.state == DownloadState.COMPLETED.name }.sumOf { it.sizeBytes ?: 0L }
 
     override suspend fun touchLastAccessed(fileId: String, timestamp: Long) = Unit
 
