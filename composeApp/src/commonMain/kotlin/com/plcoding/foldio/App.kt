@@ -469,21 +469,26 @@ fun App() {
                     // refreshes). It renders nothing when there is no live/failed
                     // work to summarise.
                     //
-                    // The Sync screen no longer renders its own pill, so the
-                    // previous SyncRoute hide gate is gone: this one global pill is
-                    // the single canonical pill on the Sync tab too (no stacking).
+                    // Gated on `showChrome` (the same flag that drives the bottom
+                    // bar / rail) so it never appears on chromeless auth /
+                    // onboarding / biometric screens — only on the authed shell.
+                    // The Sync screen no longer renders its own pill, so this one
+                    // global pill is the single canonical pill on every shell tab
+                    // including Sync (no stacking, no SyncRoute hide gate).
                     //
                     // The body tap is "drill into transfers": the host emits a
                     // one-shot NavigateToSync event which we map to SyncRoute here,
                     // so the ViewModel never learns nav types exist. launchSingleTop
                     // avoids stacking duplicate Sync entries on repeated taps.
-                    GlobalBatchUploadSheetHost(
-                        onNavigateToSync = {
-                            navController.navigate(SyncRoute) {
-                                launchSingleTop = true
-                            }
-                        },
-                    )
+                    if (showChrome) {
+                        GlobalBatchUploadSheetHost(
+                            onNavigateToSync = {
+                                navController.navigate(SyncRoute) {
+                                    launchSingleTop = true
+                                }
+                            },
+                        )
+                    }
 
                     // #299 — global mount for the quota-exceeded recovery
                     // overlay. Sits above the NavHost (like the batch host) so a
