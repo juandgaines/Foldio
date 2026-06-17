@@ -462,40 +462,28 @@ fun App() {
                         )
                     }
 
-                    // W5a-5 (ADR-015) — global mount for the ongoing
-                    // batch-upload ops pill. Sits above NavHost so the user
-                    // can see in-flight batch progress from Home / Files /
-                    // Recents / Settings — not just the Files screen where
-                    // the batch was kicked off. The [BatchUploadAggregator]
-                    // is a Koin singleton so state survives navigation. Renders
-                    // nothing when there is no live/failed work to summarise.
+                    // App-global sync pill ("all sync activity"). Sits above
+                    // NavHost so it stays visible on EVERY shell tab — Home /
+                    // Files / Recents / Sync / Settings — and summarises ALL
+                    // transfers (uploads single + batch, downloads, pinned
+                    // refreshes). It renders nothing when there is no live/failed
+                    // work to summarise.
                     //
-                    // Phase 6c device triage (issue #7): the global pill is
-                    // HIDDEN on SyncRoute. The Sync screen renders its own
-                    // SyncTransfersPill in the same bottom-end slot — pre-fix,
-                    // both pills stacked at the same location and the user saw
-                    // two overlapping sheets/pills. The Sync screen's
-                    // pill is the canonical surface on that route (it has the
-                    // full feed below); the global pill's "drill in" affordance
-                    // is redundant when the user is already there.
+                    // The Sync screen no longer renders its own pill, so the
+                    // previous SyncRoute hide gate is gone: this one global pill is
+                    // the single canonical pill on the Sync tab too (no stacking).
                     //
-                    // The pill's only action elsewhere is "drill into transfers":
-                    // the host emits a one-shot NavigateToSync event which we
-                    // map to SyncRoute here, so the ViewModel never learns nav
-                    // types exist. launchSingleTop avoids stacking duplicate
-                    // Sync entries on repeated taps.
-                    val onSyncRoute = currentDestination?.hierarchy?.any {
-                        it.hasRoute(SyncRoute::class)
-                    } == true
-                    if (!onSyncRoute) {
-                        GlobalBatchUploadSheetHost(
-                            onNavigateToSync = {
-                                navController.navigate(SyncRoute) {
-                                    launchSingleTop = true
-                                }
-                            },
-                        )
-                    }
+                    // The body tap is "drill into transfers": the host emits a
+                    // one-shot NavigateToSync event which we map to SyncRoute here,
+                    // so the ViewModel never learns nav types exist. launchSingleTop
+                    // avoids stacking duplicate Sync entries on repeated taps.
+                    GlobalBatchUploadSheetHost(
+                        onNavigateToSync = {
+                            navController.navigate(SyncRoute) {
+                                launchSingleTop = true
+                            }
+                        },
+                    )
 
                     // #299 — global mount for the quota-exceeded recovery
                     // overlay. Sits above the NavHost (like the batch host) so a

@@ -23,6 +23,7 @@ import com.plcoding.foldio.core.designsystem.components.FoldioDialogCancelVarian
 import com.plcoding.foldio.core.designsystem.components.FoldioDialogKind
 import com.plcoding.foldio.core.designsystem.components.FoldioDialogLayout
 import com.plcoding.foldio.core.designsystem.components.FoldioOperationsPill
+import com.plcoding.foldio.core.designsystem.components.OperationsPillCopy
 import com.plcoding.foldio.core.designsystem.components.OperationsPillState
 import com.plcoding.foldio.core.presentation.util.ObserveAsEvents
 import foldio.composeapp.generated.resources.Res
@@ -34,33 +35,23 @@ import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.viewmodel.koinViewModel
 
 /**
- * W5a-5 (ADR-015) — global mount for the ongoing batch-upload indicator.
+ * App-global mount for the sync pill (ADR-015 / "all sync activity" product
+ * decision). A single [FoldioOperationsPill] docked bottom-center that summarises
+ * EVERY transfer in flight — uploads (single AND batch), downloads, and pinned
+ * refreshes — driven by [GlobalBatchUploadSheetViewModel]'s combined feed.
  *
- * Replaces the heavy [com.plcoding.foldio.core.designsystem.components.FoldioOperationsPill]-less
- * `BatchUploadProgressSheet` + re-open FAB chip that this host previously
- * rendered. The full sheet was retired: the only persistent affordance the
- * user needs while a batch uploads is a compact summary that drills into the
- * Sync screen (the canonical transfers surface), so the host now renders a
- * single [FoldioOperationsPill] (`ongoing-operations-pill`, Figma 1357:8177)
- * docked bottom-end.
+ * Sits above the bottom-nav `NavHost` in `App.kt` so it stays visible on Home /
+ * Files / Recents / Sync / Settings. (The Sync screen no longer renders its own
+ * pill — this global one is the single canonical pill on every tab.)
  *
- * Sits above the bottom-nav `NavHost` in `App.kt` so the pill stays visible
- * while the user roams Home / Files / Recents / Sync / Settings — not just
- * the Files screen where the batch was kicked off.
+ * The host is a thin renderer: it maps the VM's count state to the pill variant +
+ * the SYNC copy set and forwards the body tap up to `App.kt` via [onNavigateToSync]
+ * (the call site navigates to `SyncRoute` — the VM never learns nav types exist).
  *
- * State + the worker/BGTask event feed still come from
- * [GlobalBatchUploadSheetViewModel] (resolved via `koinViewModel`), which owns
- * the [com.plcoding.foldio.filemanagement.presentation.browser.BatchUploadAggregator]
- * (unchanged — ADR-015). The host stays a thin renderer: it derives the pill
- * variant from the aggregate counts and forwards the tap up to `App.kt` via
- * [onNavigateToSync] (the call site navigates to `SyncRoute` — the VM never
- * learns navigation types exist).
- *
- * Pill visibility: the pill renders whenever there is in-flight or failed
- * work to summarise — i.e. at least one row that is NOT a clean `Done`.
- * A batch that finishes with zero failures leaves no surviving rows to
- * summarise, so the pill disappears (mirrors the durable-feed model in
- * [com.plcoding.foldio.core.designsystem.components.FoldioOperationsPill]).
+ * Visibility:
+ *  - show while there is active OR failed work to summarise;
+ *  - on a clean completion show "Sync complete" until the user taps × ;
+ *  - hide when there is nothing to summarise and any "complete" pill was dismissed.
  */
 @Composable
 fun GlobalBatchUploadSheetHost(
@@ -69,48 +60,32 @@ fun GlobalBatchUploadSheetHost(
     val viewModel = koinViewModel<GlobalBatchUploadSheetViewModel>()
     val state by viewModel.state.collectAsStateWithLifecycle()
 
-    // One-shot nav: the VM emits NavigateToSync on a pill tap; we forward to
-    // the call-site callback so App.kt owns the actual navController.navigate.
+    // One-shot nav: the VM emits NavigateToSync on a pill tap; we forward to the
+    // call-site callback so App.kt owns the actual navController.navigate.
     ObserveAsEvents(viewModel.events) { event ->
         when (event) {
             BatchUploadHostEvent.NavigateToSync -> onNavigateToSync()
         }
     }
 
-    // The aggregator feed (terminal + running events) is owned by
-    // GlobalBatchUploadSheetViewModel — it subscribes in the VM's `init {}`,
-    // which runs as this VM is constructed on the host's first composition
-    // (well before any batch can be enqueued). See the VM KDoc for why this
-    // avoids the fast-Worker / first-emission-flush race.
+    val hasLiveWork = state.activeCount > 0 || state.failedCount > 0 || state.queuedCount > 0
+    val showComplete = state.complete && !state.userDismissed
 
-    val failedCount = state.failedCount
-    val totalCount = state.totalCount
+    // Nothing in flight and no (undismissed) completion to surface → render nothing.
+    if (!hasLiveWork && !showComplete) return
 
-    // "Active" here counts everything not yet terminal (Queued + Uploading) so a
-    // freshly-seeded batch that hasn't streamed a chunk yet still reads as
-    // in-progress.
-    val pendingCount = totalCount - state.doneCount - failedCount
-
-    // Persist after a clean completion until the user taps × — visibility is
-    // driven by the aggregator's userDismissed intent flag, NOT the live counts
-    // (which go quiet on success). A new batch clears the flag.
-    if (totalCount == 0 || state.userDismissed) return
+    val pendingCount = state.activeCount + state.queuedCount
 
     val pillState = when {
-        failedCount > 0 && pendingCount == 0 -> OperationsPillState.HAS_FAILURES
-        failedCount > 0 -> OperationsPillState.PARTIAL_FAILURE
-        // No failures, nothing pending → the batch finished cleanly. Persist as
-        // a "complete" pill until the user dismisses it.
-        pendingCount == 0 -> OperationsPillState.COMPLETE
+        showComplete -> OperationsPillState.COMPLETE
+        state.failedCount > 0 && pendingCount == 0 -> OperationsPillState.HAS_FAILURES
+        state.failedCount > 0 -> OperationsPillState.PARTIAL_FAILURE
         else -> OperationsPillState.ACTIVE
     }
 
-    // Device feedback: tapping the pill's × while uploads are in flight used to
-    // silently dismiss the pill (Workers kept running), so cancelling an upload
-    // from outside the Sync screen showed no confirmation. Now the × routes
-    // through the same "Cancel upload?" confirm as the Sync row × (#344) when
-    // there is pending work — confirm cancels ALL in-flight uploads. With no
-    // pending work (clean/failed-only pill) the × stays a plain UI dismiss.
+    // The × cancels in-flight uploads (with a confirm) when any are pending;
+    // otherwise it is a plain UI dismiss (downloads/refreshes self-evict, and a
+    // failed-only / complete pill has nothing to cancel).
     var showCancelConfirm by remember { mutableStateOf(false) }
 
     if (showCancelConfirm) {
@@ -123,7 +98,7 @@ fun GlobalBatchUploadSheetHost(
             cancelButtonVariant = FoldioDialogCancelVariant.GHOST,
             layout = FoldioDialogLayout.STACKED,
             onConfirm = {
-                viewModel.onCancelAll()
+                viewModel.onCancelAllUploads()
                 showCancelConfirm = false
             },
             onCancel = { showCancelConfirm = false },
@@ -139,20 +114,19 @@ fun GlobalBatchUploadSheetHost(
     ) {
         FoldioOperationsPill(
             state = pillState,
-            // Active = still-pending rows (Queued + Uploading). The ACTIVE
-            // copy "Syncing {active} of {total} items" reads the first number
-            // as the in-progress count, matching the Sync screen's pill.
-            activeCount = pendingCount,
+            copy = OperationsPillCopy.SYNC,
+            // "Syncing {active} items" reads the in-progress count.
+            activeCount = state.activeCount,
             onClick = viewModel::onPillTapped,
-            // Durable model (ADR-017): a completed upload leaves no surviving
-            // row, so there is no meaningful "done" count to surface here.
+            // Durable model: a completed transfer leaves the feed, so the partial-
+            // failure "{done} of {total} done" reads 0 done — only surviving
+            // (active + failed) rows are counted.
             doneCount = 0,
-            totalCount = totalCount,
-            failedCount = failedCount,
-            // Trailing ×: while uploads are pending, confirm-then-cancel-all;
-            // otherwise (clean/failed-only) dismiss the persistent pill (UI-only).
+            totalCount = state.totalCount,
+            failedCount = state.failedCount,
+            // × → confirm-cancel uploads when any are pending; otherwise dismiss.
             onDismiss = {
-                if (pendingCount > 0) {
+                if (state.hasCancellableUploads) {
                     showCancelConfirm = true
                 } else {
                     viewModel.onDismiss()
@@ -165,7 +139,7 @@ fun GlobalBatchUploadSheetHost(
     }
 }
 
-/** Test tags for the global ongoing-operations pill. */
+/** Test tags for the global sync pill. */
 object BatchUploadPillTags {
     const val ROOT = "batch-upload-ops-pill"
 }

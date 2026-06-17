@@ -32,6 +32,11 @@ import foldio.composeapp.generated.resources.ds_operations_pill_dismiss_a11y
 import foldio.composeapp.generated.resources.ds_operations_pill_in_progress
 import foldio.composeapp.generated.resources.ds_operations_pill_partial
 import foldio.composeapp.generated.resources.ds_operations_pill_some_failed
+import foldio.composeapp.generated.resources.ds_sync_pill_active
+import foldio.composeapp.generated.resources.ds_sync_pill_complete
+import foldio.composeapp.generated.resources.ds_sync_pill_one
+import foldio.composeapp.generated.resources.ds_sync_pill_partial
+import foldio.composeapp.generated.resources.ds_sync_pill_some_failed
 import org.jetbrains.compose.resources.stringResource
 
 /**
@@ -63,6 +68,23 @@ enum class OperationsPillState {
     COMPLETE,
 }
 
+/**
+ * Which copy set the pill renders. The pill is used by two surfaces:
+ *  - [UPLOAD] — the upload-only copy ("Syncing N of M items", "Upload complete",
+ *    "Some uploads failed"); kept for any remaining upload-scoped consumer.
+ *  - [SYNC] — the app-global sync pill that summarises ALL transfer activity
+ *    (uploads single + batch, downloads, pinned refreshes). Generic "Syncing N
+ *    items" / "Sync complete" / "Some items failed" copy (the product decision —
+ *    the pill no longer says "Upload").
+ *
+ * The icons / tints / states are identical across variants — only the strings
+ * differ. The DS atom stays stateless: the variant is a caller-supplied parameter.
+ */
+enum class OperationsPillCopy {
+    UPLOAD,
+    SYNC,
+}
+
 @Composable
 fun FoldioOperationsPill(
     state: OperationsPillState,
@@ -72,6 +94,7 @@ fun FoldioOperationsPill(
     doneCount: Int = 0,
     totalCount: Int = 0,
     failedCount: Int = 0,
+    copy: OperationsPillCopy = OperationsPillCopy.UPLOAD,
     // When non-null a trailing close (×) is rendered after the chevron. Stateless
     // — the persistence flag lives in the caller (the aggregator), not here.
     onDismiss: (() -> Unit)? = null,
@@ -81,35 +104,57 @@ fun FoldioOperationsPill(
             Triple(
                 Icons.Default.Sync,
                 MaterialTheme.colorScheme.primary,
-                // Two ACTIVE copies: when a total is supplied (Sync, sync-rows-spec
-                // §9) render "Syncing {active} of {total} items" — the first number
-                // is the in-progress/transferring count, NOT done (the phone-A proof
-                // frame reads "Syncing 2 of 5" with 0 done, 2 transferring). Otherwise
-                // the count-only "{n} in progress" (Home tracks only an active count).
-                if (totalCount > 0) {
-                    stringResource(Res.string.ds_operations_pill_active_syncing, activeCount, totalCount)
-                } else {
-                    stringResource(Res.string.ds_operations_pill_in_progress, activeCount)
+                when (copy) {
+                    // SYNC: generic count-only copy ("Syncing N items" / "Syncing 1
+                    // item") — the global pill counts everything in flight, so there
+                    // is no upload-style "of total" denominator to read.
+                    OperationsPillCopy.SYNC ->
+                        if (activeCount == 1) {
+                            stringResource(Res.string.ds_sync_pill_one)
+                        } else {
+                            stringResource(Res.string.ds_sync_pill_active, activeCount)
+                        }
+                    // UPLOAD: two copies — with a total (Sync, sync-rows-spec §9)
+                    // render "Syncing {active} of {total} items" (first number is
+                    // the in-progress count, NOT done); otherwise count-only.
+                    OperationsPillCopy.UPLOAD ->
+                        if (totalCount > 0) {
+                            stringResource(Res.string.ds_operations_pill_active_syncing, activeCount, totalCount)
+                        } else {
+                            stringResource(Res.string.ds_operations_pill_in_progress, activeCount)
+                        }
                 },
             )
         OperationsPillState.HAS_FAILURES ->
             Triple(
                 Icons.Default.ErrorOutline,
                 MaterialTheme.colorScheme.error,
-                stringResource(Res.string.ds_operations_pill_some_failed),
+                when (copy) {
+                    OperationsPillCopy.SYNC -> stringResource(Res.string.ds_sync_pill_some_failed)
+                    OperationsPillCopy.UPLOAD -> stringResource(Res.string.ds_operations_pill_some_failed)
+                },
             )
         OperationsPillState.PARTIAL_FAILURE ->
             Triple(
                 Icons.Default.Sync,
                 MaterialTheme.colorScheme.primary,
-                // Active + failed (no "done" under the durable model).
-                stringResource(Res.string.ds_operations_pill_partial, activeCount, totalCount, failedCount),
+                when (copy) {
+                    // SYNC partial: "{done} of {total} done · {failed} failed".
+                    OperationsPillCopy.SYNC ->
+                        stringResource(Res.string.ds_sync_pill_partial, doneCount, totalCount, failedCount)
+                    // UPLOAD: active + failed (no "done" under the durable model).
+                    OperationsPillCopy.UPLOAD ->
+                        stringResource(Res.string.ds_operations_pill_partial, activeCount, totalCount, failedCount)
+                },
             )
         OperationsPillState.COMPLETE ->
             Triple(
                 Icons.Default.CheckCircle,
                 MaterialTheme.colorScheme.extended.success,
-                stringResource(Res.string.ds_operations_pill_complete),
+                when (copy) {
+                    OperationsPillCopy.SYNC -> stringResource(Res.string.ds_sync_pill_complete)
+                    OperationsPillCopy.UPLOAD -> stringResource(Res.string.ds_operations_pill_complete)
+                },
             )
     }
 

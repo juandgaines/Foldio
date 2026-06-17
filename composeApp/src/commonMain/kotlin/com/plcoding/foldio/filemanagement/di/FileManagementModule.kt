@@ -61,14 +61,15 @@ val fileManagementModule = module {
     // successful paste only; no persistence across app restarts.
     single<CopyClipboard> { InMemoryCopyClipboard() }
     viewModelOf(::FileBrowserViewModel)
-    // R5.2d review follow-up — the app-global batch-upload sheet host
-    // delegates to this ViewModel, which owns BOTH the action surface
-    // (cancel / retry / dismiss — no UploadRepository in the composable)
-    // AND the UploadProgressObserver feed that drives the shared
-    // BatchUploadAggregator. The aggregator stays a `single` injected only
-    // into the ViewModels that need it (here + FileBrowserViewModel), never
-    // into a composable or a standalone non-VM class. Collection starts in
-    // the VM's `init {}` — see its KDoc for why not `onStart`.
+    // The app-global SYNC PILL host delegates to this ViewModel. It now drives
+    // the pill from the COMBINED transfer feed (observeActivity + observeDownloads
+    // + observeRefreshing — single uploads, downloads, and pinned refreshes all
+    // included), mirroring SyncState.combined* so the pill and the Sync feed
+    // agree. It STILL owns the UploadProgressObserver → BatchUploadAggregator
+    // feed (init {}) so FileBrowserViewModel's batch-member snackbar suppression
+    // keeps working; the aggregator stays a `single` injected only into the
+    // ViewModels that need it (here + FileBrowserViewModel). DownloadRepository
+    // is bound in DownloadsModule and autowired here.
     viewModelOf(::GlobalBatchUploadSheetViewModel)
     viewModel { params ->
         MovePickerViewModel(itemId = params.get(), fileRepository = get(), networkObserver = get())

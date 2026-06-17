@@ -614,6 +614,15 @@
     <string name="ds_operations_pill_some_failed">Some uploads failed</string>
     <string name="ds_operations_pill_dismiss_a11y">Dismiss</string>
 
+    <!-- App-global sync pill: covers ALL transfer activity (uploads single + batch,
+         downloads, pinned refreshes), not just uploads. Generic "Syncing" copy
+         (the upload-specific strings above stay for any remaining upload-only use). -->
+    <string name="ds_sync_pill_active">Syncing %1$d items</string>
+    <string name="ds_sync_pill_one">Syncing 1 item</string>
+    <string name="ds_sync_pill_complete">Sync complete</string>
+    <string name="ds_sync_pill_some_failed">Some items failed</string>
+    <string name="ds_sync_pill_partial">%1$d of %2$d done · %3$d failed</string>
+
     <!-- DS components: encryption status card (Wave 6 deferred consumer) -->
     <string name="ds_encryption_status_ok_title">Encryption active</string>
     <string name="ds_encryption_status_ok_body">Your local cache is protected.</string>

@@ -1,93 +1,125 @@
 package com.plcoding.foldio.core.presentation.batch
 
-import com.plcoding.foldio.upload.domain.UploadProgressSource
-
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.plcoding.foldio.core.logging.FoldioLogger
+import com.plcoding.foldio.downloads.domain.DownloadRepository
+import com.plcoding.foldio.downloads.domain.DownloadState
+import com.plcoding.foldio.downloads.domain.DownloadStatus
+import com.plcoding.foldio.downloads.domain.RefreshingDownload
 import com.plcoding.foldio.filemanagement.presentation.browser.BatchUploadAggregator
-import com.plcoding.foldio.filemanagement.presentation.browser.BatchUploadState
+import com.plcoding.foldio.upload.domain.UploadActivity
+import com.plcoding.foldio.upload.domain.UploadActivityStatus
 import com.plcoding.foldio.upload.domain.UploadProgressObserver
-import com.plcoding.foldio.upload.domain.UploadError
 import com.plcoding.foldio.upload.domain.UploadRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 /**
- * Owns the app-global [GlobalBatchUploadSheetHost] — its state, its action
- * surface, AND the worker/BGTask event feed that drives it.
+ * Owns the app-global sync pill — its state, action surface, and the combined
+ * transfer feed that drives it.
  *
- * The batch-upload progress sheet is mounted above the bottom-nav `NavHost`
- * so it stays visible while the user roams Home / Files / Recents / Sync /
- * Settings. The shared [BatchUploadAggregator] is therefore a DI `single`,
- * injected into the two ViewModels that need it — this one (reads + control
- * + feed) and `FileBrowserViewModel` (seeds rows when a batch is picked). It
- * is never injected into a composable or a non-ViewModel collaborator.
+ * The pill is mounted above the bottom-nav `NavHost` in `App.kt`, so it stays
+ * visible while the user roams Home / Files / Recents / Sync / Settings.
  *
- * ## Feed lives here (not a standalone class), started in `init {}`
+ * ## All-sync-activity feed (product decision)
  *
- * Previously a separate `BatchUploadAggregatorFeed` (`createdAtStart` Koin
- * `single`) owned the [UploadProgressObserver] collection. That put the
- * aggregator injection in a non-ViewModel class. Folded in here so the only
- * non-VM injection site goes away.
+ * The pill now summarises EVERY transfer the Sync screen lists — uploads (single
+ * AND batch), downloads, and pinned refreshes — not just multi-file uploads. It
+ * therefore reads the same three durable feeds `SyncViewModel` projects, NOT the
+ * `BatchUploadAggregator` (which only became visible for N>1 uploads):
+ *  - [UploadProgressObserver.observeActivity] — durable `pending_uploads` feed
+ *    (Queued / Uploading / Failed), single-file uploads included.
+ *  - [DownloadRepository.observeDownloads] — in-flight downloads.
+ *  - [DownloadRepository.observeRefreshing] — in-flight pinned refreshes.
  *
- * Collection starts in `init {}` — deliberately NOT in an `onStart()` tied
- * to a `LaunchedEffect`. This VM is constructed on the first composition of
- * the always-mounted host (i.e. as soon as the user reaches the authed
- * graph), which is well before any batch upload can be kicked off (that
- * needs a later navigate-to-Files + pick). Starting in `init {}` keeps the
- * collector running for the whole VM lifetime and avoids the
- * composition-timing race that the old `createdAtStart` feed was guarding
- * against: a fast `UploadWorker` could go `RUNNING → SUCCEEDED` before a
- * composition-tied collector registered, and
- * `WorkManagerUploadProgressSource`'s first-emission-flush would then drop
- * the terminal as "historical", leaving a sheet row stuck on Waiting.
+ * They are combined into [GlobalSyncPillState] (active / failed / total counts)
+ * via [combine] and exposed as a `stateIn` StateFlow. The counts mirror
+ * `SyncState.combined*` so the pill and the Sync feed never disagree.
  *
- * Retry path matches `FileBrowserViewModel.retryBatchUploadRow`:
- * [UploadRepository.resume] (foreground), NOT [UploadRepository.resumeUpload]
- * (Worker-only — requires an explicit master-key parameter).
+ * ## Batch aggregator feed (unchanged)
+ *
+ * This VM still drives the shared [BatchUploadAggregator] terminal/progress feed
+ * from `init {}` — `FileBrowserViewModel.observeUploadTerminalEvents` reads the
+ * aggregator's row membership to suppress per-file batch snackbars, so the feed
+ * must keep running for the whole VM lifetime (a composition-tied collector would
+ * miss a fast Worker's terminal — see git history for the first-emission-flush
+ * race). The pill no longer renders FROM the aggregator, but the aggregator feed
+ * is preserved for that cross-feature contract.
+ *
+ * SEC: reads only ids / display names / counts — never file content or keys —
+ * and never logs them.
  */
 class GlobalBatchUploadSheetViewModel(
     private val aggregator: BatchUploadAggregator,
     private val uploadRepository: UploadRepository,
     private val uploadProgressObserver: UploadProgressObserver,
+    private val downloadRepository: DownloadRepository,
     private val logger: FoldioLogger,
 ) : ViewModel() {
 
-    val state: StateFlow<BatchUploadState> = aggregator.state
+    /**
+     * Whether the user has dismissed the persistent "Sync complete" pill. The
+     * live feeds go quiet on completion (every row leaves), so the pill needs an
+     * intent flag to keep showing "Sync complete" until the × is tapped. Cleared
+     * automatically when new activity arrives (a fresh transfer re-opens the pill).
+     */
+    private var userDismissed = false
+
+    /** Tracks whether activity was non-empty on the previous combine tick. */
+    private var hadActivity = false
 
     /**
-     * One-shot navigation events. The ops pill is a UI affordance whose only
-     * action is "drill into the transfers surface" — but the VM must not know
-     * `SyncRoute` exists (navigation types never leak into presentation). So
-     * the tap is funnelled through this Channel and `App.kt` maps it to
-     * `navController.navigate(SyncRoute)` at the host call site. Mirrors the
-     * `Channel` + `receiveAsFlow` event pattern used across the app.
+     * Combined transfer feed → [GlobalSyncPillState]. The three durable feeds are
+     * each `.catch`-guarded so one failing feed never blanks the pill (REL — the
+     * pill must keep summarising the feeds that are still healthy). Hosted in
+     * `viewModelScope` with `WhileSubscribed` so it idles when no screen is mounted.
+     */
+    val state: StateFlow<GlobalSyncPillState> =
+        combine(
+            uploadProgressObserver.observeActivity()
+                .catch { emit(emptyList()) },
+            downloadRepository.observeDownloads()
+                .catch { emit(emptyList()) },
+            downloadRepository.observeRefreshing()
+                .catch { emit(emptyList()) },
+        ) { uploads, downloads, refreshing ->
+            toPillState(uploads, downloads, refreshing)
+        }
+            .map { applyDismissalIntent(it) }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(SUBSCRIPTION_TIMEOUT_MS),
+                initialValue = GlobalSyncPillState.Empty,
+            )
+
+    /**
+     * One-shot navigation events. The pill's body tap is "drill into the transfers
+     * surface" — but the VM must not know `SyncRoute` exists (navigation types
+     * never leak into presentation). The tap is funnelled through this Channel and
+     * `App.kt` maps it to `navController.navigate(SyncRoute)` at the host call site.
      */
     private val _events = Channel<BatchUploadHostEvent>(Channel.BUFFERED)
     val events: Flow<BatchUploadHostEvent> = _events.receiveAsFlow()
 
     init {
-        logger.info(tag = TAG, message = "Feed init — subscribing to observer + runningProgress")
+        logger.info(tag = TAG, message = "Batch aggregator feed init")
         viewModelScope.launch {
             uploadProgressObserver.observe().collect { event ->
-                logger.info(
-                    tag = TAG,
-                    message = "TERMINAL ${event::class.simpleName} uploadId=${event.uploadId.take(8)}…",
-                )
                 aggregator.onTerminal(event)
             }
         }
         viewModelScope.launch {
             uploadProgressObserver.observeRunning().collect { sample ->
-                logger.info(
-                    tag = TAG,
-                    message = "RUNNING uploadId=${sample.uploadId.take(8)}… fraction=${(sample.fraction * 100).toInt()}%",
-                )
                 aggregator.onProgress(
                     uploadId = sample.uploadId,
                     fraction = sample.fraction,
@@ -96,8 +128,74 @@ class GlobalBatchUploadSheetViewModel(
         }
     }
 
-    /** Cancel every in-flight upload, then collapse the sheet. */
-    fun onCancelAll() {
+    /**
+     * Fold the three feeds into the pill's active / failed / total counts. Mirrors
+     * `SyncState.combined*`: uploads (Uploading→active, Failed→failed, Queued is
+     * waiting-but-not-active), downloads (DOWNLOADING→active, FAILED→failed,
+     * QUEUED/PAUSED→waiting, COMPLETED ignored — it left the feed), and pinned
+     * refreshes (each an active transfer). [doneCount] has no basis under the
+     * durable model (a completed transfer leaves the feed), so it stays 0.
+     */
+    private fun toPillState(
+        uploads: List<UploadActivity>,
+        downloads: List<DownloadStatus>,
+        refreshing: List<RefreshingDownload>,
+    ): GlobalSyncPillState {
+        val uploadActive = uploads.count { it.status == UploadActivityStatus.Uploading }
+        val uploadQueued = uploads.count { it.status == UploadActivityStatus.Queued }
+        val uploadFailed = uploads.count { it.status == UploadActivityStatus.Failed }
+        // Failed uploads are still "in flight" from the pill's view (cancellable
+        // via cancel-all); downloads carry their own lifecycle on the row.
+        val uploadInFlight = uploads.count { it.status != UploadActivityStatus.Failed }
+
+        val downloadActive = downloads.count { it.state == DownloadState.DOWNLOADING }
+        val downloadQueued = downloads.count {
+            it.state == DownloadState.QUEUED || it.state == DownloadState.PAUSED
+        }
+        val downloadFailed = downloads.count { it.state == DownloadState.FAILED }
+        // COMPLETED downloads have left the in-flight feed (Offline Files screen).
+        val downloadInFlight = downloads.count { it.state != DownloadState.COMPLETED }
+
+        val refreshCount = refreshing.size
+
+        return GlobalSyncPillState(
+            activeCount = uploadActive + downloadActive + refreshCount,
+            queuedCount = uploadQueued + downloadQueued,
+            failedCount = uploadFailed + downloadFailed,
+            totalCount = uploadInFlight + downloadInFlight + refreshCount,
+            // Any pending UPLOAD (Uploading/Queued) means the × confirms cancel-all.
+            hasCancellableUploads = uploadActive + uploadQueued > 0,
+        )
+    }
+
+    /**
+     * Apply the [userDismissed] intent and "Sync complete" persistence:
+     *  - new activity arriving clears a stale dismissal (a fresh transfer re-opens
+     *    the pill);
+     *  - when everything finishes cleanly (no active/queued/failed) the pill shows
+     *    [GlobalSyncPillState.complete] until dismissed — UNLESS already dismissed.
+     */
+    private fun applyDismissalIntent(pill: GlobalSyncPillState): GlobalSyncPillState {
+        val hasLiveWork =
+            pill.activeCount > 0 || pill.queuedCount > 0 || pill.failedCount > 0
+        if (hasLiveWork && !hadActivity) {
+            // Transitioned idle → busy: a new transfer started, so any prior
+            // "complete" dismissal no longer applies.
+            userDismissed = false
+        }
+        // Show "Sync complete" only after we have actually seen work go through and
+        // it has now drained to nothing — not on a cold idle launch.
+        val justCompleted = !hasLiveWork && hadActivity
+        hadActivity = hasLiveWork
+        return pill.copy(complete = justCompleted, userDismissed = userDismissed)
+    }
+
+    /**
+     * The × was tapped with in-flight uploads present: cancel every upload, then
+     * latch the dismissal so the pill clears. Downloads/refreshes are left running
+     * (they self-evict); the confirm dialog copy is upload-scoped.
+     */
+    fun onCancelAllUploads() {
         viewModelScope.launch {
             try {
                 uploadRepository.cancelAllUploads()
@@ -106,56 +204,62 @@ class GlobalBatchUploadSheetViewModel(
             } catch (_: Throwable) {
                 // Best-effort, matches UploadRepository.cancelAllUploads KDoc.
             }
-            aggregator.dismiss()
+            userDismissed = true
         }
     }
 
-    /** Cancel a single in-flight upload and mark its row failed. */
-    fun onCancelRow(uploadId: String) {
-        viewModelScope.launch {
-            try {
-                uploadRepository.cancel(uploadId)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Throwable) {
-                // Best-effort.
-            }
-            aggregator.markRowFailed(uploadId, UploadError.PickerCancelled)
-        }
+    /** Dismiss the persistent pill (UI-only; in-flight transfers keep running). */
+    fun onDismiss() {
+        userDismissed = true
     }
 
     /**
-     * Re-drive a failed row from the foreground. The result is consumed via
-     * the terminal-event observer — no inline error to surface here (the
-     * Failed row stays Failed until the next terminal tick).
-     */
-    fun onRetry(uploadId: String) {
-        viewModelScope.launch {
-            uploadRepository.resume(uploadId)
-        }
-    }
-
-    /** Dismiss the sheet (UI-only; in-flight Workers keep running). */
-    fun onDismiss() = aggregator.dismiss()
-
-    /** Re-surface a previously-dismissed sheet via the re-open chip. */
-    fun onShow() = aggregator.show()
-
-    /**
-     * The ongoing-operations pill was tapped. Emit a one-shot navigation
-     * event; `App.kt` translates it into `navController.navigate(SyncRoute)`.
+     * The pill body was tapped — emit a one-shot navigation event; `App.kt`
+     * translates it into `navController.navigate(SyncRoute)`.
      */
     fun onPillTapped() {
         viewModelScope.launch { _events.send(BatchUploadHostEvent.NavigateToSync) }
     }
 
     private companion object {
-        const val TAG = "BatchUploadFeed"
+        const val TAG = "GlobalSyncPill"
+        const val SUBSCRIPTION_TIMEOUT_MS = 5_000L
+    }
+}
+
+/**
+ * Immutable state for the app-global sync pill, folded from the combined transfer
+ * feed. Counts mirror `SyncState.combined*` so the pill and the Sync feed agree.
+ *
+ * @property activeCount transfers actively in progress (Uploading + Downloading +
+ *   refreshing). Drives the "Syncing N items" copy + visibility.
+ * @property queuedCount waiting-but-not-active transfers (Queued uploads + Queued/
+ *   Paused downloads). Counts toward [totalCount] but not the "active" copy.
+ * @property failedCount terminally-failed transfers (failed uploads + downloads).
+ * @property totalCount every surviving in-flight row across both directions.
+ * @property hasCancellableUploads at least one Uploading/Queued upload — the × then
+ *   routes through the "Cancel uploads?" confirm; otherwise the × is a plain dismiss.
+ * @property complete the feed drained to nothing after having had work — shows the
+ *   persistent "Sync complete" pill until the user dismisses it.
+ * @property userDismissed the user tapped × on the persistent pill; hides it until
+ *   new activity arrives.
+ */
+data class GlobalSyncPillState(
+    val activeCount: Int = 0,
+    val queuedCount: Int = 0,
+    val failedCount: Int = 0,
+    val totalCount: Int = 0,
+    val hasCancellableUploads: Boolean = false,
+    val complete: Boolean = false,
+    val userDismissed: Boolean = false,
+) {
+    companion object {
+        val Empty = GlobalSyncPillState()
     }
 }
 
 /** One-shot events emitted by [GlobalBatchUploadSheetViewModel]. */
 sealed interface BatchUploadHostEvent {
-    /** User tapped the ops pill — drill into the Sync transfers screen. */
+    /** User tapped the pill body — drill into the Sync transfers screen. */
     data object NavigateToSync : BatchUploadHostEvent
 }

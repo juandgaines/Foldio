@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -68,7 +67,6 @@ import com.plcoding.foldio.core.designsystem.components.FoldioEmptyState
 import com.plcoding.foldio.core.designsystem.components.FoldioGhostButton
 import com.plcoding.foldio.core.designsystem.components.FoldioInlineCard
 import com.plcoding.foldio.core.designsystem.components.FoldioListSectionHeader
-import com.plcoding.foldio.core.designsystem.components.FoldioOperationsPill
 import com.plcoding.foldio.core.designsystem.components.FoldioScaffold
 import com.plcoding.foldio.core.designsystem.components.FoldioSnackbar
 import com.plcoding.foldio.core.designsystem.components.FoldioSnackbarKind
@@ -76,7 +74,6 @@ import com.plcoding.foldio.core.designsystem.components.FoldioSnackbarVisuals
 import com.plcoding.foldio.core.designsystem.components.FoldioSyncErrorBanner
 import com.plcoding.foldio.core.designsystem.components.HorizontalSpacer
 import com.plcoding.foldio.core.designsystem.components.InlineCardKind
-import com.plcoding.foldio.core.designsystem.components.OperationsPillState
 import com.plcoding.foldio.core.designsystem.util.currentDeviceConfiguration
 import com.plcoding.foldio.core.presentation.util.formatFileSize
 import com.plcoding.foldio.core.designsystem.theme.extended
@@ -435,16 +432,14 @@ fun SyncScreenContent(
                 onChipSelected = { onAction(SyncAction.OnChipSelected(it)) },
             )
 
-            // sync-rows-spec §9 + designer Ruling 2: the pill summarizes work that
-            // is ACTIVELY in progress or has FAILED. Queued-but-not-started is NOT
-            // "in progress" — an all-queued state (active=0) must hide the pill.
-            val pillVisible = state.combinedTransferringCount > 0 ||
-                state.combinedFailedCount > 0
+            // The floating transfers pill was removed from this screen: the app-
+            // global sync pill (GlobalBatchUploadSheetHost in App.kt) now renders on
+            // every tab INCLUDING Sync, so a screen-local pill would stack a second
+            // pill in the same slot. The Sync screen keeps only its transfer LIST.
 
             // The body region fills the remaining height below the full-width
-            // banner + chips. On wide screens it splits into two columns; the pill
-            // docks bottom-right INSIDE this Box. On phones it is a single column
-            // with the pill as a full-width footer below the body.
+            // banner + chips. On wide screens it splits into two columns; on phones
+            // it is a single column.
             Box(
                 modifier = Modifier
                     .weight(1f)
@@ -467,20 +462,8 @@ fun SyncScreenContent(
                         onAction = gatedAction,
                         modifier = Modifier.fillMaxSize(),
                     )
-                    // AC-W5a-4-020: docked bottom-right, wrap-content (max ~360dp),
-                    // 16dp end + bottom inset — NOT full width.
-                    if (pillVisible) {
-                        SyncTransfersPill(
-                            state = state,
-                            modifier = Modifier
-                                .align(Alignment.BottomEnd)
-                                .padding(end = 16.dp, bottom = 16.dp)
-                                .widthIn(max = 360.dp),
-                        )
-                    }
                 } else {
-                    // Phone single column: body fills the Box; the full-width footer
-                    // pill is anchored to the bottom (unchanged from W5a-2/3).
+                    // Phone single column: body fills the Box.
                     if (showBody) {
                         // A single scrollable body so Transferring + Queued + Failed +
                         // Conflicts stack under ALL without nested scroll containers.
@@ -495,9 +478,10 @@ fun SyncScreenContent(
                             queuedDownloads = queuedDownloadRows,
                             failedDownloads = failedDownloadRows,
                             refreshing = refreshingRows,
-                            // Phone bottom padding leaves room for the docked pill so
-                            // the last row isn't occluded when transfers are active.
-                            contentBottomPadding = if (pillVisible) 72.dp else 8.dp,
+                            // Bottom padding leaves room for the app-global pill (now
+                            // docked above the bottom bar) so the last row isn't
+                            // occluded when transfers are active.
+                            contentBottomPadding = if (showBody) 72.dp else 8.dp,
                             onAction = gatedAction,
                             modifier = Modifier.fillMaxSize(),
                         )
@@ -510,15 +494,6 @@ fun SyncScreenContent(
                         ) {
                             SyncEmptyBody(state = state)
                         }
-                    }
-                    if (pillVisible) {
-                        SyncTransfersPill(
-                            state = state,
-                            modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 8.dp),
-                        )
                     }
                 }
             }
@@ -1378,53 +1353,6 @@ private fun syncRowMetadata(
         add(tail)
     }
     return segments.joinToString(separator)
-}
-
-/**
- * Docked footer pill summarising the batch (AC-W5a-2-017..021). State is
- * derived from the live counts: failures flip it to the failure / partial
- * variant, otherwise ACTIVE shows the sync progress. The pill's own
- * `bodyMedium` label carries its semantics, so no contentDescription override.
- * `onClick` is a no-op placeholder (tap-to-detail is W5a-5 — OOS-004).
- *
- * Closes DEV-W5a-2-001: the [FoldioOperationsPill] ACTIVE variant now renders
- * sync-rows-spec §9 copy "Syncing {active} of {total} items" — the first number
- * is the in-progress/transferring count (because we pass a non-zero `totalCount`)
- * — and the failure variant renders "{done} of {total} done · {failed} failed".
- */
-@Composable
-private fun SyncTransfersPill(
-    state: SyncState,
-    modifier: Modifier = Modifier,
-) {
-    // ADR-018: the pill summarises BOTH directions (uploads + downloads) via the
-    // combined counts, so "Syncing N items" / the failure copy reflects all
-    // in-flight transfers, not just uploads.
-    val pillState = when {
-        state.combinedFailedCount > 0 && state.combinedTransferringCount == 0 ->
-            OperationsPillState.HAS_FAILURES
-        state.combinedFailedCount > 0 -> OperationsPillState.PARTIAL_FAILURE
-        else -> OperationsPillState.ACTIVE
-    }
-    // The pill's total counts every surviving in-flight transfer row in both
-    // directions (uploads' total + the download rows). Conflicts are NOT a
-    // transfer, so they stay out of the pill's denominator.
-    val pillTotal = state.transfersTotalCount + state.downloads.size
-    FoldioOperationsPill(
-        state = pillState,
-        activeCount = state.combinedTransferringCount,
-        onClick = {},
-        // ADR-017 retired the Done state: a completed upload deletes its durable
-        // row and leaves the feed, so there is no surviving "done" count to show.
-        // The failure-variant copy "{done} of {total} done · {failed} failed"
-        // therefore reads "0 of N done" — only the surviving (active + failed)
-        // rows are counted. (FLAG for team-lead: the §9 failure copy assumed a
-        // done count that the durable model no longer tracks.)
-        doneCount = 0,
-        totalCount = pillTotal,
-        failedCount = state.combinedFailedCount,
-        modifier = modifier,
-    )
 }
 
 /**
