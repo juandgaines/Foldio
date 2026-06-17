@@ -120,9 +120,11 @@ sealed interface ItemActionsKind {
  * @param onRename Always shown.
  * @param onMove Always shown.
  * @param onCopy Always shown.
- * @param onDownload File-only — ignored for folders. SAF export of the
- *   plaintext to a user-chosen OS location (`ExternalEditor.download`). Distinct
- *   from [onAvailableOffline] which pins to the internal encrypted cache.
+ * @param onDownload File-only — ignored for folders. Exports the plaintext into
+ *   the device Downloads folder (`ExternalEditor.download`, #298), fetching the
+ *   ciphertext on demand when not cached. Shown for every file; disabled only
+ *   when offline AND not cached. Distinct from [onAvailableOffline] which pins to
+ *   the internal encrypted cache.
  * @param onAvailableOffline File-only — ignored for folders. Pins the file's
  *   ciphertext to the internal `download_cipher_cache/` so it's accessible
  *   offline (`DownloadRepository.queueDownload`). Visible from Settings →
@@ -299,17 +301,20 @@ private fun actionsForKind(
             ),
         )
         if (kind is ItemActionsKind.File) {
-            // SAF export needs local plaintext — only available once pinned, and
-            // works offline (the bytes are already cached locally).
-            if (isAvailableOffline) {
-                add(
-                    BottomSheetAction(
-                        icon = Icons.Filled.Download,
-                        label = downloadLabel,
-                        onClick = onDownload,
-                    ),
-                )
-            }
+            // #298 — Download exports to the device Downloads folder for ANY file:
+            // the ciphertext is fetched on demand when not already cached, so this
+            // is no longer gated to pinned files (reverts the #297 interim gate).
+            // The one case it can't satisfy is offline AND not cached — nothing
+            // local to export and no network to fetch — so disable it then, the
+            // same condition as Edit below.
+            add(
+                BottomSheetAction(
+                    icon = Icons.Filled.Download,
+                    label = downloadLabel,
+                    onClick = onDownload,
+                    enabled = isDownloaded || !isOffline,
+                ),
+            )
             // W5' preview pivot — the pin-to-cache affordance. #288: when the
             // file is already pinned (available offline) it flips to "Remove
             // from offline" (evict) so a single row toggles both directions.
