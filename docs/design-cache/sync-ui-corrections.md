@@ -6,23 +6,27 @@
 - **Per-item nodes:** see each section below.
 
 ## Generated: 2026-06-17
-## Cache Status: PARTIAL — code-grounded, **Figma NOT FETCHED**
+## Cache Status: BEHAVIOR-COMPLETE — **Figma visuals PENDING-FIGMA (not fetched)**
 
-> ### Blocker (read first)
-> The Figma MCP tools were **unregistered** for the session that authored this cache —
-> `get_screenshot` and `get_metadata` both returned `No such tool available` (the server +
-> instructions load, but the remote OAuth is not authed). **No screenshots, variable bindings,
-> spacing, or copy strings were fetched from Figma.** Per the designer-agent contract, the
-> designs were **not invented**.
+> ### How to read this cache (read first)
+> The Figma MCP tools were **unregistered** for the authoring session — `get_screenshot` and
+> `get_metadata` both returned `No such tool available` (server + instructions load, but the remote
+> OAuth is not authed). **No screenshots, variable bindings, spacing, or copy strings were fetched
+> from Figma.** Per the designer-agent contract, the designs were **not invented**.
 >
-> Everything in the **"Implementer notes (code-grounded)"** blocks below is verified against the
-> current `composeApp` source and is safe to act on. Everything in the **"Figma spec (TO FETCH)"**
-> blocks is a **placeholder** — the exact tokens, dp values, glyphs, and copy strings MUST be
-> pulled from the node before the visual is final, and the Phase 6 visual audit cannot pass until
-> they are.
+> The cache is split into two halves with different readiness:
 >
-> **To unblock:** run `/mcp` and re-auth Figma, then re-fetch every node with the command printed
-> in each section and replace the placeholder rows. Mark the cache `FRESH` when all 9 nodes are in.
+> - **BEHAVIORAL / STRUCTURAL (the "Implementer notes" blocks)** — COMPLETE and verified against the
+>   current `composeApp` source (file + composable + line + action wiring). **presentation-dev can
+>   implement the behavior now** without waiting on Figma. Where the lead's brief and the live code
+>   disagreed, the code wins and the correction is called out inline (see items 2 and 3).
+> - **VISUAL (the "Figma spec — PENDING-FIGMA" blocks)** — placeholders. Exact tokens, dp, glyphs,
+>   and copy strings MUST be pulled from the node before the visual is final; the Phase 6 visual
+>   audit cannot pass until they are.
+>
+> **To complete the visual half:** run `/mcp`, re-auth Figma, re-fetch every node with the command
+> printed in each section, replace the PENDING-FIGMA rows + capture the screenshots, then mark the
+> cache `FRESH`.
 
 ### Figma fetch manifest (re-run all 9 when auth is restored)
 
@@ -50,16 +54,17 @@ then `curl -o docs/design-cache/screenshots/sync-ui/<target>.png "<asset-url>"`.
 
 | Item | Reused DS atom | New / changed |
 |---|---|---|
-| 1. Error item | `SyncFailedItem` (private in `SyncScreen.kt`) | **CHANGE** — remove inline `SyncRetryChip` + per-row `×`; make whole `SyncRowCard` `clickable` → retry-confirm dialog |
-| 2. Conflict item | `SyncConflictItem` (private in `SyncScreen.kt`) | **CHANGE** — add a trailing `×` `IconButton` that triggers `discardLocal`; row body keeps `OnConflictClick` |
-| 3. Upload pill | `FoldioOperationsPill` (`core/designsystem/components`) | **NEW behaviour or NEW atom** — persistence + close affordance + navigate-to-Sync; current pill auto-hides and has a no-op `onClick`. Likely a NEW DS variant/atom (`2790:14909`). |
+| 1. Error item | `SyncFailedItem` + the FAILED variant of `SyncDownloadItem` (both private in `SyncScreen.kt`) | **CHANGE** — remove inline `SyncRetryChip`; make whole `SyncRowCard` `clickable` → retry-confirm dialog → existing retry path |
+| 2. Conflict item | `SyncConflictItem` (private in `SyncScreen.kt`) | **CHANGE** — add a trailing `×` `IconButton` → `discardLocal` (one-tap, local-only). Row-body tap already opens the conflict dialog (already wired — see item 2). |
+| 3. Upload pill | `FoldioOperationsPill` + its app-global host `GlobalBatchUploadSheetHost` | **CHANGE (behaviour)** — add a close `×` affordance + persist after completion. Navigate-to-Sync + dismiss/show plumbing **already exist** in the host + `GlobalBatchUploadSheetViewModel`. New variant vs new atom = the one open structural Q (needs `2790:14909`). |
 | 4a/4b. Confirm dialogs | `FoldioDialog` (`core/designsystem/components`) | **REUSE** — two new call sites (cancel = DESTRUCTIVE/GHOST, retry = WARNING or INFO); no DS change expected |
 | 5a/5b. Empty + offline states | `FoldioEmptyState` + `FoldioInlineCard` (via `SyncEmptyBody` / `SyncConnectivityBanner`) | **VERIFY** copy/illustration against nodes; likely REUSE |
 
-> **Confidence flag for Phase 6:** items 1, 2, 4a, 4b, 5a, 5b map cleanly to existing atoms — the
-> only open structural question is item 3 (is the persistent pill a new variant of
-> `FoldioOperationsPill` or a brand-new atom?). That cannot be settled without fetching
-> `2790:14909`. Treat item 3 as REDUCED CONFIDENCE until then.
+> **Confidence flag for Phase 6:** items 1, 2, 4a, 4b, 5a, 5b map cleanly to existing atoms with
+> behaviour fully specified below. The only open *structural* question is item 3's DS shape (a new
+> `onDismiss`/persistent variant of `FoldioOperationsPill` vs a brand-new atom) — that cannot be
+> settled without fetching `2790:14909`. The item-3 *behaviour* (close affordance, persistence,
+> navigate-to-Sync) is fully specified and buildable now against the existing host plumbing.
 
 ---
 
@@ -68,35 +73,52 @@ then `curl -o docs/design-cache/screenshots/sync-ui/<target>.png "<asset-url>"`.
 ![Error feed item](./screenshots/sync-ui/error-item-1448-8504.png)
 > **NOT FETCHED** — placeholder reference. Re-fetch `1448:8504`.
 
-### Figma spec (TO FETCH — placeholders)
-- Row layout, error styling (red badge? red metadata? full-card error tint?): **TO FETCH**.
-- Confirm there is **no inline retry chip** (per brief): **TO FETCH / TO CONFIRM**.
-- Whether the row keeps a trailing `×` clear or drops it too: **TO FETCH**.
-- Tokens / spacing / typography: **TO FETCH** (`get_variable_defs`).
-- Copy strings (any new "tap to retry" supporting line?): **TO FETCH**.
+### Figma spec — PENDING-FIGMA (visual placeholders)
+- Row layout, error styling (red badge? red metadata? full-card error tint?): **PENDING-FIGMA**.
+- Confirm there is **no inline retry chip** (per brief): **PENDING-FIGMA / confirm**.
+- Whether the row keeps a trailing `×` clear or drops it too: **PENDING-FIGMA**.
+- Tokens / spacing / typography: **PENDING-FIGMA** (`get_variable_defs`).
+- Copy strings (any new "tap to retry" supporting line?): **PENDING-FIGMA**.
 
-### Implementer notes (code-grounded)
+### Implementer notes (behavior — COMPLETE, buildable now)
 - **File:** `composeApp/src/commonMain/kotlin/com/plcoding/foldio/sync/presentation/SyncScreen.kt`
-- **Composable:** `SyncFailedItem(row: SyncFailedRow, onAction)` (currently lines ~777–832).
-- **Current behaviour:** renders an outlined `↻ Retry` chip (`SyncRetryChip`, dispatches
-  `SyncAction.OnRetryFailed(row.uploadId)`), a red `SyncBadge(Icons.Default.ErrorOutline,
-  colorScheme.error)`, and a per-row `×` `IconButton` (dispatches
-  `SyncAction.OnClearFailed(row.uploadId)`). The card itself is **not** clickable.
-- **Required change (per brief):** the new design has **no retry button** — the **whole row is the
-  tap target** and tapping it triggers retry (which now opens the retry-confirm dialog, item 4b).
-  1. Remove the `SyncRetryChip(...)` call + its trailing `HorizontalSpacer`.
-  2. Make `SyncRowCard` `clickable { ... }`. The click must surface the **retry-confirm dialog**
-     (item 4b) before dispatching `OnRetryFailed` — i.e. introduce a new
-     `SyncAction.OnFailedRowClick(uploadId)` (or reuse `OnRetryFailed` but gate it behind the
-     dialog in the VM). Confirm-on-dialog → existing `OnRetryFailed` path
-     (`SyncViewModel` re-enqueues the upload Worker).
-  3. Decide the fate of the per-row `×` clear: the brief says "the whole row is the tap target
-     (tap → retry)" — **TO CONFIRM from `1448:8504`** whether the `×` clear stays (so tap-body =
-     retry, tap-× = clear) or is removed. Keep a `testTag("sync-failed-row")` on the card so the
-     Phase 6 diff can match it.
+- **Composables (BOTH directions — ADR-018 unified transfers):**
+  - `SyncFailedItem(row: SyncFailedRow, onAction)` — the failed **upload** card (lines ~777–832).
+  - `SyncDownloadItem(...)` **FAILED branch** (`isFailed == true`, lines ~990–1004) — the failed
+    **download** card. It renders its OWN `SyncRetryChip` (dispatches
+    `SyncAction.OnRetryDownload(fileId, versionId, displayName)`). The brief's "error item" applies
+    to **both** — apply the identical treatment to the download failed branch so the two stay
+    consistent.
+- **Current behaviour:** `SyncFailedItem` renders an outlined `↻ Retry` chip (`SyncRetryChip` →
+  `SyncAction.OnRetryFailed(row.uploadId)`), a red `SyncBadge(ErrorOutline, colorScheme.error)`, and
+  a per-row `×` `IconButton` (→ `SyncAction.OnClearFailed(row.uploadId)`). The card is **not**
+  clickable. The download failed branch is the same minus the per-row clear.
+- **Required behaviour (confirmed by lead):** **remove the inline retry chip; the whole row is the
+  tap target; tap → opens the retry-confirm dialog (item 4b) → on confirm, retry.**
+  1. **Upload (`SyncFailedItem`):** delete the `SyncRetryChip(...)` call + its trailing
+     `HorizontalSpacer`. Make `SyncRowCard` `clickable`. The click opens the retry-confirm dialog;
+     **confirm** dispatches the existing `SyncAction.OnRetryFailed(row.uploadId)` →
+     `SyncViewModel.retryFailed(listOf(uploadId))` (SyncViewModel.kt:192) → re-enqueues the upload
+     Worker. **Dismiss** = no-op.
+  2. **Download (`SyncDownloadItem` failed branch):** delete its `SyncRetryChip`. Make the card
+     `clickable`; confirm dispatches the existing
+     `SyncAction.OnRetryDownload(fileId, versionId, displayName)` (SyncViewModel.kt:208 →
+     `retryDownload`). Same dialog.
+  3. **Dialog gating — recommended wiring:** keep the existing retry actions UNCHANGED and gate at
+     the UI layer — the screen owns a small `var pendingRetry: RetryTarget? by remember { ... }`
+     (host-level state, not in a DS atom), set on row tap, cleared on dialog dismiss, and on confirm
+     it dispatches the existing action. This avoids adding a new no-op `SyncAction` and keeps the VM
+     contract stable. (Alternative: a new `SyncAction.OnFailedRowClick`/`OnFailedDownloadRowClick`
+     that the VM turns into a `SyncEvent` to drive the dialog — heavier; only do this if the dialog
+     must be VM-owned for testing.)
+- **Per-row `×` clear:** **keep it** on the upload card (tap-body = retry-confirm, tap-`×` =
+  `OnClearFailed`). The brief says the row is the retry target but does not say to drop the clear;
+  losing the only way to dismiss a permanently-failed upload would be a regression. **Confirm
+  against `1448:8504`** — if the node truly has no `×`, remove it. Keep `testTag("sync-failed-row")`
+  on the card (already present in spirit; add it explicitly) so the Phase 6 diff can match.
 - **Owner:** presentation-dev.
-- **A11y:** the existing `sync_failed_row_a11y` content description already names the file +
-  reason; update it to advertise the tap-to-retry affordance once the row is clickable.
+- **A11y:** the existing `sync_failed_row_a11y` content description names the file + reason; update
+  it to advertise the tap-to-retry affordance once the row is clickable.
 
 ---
 
@@ -105,84 +127,112 @@ then `curl -o docs/design-cache/screenshots/sync-ui/<target>.png "<asset-url>"`.
 ![Conflict feed item](./screenshots/sync-ui/conflict-item-1448-8484.png)
 > **NOT FETCHED** — placeholder reference. Re-fetch `1448:8484`.
 
-### Figma spec (TO FETCH — placeholders)
-- × icon placement (trailing, after the amber conflict badge? before it?): **TO FETCH**.
-- × icon glyph / size / tint: **TO FETCH**.
-- Whether the × has its own label/tooltip copy: **TO FETCH**.
-- Tokens / spacing: **TO FETCH**.
+### Figma spec — PENDING-FIGMA (visual placeholders)
+- × icon placement (trailing, after the amber conflict badge? before it?): **PENDING-FIGMA**.
+- × icon glyph / size / tint: **PENDING-FIGMA**.
+- Whether the × has its own label/tooltip copy: **PENDING-FIGMA**.
+- Tokens / spacing: **PENDING-FIGMA**.
 
-### Implementer notes (code-grounded)
+### Implementer notes (behavior — COMPLETE, buildable now)
 - **File:** `composeApp/src/commonMain/kotlin/com/plcoding/foldio/sync/presentation/SyncScreen.kt`
 - **Composable:** `SyncConflictItem(row: SyncConflictRow, onAction)` (currently lines ~725–764).
-- **Current behaviour:** the whole `SyncRowCard` is `clickable` → `SyncAction.OnConflictClick(row.fileId)`
-  (deep-links to the conflict-resolution screen / dialog). Renders the file-type icon, an
-  amber-tinted "2 versions · tap to resolve" supporting line (`extended.warning`), and an amber
-  `SyncBadge(Icons.Default.ErrorOutline, extended.warning, contentTint = scrim)`. **No × today.**
-- **Required change (per brief):** add a trailing **close (×) icon** that is a quick
-  "use server / discard local" action. Tapping the **row body** (not the ×) still opens the full
-  conflict-resolution dialog.
-  1. Add an `×` `IconButton` after the `SyncBadge` (mirror the `SyncFailedItem` `×` structure —
-     24dp box, 18dp `Icons.Default.Close`, `onSurfaceVariant` tint, **TO CONFIRM tint from Figma**).
-  2. New action: `SyncAction.OnDiscardConflict(fileId)` → `SyncViewModel` →
-     `conflictRepository.discardLocal(fileId)`. `discardLocal` is **purely local cleanup, no server
-     call** (it accepts the server version and drops the local edit — see
-     `ConflictRepositoryImpl.discardLocal`, `composeApp/.../conflicts/data/ConflictRepositoryImpl.kt:244`).
-     This is the same path the full dialog's "Keep theirs / Discard" CTA uses
-     (`ConflictResolutionViewModel` `OnKeepTheirs`/`OnDiscard`).
-  3. The `×` `onClick` must **not** also fire the row's `OnConflictClick` — guard against the
-     `clickable` propagating (the `IconButton` already consumes its own tap, but verify on device).
-  4. **Consider a confirm step:** discarding a local edit is destructive (loses the user's
-     unsynced changes). **TO CONFIRM from `1448:8484`** whether the × is a one-tap action or itself
-     opens a small confirm. The brief says "quick action" → likely one-tap, but flag for the lead.
-- **Owner:** presentation-dev (UI) + shared-dev (if a new `SyncAction` → repository wiring needs a
-  VM method; `discardLocal` already exists on `ConflictRepository`).
-- **testTag:** keep `sync-conflict-row` on the card; add `sync-conflict-discard` on the × button so
-  the Phase 6 diff can identify it.
+- **CORRECTION to the brief:** the lead's note said "wire `SyncViewModel.OnConflictClick` (currently
+  a no-op)" — **it is NOT a no-op.** `OnConflictClick` is already fully wired (SyncViewModel.kt:198):
+  it emits `SyncEvent.OpenConflictResolution(fileId)`, which `SyncRoute` translates into the
+  `ConflictResolutionDialog` (the W5' wire-up replaced the old W5a-4 stub). So the **row-body tap →
+  full conflict-resolution dialog already works** — no change needed there. The ONLY net-new work
+  for item 2 is the trailing `×`.
+- **Current row:** the whole `SyncRowCard` is `clickable` → `SyncAction.OnConflictClick(row.fileId)`.
+  Renders the file-type icon, an amber "2 versions · tap to resolve" line (`extended.warning`), and
+  an amber `SyncBadge(ErrorOutline, extended.warning, contentTint = scrim)`. **No × today.**
+- **Required behaviour (confirmed by lead — one-tap, local-only):**
+  1. Add a trailing `×` `IconButton` after the `SyncBadge` (mirror `SyncFailedItem`'s `×`: 24dp box,
+     18dp `Icons.Default.Close`, `onSurfaceVariant` tint — **confirm tint/placement from
+     `1448:8484`**).
+  2. New action `SyncAction.OnDiscardConflict(fileId)` → new `SyncViewModel` handler →
+     `conflictRepository.discardLocal(fileId)`. **One-tap, no confirm dialog** (lead-confirmed).
+     `discardLocal` is **purely local cleanup, no server call** — it accepts the server version and
+     drops the local edit (`ConflictRepositoryImpl.discardLocal`,
+     `composeApp/.../conflicts/data/ConflictRepositoryImpl.kt:244`). Same path as the full dialog's
+     "Keep theirs / Discard" CTA (`ConflictResolutionViewModel` `OnKeepTheirs`/`OnDiscard` →
+     `discardLocal`). The row leaves the feed on the next SSE/feed emission (ADR-017 — feed is SoT;
+     no optimistic removal).
+  3. New VM handler pattern (matches the existing best-effort cancel handlers):
+     ```kotlin
+     is SyncAction.OnDiscardConflict -> discardConflict(action.fileId)
+     // ...
+     private fun discardConflict(fileId: String) {
+         viewModelScope.launch {
+             try { conflictRepository.discardLocal(fileId) }
+             catch (e: CancellationException) { throw e }
+             catch (_: Throwable) { /* best-effort; feed reconciles */ }
+         }
+     }
+     ```
+     (`ConflictRepository` is already a `SyncViewModel` collaborator path via the conflicts module —
+     **confirm it is injected into `SyncViewModel`; if not, shared-dev adds the dependency.**)
+  4. The `×` `onClick` must **not** also fire the row's `OnConflictClick`. An `IconButton` consumes
+     its own tap so the outer `clickable` won't fire — but verify on device (a known
+     gesture-propagation gotcha).
+- **Owner:** presentation-dev (UI + new action) + shared-dev (only if `ConflictRepository` needs
+  adding to `SyncViewModel`'s constructor / Koin module).
+- **testTag:** keep `sync-conflict-row` on the card; add `sync-conflict-discard` on the × button.
 
 ---
 
 ## 3. Persistent upload pill (replaces the progress pill) — `2790:14909`
 
 ![Upload pill](./screenshots/sync-ui/upload-pill-2790-14909.png)
-> **NOT FETCHED** — placeholder reference. Re-fetch `2790:14909`. **REDUCED CONFIDENCE** —
-> structural question (new variant vs new atom) cannot be settled without this node.
+> **NOT FETCHED** — placeholder reference. Re-fetch `2790:14909`. Behaviour below is complete;
+> only the DS *shape* (new variant vs new atom) + visual tokens wait on this node.
 
-### Figma spec (TO FETCH — placeholders)
+### Figma spec — PENDING-FIGMA (visual placeholders)
 - Full anatomy: leading icon, copy, progress treatment (inline bar? percentage?), **close (×)
-  affordance** placement: **TO FETCH**.
-- States (active upload / multiple uploads / failed?): **TO FETCH**.
-- Tokens / dimensions (current pill is 320×44, 22dp radius — confirm the new one): **TO FETCH**.
-- Copy strings: **TO FETCH**.
+  affordance** placement: **PENDING-FIGMA**.
+- States (active upload / multiple uploads / failed / completed-and-persisting?): **PENDING-FIGMA**.
+- Tokens / dimensions (current pill is min-44dp tall, 22dp radius — confirm the new one):
+  **PENDING-FIGMA**.
+- Copy strings: **PENDING-FIGMA**.
 
-### Implementer notes (code-grounded)
-- **Current pill:** `FoldioOperationsPill`
-  (`composeApp/.../core/designsystem/components/FoldioOperationsPill.kt`), rendered by
-  `SyncTransfersPill` in `SyncScreen.kt` (lines ~1303–1336) and docked in `SyncScreenContent`.
-  - Today it is **transient**: `pillVisible = combinedTransferringCount > 0 || combinedFailedCount > 0`
-    — it **auto-hides** when there is no active/failed work. `onClick = {}` is a **no-op** ("tap-to-detail
-    is W5a-5"). It ends with a `ChevronRight` glyph and **has no close affordance**.
-- **Required change (per brief):** the new component **persists until the user taps a close icon**,
-  and **tapping it navigates to the Sync section** (for an upload). Two concrete deltas:
-  1. **Close affordance:** add a trailing `×` (replacing or alongside the chevron — **TO CONFIRM
-     from `2790:14909`**). Tapping × dismisses the pill until the next upload starts. This needs a
-     dismiss state owned by the host (the pill is stateless per `feedback_no_remember_in_ds_components`
-     — the dismissed flag lives in the ViewModel / a global host, not in the atom).
-  2. **Persistence:** the pill must survive after the upload completes/fails until dismissed —
-     decouple visibility from `combinedTransferringCount`. The host tracks "has the user dismissed
-     the current batch?" The exact persistence rule (does it persist on success? only while
-     uploading? until tapped close?) is **TO CONFIRM from `2790:14909`**.
-  3. **Navigate to Sync:** wire a real `onClick` that navigates to the Sync tab. Today the pill is
-     already **on** the Sync screen, so for the Sync-screen instance the tap may be a no-op or
-     scroll-to-top; the navigate-to-Sync behaviour matters when this pill is shown **elsewhere**
-     (e.g. Home / FileBrowser). **TO CONFIRM from `2790:14909`** where this persistent pill is
-     hosted — if it is a global/app-level pill, the navigation target is the Sync route and this is
-     likely a **NEW DS atom** distinct from `FoldioOperationsPill`.
-- **Structural decision (BLOCKING for impl):** is `2790:14909` a **new variant** of
-  `FoldioOperationsPill` (add `onDismiss` + persistent flag) or a **brand-new atom** (e.g.
-  `FoldioPersistentUploadPill`)? Resolve by fetching the node. The acceptance + visual audit will
-  fail without a real Figma source for this one (no inventing).
-- **Owner:** presentation-dev (DS atom + host wiring); coordinate with whoever owns app-level chrome
-  if the pill is global.
+### Implementer notes (behavior — COMPLETE, buildable now)
+- **CORRECTION to the brief:** the persistent pill is NOT (only) `SyncTransfersPill` on the Sync
+  screen. The app-global pill the user sees while a batch uploads is **`GlobalBatchUploadSheetHost`**
+  (`composeApp/.../core/presentation/batch/GlobalBatchUploadSheetHost.kt`), mounted **above** the
+  bottom-nav `NavHost` in `App.kt` (ADR-015) so it stays visible across Home/Files/Recents/Sync/
+  Settings. It renders a `FoldioOperationsPill` and is driven by `GlobalBatchUploadSheetViewModel`.
+  - There is ALSO a Sync-screen-local `SyncTransfersPill` (SyncScreen.kt ~1303) docked inside the
+    Sync body — but the "persists during upload, drill into Sync" affordance the brief describes is
+    the **global** one. Apply the change there; leave the in-Sync pill consistent (or hide it when
+    the global pill is shown, to avoid two pills — **flag for lead**).
+- **What ALREADY exists (no new plumbing needed):**
+  - **Navigate-to-Sync:** `onClick = viewModel::onPillTapped` → `GlobalBatchUploadSheetViewModel.onPillTapped()`
+    (VM line 148) sends `BatchUploadHostEvent.NavigateToSync` → `ObserveAsEvents` in the host (line 61)
+    → `onNavigateToSync()` callback → `App.kt` does `navController.navigate(SyncRoute)`. **Done.**
+  - **Dismiss / re-show:** the aggregator already supports it — `GlobalBatchUploadSheetViewModel.onDismiss()`
+    → `aggregator.dismiss()` (VM line 139) and `onShow()` → `aggregator.show()` (VM line 142). These
+    are leftovers from the retired re-open-chip design and are **ready to reuse** for the close `×`.
+- **What's MISSING (the net-new work):**
+  1. **Auto-dismiss must become persist-until-close.** Today the host hides itself at
+     `GlobalBatchUploadSheetHost.kt:81`: `val hasSummary = pendingCount > 0 || failedCount > 0; if
+     (!hasSummary) return`. So when a batch completes cleanly (`pendingCount == 0 && failedCount == 0`)
+     the pill vanishes on its own — the brief wants it to **persist until the user taps ×**. Change
+     the visibility predicate to also stay visible when the aggregator's dismissed-flag is false and
+     the batch has been seen — i.e. drive visibility off the aggregator's `dismiss()`/`show()` state,
+     NOT off the live counts alone. (The aggregator owns the user-intent flag; the host stays a thin
+     renderer — `feedback_no_remember_in_ds_components`.) **Confirm the exact persistence rule from
+     `2790:14909`:** persist on success until ×? persist on failure until ×? Both?
+  2. **Close `×` affordance.** `FoldioOperationsPill` today ends with a `ChevronRight` and has no
+     `onDismiss`. Add a close affordance — **either** a new `onDismiss: (() -> Unit)? = null` param
+     on `FoldioOperationsPill` (renders a trailing `×` when non-null, keeps the chevron as the
+     row-tap affordance) **or** a new dedicated atom. Wire its `onClick` to
+     `viewModel::onDismiss` (already exists). **Placement (× vs chevron, both?) = PENDING-FIGMA
+     `2790:14909`.**
+- **The ONE open structural question (needs the node):** is `2790:14909` a **new variant** of
+  `FoldioOperationsPill` (add `onDismiss` + a persisted flag) or a **brand-new atom** (e.g.
+  `FoldioPersistentUploadPill`)? The behaviour is identical either way; only the DS shape differs.
+  Acceptance + the visual audit need a real Figma source before this is locked (no inventing).
+- **Owner:** presentation-dev (DS atom param + host predicate change); the VM/aggregator/nav plumbing
+  is already in place.
 
 ---
 
@@ -191,20 +241,25 @@ then `curl -o docs/design-cache/screenshots/sync-ui/<target>.png "<asset-url>"`.
 ![Cancel-upload dialog](./screenshots/sync-ui/cancel-dialog-2795-14975.png)
 > **NOT FETCHED** — placeholder reference. Re-fetch `2795:14975`.
 
-### Figma spec (TO FETCH — placeholders)
+### Figma spec — PENDING-FIGMA (visual placeholders)
 - Title copy, body copy, button labels (confirm = "Cancel upload"? / dismiss = "Keep uploading"?):
-  **TO FETCH**.
-- Confirm-button kind (destructive red?), cancel-button variant (ghost?): **TO FETCH** —
+  **PENDING-FIGMA**.
+- Confirm-button kind (destructive red?), cancel-button variant (ghost?): **PENDING-FIGMA** —
   cancelling an upload is destructive-ish (loses progress), so expect DESTRUCTIVE/GHOST.
-- Layout (STACKED vs HORIZONTAL): **TO FETCH**.
+- Layout (STACKED vs HORIZONTAL): **PENDING-FIGMA**.
 
-### Implementer notes (code-grounded)
+### Implementer notes (behavior — COMPLETE, buildable now)
 - **Reuses:** `FoldioDialog` (`core/designsystem/components/FoldioDialog.kt`). No DS change expected.
 - **Where:** shown **before** cancelling an upload — i.e. when the user taps the `×` cancel on a
   Transferring row (`SyncTransferItem`, dispatches `SyncAction.OnCancelTransfer(uploadId)` today).
   Gate that dispatch behind this confirm dialog: tapping `×` opens the dialog; confirm → existing
   `OnCancelTransfer` path (`SyncViewModel.cancelTransfer` → `UploadRepository.cancel` + optimistic
-  row removal); dismiss → no-op.
+  row removal); dismiss → no-op. Gate at the UI layer (same `var pendingX by remember` pattern as
+  item 1) — no new `SyncAction` needed.
+- **Also applies to the global pill's Cancel-all:** `GlobalBatchUploadSheetViewModel.onCancelAll()`
+  (VM line 100) cancels every in-flight upload then dismisses — if the global pill gains a cancel
+  affordance, gate it behind this same dialog. **Confirm scope from `2795:14975`** (single-row
+  cancel vs cancel-all).
 - **FoldioDialog wiring (placeholder until copy fetched):**
   ```
   FoldioDialog(
@@ -230,17 +285,19 @@ then `curl -o docs/design-cache/screenshots/sync-ui/<target>.png "<asset-url>"`.
 ![Retry-upload dialog](./screenshots/sync-ui/retry-dialog-2781-14540.png)
 > **NOT FETCHED** — placeholder reference. Re-fetch `2781:14540`.
 
-### Figma spec (TO FETCH — placeholders)
-- Title / body / button labels: **TO FETCH**.
+### Figma spec — PENDING-FIGMA (visual placeholders)
+- Title / body / button labels: **PENDING-FIGMA**.
 - Confirm-button kind (retry is non-destructive → likely primary INFO/WARNING plate), cancel
-  variant, layout: **TO FETCH**.
+  variant, layout: **PENDING-FIGMA**.
 
-### Implementer notes (code-grounded)
+### Implementer notes (behavior — COMPLETE, buildable now)
 - **Reuses:** `FoldioDialog`. No DS change expected.
 - **Where:** shown when the user taps **retry on the error item** — which, per item 1, is now the
-  **whole failed row** (`SyncFailedItem` becomes clickable). Tapping the row opens this dialog;
-  confirm → existing `SyncAction.OnRetryFailed(uploadId)` path (`SyncViewModel` re-enqueues the
-  upload Worker); dismiss → no-op.
+  **whole failed row** (both `SyncFailedItem` AND the `SyncDownloadItem` failed branch become
+  clickable). Tapping the row opens this dialog; confirm → existing retry path
+  (`SyncAction.OnRetryFailed(uploadId)` for uploads / `OnRetryDownload(...)` for downloads); dismiss
+  → no-op. Same UI-layer gating as item 1 (one `var pendingRetry` carrying the upload-vs-download
+  target).
 - **FoldioDialog wiring (placeholder until copy fetched):**
   ```
   FoldioDialog(
@@ -263,12 +320,12 @@ then `curl -o docs/design-cache/screenshots/sync-ui/<target>.png "<asset-url>"`.
 ![Sync empty state](./screenshots/sync-ui/empty-1519-8671.png)
 > **NOT FETCHED** — placeholder reference. Re-fetch `1519:8671`.
 
-### Figma spec (TO FETCH — placeholders)
-- Illustration / icon, title copy, subtitle copy, CTA (if any): **TO FETCH**.
+### Figma spec — PENDING-FIGMA (visual placeholders)
+- Illustration / icon, title copy, subtitle copy, CTA (if any): **PENDING-FIGMA**.
 - Which empty variant this is (all-synced "Everything's synced" vs "No syncs yet" vs
-  "Nothing to sync"): **TO FETCH** — `SyncEmptyBody` already distinguishes four cases.
+  "Nothing to sync"): **PENDING-FIGMA** — `SyncEmptyBody` already distinguishes four cases.
 
-### Implementer notes (code-grounded)
+### Implementer notes (behavior — COMPLETE, buildable now)
 - **Reuses:** `FoldioEmptyState` via `SyncEmptyBody` (`SyncScreen.kt`, lines ~1571–1607).
 - **Current behaviour:** `SyncEmptyBody` already renders four copy variants
   (`sync_empty_synced_*`, `sync_empty_nothing_*`, `sync_empty_nothing_to_sync_*`,
@@ -286,11 +343,11 @@ then `curl -o docs/design-cache/screenshots/sync-ui/<target>.png "<asset-url>"`.
 ![Sync offline state](./screenshots/sync-ui/offline-2816-14998.png)
 > **NOT FETCHED** — placeholder reference. Re-fetch `2816:14998`.
 
-### Figma spec (TO FETCH — placeholders)
-- Banner copy, illustration, whether the body is empty or shows last-known content: **TO FETCH**.
-- Banner kind / tokens (current offline banner is `FoldioInlineCard(kind = ERROR)`): **TO FETCH**.
+### Figma spec — PENDING-FIGMA (visual placeholders)
+- Banner copy, illustration, whether the body is empty or shows last-known content: **PENDING-FIGMA**.
+- Banner kind / tokens (current offline banner is `FoldioInlineCard(kind = ERROR)`): **PENDING-FIGMA**.
 
-### Implementer notes (code-grounded)
+### Implementer notes (behavior — COMPLETE, buildable now)
 - **Reuses:** `SyncConnectivityBanner` + `SyncEmptyBody` (`SyncScreen.kt`, lines ~1402–1438 and
   ~1571–1607).
 - **Current behaviour:** when `status == SyncStatus.OFFLINE`, `SyncConnectivityBanner` renders a
@@ -303,24 +360,40 @@ then `curl -o docs/design-cache/screenshots/sync-ui/<target>.png "<asset-url>"`.
 
 ---
 
-## Open questions for the lead (need Figma to resolve)
+## Resolved by the lead (no longer open)
+- **Item 2 conflict ×:** **one-tap, local-only** discard — no confirm dialog. (Behaviour locked.)
+- **Item 2 row-body tap:** already opens the conflict dialog (`OnConflictClick` is wired, not a
+  no-op) — no change needed.
+- **Item 3 navigate-to-Sync + dismiss/show plumbing:** already exists in
+  `GlobalBatchUploadSheetHost` + `GlobalBatchUploadSheetViewModel` — reuse, don't rebuild.
 
+## Open questions (need Figma `2790:14909` / the other nodes to resolve)
 1. **Item 1:** does the failed row keep its per-row `×` clear, or is tap-body the only affordance?
-2. **Item 2:** is the conflict `×` one-tap discard, or does it open its own confirm? (Discarding a
-   local edit is destructive.)
-3. **Item 3 (BLOCKING):** is the persistent pill a new variant of `FoldioOperationsPill` or a new
-   atom? Where is it hosted (Sync-only or app-global)? This determines the navigation wiring.
-4. **Items 4a/4b:** exact copy strings, button kinds, and layout (STACKED vs HORIZONTAL).
+   (Recommendation: keep it — see item 1.)
+2. **Item 3 (only structural Q left):** is the persistent pill a **new variant** of
+   `FoldioOperationsPill` (add `onDismiss` + persisted flag) or a **brand-new atom**? Behaviour is
+   identical either way. Also: when both the global pill and the in-Sync `SyncTransfersPill` would
+   show, do we hide one? (Recommendation: hide the in-Sync pill when the global one is visible.)
+3. **Item 3 persistence rule:** persist after a clean success until ×, after a failure until ×, or
+   both? (`2790:14909`.)
+4. **Items 4a/4b:** exact copy strings, button kinds, and layout (STACKED vs HORIZONTAL). Item 4a:
+   single-row cancel vs cancel-all scope.
 
-## New string resources to add (copy TO FETCH)
+## New string resources to add (copy PENDING-FIGMA)
 - `sync_cancel_upload_dialog_title` / `_body` / `_confirm` / `_dismiss`
 - `sync_retry_upload_dialog_title` / `_body` / `_confirm` / `_dismiss`
-- Possibly `sync_conflict_discard_a11y` (× content description)
+- `sync_conflict_discard_a11y` (× content description)
 - Possibly new empty/offline copy if `1519:8671` / `2816:14998` differ from existing strings.
 
-## New / changed SyncActions
-- `SyncAction.OnDiscardConflict(fileId)` (item 2) → VM → `conflictRepository.discardLocal(fileId)`.
-- Item 1 + 4b: either a new `OnFailedRowClick(uploadId)` (opens retry dialog) or gate the existing
-  `OnRetryFailed` behind the dialog in the VM.
-- Item 4a: gate the existing `OnCancelTransfer` behind the cancel dialog (UI-only; no new action
-  strictly required).
+## New / changed SyncActions (behavior locked)
+- **NEW** `SyncAction.OnDiscardConflict(fileId)` (item 2) → new VM handler `discardConflict(fileId)`
+  → `conflictRepository.discardLocal(fileId)`. (Confirm `ConflictRepository` is injected into
+  `SyncViewModel`; shared-dev adds it if not.)
+- **Items 1 + 4a + 4b — NO new actions required.** Gate the existing `OnRetryFailed` /
+  `OnRetryDownload` / `OnCancelTransfer` behind their confirm dialogs at the UI layer (a host-level
+  `var pending… by remember`), then dispatch the existing action on confirm. The VM contract is
+  unchanged. (Only introduce a new `OnFailedRowClick` action if the dialog must be VM-owned for
+  testing — heavier; not recommended.)
+- **Item 3 — NO new SyncAction.** Reuse `GlobalBatchUploadSheetViewModel.onDismiss()` (close ×) and
+  `onPillTapped()` (navigate-to-Sync), both already present. The only code change is the host
+  visibility predicate + a `FoldioOperationsPill` close affordance.
