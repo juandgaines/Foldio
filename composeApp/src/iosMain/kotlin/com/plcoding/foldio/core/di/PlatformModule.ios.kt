@@ -43,6 +43,10 @@ import com.plcoding.foldio.externaledit.data.IosEditEnvelopeCacheStore
 import com.plcoding.foldio.externaledit.domain.EditEnvelopeCacheStore
 import com.plcoding.foldio.core.domain.BackgroundExportScheduler
 import com.plcoding.foldio.downloads.data.IosBackgroundExportScheduler
+import com.plcoding.foldio.downloads.data.IosDownloadsFolderWriter
+import com.plcoding.foldio.externaledit.data.IosExportEngine
+import com.plcoding.foldio.externaledit.data.IosExportNotifier
+import com.plcoding.foldio.externaledit.data.IosExportUrlSession
 import com.plcoding.foldio.externaledit.domain.ExternalEditor
 import com.plcoding.foldio.externaledit.domain.IosExternalEditor
 import com.plcoding.foldio.upload.domain.BackgroundUploadScheduler
@@ -269,15 +273,55 @@ actual val platformModule: Module = module {
     single<ExternalEditor> {
         IosExternalEditor(
             fileContentResolver = get(),
+            backgroundExportScheduler = get(),
             applicationScope = get(qualifier = ApplicationScopeQualifier),
             dispatchers = get(),
             logger = get(),
         )
     }
 
-    // #298: BackgroundExportScheduler iOS binding — a logged no-op. iOS exports
-    // go through the in-process share sheet (IosExternalEditor.download), so
-    // there is no public Downloads folder to schedule a Worker for. Bound only
-    // so commonMain consumers resolve on both targets; never invoked.
-    single<BackgroundExportScheduler> { IosBackgroundExportScheduler(logger = get()) }
+    // ─── #298 — background-URLSession Files-Downloads export ──────────────────
+    // iOS parity for Android's DownloadExportWorker. A background NSURLSession
+    // downloads the ciphertext out of process (survives suspend/terminate/
+    // relaunch); the engine stream-decrypts with the ADR-011 worker key and
+    // writes the plaintext to Documents/Downloads (Files → On My iPhone →
+    // Foldio → Downloads, via UIFileSharingEnabled + LSSupportsOpeningDocumentsInPlace).
+
+    // The background NSURLSession + its delegate. Created at app start so the
+    // SAME-identifier session is eagerly recreated before iOS can deliver a
+    // finished background transfer's events (the canonical background-session
+    // bug). The Swift AppDelegate also calls IosBackgroundExportBridge.handleEvents.
+    single { IosExportUrlSession(logger = get()) }
+
+    // Completion / progress / failure local notifications (UNUserNotificationCenter).
+    single { IosExportNotifier(logger = get()) }
+
+    // Streams ONLY finished plaintext into Documents/Downloads (Files-exposed);
+    // de-duplicates name collisions to "name (1).ext". Never the encrypted temp.
+    single { IosDownloadsFolderWriter(dispatchers = get(), logger = get()) }
+
+    // The engine: durable export_jobs state machine + stream-decrypt-and-write +
+    // the foreground resume scan; also the URLSession delegate's target (resolved
+    // lazily from Koin to break the engine ⇄ session cycle). Injects MasterKeyStore
+    // from core (ADR-011 worker key), not the upload feature. createdAtStart so its
+    // construction eagerly builds IosExportUrlSession (session recreation).
+    single(createdAtStart = true) {
+        IosExportEngine(
+            exportJobDao = get(),
+            downloadDao = get(),
+            downloadCacheStore = get(),
+            apiService = get(),
+            fileDecryptor = get(),
+            masterKeyStore = get(),
+            downloadsFolderWriter = get<IosDownloadsFolderWriter>(),
+            notifier = get<IosExportNotifier>(),
+            urlSession = get<IosExportUrlSession>().also { it.ensureSession() },
+            dispatchers = get(),
+            logger = get(),
+        )
+    }
+
+    // #298 — real BackgroundExportScheduler (replaces the prior no-op). Thin
+    // adapter over the engine.
+    single<BackgroundExportScheduler> { IosBackgroundExportScheduler(engine = get()) }
 }

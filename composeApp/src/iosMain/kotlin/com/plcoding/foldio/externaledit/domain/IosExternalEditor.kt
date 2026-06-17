@@ -1,5 +1,6 @@
 package com.plcoding.foldio.externaledit.domain
 
+import com.plcoding.foldio.core.domain.BackgroundExportScheduler
 import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
 import com.plcoding.foldio.core.domain.util.Result
 import com.plcoding.foldio.core.logging.FoldioLogger
@@ -85,6 +86,7 @@ import platform.posix.size_t
 @OptIn(ExperimentalForeignApi::class)
 internal class IosExternalEditor(
     private val fileContentResolver: FileContentResolver,
+    private val backgroundExportScheduler: BackgroundExportScheduler,
     private val applicationScope: CoroutineScope,
     private val dispatchers: DispatcherProvider,
     private val logger: FoldioLogger,
@@ -151,16 +153,20 @@ internal class IosExternalEditor(
     }
 
     /**
-     * "Save as / open with" via the system share sheet (`UIActivityViewController`).
-     * The user picks Files / AirDrop / another app as the destination. We always
-     * report [DownloadLaunchResult.LAUNCHED] on a successful present; iOS gives no
-     * synchronous "user cancelled" signal we need to surface here (the existing
-     * Android contract treats CANCELLED as optional).
+     * Primary "Download" action (#298 — iOS parity with Android's export
+     * Worker). Hands the export to [BackgroundExportScheduler.enqueueExport],
+     * which downloads the ciphertext out of process via a background
+     * `NSURLSession` (survives suspend / terminate / relaunch), decrypts it with
+     * the ADR-011 worker key, and writes the plaintext to `Documents/Downloads/`
+     * so it lands in **Files → On My iPhone → Foldio → Downloads** (requires
+     * `UIFileSharingEnabled` + `LSSupportsOpeningDocumentsInPlace` in
+     * `Info.plist`). A `UNUserNotificationCenter` notification fires on
+     * completion. No QuickLook / share sheet is presented for Download.
      *
-     * Platform parity note (#298): Android now places the file DIRECTLY into the
-     * device's public `Download/Foldio/` folder (Drive-style, no picker). iOS has
-     * no public "external Downloads" folder, so it keeps the platform-idiomatic
-     * share sheet ("Save to Files / share"). Same capability, idiomatic surface.
+     * Returns [DownloadLaunchResult.LAUNCHED] on a successful enqueue — like the
+     * Android contract, LAUNCHED means "scheduled"; the notification owns the
+     * completion signal and the VM shows an immediate ack. [view] (QuickLook)
+     * and [edit] (share-sheet hand-off) are unchanged.
      */
     override suspend fun download(
         fileId: String,
@@ -169,19 +175,28 @@ internal class IosExternalEditor(
         mimeType: String,
         plaintextSize: Long,
     ): DownloadLaunchResult {
-        logger.info(
-            tag = TAG,
-            message = "external-download (iOS share sheet): fileId=$fileId " +
-                "versionId=$versionId name=$displayName",
-        )
-        val temp = materializePlaintextTemp(fileId, versionId, displayName)
-            ?: return DownloadLaunchResult.FAILED
-        return when (presentShareSheet(temp)) {
-            PresentOutcome.PRESENTED -> DownloadLaunchResult.LAUNCHED
-            PresentOutcome.NO_PRESENTER -> {
-                wipe(temp)
-                DownloadLaunchResult.FAILED
-            }
+        return try {
+            backgroundExportScheduler.enqueueExport(
+                fileId = fileId,
+                versionId = versionId,
+                displayName = displayName,
+                mimeType = mimeType,
+            )
+            logger.info(
+                tag = TAG,
+                message = "external-download (iOS background URLSession export): fileId=$fileId " +
+                    "versionId=$versionId name=$displayName plaintext=$plaintextSize",
+            )
+            DownloadLaunchResult.LAUNCHED
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            logger.warn(
+                tag = TAG,
+                message = "external-download could not enqueue export for $fileId",
+                throwable = e,
+            )
+            DownloadLaunchResult.FAILED
         }
     }
 

@@ -1,5 +1,6 @@
 package com.plcoding.foldio.externaledit.domain
 
+import com.plcoding.foldio.core.domain.BackgroundExportScheduler
 import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
 import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.Result
@@ -36,9 +37,13 @@ class IosExternalEditorTest {
         scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
     }
 
-    private fun editor(resolver: FileContentResolver): IosExternalEditor =
+    private fun editor(
+        resolver: FileContentResolver,
+        scheduler: BackgroundExportScheduler = RecordingExportScheduler(),
+    ): IosExternalEditor =
         IosExternalEditor(
             fileContentResolver = resolver,
+            backgroundExportScheduler = scheduler,
             applicationScope = scope,
             dispatchers = ImmediateDispatchers,
             logger = NoopLogger,
@@ -52,8 +57,25 @@ class IosExternalEditorTest {
     }
 
     @Test
-    fun download_returns_FAILED_when_decrypt_fails() = runTest {
-        val sut = editor(FailingFileContentResolver)
+    fun download_enqueues_background_export_and_returns_LAUNCHED() = runTest {
+        // #298: download no longer decrypts/presents inline — it hands the
+        // export to the background-URLSession scheduler and returns LAUNCHED.
+        // The resolver is irrelevant on this path (the engine fetches/decrypts
+        // out of band), so even a failing resolver yields LAUNCHED.
+        val scheduler = RecordingExportScheduler()
+        val sut = editor(FailingFileContentResolver, scheduler)
+        val result = sut.download("file-1", "v1", "doc.txt", "text/plain", 10L)
+        assertEquals(DownloadLaunchResult.LAUNCHED, result)
+        assertEquals(1, scheduler.enqueueCalls.size)
+        val call = scheduler.enqueueCalls.single()
+        assertEquals("file-1", call.fileId)
+        assertEquals("v1", call.versionId)
+        assertEquals("doc.txt", call.displayName)
+    }
+
+    @Test
+    fun download_returns_FAILED_when_enqueue_throws() = runTest {
+        val sut = editor(FailingFileContentResolver, ThrowingExportScheduler)
         val result = sut.download("file-1", "v1", "doc.txt", "text/plain", 10L)
         assertEquals(DownloadLaunchResult.FAILED, result)
     }
@@ -75,6 +97,35 @@ class IosExternalEditorTest {
             fileId: String,
             versionId: String,
         ): Result<EnvelopeAndPlaintext, DataError> = Result.Failure(DataError.Remote.NOT_FOUND)
+    }
+
+    private class RecordingExportScheduler : BackgroundExportScheduler {
+        data class Call(
+            val fileId: String,
+            val versionId: String,
+            val displayName: String,
+            val mimeType: String,
+        )
+
+        val enqueueCalls = mutableListOf<Call>()
+
+        override suspend fun enqueueExport(
+            fileId: String,
+            versionId: String,
+            displayName: String,
+            mimeType: String,
+        ) {
+            enqueueCalls += Call(fileId, versionId, displayName, mimeType)
+        }
+    }
+
+    private object ThrowingExportScheduler : BackgroundExportScheduler {
+        override suspend fun enqueueExport(
+            fileId: String,
+            versionId: String,
+            displayName: String,
+            mimeType: String,
+        ): Unit = throw IllegalStateException("enqueue boom")
     }
 
     private object ImmediateDispatchers : DispatcherProvider {
