@@ -1054,6 +1054,28 @@ class SyncViewModelTest {
     }
 
     @Test
+    fun `OnDiscardConflict failure emits ShowError`() = runTest {
+        // #344 — discardLocal returning Failure must surface a one-time ShowError
+        // (not be silently swallowed), matching the retry paths. The row stays in
+        // the feed so the user can retry the discard.
+        val conflicts = FakeConflictRepository(
+            initial = listOf(conflictRecord("c1")),
+            discardFailure = true,
+        )
+        val vm = viewModel(conflictRepository = conflicts)
+
+        vm.state.test {
+            awaitItem()
+            vm.events.test {
+                vm.onAction(SyncAction.OnDiscardConflict("c1"))
+                assertTrue(awaitItem() is SyncEvent.ShowError)
+                cancelAndIgnoreRemainingEvents()
+            }
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
     fun `conflict feed error does not blank the screen`() = runTest {
         // REL-W5a-4-016 — observeConflicts() throwing must not crash the VM or
         // blank the screen: state still emits and conflicts stays empty.
@@ -1583,6 +1605,7 @@ private class FakeSyncPreferences(
 private class FakeConflictRepository(
     initial: List<ConflictRecord> = emptyList(),
     private val throwing: Boolean = false,
+    private val discardFailure: Boolean = false,
 ) : ConflictRepository {
 
     private val _conflicts = MutableStateFlow(initial)
@@ -1600,7 +1623,13 @@ private class FakeConflictRepository(
         com.plcoding.foldio.core.domain.util.Result.Success(Unit)
 
     override suspend fun discardLocal(fileId: String) =
-        com.plcoding.foldio.core.domain.util.Result.Success(Unit)
+        if (discardFailure) {
+            com.plcoding.foldio.core.domain.util.Result.Failure(
+                com.plcoding.foldio.conflicts.domain.ConflictResolutionError.Network,
+            )
+        } else {
+            com.plcoding.foldio.core.domain.util.Result.Success(Unit)
+        }
 
     override suspend fun saveAsNew(fileId: String) =
         com.plcoding.foldio.core.domain.util.Result.Success(Unit)

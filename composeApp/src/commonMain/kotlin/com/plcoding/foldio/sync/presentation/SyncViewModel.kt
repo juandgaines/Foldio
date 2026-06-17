@@ -33,6 +33,7 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import foldio.composeapp.generated.resources.Res
+import foldio.composeapp.generated.resources.sync_discard_conflict_failed
 import foldio.composeapp.generated.resources.sync_retry_enqueue_failed
 
 /**
@@ -211,14 +212,25 @@ class SyncViewModel(
         }
     }
 
-    /** Local-only discard — accept server version, drop local edit; best-effort, feed reconciles (ADR-017). */
+    /** Local-only discard — accept server version, drop local edit; failure is surfaced so the user can retry (ADR-017). */
     private fun discardConflict(fileId: String) {
         viewModelScope.launch {
             try {
-                conflictRepository.discardLocal(fileId)
+                val result = conflictRepository.discardLocal(fileId)
+                if (result is Result.Failure) {
+                    eventChannel.send(
+                        SyncEvent.ShowError(
+                            UiText.Resource(Res.string.sync_discard_conflict_failed),
+                        ),
+                    )
+                }
             } catch (e: Throwable) {
                 coroutineContext.ensureActive()
-                // Best-effort — the durable feed reconciles on the next emission.
+                eventChannel.send(
+                    SyncEvent.ShowError(
+                        UiText.Resource(Res.string.sync_discard_conflict_failed),
+                    ),
+                )
             }
         }
     }

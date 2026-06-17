@@ -323,6 +323,8 @@
     <string name="sync_conflict_row_a11y">Conflict: %1$s, 2 versions, tap to resolve</string>
     <!-- × discard on a conflict row → discardLocal (accept server, drop local edit). -->
     <string name="sync_conflict_discard_a11y">Discard local changes for %1$s</string>
+    <!-- Shown when discardLocal fails; the conflict row is kept so the user can retry. -->
+    <string name="sync_discard_conflict_failed">Couldn't discard your local changes. Pull to refresh.</string>
 
     <!-- Failed row is whole-row tap-to-retry (no inline chip). -->
     <string name="sync_failed_tap_to_retry">Upload failed · tap to retry</string>
