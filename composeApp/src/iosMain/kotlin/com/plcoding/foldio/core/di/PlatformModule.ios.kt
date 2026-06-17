@@ -41,6 +41,8 @@ import com.plcoding.foldio.downloads.domain.DownloadCacheStore
 import com.plcoding.foldio.externaledit.data.IosEditEnvelopeBGTaskScheduler
 import com.plcoding.foldio.externaledit.data.IosEditEnvelopeCacheStore
 import com.plcoding.foldio.externaledit.domain.EditEnvelopeCacheStore
+import com.plcoding.foldio.externaledit.data.IosBackgroundExportScheduler
+import com.plcoding.foldio.externaledit.domain.BackgroundExportScheduler
 import com.plcoding.foldio.externaledit.domain.ExternalEditor
 import com.plcoding.foldio.externaledit.domain.IosExternalEditor
 import com.plcoding.foldio.upload.domain.BackgroundUploadScheduler
@@ -272,4 +274,10 @@ actual val platformModule: Module = module {
             logger = get(),
         )
     }
+
+    // #298: BackgroundExportScheduler iOS binding — a logged no-op. iOS exports
+    // go through the in-process share sheet (IosExternalEditor.download), so
+    // there is no public Downloads folder to schedule a Worker for. Bound only
+    // so commonMain consumers resolve on both targets; never invoked.
+    single<BackgroundExportScheduler> { IosBackgroundExportScheduler(logger = get()) }
 }

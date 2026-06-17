@@ -9,7 +9,6 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.plcoding.foldio.auth.platform.BiometricActivityHolder
 import com.plcoding.foldio.core.logging.FoldioLogger
-import com.plcoding.foldio.externaledit.data.TestDispatchers
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
@@ -23,19 +22,20 @@ import kotlin.test.assertTrue
 
 /**
  * Instrumented coverage for the headline branches of
- * `AndroidExternalEditor.view` / `download` and the new
- * [DownloadsFolderWriter] (#298 — direct-to-Downloads export replaces the SAF
- * "Save as" picker). Lives in `androidDeviceTest` because Robolectric isn't on
- * this module's classpath (see `composeApp/build.gradle.kts:195`) and because
- * MediaStore needs a real device/emulator.
+ * `AndroidExternalEditor.view` / `download` and the
+ * [DownloadsFolderWriter] (#298 — direct-to-Downloads export). Lives in
+ * `androidDeviceTest` because Robolectric isn't on this module's classpath (see
+ * `composeApp/build.gradle.kts:195`) and because MediaStore needs a real
+ * device/emulator.
  *
  * Scoped narrowly to outcomes that don't depend on which third-party apps
  * happen to be installed on the test device:
  *  - `view()` MIME the OS can't handle → `NO_APP`.
  *  - `DownloadsFolderWriter` real MediaStore round-trip: insert pending → write
- *    bytes → finalize → read back → abandon-cleanup.
- *  - `download()` FAILED when the decrypt source can't be opened (the writer
- *    creates a real pending entry, the copy fails, the entry is abandoned).
+ *    bytes → finalize → read back → abandon-cleanup (the export Worker uses
+ *    this writer to land the decrypted plaintext in Downloads).
+ *  - `download()` now ENQUEUES a background export Worker: it returns LAUNCHED
+ *    when the scheduler accepts the enqueue, FAILED when the scheduler throws.
  */
 @RunWith(AndroidJUnit4::class)
 class AndroidExternalEditorInstrumentedTest {
@@ -151,55 +151,85 @@ class AndroidExternalEditorInstrumentedTest {
     }
 
     @Test
-    fun download_returns_FAILED_and_leaves_no_ghost_when_the_decrypt_source_cannot_be_opened() = runTest {
-        // The writer creates a real pending Downloads entry, but the SAF source
-        // URI resolves to no provider (no Koin/coordinator wired here) so
-        // copyDecryptedTo throws → FAILED, and the pending entry is abandoned.
+    fun download_returns_LAUNCHED_and_enqueues_the_export_when_the_scheduler_accepts() = runTest {
+        // #298: download() no longer copies in-process — it hands the export to
+        // the BackgroundExportScheduler and returns LAUNCHED. The fake records
+        // the enqueue so we assert the resolved MIME + identity were forwarded.
         val context = RecordingContextWrapper(realContext)
-        val writer = DownloadsFolderWriter(realContext)
-        val editor = newEditor(context, writer = writer)
-
-        val before = countFoldioDownloads()
+        val scheduler = RecordingExportScheduler()
+        val editor = newEditor(context, scheduler = scheduler)
 
         val result = editor.download(
-            fileId = "doc-unresolvable",
+            fileId = "doc-1",
             versionId = "v-1",
-            displayName = "foldio-fail-${System.nanoTime()}.txt",
+            displayName = "report.txt",
+            mimeType = "text/plain",
+            plaintextSize = 42L,
+        )
+
+        assertEquals(DownloadLaunchResult.LAUNCHED, result)
+        assertEquals(1, scheduler.enqueued.size, "download() must enqueue exactly one export")
+        val call = scheduler.enqueued.single()
+        assertEquals("doc-1", call.fileId)
+        assertEquals("v-1", call.versionId)
+        assertEquals("report.txt", call.displayName)
+        assertEquals("text/plain", call.mimeType)
+    }
+
+    @Test
+    fun download_returns_FAILED_when_the_scheduler_throws() = runTest {
+        // A scheduling failure (e.g. WorkManager rejected the request) maps to
+        // FAILED so the VM surfaces the error snackbar.
+        val context = RecordingContextWrapper(realContext)
+        val scheduler = RecordingExportScheduler(throwOnEnqueue = true)
+        val editor = newEditor(context, scheduler = scheduler)
+
+        val result = editor.download(
+            fileId = "doc-2",
+            versionId = "v-1",
+            displayName = "report.txt",
             mimeType = "text/plain",
             plaintextSize = 42L,
         )
 
         assertEquals(DownloadLaunchResult.FAILED, result)
-        // The abandon() in the failure branch must have removed the ghost, so
-        // the Foldio Downloads count is unchanged.
-        assertEquals(
-            before,
-            countFoldioDownloads(),
-            "a failed copy must not leave a pending entry behind",
-        )
     }
-
-    /** Count Foldio entries currently in the Downloads collection. */
-    private fun countFoldioDownloads(): Int =
-        realContext.contentResolver.query(
-            MediaStore.Downloads.EXTERNAL_CONTENT_URI,
-            arrayOf(MediaStore.Downloads._ID),
-            "${MediaStore.Downloads.RELATIVE_PATH} LIKE ?",
-            arrayOf("${Environment.DIRECTORY_DOWNLOADS}/Foldio%"),
-            null,
-        )?.use { it.count } ?: 0
 
     private fun newEditor(
         context: Context,
-        writer: DownloadsFolderWriter = DownloadsFolderWriter(realContext),
+        scheduler: BackgroundExportScheduler = RecordingExportScheduler(),
     ): AndroidExternalEditor = AndroidExternalEditor(
         context = context,
         activityHolder = biometricHolder, // no Activity bound → app-context fallback
-        downloadsFolderWriter = writer,
+        backgroundExportScheduler = scheduler,
         applicationScope = applicationScope,
-        dispatchers = TestDispatchers(),
         logger = silentLogger,
     )
+}
+
+/** Records every enqueueExport call; optionally throws to exercise the FAILED branch. */
+private class RecordingExportScheduler(
+    private val throwOnEnqueue: Boolean = false,
+) : BackgroundExportScheduler {
+
+    data class Call(
+        val fileId: String,
+        val versionId: String,
+        val displayName: String,
+        val mimeType: String,
+    )
+
+    val enqueued = mutableListOf<Call>()
+
+    override suspend fun enqueueExport(
+        fileId: String,
+        versionId: String,
+        displayName: String,
+        mimeType: String,
+    ) {
+        if (throwOnEnqueue) error("enqueue rejected")
+        enqueued += Call(fileId, versionId, displayName, mimeType)
+    }
 }
 
 /**

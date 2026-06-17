@@ -1,18 +1,14 @@
 package com.plcoding.foldio.externaledit.domain
 
-import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.DocumentsContract
 import android.webkit.MimeTypeMap
-import com.plcoding.foldio.auth.di.ApplicationScopeQualifier
 import com.plcoding.foldio.auth.platform.BiometricActivityHolder
-import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
 import com.plcoding.foldio.core.logging.FoldioLogger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.withContext
 
 /**
  * Android [ExternalEditor] impl (ADR-020 + W5' preview pivot). Three launches
@@ -24,11 +20,15 @@ import kotlinx.coroutines.withContext
  *  - [view] fires `ACTION_VIEW` with a read-only grant. Closing the viewer
  *    NEVER mints a version (the provider's `openDocument(MODE_READ_ONLY)`
  *    path runs the discard branch).
- *  - [download] places the decrypted plaintext DIRECTLY into the public
- *    `Download/Foldio/` folder via [DownloadsFolderWriter] (MediaStore) —
- *    Google-Drive style, no "Save as" picker (#298). The fetch/decrypt/
- *    cache-reuse stays identical (the same provider stream); only the
- *    destination moved. iOS keeps its platform-idiomatic share-sheet.
+ *  - [download] enqueues a foreground export Worker
+ *    ([com.plcoding.foldio.downloads.data.DownloadExportWorker] via
+ *    [BackgroundExportScheduler]) that decrypts the file and writes the
+ *    plaintext DIRECTLY into the public `Download/Foldio/` folder (MediaStore) —
+ *    Google-Drive style, no "Save as" picker (#298). Running the export in a
+ *    Worker (not on the caller's scope) makes it survive backgrounding /
+ *    app-kill and shows a progress + completion notification. No pin row is
+ *    created — it stays a transient export. iOS keeps its platform-idiomatic
+ *    in-process share-sheet.
  *
  * All three reuse the [resolveMimeFor]/`buildDocumentUri` helpers so the
  * chooser MIME, the provider's reported MIME, and the grant flags agree. The
@@ -39,9 +39,8 @@ import kotlinx.coroutines.withContext
 internal class AndroidExternalEditor(
     private val context: Context,
     private val activityHolder: BiometricActivityHolder,
-    private val downloadsFolderWriter: DownloadsFolderWriter,
+    private val backgroundExportScheduler: BackgroundExportScheduler,
     private val applicationScope: CoroutineScope,
-    private val dispatchers: DispatcherProvider,
     private val logger: FoldioLogger,
 ) : ExternalEditor {
 
@@ -154,73 +153,37 @@ internal class AndroidExternalEditor(
         mimeType: String,
         plaintextSize: Long,
     ): DownloadLaunchResult {
+        // #298: hand the export to a foreground Worker (DownloadExportWorker)
+        // instead of copying in-process on the caller's scope. The Worker
+        // survives backgrounding / app-kill, shows a progress + "Saved to
+        // Downloads" completion notification, reuses the persistent download
+        // cache when the file is already on disk, and decrypts with the ADR-011
+        // worker key (the foreground vault is empty in a Worker). No pin row is
+        // created — this stays a transient export. LAUNCHED == "enqueued"; the
+        // notification owns the completion signal, the VM shows an immediate ack.
         val effectiveMime = resolveMimeFor(mimeType, displayName)
-        // Create a PENDING destination in the public Downloads collection (no
-        // picker). Null = the MediaStore insert failed → surface as FAILED.
-        val destination: Uri = downloadsFolderWriter
-            .newDownloadDestination(displayName, effectiveMime)
-            ?: run {
-                logger.warn(
-                    tag = TAG,
-                    message = "external-download could not create Downloads " +
-                        "destination for $fileId",
-                )
-                return DownloadLaunchResult.FAILED
-            }
-
-        // Copy decrypted plaintext from the SAF provider's read-only stream
-        // into the pending Downloads entry. The provider's openDocument decrypts
-        // on-the-fly so no plaintext lands in any shared location until the file
-        // is finalized into the user's Downloads. IO runs off the main thread
-        // (plain InputStream/OutputStream). Versioned doc URI so the provider
-        // opens the requested historical version (cf. view() above).
-        val source = buildDocumentUri(fileId, versionId)
-        return withContext(dispatchers.io) {
-            try {
-                copyDecryptedTo(context.contentResolver, source, destination)
-                // Publish the row so other apps can see the completed file.
-                downloadsFolderWriter.finalizePending(destination)
-                logger.info(
-                    tag = TAG,
-                    message = "external-download saved $fileId → $destination " +
-                        "(mime=$effectiveMime, plaintext=$plaintextSize)",
-                )
-                DownloadLaunchResult.LAUNCHED
-            } catch (e: CancellationException) {
-                // Remove the pending entry so a cancelled copy leaves no ghost.
-                downloadsFolderWriter.abandon(destination)
-                throw e
-            } catch (e: Exception) {
-                downloadsFolderWriter.abandon(destination)
-                logger.warn(
-                    tag = TAG,
-                    message = "external-download copy failed for $fileId → $destination",
-                    throwable = e,
-                )
-                DownloadLaunchResult.FAILED
-            }
-        }
-    }
-
-    /**
-     * Streams the SAF provider's decrypted plaintext into the [destination]
-     * (a pending MediaStore Downloads entry). Closes both streams
-     * deterministically; never reads or logs plaintext bytes.
-     */
-    private fun copyDecryptedTo(
-        resolver: ContentResolver,
-        source: Uri,
-        destination: Uri,
-    ) {
-        val input = resolver.openInputStream(source)
-            ?: error("openInputStream returned null for $source")
-        input.use { reader ->
-            val output = resolver.openOutputStream(destination)
-                ?: error("openOutputStream returned null for $destination")
-            output.use { writer ->
-                reader.copyTo(writer, bufferSize = COPY_BUFFER_SIZE)
-                writer.flush()
-            }
+        return try {
+            backgroundExportScheduler.enqueueExport(
+                fileId = fileId,
+                versionId = versionId,
+                displayName = displayName,
+                mimeType = effectiveMime,
+            )
+            logger.info(
+                tag = TAG,
+                message = "external-download enqueued export worker for $fileId " +
+                    "(mime=$effectiveMime, plaintext=$plaintextSize)",
+            )
+            DownloadLaunchResult.LAUNCHED
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            logger.warn(
+                tag = TAG,
+                message = "external-download could not enqueue export for $fileId",
+                throwable = e,
+            )
+            DownloadLaunchResult.FAILED
         }
     }
 
@@ -232,8 +195,7 @@ internal class AndroidExternalEditor(
      *
      * Centralised here so both intent launches (edit / view) agree on the
      * exception → outcome mapping. The download flow does NOT use this helper —
-     * it writes directly into the public Downloads folder via
-     * [DownloadsFolderWriter] (no Activity hand-off, no intent).
+     * it enqueues a background export Worker (no Activity hand-off, no intent).
      */
     private fun launchFromForegroundOrAppContext(intent: Intent): LaunchOutcome {
         val activity = activityHolder.current()
@@ -325,8 +287,5 @@ internal class AndroidExternalEditor(
 
         /** Last resort when the extension is unknown — OS offers every app. */
         const val WILDCARD_MIME = "*/*"
-
-        /** 64 KiB — matches the wipe buffer in [com.plcoding.foldio.externaledit.data.EditTempStore]. */
-        const val COPY_BUFFER_SIZE = 64 * 1024
     }
 }

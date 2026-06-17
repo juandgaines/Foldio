@@ -44,7 +44,9 @@ import com.plcoding.foldio.downloads.domain.BackgroundDownloadScheduler
 import com.plcoding.foldio.downloads.domain.BackgroundRefreshScheduler
 import com.plcoding.foldio.downloads.domain.OpenEditGuard
 import com.plcoding.foldio.downloads.domain.DownloadCacheStore
+import com.plcoding.foldio.externaledit.data.AndroidBackgroundExportScheduler
 import com.plcoding.foldio.externaledit.data.AndroidEditEnvelopeCacheStore
+import com.plcoding.foldio.externaledit.domain.BackgroundExportScheduler
 import com.plcoding.foldio.externaledit.domain.EditEnvelopeCacheStore
 import com.plcoding.foldio.externaledit.data.EditEnvelopeSweeperScheduler
 import com.plcoding.foldio.externaledit.data.EditTempStore
@@ -307,19 +309,26 @@ actual val platformModule: Module = module {
             logger = get(),
         )
     }
-    // #298: AndroidExternalEditor.download now writes decrypted exports
-    // directly into the public Download/Foldio/ folder via MediaStore (no SAF
-    // "Save as" picker). The DownloadsFolderWriter is process-scoped — it owns
-    // no Activity reference, so no SafSaveAsBridge / ActivitySaveAsBridge
-    // plumbing is needed any more.
+    // #298: AndroidExternalEditor.download enqueues a foreground export Worker
+    // (DownloadExportWorker) that writes the decrypted plaintext directly into
+    // the public Download/Foldio/ folder via MediaStore. The Worker — not the
+    // editor — owns the DownloadsFolderWriter now (it does the MediaStore write
+    // on its own thread, surviving app-kill). The writer is process-scoped (no
+    // Activity reference).
     single { com.plcoding.foldio.externaledit.domain.DownloadsFolderWriter(androidContext()) }
+    single<BackgroundExportScheduler> {
+        AndroidBackgroundExportScheduler(
+            context = androidContext(),
+            dispatchers = get(),
+            syncPreferences = get(),
+        )
+    }
     single<ExternalEditor> {
         AndroidExternalEditor(
             context = androidContext(),
             activityHolder = get<BiometricActivityHolder>(),
-            downloadsFolderWriter = get(),
+            backgroundExportScheduler = get(),
             applicationScope = get(qualifier = ApplicationScopeQualifier),
-            dispatchers = get<DispatcherProvider>(),
             logger = get(),
         )
     }

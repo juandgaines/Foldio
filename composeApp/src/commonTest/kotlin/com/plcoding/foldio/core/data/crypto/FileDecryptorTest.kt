@@ -144,6 +144,54 @@ class FileDecryptorTest {
     }
 
     @Test
+    fun `keyed overload decrypts using the supplied key even when the vault is empty`() = runTest {
+        // ADR-011 Worker path: the in-memory vault is empty (process death) but
+        // the Worker supplies the key it unwrapped from the secure-storage slot.
+        // Same envelope round-trips through the keyed overload.
+        val lockedVault = InMemoryMasterKeyVault()
+        val workerDecryptor = DefaultFileDecryptor(cipher, lockedVault, dispatchers)
+        val plaintext = ByteArray(4096) { (it * 13 % 256).toByte() }
+        val envelope = seal(plaintext)
+
+        val recovered = workerDecryptor.decrypt(
+            fileId, versionId, wrappedDek, envelope, MasterKey(masterKeyBytes),
+        )
+        assertContentEquals(plaintext, recovered)
+    }
+
+    @Test
+    fun `keyed overload never reports VAULT_LOCKED — a wrong key is INTEGRITY`() = runTest {
+        // The keyed path takes the key as given (never reads the vault), so a
+        // wrong key fails the wrappedDek unwrap AEAD tag → INTEGRITY, NOT the
+        // VAULT_LOCKED reason the no-key path raises on a missing key.
+        val lockedVault = InMemoryMasterKeyVault()
+        val workerDecryptor = DefaultFileDecryptor(cipher, lockedVault, dispatchers)
+        val plaintext = ByteArray(4096) { it.toByte() }
+        val envelope = seal(plaintext)
+        val wrongKey = ByteArray(32) { (it + 99).toByte() }
+
+        val e = assertFailsWith<DecryptionException> {
+            workerDecryptor.decrypt(fileId, versionId, wrappedDek, envelope, MasterKey(wrongKey))
+        }
+        assertEquals(DecryptionException.Reason.INTEGRITY, e.reason)
+    }
+
+    @Test
+    fun `vault overload and keyed overload produce identical plaintext`() = runTest {
+        // The no-key overload reads the vault then delegates to the keyed core,
+        // so both paths must yield the same bytes for the same envelope+key.
+        val plaintext = ByteArray(ChunkCipher.CHUNK_SIZE_BYTES + 777) { (it * 5 % 256).toByte() }
+        val envelope = seal(plaintext)
+
+        val viaVault = decryptor.decrypt(fileId, versionId, wrappedDek, envelope)
+        val viaKey = decryptor.decrypt(
+            fileId, versionId, wrappedDek, envelope, MasterKey(masterKeyBytes),
+        )
+        assertContentEquals(viaVault, viaKey)
+        assertContentEquals(plaintext, viaKey)
+    }
+
+    @Test
     fun `wrong masterKey fails wrappedDek unwrap as integrity`() = runTest {
         // A wrappedDek minted under masterKey-A presented for unwrap under
         // masterKey-B fails the wrap's AEAD tag — surface as INTEGRITY, no

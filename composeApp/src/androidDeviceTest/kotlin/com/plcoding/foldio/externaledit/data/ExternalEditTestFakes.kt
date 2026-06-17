@@ -255,6 +255,16 @@ internal class RecordingFileDecryptor(
         }
         return plaintext
     }
+
+    // Keyed overload (ADR-011 Worker path) — same fixed plaintext; the supplied
+    // key is irrelevant to this fake's behaviour.
+    override suspend fun decrypt(
+        fileId: String,
+        versionId: String,
+        wrappedDek: String,
+        ciphertext: ByteArray,
+        masterKey: com.plcoding.foldio.core.domain.crypto.MasterKey,
+    ): ByteArray = decrypt(fileId, versionId, wrappedDek, ciphertext)
 }
 
 /**

@@ -41,7 +41,7 @@ import foldio.composeapp.generated.resources.files_batch_move_success
 import foldio.composeapp.generated.resources.file_copy_staged_snackbar
 import foldio.composeapp.generated.resources.file_paste_inflight_snackbar
 import foldio.composeapp.generated.resources.external_download_failed
-import foldio.composeapp.generated.resources.external_download_saved_to_downloads
+import foldio.composeapp.generated.resources.external_download_queued
 import foldio.composeapp.generated.resources.snackbar_available_offline_started
 import foldio.composeapp.generated.resources.action_retry
 import foldio.composeapp.generated.resources.files_batch_retry
@@ -514,15 +514,17 @@ fun NavGraphBuilder.homeNavGraph(navController: NavController) {
                             null,
                         )
                     }
-                    // #298: direct-to-Downloads export succeeded.
+                    // #298: the export now runs in a background Worker — the tap
+                    // ack is an immediate "queued" INFO snackbar; the completion
+                    // notification owns the "Saved to Downloads" message.
                     is FileBrowserEvent.ShowDownloadSavedSnackbar -> {
                         showSnackbar(
                             FoldioSnackbarVisuals(
                                 message = getString(
-                                    Res.string.external_download_saved_to_downloads,
+                                    Res.string.external_download_queued,
                                     event.displayName,
                                 ),
-                                kind = FoldioSnackbarKind.SUCCESS,
+                                kind = FoldioSnackbarKind.INFO,
                                 duration = SnackbarDuration.Short,
                             ),
                             null,

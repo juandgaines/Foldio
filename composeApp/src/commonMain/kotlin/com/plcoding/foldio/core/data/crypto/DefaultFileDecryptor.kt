@@ -5,6 +5,7 @@ import com.plcoding.foldio.core.domain.crypto.AeadIntegrityException
 import com.plcoding.foldio.core.domain.crypto.ChunkCipher
 import com.plcoding.foldio.core.domain.crypto.DecryptionException
 import com.plcoding.foldio.core.domain.crypto.FileDecryptor
+import com.plcoding.foldio.core.domain.crypto.MasterKey
 import com.plcoding.foldio.core.domain.crypto.MasterKeyVault
 import com.plcoding.foldio.core.domain.crypto.chunkAadPosition
 import com.plcoding.foldio.core.domain.crypto.unwrapDek
@@ -28,13 +29,25 @@ internal class DefaultFileDecryptor(
         versionId: String,
         wrappedDek: String,
         ciphertext: ByteArray,
-    ): ByteArray = withContext(dispatchers.default) {
+    ): ByteArray {
+        // Foreground / iOS in-process path: read the key from the in-memory
+        // vault, then delegate to the keyed core. A missing key is a locked
+        // vault (unchanged behaviour).
         val masterKey = masterKeyVault.get()
             ?: throw DecryptionException(
                 DecryptionException.Reason.VAULT_LOCKED,
                 "master key not in memory",
             )
+        return decrypt(fileId, versionId, wrappedDek, ciphertext, masterKey)
+    }
 
+    override suspend fun decrypt(
+        fileId: String,
+        versionId: String,
+        wrappedDek: String,
+        ciphertext: ByteArray,
+        masterKey: MasterKey,
+    ): ByteArray = withContext(dispatchers.default) {
         // Unwrap once per file-open and hold the DEK only for the decrypt loop
         // (ADR-023 §Decision DEK lifecycle). A wrong masterKey or tampered
         // wrap fails the AEAD tag on the wrap — surface as INTEGRITY.

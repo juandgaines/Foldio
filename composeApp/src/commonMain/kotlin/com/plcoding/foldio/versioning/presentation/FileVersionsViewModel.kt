@@ -21,7 +21,7 @@ import com.plcoding.foldio.versioning.domain.VersionError
 import com.plcoding.foldio.versioning.domain.VersionRepository
 import foldio.composeapp.generated.resources.Res
 import foldio.composeapp.generated.resources.external_download_failed
-import foldio.composeapp.generated.resources.external_download_saved_to_downloads
+import foldio.composeapp.generated.resources.external_download_queued
 import foldio.composeapp.generated.resources.external_view_failed
 import foldio.composeapp.generated.resources.external_view_no_app
 import foldio.composeapp.generated.resources.external_view_offline_unavailable
@@ -412,13 +412,16 @@ internal class FileVersionsViewModel(
                 plaintextSize = version.plaintextSize,
             )
             when (result) {
+                // #298: the export now runs in a background Worker — ack the tap
+                // with an immediate "queued" INFO snackbar; the completion
+                // notification owns the "Saved to Downloads" message.
                 DownloadLaunchResult.LAUNCHED -> dispatch(
                     FileVersionsEvent.ShowSnackbar(
                         UiText.Resource(
-                            Res.string.external_download_saved_to_downloads,
+                            Res.string.external_download_queued,
                             arrayOf(displayName),
                         ),
-                        FoldioSnackbarKind.SUCCESS,
+                        FoldioSnackbarKind.INFO,
                     ),
                 )
                 DownloadLaunchResult.CANCELLED -> Unit
