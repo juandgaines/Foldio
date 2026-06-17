@@ -151,6 +151,9 @@ internal class FakeDownloadDao : DownloadDao {
     override suspend fun byFileId(fileId: String): DownloadEntity? =
         rows.value.firstOrNull { it.fileId == fileId }
 
+    override suspend fun completedSizeBytes(): Long =
+        rows.value.filter { it.state == "COMPLETED" }.sumOf { it.sizeBytes ?: 0L }
+
     override suspend fun touchLastAccessed(fileId: String, timestamp: Long) = Unit
 
     override suspend fun updateDisplayNameIfPresent(fileId: String, displayName: String) = Unit
@@ -591,6 +594,7 @@ internal class NoopDownloadRepository : DownloadRepository {
         fileId: String,
         versionId: String,
         displayName: String,
+        versionNumber: Int?,
     ): Result<Unit, DataError> = Result.Success(Unit)
 
     override suspend fun refreshDownload(
