@@ -414,6 +414,9 @@ fun RecentsLoadedBody(
         modifier = modifier
             .fillMaxSize()
             .testTag("recents-list"),
+        // Bottom contentPadding so the last item scrolls clear of the bottom bar
+        // instead of being clipped with a blank gap.
+        contentPadding = PaddingValues(bottom = 16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         // AC-W7-024 — offline `inline-card · Kind=Info` banner above the
