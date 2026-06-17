@@ -191,6 +191,82 @@ class FileDecryptorTest {
         assertContentEquals(plaintext, viaKey)
     }
 
+    /**
+     * Drives [DefaultFileDecryptor.decryptStream] over an in-memory [envelope],
+     * accumulating the plaintext the decryptor writes. [readFully] serves the
+     * envelope front-to-back exactly `len` bytes at a time; [write] copies the
+     * decryptor's reused plaintext buffer into the output (the contract says the
+     * buffer must be consumed before returning, which this copy honours).
+     */
+    private suspend fun streamDecrypt(envelope: ByteArray): ByteArray {
+        var readOffset = 0
+        val out = ArrayList<Byte>()
+        decryptor.decryptStream(
+            fileId = fileId,
+            versionId = versionId,
+            wrappedDek = wrappedDek,
+            masterKey = MasterKey(masterKeyBytes),
+            cipherSize = envelope.size.toLong(),
+            readFully = { buf, len ->
+                // Exactly `len` bytes from the current cursor — the production
+                // file/network readers loop their source to fulfil this; here the
+                // backing array always has the bytes available.
+                envelope.copyInto(buf, 0, readOffset, readOffset + len)
+                readOffset += len
+            },
+            write = { buf, len ->
+                for (i in 0 until len) out.add(buf[i])
+            },
+        )
+        return out.toByteArray()
+    }
+
+    @Test
+    fun `decryptStream single partial chunk matches whole-buffer decrypt`() = runTest {
+        val plaintext = ByteArray(4096) { (it * 31 % 256).toByte() }
+        val envelope = seal(plaintext)
+        val whole = decryptor.decrypt(fileId, versionId, wrappedDek, envelope)
+        val streamed = streamDecrypt(envelope)
+        assertContentEquals(plaintext, streamed)
+        assertContentEquals(whole, streamed)
+    }
+
+    @Test
+    fun `decryptStream multi chunk with partial last chunk matches whole-buffer decrypt`() = runTest {
+        // > CHUNK_SIZE_BYTES → forces the multi-chunk streaming loop with a
+        // partial final chunk (the big-file shape that OOM'd on the wire).
+        val plaintext = ByteArray(2 * ChunkCipher.CHUNK_SIZE_BYTES + 9871) { (it * 7 % 256).toByte() }
+        val envelope = seal(plaintext)
+        val whole = decryptor.decrypt(fileId, versionId, wrappedDek, envelope)
+        val streamed = streamDecrypt(envelope)
+        assertContentEquals(plaintext, streamed)
+        assertContentEquals(whole, streamed)
+    }
+
+    @Test
+    fun `decryptStream exact multiple of chunk size matches whole-buffer decrypt`() = runTest {
+        val plaintext = ByteArray(2 * ChunkCipher.CHUNK_SIZE_BYTES) { (it % 251).toByte() }
+        val envelope = seal(plaintext)
+        val streamed = streamDecrypt(envelope)
+        assertContentEquals(plaintext, streamed)
+    }
+
+    @Test
+    fun `decryptStream empty file yields empty output`() = runTest {
+        val streamed = streamDecrypt(ByteArray(0))
+        assertEquals(0, streamed.size)
+    }
+
+    @Test
+    fun `decryptStream surfaces tampered chunk as integrity`() = runTest {
+        val plaintext = ByteArray(8192) { it.toByte() }
+        val envelope = seal(plaintext)
+        envelope[ChunkCipher.NONCE_BYTES + 5] =
+            (envelope[ChunkCipher.NONCE_BYTES + 5].toInt() xor 0xFF).toByte()
+        val e = assertFailsWith<DecryptionException> { streamDecrypt(envelope) }
+        assertEquals(DecryptionException.Reason.INTEGRITY, e.reason)
+    }
+
     @Test
     fun `wrong masterKey fails wrappedDek unwrap as integrity`() = runTest {
         // A wrappedDek minted under masterKey-A presented for unwrap under

@@ -42,15 +42,22 @@ import org.koin.core.context.startKoin
 import org.koin.core.context.stopKoin
 import org.koin.dsl.module
 import org.koin.mp.KoinPlatformTools
+import java.io.File
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
  * Instrumented smoke test for [DownloadExportWorker] (#298). Exercises the
  * cache-hit success path end-to-end against a real MediaStore: a COMPLETED
- * `downloads` row + a seeded cache envelope means NO network fetch, the worker
- * key is read from a [FakeMasterKeyStore] (ADR-011), the [RecordingFileDecryptor]
- * returns fixed plaintext, and the bytes land in `Download/Foldio/`.
+ * `downloads` row + a real cache `.bin` on disk means NO network fetch, the
+ * worker key is read from a [FakeMasterKeyStore] (ADR-011), the
+ * [RecordingFileDecryptor] streams fixed plaintext, and the bytes land in
+ * `Download/Foldio/`.
+ *
+ * The post-#298 worker reads the persistent cache FILE directly (by path, not
+ * `DownloadCacheStore.read(): ByteArray`, to bound memory), so the cache hit is
+ * staged as a real file under `filesDir/download_cipher_cache/` rather than via
+ * the in-memory [FakeDownloadCacheStore].
  *
  * Reuses the existing External-Edit / Upload Worker fakes. The injected
  * [DownloadApiService] is a subclass whose network methods error if called —
@@ -98,9 +105,12 @@ class DownloadExportWorkerInstrumentedTest {
         fakeKeyStore = FakeMasterKeyStore().apply {
             workerKey = MasterKey(ByteArray(32) { it.toByte() })
         }
-        // Cache hit: COMPLETED row with a non-empty DEK + a seeded envelope.
+        // Cache hit: COMPLETED row with a non-empty DEK + a REAL cache .bin on
+        // disk at the path the worker reconstructs (mirrors
+        // AndroidFileDownloadCacheStore's layout). The worker reads this file
+        // directly — the in-memory fakeCache is only the DI binding.
         fakeDao.seedRow(fileId, versionId, wrappedDek = "fake-wrapped-dek")
-        fakeCache.seed(fileId, versionId, "encrypted-envelope".encodeToByteArray())
+        seedCacheFile(fileId, versionId, "encrypted-envelope".encodeToByteArray())
 
         // A DownloadApiService whose network methods error if reached — the
         // cache hit must short-circuit before either is called. The OkHttp
@@ -155,7 +165,6 @@ class DownloadExportWorkerInstrumentedTest {
         val info = wm.getWorkInfoById(request.id).get()
             ?: error("getWorkInfoById returned null")
         assertEquals(WorkInfo.State.SUCCEEDED, info.state)
-        assertEquals(1, fakeCache.readCount, "a cache hit must read the cached envelope once")
 
         // The decrypted plaintext must be a finalized (non-pending) Foldio entry.
         val count = context.contentResolver.query(
@@ -201,6 +210,19 @@ class DownloadExportWorkerInstrumentedTest {
             "${MediaStore.Downloads.RELATIVE_PATH} LIKE ?",
             arrayOf("${Environment.DIRECTORY_DOWNLOADS}/Foldio%"),
         )
+        // Remove the staged cache .bin so it doesn't leak across test runs.
+        File(context.filesDir, CACHE_DIR_NAME).deleteRecursively()
+    }
+
+    /** Writes a real cache .bin at the path the worker reconstructs for a hit. */
+    private fun seedCacheFile(fileId: String, versionId: String, bytes: ByteArray) {
+        val dir = File(context.filesDir, CACHE_DIR_NAME).apply { mkdirs() }
+        File(dir, "${fileId}_$versionId.bin").writeBytes(bytes)
+    }
+
+    private companion object {
+        // Must match DownloadExportWorker.CACHE_DIR_NAME / AndroidFileDownloadCacheStore.
+        const val CACHE_DIR_NAME = "download_cipher_cache"
     }
 }
 

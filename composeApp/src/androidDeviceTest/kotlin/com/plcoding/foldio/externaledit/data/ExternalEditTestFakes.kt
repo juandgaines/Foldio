@@ -265,6 +265,34 @@ internal class RecordingFileDecryptor(
         ciphertext: ByteArray,
         masterKey: com.plcoding.foldio.core.domain.crypto.MasterKey,
     ): ByteArray = decrypt(fileId, versionId, wrappedDek, ciphertext)
+
+    /**
+     * Streaming overload (#298) — drains the cipher source by calling [readFully]
+     * once over the whole envelope (so the cache-file / network source is still
+     * consumed), then emits the fixed plaintext to [write] in one chunk.
+     * `nextThrow` semantics match [decrypt].
+     */
+    override suspend fun decryptStream(
+        fileId: String,
+        versionId: String,
+        wrappedDek: String,
+        masterKey: com.plcoding.foldio.core.domain.crypto.MasterKey,
+        cipherSize: Long,
+        readFully: suspend (buf: ByteArray, len: Int) -> Unit,
+        write: suspend (buf: ByteArray, len: Int) -> Unit,
+    ) {
+        decryptCount++
+        lastWrappedDek = wrappedDek
+        lastVersionId = versionId
+        nextThrow?.let {
+            nextThrow = null
+            throw it
+        }
+        if (cipherSize > 0) {
+            readFully(ByteArray(cipherSize.toInt()), cipherSize.toInt())
+        }
+        write(plaintext, plaintext.size)
+    }
 }
 
 /**
