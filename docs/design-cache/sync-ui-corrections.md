@@ -6,27 +6,59 @@
 - **Per-item nodes:** see each section below.
 
 ## Generated: 2026-06-17
-## Cache Status: BEHAVIOR-COMPLETE — **Figma visuals PENDING-FIGMA (not fetched)**
+## Cache Status: FRESH — visuals fetched 2026-06-17 (team-lead session; the background designer session was un-authed, the main session had Figma access)
 
 > ### How to read this cache (read first)
-> The Figma MCP tools were **unregistered** for the authoring session — `get_screenshot` and
-> `get_metadata` both returned `No such tool available` (server + instructions load, but the remote
-> OAuth is not authed). **No screenshots, variable bindings, spacing, or copy strings were fetched
-> from Figma.** Per the designer-agent contract, the designs were **not invented**.
->
-> The cache is split into two halves with different readiness:
->
-> - **BEHAVIORAL / STRUCTURAL (the "Implementer notes" blocks)** — COMPLETE and verified against the
->   current `composeApp` source (file + composable + line + action wiring). **presentation-dev can
->   implement the behavior now** without waiting on Figma. Where the lead's brief and the live code
->   disagreed, the code wins and the correction is called out inline (see items 2 and 3).
-> - **VISUAL (the "Figma spec — PENDING-FIGMA" blocks)** — placeholders. Exact tokens, dp, glyphs,
->   and copy strings MUST be pulled from the node before the visual is final; the Phase 6 visual
->   audit cannot pass until they are.
->
-> **To complete the visual half:** run `/mcp`, re-auth Figma, re-fetch every node with the command
-> printed in each section, replace the PENDING-FIGMA rows + capture the screenshots, then mark the
-> cache `FRESH`.
+> Both halves are now complete:
+> - **BEHAVIORAL / STRUCTURAL** — verified against the current `composeApp` source (file + composable
+>   + line + action wiring). Where the brief and live code disagreed, the code wins (see items 2, 3).
+> - **VISUAL** — the 7 nodes were fetched; screenshots are in `screenshots/sync-ui/` and the exact
+>   copy + layout per item is in the "Figma visual (FETCHED)" block below. The nodes have **no bound
+>   Figma variables** (`get_variable_defs` returned `{}`), so map to existing DS tokens by eye from
+>   the screenshot — the DS section is the source of truth for color/spacing, as usual.
+
+---
+
+## Figma visuals — FETCHED 2026-06-17
+
+> Screenshots saved under `docs/design-cache/screenshots/sync-ui/`. presentation-dev should open each
+> PNG while implementing. Copy strings below are transcribed from the renders — lift them verbatim
+> into `composeResources` string keys.
+
+### 1 — Error/failure item — `1448:8504` → `screenshots/sync-ui/error-item.png` (412×72)
+![error item](screenshots/sync-ui/error-item.png)
+- Row: file-kind icon (left, rounded square, kind-tinted) · title = file name (body-strong) · subtitle = **"Upload failed · tap to retry"** (error/red) · trailing: a small amber/orange error badge dot **and an X (clear)** icon. **No retry button.**
+- Behavior: **whole row tap → retry-confirm dialog (item 4b)**; the trailing **X stays** = clear/dismiss the failed row (the existing `OnClearFailed`-style action). Mirror for the failed `SyncDownloadItem`.
+
+### 2 — Conflict item — `1448:8484` → `screenshots/sync-ui/conflict-item.png` (360×72)
+![conflict item](screenshots/sync-ui/conflict-item.png)
+- Row: file-kind icon · title · subtitle "{kind} · {size} · Deleted e…" (truncated; amber) · trailing amber badge dot **+ X**.
+- Behavior: **row body tap → full `ConflictResolutionDialog`** (already wired via `OnConflictClick`); **trailing X → one-tap `discardLocal(fileId)`** (new `OnDiscardConflict` action; local-only, no server call).
+
+### 3 — Persistent progress pill — `2790:14909` → `screenshots/sync-ui/progress-pill.png` (orig 3152×232, three states stacked)
+![progress pill](screenshots/sync-ui/progress-pill.png)
+- A pill with **three states**: (a) **"Uploading N items"** — sync icon, trailing **chevron-right + X**; (b) **"Upload complete"** — green check; (c) **"Some uploads failed"** — red error icon, chevron + X.
+- Behavior: **persists until the user taps X** (no auto-dismiss); **tap the body → navigate to Sync** (`NavigateToSync`). It's a variant set of the existing `FoldioOperationsPill` (icon + label + chevron + **new close X**), hosted **app-global** in `GlobalBatchUploadSheetHost`. DS shape decision: extend `FoldioOperationsPill` with a trailing close affordance + a `complete` state — not a new atom.
+
+### 4a — Cancel-upload dialog — `2795:14975` → `screenshots/sync-ui/cancel-dialog.png` (390×396)
+![cancel dialog](screenshots/sync-ui/cancel-dialog.png)
+- `FoldioDialog`, **DESTRUCTIVE**, **STACKED**. Icon: red circle-✕ plate.
+- Title: **"Cancel upload?"** · Body: **""{name}" won't finish uploading. The file stays on this device."**
+- Buttons: **"Keep uploading"** (ghost, top) · **"Cancel"** (red filled, bottom). Shown BEFORE `OnCancelTransfer`.
+
+### 4b — Retry-upload dialog — `2781:14540` → `screenshots/sync-ui/retry-dialog.png` (372×321)
+![retry dialog](screenshots/sync-ui/retry-dialog.png)
+- `FoldioDialog`, **STACKED**, blue primary. Icon: red circle-(!) plate.
+- Title: **"Upload failed"** · Body: **"{name} couldn't finish uploading. Retry, or cancel this upload?"**
+- Buttons: **"Retry upload"** (blue/primary filled, top) → `OnRetryFailed` · **"Cancel upload"** (ghost, bottom) → opens 4a / cancels. Shown on the error-row tap (item 1).
+
+### 5a — Empty state — `1519:8671` → `screenshots/sync-ui/empty-state.png` (240×160)
+![empty](screenshots/sync-ui/empty-state.png)
+- Green **cloud-with-check** icon · title **"Everything is up to date"**. No subtitle/CTA. Maps to `SyncEmptyBody` SYNCED variant via `FoldioEmptyState`.
+
+### 5b — Offline state — `2816:14998` → `screenshots/sync-ui/offline-state.png` (240×160)
+![offline](screenshots/sync-ui/offline-state.png)
+- Grey **download/tray** icon · title **"No files saved for offline"**. Maps to the offline `SyncEmptyBody` variant (distinct from `SyncConnectivityBanner`).
 
 ### Figma fetch manifest (re-run all 9 when auth is restored)
 
