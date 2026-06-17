@@ -144,11 +144,7 @@ fun App() {
                 val authStartDestination: Any = when (state) {
                     is MainUiState.NotLoggedIn ->
                         if (!state.isOnboardingComplete) OnboardingRoute else LoginRoute
-                    // A locked-but-logged-in session can always unlock offline with the
-                    // password (cached KDF + wrapped key); the unlock screen shows the
-                    // password field unconditionally and the biometric button only when
-                    // enrolled. Route here even without biometric instead of forcing a
-                    // full re-login on non-biometric devices.
+                    // Offline unlock always works via cached KDF + wrapped key; biometric CTA shows only when enrolled.
                     is MainUiState.LoggedInLocked -> BiometricUnlockRoute
                     is MainUiState.LoggedInUnlocked -> LoginRoute // unused; root is Home
                     MainUiState.Loading -> LoginRoute // unreachable; guarded above
@@ -520,7 +516,7 @@ private enum class RoutingTarget { Home, AuthBiometric, AuthLogin }
 private fun MainUiState.toRoutingTarget(): RoutingTarget? = when (this) {
     MainUiState.Loading -> null
     MainUiState.LoggedInUnlocked -> RoutingTarget.Home
-    is MainUiState.LoggedInLocked ->
-        if (hasBiometricEnrolment) RoutingTarget.AuthBiometric else RoutingTarget.AuthLogin
+    // Offline unlock always works via cached KDF + wrapped key; biometric CTA shows only when enrolled.
+    is MainUiState.LoggedInLocked -> RoutingTarget.AuthBiometric
     is MainUiState.NotLoggedIn -> RoutingTarget.AuthLogin
 }

@@ -1730,8 +1730,7 @@ private fun FileGridContent(
     LazyVerticalGrid(
         columns = GridCells.Fixed(fileBrowserGridColumns(currentDeviceConfiguration())),
         modifier = Modifier.fillMaxSize(),
-        // contentPadding (not Modifier.padding) so the last row scrolls clear of the
-        // bottom bar instead of being clipped with a blank gap.
+        // contentPadding (not Modifier.padding) lets the last row scroll clear of the bottom bar.
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),

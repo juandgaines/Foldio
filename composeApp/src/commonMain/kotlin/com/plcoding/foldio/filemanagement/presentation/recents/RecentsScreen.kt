@@ -414,8 +414,7 @@ fun RecentsLoadedBody(
         modifier = modifier
             .fillMaxSize()
             .testTag("recents-list"),
-        // Bottom contentPadding so the last item scrolls clear of the bottom bar
-        // instead of being clipped with a blank gap.
+        // contentPadding (not Modifier.padding) lets the last item scroll clear of the bottom bar.
         contentPadding = PaddingValues(bottom = 16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
