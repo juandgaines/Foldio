@@ -10,28 +10,15 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.plcoding.foldio.core.designsystem.components.FoldioDialog
-import com.plcoding.foldio.core.designsystem.components.FoldioDialogCancelVariant
-import com.plcoding.foldio.core.designsystem.components.FoldioDialogKind
-import com.plcoding.foldio.core.designsystem.components.FoldioDialogLayout
 import com.plcoding.foldio.core.designsystem.components.FoldioOperationsPill
 import com.plcoding.foldio.core.designsystem.components.OperationsPillCopy
 import com.plcoding.foldio.core.designsystem.components.OperationsPillState
 import com.plcoding.foldio.core.presentation.util.ObserveAsEvents
-import foldio.composeapp.generated.resources.Res
-import foldio.composeapp.generated.resources.sync_cancel_all_uploads_body
-import foldio.composeapp.generated.resources.sync_cancel_upload_confirm
-import foldio.composeapp.generated.resources.sync_cancel_upload_dialog_title
-import foldio.composeapp.generated.resources.sync_cancel_upload_dismiss
-import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.viewmodel.koinViewModel
 
 /**
@@ -87,28 +74,6 @@ fun GlobalBatchUploadSheetHost(
         else -> OperationsPillState.ACTIVE
     }
 
-    // The × cancels in-flight uploads (with a confirm) when any are pending;
-    // otherwise it is a plain UI dismiss (downloads/refreshes self-evict, and a
-    // failed-only / complete pill has nothing to cancel).
-    var showCancelConfirm by remember { mutableStateOf(false) }
-
-    if (showCancelConfirm) {
-        FoldioDialog(
-            title = stringResource(Res.string.sync_cancel_upload_dialog_title),
-            body = stringResource(Res.string.sync_cancel_all_uploads_body),
-            confirmText = stringResource(Res.string.sync_cancel_upload_confirm),
-            cancelText = stringResource(Res.string.sync_cancel_upload_dismiss),
-            kind = FoldioDialogKind.DESTRUCTIVE,
-            cancelButtonVariant = FoldioDialogCancelVariant.GHOST,
-            layout = FoldioDialogLayout.STACKED,
-            onConfirm = {
-                viewModel.onCancelAllUploads()
-                showCancelConfirm = false
-            },
-            onCancel = { showCancelConfirm = false },
-        )
-    }
-
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -128,14 +93,9 @@ fun GlobalBatchUploadSheetHost(
             doneCount = 0,
             totalCount = state.totalCount,
             failedCount = state.failedCount,
-            // × → confirm-cancel uploads when any are pending; otherwise dismiss.
-            onDismiss = {
-                if (state.hasCancellableUploads) {
-                    showCancelConfirm = true
-                } else {
-                    viewModel.onDismiss()
-                }
-            },
+            // × is a pure dismiss — hides the pill until the next upload; it cancels
+            // nothing (transfers keep running, cancellable per-row on the Sync screen).
+            onDismiss = viewModel::onDismiss,
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag(BatchUploadPillTags.ROOT),
