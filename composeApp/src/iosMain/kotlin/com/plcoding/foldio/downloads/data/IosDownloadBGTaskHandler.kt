@@ -93,7 +93,7 @@ object IosDownloadBGTaskHandler {
         val downloadRepository = koin.get<DownloadRepository>()
         val scheduler = koin.get<BackgroundDownloadScheduler>()
         // #145 — runtime Wi-Fi-only gate (BGProcessingTask has no metered flag).
-        val wifiOnlySyncGate = koin.get<com.plcoding.foldio.sync.domain.WifiOnlySyncGate>()
+        val wifiOnlySyncGate = koin.get<com.plcoding.foldio.sync.data.WifiOnlySyncGate>()
 
         val scope = CoroutineScope(SupervisorJob() + dispatchers.io)
         val completed = CompletableDeferred<Boolean>()

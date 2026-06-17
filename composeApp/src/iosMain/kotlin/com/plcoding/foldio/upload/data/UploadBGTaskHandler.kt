@@ -104,7 +104,7 @@ object UploadBGTaskHandler {
         val scheduler = koin.get<BackgroundUploadScheduler>()
         // #145 — runtime Wi-Fi-only gate (BGContinuedProcessingTask has no
         // metered flag, so enforce it here before spending bytes).
-        val wifiOnlySyncGate = koin.get<com.plcoding.foldio.sync.domain.WifiOnlySyncGate>()
+        val wifiOnlySyncGate = koin.get<com.plcoding.foldio.sync.data.WifiOnlySyncGate>()
 
         val scope = CoroutineScope(SupervisorJob() + dispatchers.io)
         val completed = CompletableDeferred<Boolean>()

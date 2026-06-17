@@ -13,7 +13,7 @@ import com.plcoding.foldio.sync.data.WifiOnlyRequeueCoordinator
 import com.plcoding.foldio.downloads.domain.BackgroundDownloadScheduler
 import com.plcoding.foldio.sync.domain.SyncDispatcher
 import com.plcoding.foldio.sync.domain.SyncPreferences
-import com.plcoding.foldio.sync.domain.WifiOnlySyncGate
+import com.plcoding.foldio.sync.data.WifiOnlySyncGate
 import com.plcoding.foldio.sync.domain.SyncRepository
 import com.plcoding.foldio.sync.presentation.SyncActivityAggregator
 import com.plcoding.foldio.sync.presentation.SyncViewModel

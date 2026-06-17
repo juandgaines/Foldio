@@ -10,7 +10,7 @@ import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
 import com.plcoding.foldio.core.domain.util.Result as DomainResult
 import com.plcoding.foldio.core.logging.FoldioLogger
 import com.plcoding.foldio.core.database.PendingUploadDao
-import com.plcoding.foldio.sync.domain.WifiOnlySyncGate
+import com.plcoding.foldio.sync.data.WifiOnlySyncGate
 import com.plcoding.foldio.upload.domain.UploadRepository
 import kotlinx.cinterop.BetaInteropApi
 import kotlinx.cinterop.ExperimentalForeignApi

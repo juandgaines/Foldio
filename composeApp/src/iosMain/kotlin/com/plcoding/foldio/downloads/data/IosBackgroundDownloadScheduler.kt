@@ -72,7 +72,7 @@ internal class IosBackgroundDownloadScheduler(
     private val downloadRepository: DownloadRepository by inject()
 
     // #145 — runtime Wi-Fi-only gate (lazy; see upload scheduler).
-    private val wifiOnlySyncGate: com.plcoding.foldio.sync.domain.WifiOnlySyncGate by inject()
+    private val wifiOnlySyncGate: com.plcoding.foldio.sync.data.WifiOnlySyncGate by inject()
 
     // Process-wide scope for the foreground-fallback drain. Survives ViewModel
     // clears. SupervisorJob so one failed download doesn't tear down siblings.

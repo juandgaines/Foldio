@@ -1,6 +1,7 @@
-package com.plcoding.foldio.sync.domain
+package com.plcoding.foldio.sync.data
 
 import com.plcoding.foldio.core.data.network.NetworkObserver
+import com.plcoding.foldio.sync.domain.SyncPreferences
 import kotlinx.coroutines.flow.first
 
 /**
