@@ -9,6 +9,7 @@ import com.plcoding.foldio.core.domain.util.EmptyResult
 import com.plcoding.foldio.core.domain.util.Result
 import com.plcoding.foldio.downloads.domain.DownloadState
 import com.plcoding.foldio.downloads.domain.DownloadStatus
+import com.plcoding.foldio.downloads.domain.RefreshingDownload
 import com.plcoding.foldio.downloads.presentation.fakes.FakeDownloadRepository
 import com.plcoding.foldio.filemanagement.domain.BatchOperationHandle
 import com.plcoding.foldio.filemanagement.domain.BatchOperationStatus
@@ -1147,6 +1148,30 @@ class SyncViewModelTest {
             val latest = expectMostRecentItem()
             assertEquals(1, latest.downloadFailedCount)
             assertEquals(1, latest.combinedFailedCount)
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `in-flight pinned refresh projects into refreshing rows and transferring count`() = runTest {
+        // #282 — observeRefreshing() rows surface as SyncRefreshRow with the
+        // resolved name + version, and each refresh folds into the combined
+        // Transferring count (a refresh IS an active transfer).
+        val downloads = FakeDownloadRepository()
+        val vm = viewModel(downloadRepository = downloads)
+
+        vm.state.test {
+            awaitItem()
+            downloads.emitRefreshingRows(
+                listOf(RefreshingDownload(fileId = "f1", displayName = "report.pdf", versionNumber = 3)),
+            )
+            val latest = expectMostRecentItem()
+            assertEquals(
+                listOf(SyncRefreshRow(fileId = "f1", displayName = "report.pdf", versionNumber = 3)),
+                latest.refreshing,
+            )
+            assertEquals(1, latest.refreshingCount)
+            assertEquals(1, latest.combinedTransferringCount)
             cancelAndIgnoreRemainingEvents()
         }
     }

@@ -35,6 +35,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -136,6 +137,10 @@ import foldio.composeapp.generated.resources.sync_download_status_failed
 import foldio.composeapp.generated.resources.sync_download_row_a11y
 import foldio.composeapp.generated.resources.sync_download_state_row_a11y
 import foldio.composeapp.generated.resources.sync_download_cancel_a11y
+import foldio.composeapp.generated.resources.sync_refresh_status_to_version
+import foldio.composeapp.generated.resources.sync_refresh_status
+import foldio.composeapp.generated.resources.sync_refresh_row_to_version_a11y
+import foldio.composeapp.generated.resources.sync_refresh_row_a11y
 import org.jetbrains.compose.resources.stringResource
 import kotlin.math.roundToInt
 
@@ -233,6 +238,12 @@ fun SyncScreenContent(
             }
         else -> emptyList()
     }
+    // #282: in-flight pinned refreshes are active transfers — they join the
+    // Transferring section alongside DOWNLOADING rows under the same chip filter.
+    val refreshingRows = when (state.selectedChip) {
+        SyncScopeChip.ALL, SyncScopeChip.TRANSFERRING -> state.refreshing
+        else -> emptyList()
+    }
     // AC-W5a-3-023: the FAILED chip filters the body to the Failed section only.
     // ALL stacks it below the other sections. Any other chip hides it.
     val failedRows = if (
@@ -262,7 +273,7 @@ fun SyncScreenContent(
     val showBody = uploadingRows.isNotEmpty() || queuedRows.isNotEmpty() ||
         failedRows.isNotEmpty() || conflictRows.isNotEmpty() ||
         downloadingRows.isNotEmpty() || queuedDownloadRows.isNotEmpty() ||
-        failedDownloadRows.isNotEmpty()
+        failedDownloadRows.isNotEmpty() || refreshingRows.isNotEmpty()
 
     FoldioScaffold(
         modifier = modifier,
@@ -345,6 +356,7 @@ fun SyncScreenContent(
                         downloading = downloadingRows,
                         queuedDownloads = queuedDownloadRows,
                         failedDownloads = failedDownloadRows,
+                        refreshing = refreshingRows,
                         emptyState = { SyncEmptyBody(state = state) },
                         onAction = onAction,
                         modifier = Modifier.fillMaxSize(),
@@ -376,6 +388,7 @@ fun SyncScreenContent(
                             downloading = downloadingRows,
                             queuedDownloads = queuedDownloadRows,
                             failedDownloads = failedDownloadRows,
+                            refreshing = refreshingRows,
                             // Phone bottom padding leaves room for the docked pill so
                             // the last row isn't occluded when transfers are active.
                             contentBottomPadding = if (pillVisible) 72.dp else 8.dp,
@@ -427,6 +440,7 @@ private fun SyncActivityBody(
     downloading: List<SyncDownloadRow>,
     queuedDownloads: List<SyncDownloadRow>,
     failedDownloads: List<SyncDownloadRow>,
+    refreshing: List<SyncRefreshRow>,
     onAction: (SyncAction) -> Unit,
     modifier: Modifier = Modifier,
     contentBottomPadding: Dp = 8.dp,
@@ -440,7 +454,7 @@ private fun SyncActivityBody(
         contentPadding = PaddingValues(top = 8.dp, bottom = contentBottomPadding),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        transferringSection(uploading, downloading, onAction)
+        transferringSection(uploading, downloading, refreshing, onAction)
         queuedSection(queued, queuedDownloads, onAction)
         failedSection(failed, failedDownloads, onAction)
         conflictsSection(conflicts, onAction)
@@ -465,12 +479,13 @@ private fun SyncTwoPaneBody(
     downloading: List<SyncDownloadRow>,
     queuedDownloads: List<SyncDownloadRow>,
     failedDownloads: List<SyncDownloadRow>,
+    refreshing: List<SyncRefreshRow>,
     emptyState: @Composable () -> Unit,
     onAction: (SyncAction) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val leftEmpty = uploading.isEmpty() && queued.isEmpty() &&
-        downloading.isEmpty() && queuedDownloads.isEmpty()
+        downloading.isEmpty() && queuedDownloads.isEmpty() && refreshing.isEmpty()
     val rightEmpty = conflicts.isEmpty() && failed.isEmpty() && failedDownloads.isEmpty()
     if (leftEmpty && rightEmpty) {
         // AC-W5a-4-019 empty-pane behaviour: both panes empty → one centred
@@ -490,7 +505,7 @@ private fun SyncTwoPaneBody(
             contentPadding = PaddingValues(top = 8.dp, bottom = 8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            transferringSection(uploading, downloading, onAction)
+            transferringSection(uploading, downloading, refreshing, onAction)
             queuedSection(queued, queuedDownloads, onAction)
         }
         // 1dp outlineVariant vertical divider, full body height (matches the
@@ -525,15 +540,16 @@ private fun SyncTwoPaneBody(
 private fun LazyListScope.transferringSection(
     uploading: List<SyncTransferRow>,
     downloading: List<SyncDownloadRow>,
+    refreshing: List<SyncRefreshRow>,
     onAction: (SyncAction) -> Unit,
 ) {
-    if (uploading.isEmpty() && downloading.isEmpty()) return
+    if (uploading.isEmpty() && downloading.isEmpty() && refreshing.isEmpty()) return
     item(key = "transferring-header") {
         SyncSectionHeader(
             label = stringResource(Res.string.sync_transferring_section),
             count = stringResource(
                 Res.string.sync_transferring_section_count,
-                uploading.size + downloading.size,
+                uploading.size + downloading.size + refreshing.size,
             ),
         )
     }
@@ -542,6 +558,10 @@ private fun LazyListScope.transferringSection(
     }
     items(items = downloading, key = { "download-${it.fileId}" }) { row ->
         SyncDownloadItem(row = row, onAction = onAction)
+    }
+    // #282: pinned-refresh rows trail the download rows in the same section.
+    items(items = refreshing, key = { "refresh-${it.fileId}" }) { row ->
+        SyncRefreshItem(row = row)
     }
 }
 
@@ -1012,6 +1032,74 @@ private fun SyncDownloadItem(
             )
         }
     }
+}
+
+/**
+ * A single in-flight pinned-refresh row (#282). The file's `downloads` row stays
+ * COMPLETED during a refresh, so this is a SEPARATE row sourced from
+ * `refresh_budget`. A refresh is atomic — there is no progress fraction — so the
+ * row renders an INDETERMINATE bar pinned to the card bottom (never a determinate
+ * one) and an "Updating to v{N}…" / "Updating…" tail. No cancel affordance: a
+ * proactive refresh isn't user-cancellable (the old version stays readable
+ * regardless), so the row is informational like a STATUS badge.
+ */
+@Composable
+private fun SyncRefreshItem(row: SyncRefreshRow) {
+    val tail = if (row.versionNumber != null) {
+        stringResource(Res.string.sync_refresh_status_to_version, row.versionNumber)
+    } else {
+        stringResource(Res.string.sync_refresh_status)
+    }
+    val metadata = syncRowMetadata(
+        folderName = null,
+        sizeBytes = null,
+        tail = tail,
+    )
+    val rowDescription = if (row.versionNumber != null) {
+        stringResource(Res.string.sync_refresh_row_to_version_a11y, row.displayName, row.versionNumber)
+    } else {
+        stringResource(Res.string.sync_refresh_row_a11y, row.displayName)
+    }
+
+    SyncRowCard(
+        // Indeterminate bar — a refresh streams no bytes, so there is no fraction.
+        bottomBar = { SyncRowIndeterminateBar() },
+        modifier = Modifier
+            .testTag("sync-refresh-row")
+            .semantics { contentDescription = rowDescription },
+    ) {
+        SyncFileTypeIcon(displayName = row.displayName)
+        HorizontalSpacer(width = 12.dp)
+        SyncRowTextColumn(
+            name = row.displayName,
+            metadata = metadata,
+            metadataColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(1f),
+        )
+        HorizontalSpacer(width = 8.dp)
+        // Blue refresh badge — STATUS only, no tap (mirrors the download badge).
+        SyncBadge(
+            icon = Icons.Default.Refresh,
+            background = MaterialTheme.colorScheme.primary,
+            contentDescription = tail,
+        )
+    }
+}
+
+/**
+ * The 3dp INDETERMINATE bar pinned to a refresh card's bottom edge (#282). Mirrors
+ * [SyncRowProgressBar]'s placement/height but uses Material3's indeterminate
+ * [LinearProgressIndicator] because a refresh has no fraction to fill.
+ */
+@Composable
+private fun SyncRowIndeterminateBar() {
+    LinearProgressIndicator(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(3.dp),
+        color = MaterialTheme.colorScheme.primary,
+        trackColor = MaterialTheme.colorScheme.surfaceVariant,
+    )
 }
 
 /**

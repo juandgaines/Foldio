@@ -43,6 +43,17 @@ interface DownloadRepository {
     fun observeRefreshingFileIds(): Flow<Set<String>>
 
     /**
+     * In-flight pinned refreshes (`refresh_budget` PENDING) joined with the
+     * COMPLETED `downloads` row for the display name, for the unified Sync feed
+     * (#282). Where [observeRefreshingFileIds] yields bare ids for the per-item
+     * badges, this yields a richer row (name + version) so the feed can render an
+     * indeterminate "Updating…" entry. Default is empty so non-sync
+     * consumers/fakes need not implement it.
+     */
+    fun observeRefreshing(): Flow<List<RefreshingDownload>> =
+        kotlinx.coroutines.flow.flowOf(emptyList())
+
+    /**
      * Queue [fileId] (at [versionId]) for offline download. Idempotent: a file
      * already queued/downloading/completed is a no-op success. Fetches
      * ciphertext and stores it at rest (ADR-019); progress surfaces in the

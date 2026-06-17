@@ -64,6 +64,15 @@ data class SyncState(
      */
     val downloads: List<SyncDownloadRow> = emptyList(),
     /**
+     * Live in-flight pinned-refresh rows from
+     * `DownloadRepository.observeRefreshing()` (#282). A pinned file refreshing
+     * to a newer server version keeps its `downloads` row COMPLETED, so the
+     * refresh is invisible to [downloads]; these rows surface it as indeterminate
+     * "Updating…" entries in the Transferring section. A refresh is atomic — no
+     * progress fraction.
+     */
+    val refreshing: List<SyncRefreshRow> = emptyList(),
+    /**
      * Aggregate fill for the footer pill — mean of every row's fraction
      * (PERF-003). Threaded straight from [SyncActivityState.aggregateFraction]
      * (the aggregator is the single source of truth) rather than re-derived
@@ -103,8 +112,15 @@ data class SyncState(
     /** FAILED download rows — added to the "Failed" bucket. */
     val downloadFailedCount: Int get() = downloads.count { it.state == SyncDownloadState.Failed }
 
-    /** Combined Transferring count (uploads + active downloads) for the chip + pill. */
-    val combinedTransferringCount: Int get() = transferringCount + downloadingCount
+    /** In-flight pinned refreshes (#282) — each is an active transfer. */
+    val refreshingCount: Int get() = refreshing.size
+
+    /**
+     * Combined Transferring count (uploads + active downloads + pinned refreshes)
+     * for the chip + pill. A refresh IS an active transfer, so it folds into the
+     * transferring bucket — never the queued or failed buckets (#282).
+     */
+    val combinedTransferringCount: Int get() = transferringCount + downloadingCount + refreshingCount
 
     /** Combined Queued count (uploads + queued/paused downloads) for the chip. */
     val combinedQueuedCount: Int get() = queuedCount + downloadQueuedCount
@@ -113,9 +129,11 @@ data class SyncState(
     val combinedFailedCount: Int get() = failedCount + downloadFailedCount
 
     /**
-     * Combined "All" total: every in-flight upload + every download row + open
-     * conflicts. The three feeds are disjoint sets, so summing never
-     * double-counts. Drives the "All" chip badge.
+     * Combined "All" total: every in-flight upload + every download row + every
+     * in-flight refresh + open conflicts. The feeds are disjoint sets (a
+     * refreshing file's download row is COMPLETED and therefore not in
+     * [downloads]), so summing never double-counts. Drives the "All" chip badge.
      */
-    val combinedTotalCount: Int get() = transfersTotalCount + downloads.size + conflictsCount
+    val combinedTotalCount: Int
+        get() = transfersTotalCount + downloads.size + refreshingCount + conflictsCount
 }

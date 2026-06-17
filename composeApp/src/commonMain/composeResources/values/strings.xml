@@ -725,6 +725,12 @@
     <string name="sync_download_state_row_a11y">%1$s, %2$s</string>
     <string name="sync_download_cancel_a11y">Cancel download of %1$s</string>
 
+    <!-- #282: in-flight pinned-refresh feed rows (atomic refresh, no progress %). -->
+    <string name="sync_refresh_status_to_version">Updating to v%1$d…</string>
+    <string name="sync_refresh_status">Updating…</string>
+    <string name="sync_refresh_row_to_version_a11y">Updating %1$s to version %2$d</string>
+    <string name="sync_refresh_row_a11y">Updating %1$s</string>
+
     <!-- Offline Files screen (Settings → Manage offline files; Figma 1650:10319). -->
     <string name="offline_files_title">Offline files</string>
     <string name="offline_files_available">Available offline</string>

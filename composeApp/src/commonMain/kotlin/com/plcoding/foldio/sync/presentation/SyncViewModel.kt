@@ -169,6 +169,7 @@ class SyncViewModel(
                 observeAggregate()
                 observeConflicts()
                 observeDownloads()
+                observeRefreshing()
                 hasLoadedInitialData = true
             }
         }
@@ -621,6 +622,32 @@ class SyncViewModel(
                 val rows = statuses
                     .mapNotNull { it.toSyncDownloadRowOrNull() }
                 _state.update { it.copy(downloads = rows) }
+            }
+            .launchIn(viewModelScope)
+
+    /**
+     * Projects `DownloadRepository.observeRefreshing()` into [SyncState.refreshing]
+     * (#282). A pinned-for-offline file refreshing to a newer server version keeps
+     * its `downloads` row COMPLETED — the refresh is invisible to [observeDownloads]
+     * — so this SEPARATE collector surfaces it as an indeterminate "Updating…" feed
+     * row. A refresh is atomic (no byte streaming), so the row carries no progress
+     * fraction. The repository join already supplies the file name + version number.
+     *
+     * REL: `.catch {}` mirrors the other collectors — a feed failure must not blank
+     * the screen.
+     */
+    private fun observeRefreshing(): Job =
+        downloadRepository.observeRefreshing()
+            .catch { /* REL — feed failure must not blank the screen. */ }
+            .onEach { refreshing ->
+                val rows = refreshing.map { r ->
+                    SyncRefreshRow(
+                        fileId = r.fileId,
+                        displayName = r.displayName,
+                        versionNumber = r.versionNumber,
+                    )
+                }
+                _state.update { it.copy(refreshing = rows) }
             }
             .launchIn(viewModelScope)
 

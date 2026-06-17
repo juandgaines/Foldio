@@ -4,6 +4,7 @@ import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.Result
 import com.plcoding.foldio.downloads.domain.DownloadRepository
 import com.plcoding.foldio.downloads.domain.DownloadStatus
+import com.plcoding.foldio.downloads.domain.RefreshingDownload
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -23,6 +24,9 @@ class FakeDownloadRepository(
 
     /** #281 — set of fileIds with an in-flight pinned refresh; tests drive via [emitRefreshing]. */
     private val refreshingIds = MutableStateFlow<Set<String>>(emptySet())
+
+    /** #282 — richer in-flight-refresh rows (name + version); tests drive via [emitRefreshingRows]. */
+    private val refreshingRows = MutableStateFlow<List<RefreshingDownload>>(emptyList())
 
     /** Args of every [queueDownload] call, in order: (fileId, versionId, displayName). */
     val queued = mutableListOf<Triple<String, String, String>>()
@@ -61,9 +65,16 @@ class FakeDownloadRepository(
         refreshingIds.value = fileIds
     }
 
+    /** #282 — push a new richer in-flight-refresh row list to all collectors. */
+    fun emitRefreshingRows(rows: List<RefreshingDownload>) {
+        refreshingRows.value = rows
+    }
+
     override fun observeDownloads(): Flow<List<DownloadStatus>> = downloads.asStateFlow()
 
     override fun observeRefreshingFileIds(): Flow<Set<String>> = refreshingIds.asStateFlow()
+
+    override fun observeRefreshing(): Flow<List<RefreshingDownload>> = refreshingRows.asStateFlow()
 
     override suspend fun queueDownload(
         fileId: String,

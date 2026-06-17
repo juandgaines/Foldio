@@ -312,3 +312,23 @@ enum class SyncDownloadState {
     /** Download failed. Terminal until retried (re-queued). */
     Failed,
 }
+
+/**
+ * An in-flight pinned refresh surfaced in the unified transfer feed (#282).
+ *
+ * Distinct from [SyncDownloadRow]: the file's `downloads` row stays COMPLETED
+ * during a refresh, so this is a SEPARATE feed row sourced from `refresh_budget`.
+ * A refresh is atomic — there is no progress fraction — so the row renders an
+ * indeterminate "Updating…" indicator, never a determinate bar.
+ *
+ *  - [fileId] — the refreshing file's id; the row key.
+ *  - [displayName] — file name for the row label (resolved from the COMPLETED
+ *    downloads row by the repository join; falls back to the id if absent).
+ *  - [versionNumber] — the target version's display number for the "Updating to
+ *    v{N}…" sub-line; null → plain "Updating…".
+ */
+data class SyncRefreshRow(
+    val fileId: String,
+    val displayName: String,
+    val versionNumber: Int? = null,
+)

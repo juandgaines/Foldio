@@ -15,6 +15,7 @@ import com.plcoding.foldio.downloads.domain.DownloadCacheStore
 import com.plcoding.foldio.downloads.domain.DownloadRepository
 import com.plcoding.foldio.downloads.domain.DownloadState
 import com.plcoding.foldio.downloads.domain.DownloadStatus
+import com.plcoding.foldio.downloads.domain.RefreshingDownload
 import com.plcoding.foldio.core.database.EditEnvelopeDao
 import com.plcoding.foldio.externaledit.domain.EditEnvelopeCacheStore
 import kotlinx.coroutines.CancellationException
@@ -85,6 +86,28 @@ internal class DownloadRepositoryImpl(
     override fun observeRefreshingFileIds(): Flow<Set<String>> =
         refreshBudgetDao.observePending()
             .map { rows -> rows.map { it.fileId }.toSet() }
+            .distinctUntilChanged()
+
+    /**
+     * #282 — the same in-flight pinned-refresh window as [observeRefreshingFileIds],
+     * but enriched with the COMPLETED `downloads` row so the Sync feed has the real
+     * file name (the `refresh_budget` row carries no name). The `.map` transform may
+     * suspend, so the per-row `byFileId` join is fine; fall back to the bare id when
+     * no row exists. `distinctUntilChanged` keeps an unrelated column churn from
+     * rippling a fresh list down the long-lived feed collector.
+     */
+    override fun observeRefreshing(): Flow<List<RefreshingDownload>> =
+        refreshBudgetDao.observePending()
+            .map { rows ->
+                rows.map { row ->
+                    val dl = downloadDao.byFileId(row.fileId)
+                    RefreshingDownload(
+                        fileId = row.fileId,
+                        displayName = dl?.displayName ?: row.fileId,
+                        versionNumber = dl?.versionNumber,
+                    )
+                }
+            }
             .distinctUntilChanged()
 
     @OptIn(ExperimentalUuidApi::class)
