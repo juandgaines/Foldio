@@ -626,15 +626,9 @@ class SyncViewModel(
             .launchIn(viewModelScope)
 
     /**
-     * Projects `DownloadRepository.observeRefreshing()` into [SyncState.refreshing]
-     * (#282). A pinned-for-offline file refreshing to a newer server version keeps
-     * its `downloads` row COMPLETED — the refresh is invisible to [observeDownloads]
-     * — so this SEPARATE collector surfaces it as an indeterminate "Updating…" feed
-     * row. A refresh is atomic (no byte streaming), so the row carries no progress
-     * fraction. The repository join already supplies the file name + version number.
-     *
-     * REL: `.catch {}` mirrors the other collectors — a feed failure must not blank
-     * the screen.
+     * Projects refreshing pinned files into [SyncState.refreshing] (#282). Separate
+     * from [observeDownloads] because their `downloads` row stays COMPLETED during
+     * the refresh, so they'd otherwise be invisible to the feed.
      */
     private fun observeRefreshing(): Job =
         downloadRepository.observeRefreshing()

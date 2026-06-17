@@ -89,12 +89,9 @@ internal class DownloadRepositoryImpl(
             .distinctUntilChanged()
 
     /**
-     * #282 — the same in-flight pinned-refresh window as [observeRefreshingFileIds],
-     * but enriched with the COMPLETED `downloads` row so the Sync feed has the real
-     * file name (the `refresh_budget` row carries no name). The `.map` transform may
-     * suspend, so the per-row `byFileId` join is fine; fall back to the bare id when
-     * no row exists. `distinctUntilChanged` keeps an unrelated column churn from
-     * rippling a fresh list down the long-lived feed collector.
+     * #282 — joins the COMPLETED `downloads` row for the file name (the
+     * `refresh_budget` row carries none). versionNumber is the refresh TARGET, not
+     * the stale on-disk one, so the feed shows where it's headed.
      */
     override fun observeRefreshing(): Flow<List<RefreshingDownload>> =
         refreshBudgetDao.observePending()
@@ -104,7 +101,7 @@ internal class DownloadRepositoryImpl(
                     RefreshingDownload(
                         fileId = row.fileId,
                         displayName = dl?.displayName ?: row.fileId,
-                        versionNumber = dl?.versionNumber,
+                        versionNumber = resolveVersionNumber(row.targetVersionId),
                     )
                 }
             }

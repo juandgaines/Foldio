@@ -43,11 +43,8 @@ interface DownloadRepository {
     fun observeRefreshingFileIds(): Flow<Set<String>>
 
     /**
-     * In-flight pinned refreshes (`refresh_budget` PENDING) joined with the
-     * COMPLETED `downloads` row for the display name, for the unified Sync feed
-     * (#282). Where [observeRefreshingFileIds] yields bare ids for the per-item
-     * badges, this yields a richer row (name + version) so the feed can render an
-     * indeterminate "Updating…" entry. Default is empty so non-sync
+     * In-flight pinned refreshes for the unified Sync feed (#282) — richer than
+     * [observeRefreshingFileIds] (name + target version). Default empty so non-sync
      * consumers/fakes need not implement it.
      */
     fun observeRefreshing(): Flow<List<RefreshingDownload>> =

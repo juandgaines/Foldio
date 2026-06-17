@@ -1035,13 +1035,9 @@ private fun SyncDownloadItem(
 }
 
 /**
- * A single in-flight pinned-refresh row (#282). The file's `downloads` row stays
- * COMPLETED during a refresh, so this is a SEPARATE row sourced from
- * `refresh_budget`. A refresh is atomic — there is no progress fraction — so the
- * row renders an INDETERMINATE bar pinned to the card bottom (never a determinate
- * one) and an "Updating to v{N}…" / "Updating…" tail. No cancel affordance: a
- * proactive refresh isn't user-cancellable (the old version stays readable
- * regardless), so the row is informational like a STATUS badge.
+ * A single in-flight pinned-refresh row (#282). Indeterminate bar (refresh is
+ * atomic, no fraction) + STATUS-only badge — not user-cancellable since the old
+ * version stays readable throughout.
  */
 @Composable
 private fun SyncRefreshItem(row: SyncRefreshRow) {
@@ -1086,11 +1082,7 @@ private fun SyncRefreshItem(row: SyncRefreshRow) {
     }
 }
 
-/**
- * The 3dp INDETERMINATE bar pinned to a refresh card's bottom edge (#282). Mirrors
- * [SyncRowProgressBar]'s placement/height but uses Material3's indeterminate
- * [LinearProgressIndicator] because a refresh has no fraction to fill.
- */
+/** Indeterminate variant of [SyncRowProgressBar] — a refresh has no fraction to fill (#282). */
 @Composable
 private fun SyncRowIndeterminateBar() {
     LinearProgressIndicator(
