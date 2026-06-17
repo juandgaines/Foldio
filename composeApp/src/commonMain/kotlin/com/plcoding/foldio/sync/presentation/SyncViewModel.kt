@@ -211,15 +211,7 @@ class SyncViewModel(
         }
     }
 
-    /**
-     * One-tap discard (×) on a Conflicts-section row — accepts the server's
-     * version and drops the local edit via [ConflictRepository.discardLocal]
-     * (purely local cleanup, no server call). Best-effort: the durable conflict
-     * feed reconciles on the next `observeConflicts()` emission, so a transient
-     * failure leaves the row intact and the user can discard again. No optimistic
-     * removal (ADR-017 — feed is the SoT). `CancellationException` propagates so
-     * VM teardown cancels cleanly.
-     */
+    /** Local-only discard — accept server version, drop local edit; best-effort, feed reconciles (ADR-017). */
     private fun discardConflict(fileId: String) {
         viewModelScope.launch {
             try {

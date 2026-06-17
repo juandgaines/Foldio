@@ -127,6 +127,10 @@ import foldio.composeapp.generated.resources.sync_retry_upload_confirm
 import foldio.composeapp.generated.resources.sync_retry_upload_dialog_body
 import foldio.composeapp.generated.resources.sync_retry_upload_dialog_title
 import foldio.composeapp.generated.resources.sync_retry_upload_dismiss
+import foldio.composeapp.generated.resources.sync_retry_download_confirm
+import foldio.composeapp.generated.resources.sync_retry_download_dialog_body
+import foldio.composeapp.generated.resources.sync_retry_download_dialog_title
+import foldio.composeapp.generated.resources.sync_retry_download_dismiss
 import foldio.composeapp.generated.resources.sync_header_connecting
 import foldio.composeapp.generated.resources.sync_header_error
 import foldio.composeapp.generated.resources.sync_header_offline
@@ -267,11 +271,32 @@ fun SyncScreenContent(
     }
 
     pendingRetry?.let { target ->
+        // The secondary "Cancel" button must actually cancel/clear the transfer
+        // (not just dismiss): uploads → OnClearFailed, downloads → OnCancelDownload.
+        val isDownload = target.action is SyncAction.OnRetryDownload
+        val cancelAction = when (val a = target.action) {
+            is SyncAction.OnRetryDownload -> SyncAction.OnCancelDownload(a.fileId)
+            is SyncAction.OnRetryFailed -> SyncAction.OnClearFailed(a.uploadId)
+            else -> null
+        }
         FoldioDialog(
-            title = stringResource(Res.string.sync_retry_upload_dialog_title),
-            body = stringResource(Res.string.sync_retry_upload_dialog_body, target.displayName),
-            confirmText = stringResource(Res.string.sync_retry_upload_confirm),
-            cancelText = stringResource(Res.string.sync_retry_upload_dismiss),
+            title = stringResource(
+                if (isDownload) Res.string.sync_retry_download_dialog_title
+                else Res.string.sync_retry_upload_dialog_title,
+            ),
+            body = stringResource(
+                if (isDownload) Res.string.sync_retry_download_dialog_body
+                else Res.string.sync_retry_upload_dialog_body,
+                target.displayName,
+            ),
+            confirmText = stringResource(
+                if (isDownload) Res.string.sync_retry_download_confirm
+                else Res.string.sync_retry_upload_confirm,
+            ),
+            cancelText = stringResource(
+                if (isDownload) Res.string.sync_retry_download_dismiss
+                else Res.string.sync_retry_upload_dismiss,
+            ),
             kind = FoldioDialogKind.INFO,
             cancelButtonVariant = FoldioDialogCancelVariant.GHOST,
             layout = FoldioDialogLayout.STACKED,
@@ -279,7 +304,10 @@ fun SyncScreenContent(
                 onAction(target.action)
                 pendingRetry = null
             },
-            onCancel = { pendingRetry = null },
+            onCancel = {
+                cancelAction?.let(onAction)
+                pendingRetry = null
+            },
         )
     }
 
@@ -1687,21 +1715,13 @@ private fun SyncEmptyBody(state: SyncState) {
     )
 }
 
-/**
- * UI-only holder for a pending cancel-upload confirm dialog. Carries the resolved
- * [displayName] for the dialog body and the original [action] to dispatch on
- * confirm — the VM contract stays unchanged.
- */
+/** UI-only holder for a pending cancel-upload confirm dialog. */
 private data class SyncCancelTarget(
     val displayName: String,
     val action: SyncAction.OnCancelTransfer,
 )
 
-/**
- * UI-only holder for a pending retry confirm dialog. [action] is the existing
- * retry action (upload [SyncAction.OnRetryFailed] OR download
- * [SyncAction.OnRetryDownload]) to dispatch on confirm.
- */
+/** UI-only holder for a pending retry confirm dialog (upload or download [action]). */
 private data class SyncRetryTarget(
     val displayName: String,
     val action: SyncAction,

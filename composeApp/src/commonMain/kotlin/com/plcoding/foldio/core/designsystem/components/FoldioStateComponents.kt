@@ -197,9 +197,7 @@ fun FoldioEmptyState(
     actionText: String? = null,
     onAction: (() -> Unit)? = null,
     density: EmptyStateDensity = EmptyStateDensity.SCREEN,
-    // Optional override for the bare-icon tint (no plate). Defaults to the
-    // neutral onSurfaceVariant; callers pass a semantic token (e.g. success
-    // green for an "all synced" cloud-check). Ignored when [iconPlate] is set.
+    // Tint for the bare-icon variant; ignored when iconPlate is set.
     iconTint: Color? = null,
 ) {
     val hasCta = actionText != null && onAction != null

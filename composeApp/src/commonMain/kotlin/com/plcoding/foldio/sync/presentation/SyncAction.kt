@@ -42,12 +42,7 @@ sealed interface SyncAction {
      */
     data class OnConflictClick(val fileId: String) : SyncAction
 
-    /**
-     * User tapped the × on a Conflicts-section row — one-tap, local-only discard
-     * (`ConflictRepository.discardLocal`): accept the server's version and drop
-     * the local edit. No server call, no confirm dialog. The row leaves the feed
-     * on the next `observeConflicts()` emission (ADR-017 — feed is the SoT).
-     */
+    /** × on a conflict row — one-tap local-only discard (accept server, drop local edit). */
     data class OnDiscardConflict(val fileId: String) : SyncAction
 
     /**

@@ -341,6 +341,12 @@
     <string name="sync_retry_upload_confirm">Retry upload</string>
     <string name="sync_retry_upload_dismiss">Cancel upload</string>
 
+    <!-- Retry-download confirm dialog (gates the failed-download-row tap). -->
+    <string name="sync_retry_download_dialog_title">Download failed</string>
+    <string name="sync_retry_download_dialog_body">%1$s couldn't finish downloading. Retry, or cancel this download?</string>
+    <string name="sync_retry_download_confirm">Retry download</string>
+    <string name="sync_retry_download_dismiss">Cancel download</string>
+
     <!-- Storage indicator (AC-002-070/071) -->
     <string name="storage_label">Storage</string>
     <string name="storage_used_of">%1$s of %2$s</string>

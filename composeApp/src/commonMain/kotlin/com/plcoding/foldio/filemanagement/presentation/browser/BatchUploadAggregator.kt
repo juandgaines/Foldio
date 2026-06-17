@@ -116,7 +116,6 @@ class BatchUploadAggregator {
         _state.value = BatchUploadState.fromRows(
             rows = linkedMapOf(),
             isVisible = expectedTotal > 1,
-            // A new batch clears any prior persistent-pill dismissal.
             userDismissed = false,
         )
     }
