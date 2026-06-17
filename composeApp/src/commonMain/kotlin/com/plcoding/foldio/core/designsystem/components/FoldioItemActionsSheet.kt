@@ -139,11 +139,7 @@ sealed interface ItemActionsKind {
  *   (AC-005-003). Inserted between Share and Delete in the file variant per
  *   design-cache §7 resolution. Ignored for folders (folders have no
  *   versions). Callers that don't yet wire versioning can pass a no-op.
- * @param isEditGating File-only — when true the Edit row shows a "Preparing to
- *   edit…" label and is non-tappable while the caller is download-gating this
- *   item for external editing (Files' ADR-020 affordance). Default false so
- *   Home / Recents, which route Edit into Files rather than gating in-place,
- *   render the plain "Edit" label.
+ * @param isEditGating True (ADR-020) while a download fetch is in flight for external editing; disables Edit + shows a "Preparing…" label. Default false.
  * @param onDelete Always shown (destructive tint).
  * @param onDismiss Sheet drag-to-dismiss / scrim tap.
  * @param footerText Optional muted footer line ("Modified Mar 13, 2026 ·
@@ -280,9 +276,7 @@ private fun actionsForKind(
     val downloadLabel = stringResource(Res.string.action_download)
     val availableOfflineLabel = stringResource(Res.string.action_available_offline)
     val removeOfflineLabel = stringResource(Res.string.offline_files_remove_action)
-    // ADR-020 (Files): while download-gating the item for external editing the
-    // Edit row reads "Preparing to edit <name>…" and is disabled. Off by
-    // default (Home / Recents route Edit into Files rather than gating here).
+    // ADR-020: gating label while a download fetch is in flight for external editing.
     val editLabel = if (isEditGating) {
         stringResource(Res.string.external_edit_preparing, kind.name)
     } else {

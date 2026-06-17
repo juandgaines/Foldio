@@ -1854,13 +1854,7 @@ private fun paginationFooterStateFor(
     else -> null
 }
 
-/**
- * Files' single-item context menu. Now a thin adapter over the shared
- * [FoldioItemActionsSheet] so Files, Home and Recents render identical rows +
- * behavior (the inline reimplementation had drifted — Download was gated to
- * pinned files and labels were hardcoded English literals). Maps the Files
- * [Item] to [ItemActionsKind], threading the Files-only edit-gating affordance.
- */
+/** Thin adapter — maps [Item] to [ItemActionsKind] and threads the ADR-020 edit-gating flag. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun FilesItemActionsSheet(
