@@ -349,6 +349,18 @@ internal class SyncEventDispatcher(
         withContext(dispatchers.io) {
             fileRepository.invalidateAll()
 
+            // W5' D2 Path III — catch-up reconcile. Run this BEFORE the network
+            // re-anchor: it only reads the (typically 0-3) pending update-uploads
+            // and probes each fileId against the server — it has no dependency on
+            // the re-anchored cursor, so surfacing a DeletedElsewhere conflict
+            // must not wait on (or be skipped by) a slow / failed getStatus. A
+            // 404 means another device deleted the file while we were offline —
+            // synthesize D2 proactively rather than waiting for the Worker's
+            // eventual /uploads/initiate to hit Path II. Best-effort: any
+            // per-fileId failure is logged + skipped so one bad row doesn't block
+            // the rest.
+            reconcileDeletedUploads()
+
             syncApiService.getStatus()
                 .onSuccess { status ->
                     val latest = status.latestEventId
@@ -376,16 +388,6 @@ internal class SyncEventDispatcher(
                     logger.debug(TAG, "Full-sync status fetch failed: $error")
                     _dispatcherEvents.trySend(SyncDispatcherEvent.FullSync(success = false))
                 }
-
-            // W5' D2 Path III — catch-up reconcile. After the >5min SSE replay
-            // window expires and we re-anchor on FULL_SYNC_REQUIRED, walk the
-            // (typically 0-3) pending update-uploads and check each fileId
-            // against the server. A 404 means another device deleted the file
-            // while we were offline — synthesize D2 proactively rather than
-            // waiting for the Worker's eventual /uploads/initiate to hit
-            // Path II. Best-effort: any per-fileId failure is logged + skipped
-            // so a transient hiccup on one row doesn't block the rest.
-            reconcileDeletedUploads()
 
             // Phase J — pinned-file catch-up. FULL_SYNC_REQUIRED means we were
             // disconnected past the SSE replay window, so any number of
