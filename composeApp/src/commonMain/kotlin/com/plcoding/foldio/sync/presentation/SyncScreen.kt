@@ -273,11 +273,12 @@ fun SyncScreenContent(
     pendingRetry?.let { target ->
         // The secondary "Cancel" button must actually cancel/clear the transfer
         // (not just dismiss): uploads → OnClearFailed, downloads → OnCancelDownload.
-        val isDownload = target.action is SyncAction.OnRetryDownload
-        val cancelAction = when (val a = target.action) {
-            is SyncAction.OnRetryDownload -> SyncAction.OnCancelDownload(a.fileId)
-            is SyncAction.OnRetryFailed -> SyncAction.OnClearFailed(a.uploadId)
-            else -> null
+        val retryAction = target.action
+        val isDownload = retryAction is SyncAction.OnRetryDownload
+        val cancelAction = if (retryAction is SyncAction.OnRetryDownload) {
+            SyncAction.OnCancelDownload(retryAction.fileId)
+        } else {
+            SyncAction.OnClearFailed((retryAction as SyncAction.OnRetryFailed).uploadId)
         }
         FoldioDialog(
             title = stringResource(
@@ -305,7 +306,7 @@ fun SyncScreenContent(
                 pendingRetry = null
             },
             onCancel = {
-                cancelAction?.let(onAction)
+                onAction(cancelAction)
                 pendingRetry = null
             },
         )
