@@ -362,9 +362,25 @@ internal class DownloadExportWorker(
             .setContentIntent(contentIntent)
     }
 
-    /** Promote the foreground notification to the terminal "Saved" state. */
-    private suspend fun postCompletion() =
-        trySetForeground(written = 0L, total = 0L, complete = true, completedDisplayName = displayName)
+    /**
+     * Post the terminal "Saved to Downloads" notification as an INDEPENDENT
+     * notification, NOT a foreground promotion. WorkManager cancels the
+     * foreground notification ([NOTIFICATION_ID]) the instant [doWork] returns
+     * success, so a completion shown via `setForeground` would vanish
+     * immediately — invisible on a fast export. A distinct id survives the
+     * foreground-service teardown (same shape as [postTerminalFailure]).
+     * Best-effort.
+     */
+    private fun postCompletion() {
+        ensureChannel()
+        val nm = ContextCompat.getSystemService(applicationContext, NotificationManager::class.java)
+            ?: return
+        try {
+            nm.notify(COMPLETION_NOTIFICATION_ID, completionNotification(displayName).build())
+        } catch (_: SecurityException) {
+            // POST_NOTIFICATIONS denied — the VM ack already informed the user.
+        }
+    }
 
     /**
      * Post a one-off failure notification (not a foreground promotion — the
@@ -425,5 +441,10 @@ internal class DownloadExportWorker(
         // Distinct from upload (0xF01D10) / download (0xF01D20).
         private const val NOTIFICATION_ID = 0xF01D30
         private const val FAILURE_NOTIFICATION_ID = 0xF01D31
+
+        // Independent of the foreground [NOTIFICATION_ID] so the terminal "Saved"
+        // notification survives WorkManager tearing down the foreground service
+        // on success.
+        private const val COMPLETION_NOTIFICATION_ID = 0xF01D32
     }
 }
