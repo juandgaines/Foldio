@@ -5,8 +5,8 @@ import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.Result
 import com.plcoding.foldio.core.domain.util.map
 import com.plcoding.foldio.core.logging.FoldioLogger
-import com.plcoding.foldio.downloads.domain.DownloadUrlInfo
-import com.plcoding.foldio.filemanagement.domain.FileRepository
+import com.plcoding.foldio.core.domain.FileRowRefresher
+import com.plcoding.foldio.core.domain.download.DownloadUrlInfo
 import com.plcoding.foldio.core.database.VersionDao
 import com.plcoding.foldio.core.database.VersionEntity
 import com.plcoding.foldio.versioning.data.dto.toDomain
@@ -48,7 +48,7 @@ import kotlinx.coroutines.withContext
  * first, then upsert Room on success — on failure the cache is untouched so
  * the optimistic UI flip in the ViewModel rolls back to the canonical Room
  * state (REL-004 / PERF-002). [restoreVersion] additionally signals
- * `FileRepository.refreshItem(fileId)` so the file row in the browser picks
+ * `FileRowRefresher.refreshItem(fileId)` so the file row in the browser picks
  * up the new current-version metadata in-place without waiting for the
  * server's `ITEM_UPDATED` SSE round-trip (AC-005-016).
  *
@@ -62,7 +62,7 @@ import kotlinx.coroutines.withContext
 internal class VersionRepositoryImpl(
     private val apiService: VersionsApiService,
     private val versionDao: VersionDao,
-    private val fileRepository: FileRepository,
+    private val fileRowRefresher: FileRowRefresher,
     private val applicationScope: CoroutineScope,
     private val dispatchers: DispatcherProvider,
     private val logger: FoldioLogger,
@@ -243,7 +243,7 @@ internal class VersionRepositoryImpl(
                 //    without flicker (AC-005-016, Track-1 contract).
                 //    Failures here are non-fatal — the SSE `ITEM_UPDATED`
                 //    event will reconcile.
-                runCatching { fileRepository.refreshItem(fileId) }
+                runCatching { fileRowRefresher.refreshItem(fileId) }
                     .onFailure {
                         if (it is CancellationException) throw it
                         logger.warn(
