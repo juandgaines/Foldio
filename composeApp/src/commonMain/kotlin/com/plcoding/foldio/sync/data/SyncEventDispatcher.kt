@@ -349,16 +349,7 @@ internal class SyncEventDispatcher(
         withContext(dispatchers.io) {
             fileRepository.invalidateAll()
 
-            // W5' D2 Path III — catch-up reconcile. Run this BEFORE the network
-            // re-anchor: it only reads the (typically 0-3) pending update-uploads
-            // and probes each fileId against the server — it has no dependency on
-            // the re-anchored cursor, so surfacing a DeletedElsewhere conflict
-            // must not wait on (or be skipped by) a slow / failed getStatus. A
-            // 404 means another device deleted the file while we were offline —
-            // synthesize D2 proactively rather than waiting for the Worker's
-            // eventual /uploads/initiate to hit Path II. Best-effort: any
-            // per-fileId failure is logged + skipped so one bad row doesn't block
-            // the rest.
+            // No cursor dependency — must not be gated behind a slow/failing getStatus.
             reconcileDeletedUploads()
 
             syncApiService.getStatus()
