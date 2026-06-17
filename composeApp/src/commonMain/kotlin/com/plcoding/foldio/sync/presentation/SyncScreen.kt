@@ -925,7 +925,6 @@ private fun SyncFailedItem(
         HorizontalSpacer(width = 12.dp)
         SyncRowTextColumn(
             name = row.displayName,
-            // Subtitle is the error/red "Upload failed · tap to retry" prompt.
             metadata = metadata,
             metadataColor = MaterialTheme.colorScheme.error,
             modifier = Modifier.weight(1f),
@@ -1696,7 +1695,6 @@ private fun SyncEmptyBody(state: SyncState) {
         state.hasSyncedAtLeastOnce -> EmptyCopy(
             title = stringResource(Res.string.sync_empty_synced_title),
             subtitle = stringResource(Res.string.sync_empty_synced_subtitle),
-            // Green cloud-with-check — "everything is up to date" cue.
             icon = Icons.Default.CloudDone,
             iconTint = MaterialTheme.colorScheme.extended.success,
         )
