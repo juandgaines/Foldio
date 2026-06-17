@@ -42,8 +42,8 @@ import com.plcoding.foldio.externaledit.data.IosEditEnvelopeBGTaskScheduler
 import com.plcoding.foldio.externaledit.data.IosEditEnvelopeCacheStore
 import com.plcoding.foldio.externaledit.domain.EditEnvelopeCacheStore
 import com.plcoding.foldio.core.domain.BackgroundExportScheduler
-import com.plcoding.foldio.downloads.data.IosBackgroundExportScheduler
-import com.plcoding.foldio.downloads.data.IosDownloadsFolderWriter
+import com.plcoding.foldio.externaledit.data.IosBackgroundExportScheduler
+import com.plcoding.foldio.externaledit.data.IosDownloadsFolderWriter
 import com.plcoding.foldio.externaledit.data.IosExportEngine
 import com.plcoding.foldio.externaledit.data.IosExportNotifier
 import com.plcoding.foldio.externaledit.data.IosExportUrlSession
@@ -316,6 +316,7 @@ actual val platformModule: Module = module {
             downloadsFolderWriter = get<IosDownloadsFolderWriter>(),
             notifier = get<IosExportNotifier>(),
             urlSession = get<IosExportUrlSession>().also { it.ensureSession() },
+            applicationScope = get(qualifier = ApplicationScopeQualifier),
             dispatchers = get(),
             logger = get(),
         )

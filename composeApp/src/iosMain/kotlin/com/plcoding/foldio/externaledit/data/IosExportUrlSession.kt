@@ -132,7 +132,7 @@ internal class IosExportUrlSession(
             didFinishDownloadingToURL: NSURL,
         ) {
             // MUST move the temp synchronously — iOS deletes it when this
-            // returns. Move into the engine's non-exposed export_cipher dir.
+            // returns. Move into the engine's ApplicationSupport staging dir.
             val taskId = downloadTask.taskIdentifier.toLong()
             val destPath = moveTempToCipherDir(didFinishDownloadingToURL)
             if (destPath == null) {
@@ -174,17 +174,19 @@ internal class IosExportUrlSession(
             }
         }
 
-        /** Move the URLSession temp into `Documents/export_cipher/<uuid>.bin`. Sync. */
+        /** Move the URLSession temp into `ApplicationSupport/export_cipher/<uuid>.bin`. Sync. */
         private fun moveTempToCipherDir(tempUrl: NSURL): String? {
             val manager = NSFileManager.defaultManager
-            val docs = manager.URLForDirectory(
-                directory = platform.Foundation.NSDocumentDirectory,
+            // ApplicationSupport, not Documents — the latter is surfaced to Files
+            // by UIFileSharingEnabled. Must match IosExportEngine.CIPHER_DIR.
+            val base = manager.URLForDirectory(
+                directory = platform.Foundation.NSApplicationSupportDirectory,
                 inDomain = platform.Foundation.NSUserDomainMask,
                 appropriateForURL = null,
-                create = false,
+                create = true,
                 error = null,
             )?.path ?: return null
-            val dir = "$docs/export_cipher"
+            val dir = "$base/export_cipher"
             if (!manager.fileExistsAtPath(dir)) {
                 manager.createDirectoryAtPath(dir, withIntermediateDirectories = true, attributes = null, error = null)
             }

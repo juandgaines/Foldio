@@ -21,11 +21,11 @@ import kotlinx.cinterop.convert
 import kotlinx.cinterop.usePinned
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import platform.Foundation.NSApplicationSupportDirectory
 import platform.Foundation.NSDocumentDirectory
 import platform.Foundation.NSFileManager
 import platform.Foundation.NSSearchPathDirectory
@@ -100,14 +100,15 @@ internal class IosExportEngine(
     private val downloadsFolderWriter: ExportPlaintextSink,
     private val notifier: ExportNotifications,
     private val urlSession: ExportTransfer,
+    private val applicationScope: CoroutineScope,
     private val dispatchers: DispatcherProvider,
     private val logger: FoldioLogger,
 ) {
 
-    // Process-lifetime scope for decrypt work kicked off from the URLSession
-    // delegate (which is not a coroutine context). SupervisorJob so one failed
-    // export doesn't tear down sibling decrypts.
-    private val scope = CoroutineScope(SupervisorJob() + dispatchers.io)
+    // Injected process-lifetime ApplicationScope (cancellable, test-substitutable)
+    // for decrypt work kicked off from the URLSession delegate, which is not a
+    // coroutine context. Launches dispatch onto io explicitly.
+    private val scope = applicationScope
 
     // Serialises decrypt-and-finish for a given job so a background-relaunch
     // attempt and a foreground resume scan can't both decrypt the same row.
@@ -197,7 +198,7 @@ internal class IosExportEngine(
     fun onProgress(taskId: Long, written: Long, total: Long) {
         if (total <= 0L) return
         val percent = ((written.toFloat() / total.toFloat()) * 100f).toInt().coerceIn(0, 100)
-        scope.launch {
+        scope.launch(dispatchers.io) {
             val row = exportJobDao.byTaskId(taskId) ?: return@launch
             notifier.postProgress(row.jobId, row.displayName, percent)
         }
@@ -209,7 +210,7 @@ internal class IosExportEngine(
      * returns), so here we only persist AWAITING_DECRYPT and kick the decrypt.
      */
     fun onBytesLanded(taskId: Long, cipherPath: String) {
-        scope.launch {
+        scope.launch(dispatchers.io) {
             val row = exportJobDao.byTaskId(taskId)
             if (row == null) {
                 logger.warn(tag = TAG, message = "export: no row for finished task=$taskId — orphan; cleaning cipher")
@@ -230,7 +231,7 @@ internal class IosExportEngine(
      * mark the row FAILED.
      */
     fun onTransferError(taskId: Long, recoverable: Boolean, reason: String) {
-        scope.launch {
+        scope.launch(dispatchers.io) {
             val row = exportJobDao.byTaskId(taskId) ?: return@launch
             if (recoverable) {
                 logger.info(
@@ -446,7 +447,7 @@ internal class IosExportEngine(
     )
 
     /**
-     * Copies the cached cipher `.bin` at [cachePath] into the non-exposed export
+     * Copies the cached cipher `.bin` at [cachePath] into the export staging
      * dir as `<jobId>.bin`, streaming in [COPY_CHUNK] windows so a large cached
      * file never loads whole. Returns the staged path, or null on I/O failure
      * (caller falls back to the network path). The staged copy is safely
@@ -482,8 +483,11 @@ internal class IosExportEngine(
     }
 
     private fun ensureCipherDir(): String {
-        val docs = directoryPath(NSDocumentDirectory)
-        val dir = "$docs/$CIPHER_DIR"
+        // ApplicationSupport, NOT Documents — Documents is surfaced to the Files
+        // app by this app's UIFileSharingEnabled, and durable (unlike Caches) so
+        // the ciphertext survives a force-quit between bytes-land and decrypt.
+        val base = directoryPath(NSApplicationSupportDirectory)
+        val dir = "$base/$CIPHER_DIR"
         val manager = NSFileManager.defaultManager
         if (!manager.fileExistsAtPath(dir)) {
             manager.createDirectoryAtPath(dir, withIntermediateDirectories = true, attributes = null, error = null)
@@ -556,10 +560,10 @@ internal class IosExportEngine(
     private companion object {
         const val TAG = "ExportEngine"
 
-        // Non-exposed encrypted-temp dir — NOT under Downloads/ (which Files
-        // shows). NSDocumentDirectory (not NSTemporaryDirectory) per
-        // feedback_persistent_temp_store_for_workers: a force-quit between
-        // bytes-land and decrypt must NOT lose the ciphertext.
+        // Encrypted-temp dir under ApplicationSupport: not surfaced by the app's
+        // file sharing (unlike Documents) and durable (unlike Caches) so a
+        // force-quit between bytes-land and decrypt can't lose the ciphertext
+        // (feedback_persistent_temp_store_for_workers).
         const val CIPHER_DIR = "export_cipher"
 
         // Persistent download cache dir — mirrors IosFileDownloadCacheStore.

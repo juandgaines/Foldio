@@ -1,7 +1,6 @@
-package com.plcoding.foldio.downloads.data
+package com.plcoding.foldio.externaledit.data
 
 import com.plcoding.foldio.core.domain.BackgroundExportScheduler
-import com.plcoding.foldio.externaledit.data.IosExportEngine
 
 /**
  * iOS [BackgroundExportScheduler] (#298) — the real implementation, replacing
@@ -17,10 +16,9 @@ import com.plcoding.foldio.externaledit.data.IosExportEngine
  * `Documents/Downloads/` (Files → On My iPhone → Foldio → Downloads), then posts
  * a `UNUserNotificationCenter` completion notification.
  *
- * Lives in `downloads.data` alongside its Android sibling
- * [AndroidBackgroundExportScheduler] and the [DownloadsFolderWriter] — the #340
- * boundary keeps the export scheduler/writer in `downloads` and the interface
- * in `core.domain`. Thin: all state + crypto + file I/O live in the engine.
+ * Co-located with the rest of the iOS export pipeline in `externaledit.data`
+ * (the interface it binds is in `core.domain`) so there is no cross-feature
+ * concrete edge. Thin: all state + crypto + file I/O live in the engine.
  */
 internal class IosBackgroundExportScheduler(
     private val engine: IosExportEngine,

@@ -27,8 +27,11 @@ interface ExportJobDao {
      * URLSession delegate uses this to resolve which export a finished /
      * failed download task belongs to — the only join key that survives an
      * out-of-process completion that relaunched the app.
+     *
+     * Excludes the `-1` sentinel so a cache-hit row (which stays `-1` forever)
+     * or a network row not yet assigned its task id can't be matched in error.
      */
-    @Query("SELECT * FROM export_jobs WHERE urlSessionTaskId = :taskId LIMIT 1")
+    @Query("SELECT * FROM export_jobs WHERE urlSessionTaskId = :taskId AND urlSessionTaskId != -1 LIMIT 1")
     suspend fun byTaskId(taskId: Long): ExportJobEntity?
 
     /**

@@ -1,9 +1,9 @@
 package com.plcoding.foldio.externaledit.data
 
+import com.plcoding.foldio.auth.di.ApplicationScopeQualifier
 import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
 import com.plcoding.foldio.core.logging.FoldioLogger
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import org.koin.mp.KoinPlatformTools
 
@@ -32,8 +32,6 @@ import org.koin.mp.KoinPlatformTools
 
 private const val BRIDGE_TAG = "ExportBridge"
 
-private val bridgeScope = CoroutineScope(SupervisorJob())
-
 /**
  * Adopt a relaunch's background-URLSession events. Returns `true` if the
  * [identifier] is ours (the caller may still call the handler later via the
@@ -61,7 +59,9 @@ fun resumeExports() {
     val koin = KoinPlatformTools.defaultContext().getOrNull() ?: return
     val engine = koin.get<IosExportEngine>()
     val dispatchers = koin.get<DispatcherProvider>()
-    bridgeScope.launch(dispatchers.io) {
+    // Owned, cancellable application scope from Koin — never a floating GlobalScope.
+    val scope = koin.get<CoroutineScope>(qualifier = ApplicationScopeQualifier)
+    scope.launch(dispatchers.io) {
         engine.resumeInterrupted()
     }
 }

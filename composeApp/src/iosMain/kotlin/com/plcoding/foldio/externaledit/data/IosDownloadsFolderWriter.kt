@@ -1,8 +1,7 @@
-package com.plcoding.foldio.downloads.data
+package com.plcoding.foldio.externaledit.data
 
 import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
 import com.plcoding.foldio.core.logging.FoldioLogger
-import com.plcoding.foldio.externaledit.data.ExportPlaintextSink
 import kotlinx.cinterop.CPointer
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.addressOf
@@ -29,10 +28,11 @@ import platform.posix.size_t
  * under **On My iPhone → Foldio → Downloads** (requires `UIFileSharingEnabled`
  * + `LSSupportsOpeningDocumentsInPlace` in `Info.plist`).
  *
- * iOS receiver analog of Android's [DownloadsFolderWriter] (MediaStore →
- * `Download/Foldio/`); lives in `downloads.data` alongside it. Holds ONLY
- * finished plaintext — the encrypted ciphertext temp lives under a NON-exposed
- * `export_cipher/` dir and is wiped after decrypt.
+ * iOS receiver analog of Android's `DownloadsFolderWriter` (MediaStore →
+ * `Download/Foldio/`); co-located with `IosExportEngine` in `externaledit.data`
+ * (its only consumer). Holds ONLY finished plaintext — the encrypted ciphertext
+ * temp lives under the ApplicationSupport `export_cipher/` dir (not Files-exposed)
+ * and is wiped after decrypt.
  *
  * ## Streaming (#298 OOM bound)
  *

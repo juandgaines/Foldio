@@ -18,6 +18,7 @@ import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
 import com.plcoding.foldio.auth.test.FakeMasterKeyStore
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
@@ -176,6 +177,7 @@ class IosExportEngineTest {
         downloadsFolderWriter = sink,
         notifier = notifier,
         urlSession = transfer,
+        applicationScope = CoroutineScope(Dispatchers.Unconfined),
         dispatchers = ImmediateDispatchers,
         logger = NoopLogger,
     )
@@ -199,7 +201,8 @@ class IosExportEngineTest {
         val rows = mutableMapOf<String, ExportJobEntity>()
         override suspend fun upsert(entity: ExportJobEntity) { rows[entity.jobId] = entity }
         override suspend fun byJobId(jobId: String) = rows[jobId]
-        override suspend fun byTaskId(taskId: Long) = rows.values.firstOrNull { it.urlSessionTaskId == taskId }
+        override suspend fun byTaskId(taskId: Long) =
+            rows.values.firstOrNull { it.urlSessionTaskId == taskId && it.urlSessionTaskId != -1L }
         override suspend fun pending() = rows.values
             .filter { it.state == ExportJobState.AWAITING_DECRYPT.name || it.state == ExportJobState.AWAITING_BYTES.name }
             .sortedBy { it.createdAt }
