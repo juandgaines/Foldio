@@ -14,7 +14,7 @@ import com.plcoding.foldio.core.database.VersionEntity
 import com.plcoding.foldio.downloads.domain.BackgroundDownloadScheduler
 import com.plcoding.foldio.downloads.domain.DownloadCacheStore
 import com.plcoding.foldio.downloads.domain.DownloadState
-import com.plcoding.foldio.downloads.domain.DownloadUrlInfo
+import com.plcoding.foldio.core.domain.download.DownloadUrlInfo
 import com.plcoding.foldio.externaledit.data.NoopEditEnvelopeCacheStore
 import com.plcoding.foldio.externaledit.data.NoopEditEnvelopeDao
 import io.ktor.client.HttpClient

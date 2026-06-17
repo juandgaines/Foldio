@@ -7,7 +7,7 @@ import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.Result
 import com.plcoding.foldio.downloads.domain.BackgroundDownloadScheduler
 import com.plcoding.foldio.downloads.domain.DownloadCacheStore
-import com.plcoding.foldio.downloads.domain.DownloadUrlInfo
+import com.plcoding.foldio.core.domain.download.DownloadUrlInfo
 import io.ktor.client.HttpClient
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow

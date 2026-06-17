@@ -1,6 +1,6 @@
 package com.plcoding.foldio.downloads.data.dto
 
-import com.plcoding.foldio.downloads.domain.DownloadUrlInfo
+import com.plcoding.foldio.core.domain.download.DownloadUrlInfo
 import kotlinx.serialization.Serializable
 import kotlin.time.Instant
 

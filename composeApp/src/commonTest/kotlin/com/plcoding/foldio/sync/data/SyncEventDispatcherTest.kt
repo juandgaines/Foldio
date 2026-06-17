@@ -656,7 +656,7 @@ internal object NoOpVersionRepository : com.plcoding.foldio.versioning.domain.Ve
     override suspend fun getCachedVersions(fileId: String): List<com.plcoding.foldio.versioning.domain.Version> = emptyList()
     override suspend fun refreshVersions(fileId: String): com.plcoding.foldio.core.domain.util.Result<Unit, com.plcoding.foldio.core.domain.util.DataError> = Result.Success(Unit)
     override suspend fun onItemUpdated(fileId: String) = Unit
-    override suspend fun getDownloadUrl(fileId: String, versionId: String): com.plcoding.foldio.core.domain.util.Result<com.plcoding.foldio.downloads.domain.DownloadUrlInfo, com.plcoding.foldio.core.domain.util.DataError> =
+    override suspend fun getDownloadUrl(fileId: String, versionId: String): com.plcoding.foldio.core.domain.util.Result<com.plcoding.foldio.core.domain.download.DownloadUrlInfo, com.plcoding.foldio.core.domain.util.DataError> =
         Result.Failure(com.plcoding.foldio.core.domain.util.DataError.Remote.UNKNOWN)
     override suspend fun restoreVersion(fileId: String, versionId: String): com.plcoding.foldio.core.domain.util.Result<Unit, com.plcoding.foldio.core.domain.util.DataError> = Result.Success(Unit)
     override suspend fun setPinned(fileId: String, versionId: String, pinned: Boolean): com.plcoding.foldio.core.domain.util.Result<Unit, com.plcoding.foldio.core.domain.util.DataError> = Result.Success(Unit)

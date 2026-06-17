@@ -473,7 +473,7 @@ internal class FakeVersionRepository(
     override suspend fun getDownloadUrl(
         fileId: String,
         versionId: String,
-    ): Result<com.plcoding.foldio.downloads.domain.DownloadUrlInfo, DataError> =
+    ): Result<com.plcoding.foldio.core.domain.download.DownloadUrlInfo, DataError> =
         Result.Failure(DataError.Local.UNKNOWN)
 
     override suspend fun restoreVersion(

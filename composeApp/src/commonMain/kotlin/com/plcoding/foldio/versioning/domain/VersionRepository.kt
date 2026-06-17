@@ -2,7 +2,7 @@ package com.plcoding.foldio.versioning.domain
 
 import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.Result
-import com.plcoding.foldio.downloads.domain.DownloadUrlInfo
+import com.plcoding.foldio.core.domain.download.DownloadUrlInfo
 import kotlinx.coroutines.flow.Flow
 
 /**
@@ -74,7 +74,7 @@ interface VersionRepository {
      * (AC-005-014, DUR-003), no intermediate versions are removed.
      *
      * On success the impl re-fetches the version list AND signals
-     * `FileRepository.refreshItem(fileId)` via the SSE event dispatcher path
+     * `FileRowRefresher.refreshItem(fileId)` via the SSE event dispatcher path
      * so the file row in the browser updates its metadata in-place
      * (AC-005-016).
      */
