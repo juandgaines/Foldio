@@ -15,11 +15,11 @@ import com.plcoding.foldio.upload.domain.UploadRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -73,7 +73,7 @@ class GlobalBatchUploadSheetViewModel(
      * intent flag to keep showing "Sync complete" until the × is tapped. Cleared
      * automatically when new activity arrives (a fresh transfer re-opens the pill).
      */
-    private var userDismissed = false
+    private val userDismissed = MutableStateFlow(false)
 
     /** Tracks whether activity was non-empty on the previous combine tick. */
     private var hadActivity = false
@@ -92,10 +92,10 @@ class GlobalBatchUploadSheetViewModel(
                 .catch { emit(emptyList()) },
             downloadRepository.observeRefreshing()
                 .catch { emit(emptyList()) },
-        ) { uploads, downloads, refreshing ->
-            toPillState(uploads, downloads, refreshing)
+            userDismissed,
+        ) { uploads, downloads, refreshing, dismissed ->
+            applyDismissalIntent(toPillState(uploads, downloads, refreshing), dismissed)
         }
-            .map { applyDismissalIntent(it) }
             .stateIn(
                 scope = viewModelScope,
                 started = SharingStarted.WhileSubscribed(SUBSCRIPTION_TIMEOUT_MS),
@@ -175,19 +175,24 @@ class GlobalBatchUploadSheetViewModel(
      *  - when everything finishes cleanly (no active/queued/failed) the pill shows
      *    [GlobalSyncPillState.complete] until dismissed — UNLESS already dismissed.
      */
-    private fun applyDismissalIntent(pill: GlobalSyncPillState): GlobalSyncPillState {
+    private fun applyDismissalIntent(
+        pill: GlobalSyncPillState,
+        dismissed: Boolean,
+    ): GlobalSyncPillState {
         val hasLiveWork =
             pill.activeCount > 0 || pill.queuedCount > 0 || pill.failedCount > 0
-        if (hasLiveWork && !hadActivity) {
-            // Transitioned idle → busy: a new transfer started, so any prior
-            // "complete" dismissal no longer applies.
-            userDismissed = false
+        // Idle → busy: a fresh transfer arrived after a dismissal, so re-open the
+        // pill. Writing back makes the reset stick on later ticks; it converges —
+        // next tick hadActivity is true so this branch can't re-fire.
+        if (hasLiveWork && !hadActivity && dismissed) {
+            userDismissed.value = false
         }
+        val effectiveDismissed = if (hasLiveWork && !hadActivity) false else dismissed
         // Show "Sync complete" only after we have actually seen work go through and
         // it has now drained to nothing — not on a cold idle launch.
         val justCompleted = !hasLiveWork && hadActivity
         hadActivity = hasLiveWork
-        return pill.copy(complete = justCompleted, userDismissed = userDismissed)
+        return pill.copy(complete = justCompleted, userDismissed = effectiveDismissed)
     }
 
     /**
@@ -204,13 +209,13 @@ class GlobalBatchUploadSheetViewModel(
             } catch (_: Throwable) {
                 // Best-effort, matches UploadRepository.cancelAllUploads KDoc.
             }
-            userDismissed = true
+            userDismissed.value = true
         }
     }
 
     /** Dismiss the persistent pill (UI-only; in-flight transfers keep running). */
     fun onDismiss() {
-        userDismissed = true
+        userDismissed.value = true
     }
 
     /**
