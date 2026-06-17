@@ -1,4 +1,4 @@
-package com.plcoding.foldio.externaledit.domain
+package com.plcoding.foldio.downloads.data
 
 import android.content.ContentValues
 import android.content.Context
@@ -7,8 +7,8 @@ import android.os.Environment
 import android.provider.MediaStore
 
 /**
- * Creates destination entries in the device's public Downloads collection so
- * [AndroidExternalEditor.download] can place decrypted exports DIRECTLY into
+ * Creates destination entries in the device's public Downloads collection so the
+ * export Worker can place decrypted exports DIRECTLY into
  * `Download/Foldio/` — Google-Drive style — instead of popping a SAF "Save as"
  * picker (#298).
  *

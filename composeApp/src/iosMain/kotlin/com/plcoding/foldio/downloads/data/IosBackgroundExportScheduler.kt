@@ -1,7 +1,7 @@
-package com.plcoding.foldio.externaledit.data
+package com.plcoding.foldio.downloads.data
 
+import com.plcoding.foldio.core.domain.BackgroundExportScheduler
 import com.plcoding.foldio.core.logging.FoldioLogger
-import com.plcoding.foldio.externaledit.domain.BackgroundExportScheduler
 
 /**
  * iOS [BackgroundExportScheduler] no-op (#298). iOS has no public Downloads

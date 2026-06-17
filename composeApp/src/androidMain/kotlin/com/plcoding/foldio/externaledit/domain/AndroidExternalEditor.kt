@@ -6,9 +6,9 @@ import android.net.Uri
 import android.provider.DocumentsContract
 import android.webkit.MimeTypeMap
 import com.plcoding.foldio.auth.platform.BiometricActivityHolder
+import com.plcoding.foldio.core.domain.BackgroundExportScheduler
 import com.plcoding.foldio.core.logging.FoldioLogger
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineScope
 
 /**
  * Android [ExternalEditor] impl (ADR-020 + W5' preview pivot). Three launches
@@ -40,7 +40,6 @@ internal class AndroidExternalEditor(
     private val context: Context,
     private val activityHolder: BiometricActivityHolder,
     private val backgroundExportScheduler: BackgroundExportScheduler,
-    private val applicationScope: CoroutineScope,
     private val logger: FoldioLogger,
 ) : ExternalEditor {
 

@@ -18,12 +18,11 @@ import com.plcoding.foldio.core.database.DownloadDao
 import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
 import com.plcoding.foldio.core.domain.crypto.DecryptionException
 import com.plcoding.foldio.core.domain.crypto.FileDecryptor
+import com.plcoding.foldio.core.domain.crypto.MasterKeyStore
 import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.Result as DomainResult
 import com.plcoding.foldio.core.logging.FoldioLogger
 import com.plcoding.foldio.downloads.domain.DownloadState
-import com.plcoding.foldio.externaledit.domain.DownloadsFolderWriter
-import com.plcoding.foldio.upload.data.WorkerMasterKeyProvider
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
@@ -67,7 +66,7 @@ import java.util.UUID
  * with `KoinComponent.by inject()` because [CoroutineWorker] requires a
  * `(Context, WorkerParameters)` constructor.
  *
- * Reads the master key from [WorkerMasterKeyProvider] (ADR-011 Worker slot — the
+ * Reads the master key from the [MasterKeyStore] Worker slot (ADR-011 — the
  * foreground [com.plcoding.foldio.core.domain.crypto.MasterKeyVault] is empty in
  * a Worker after process death). A `null` key is a permanent failure: the user
  * is logged out or the device has not unlocked since boot.
@@ -81,7 +80,7 @@ internal class DownloadExportWorker(
     params: WorkerParameters,
 ) : CoroutineWorker(appContext, params), KoinComponent {
 
-    private val workerMasterKeyProvider: WorkerMasterKeyProvider by inject()
+    private val masterKeyStore: MasterKeyStore by inject()
     private val apiService: DownloadApiService by inject()
     private val fileDecryptor: FileDecryptor by inject()
     private val downloadDao: DownloadDao by inject()
@@ -102,7 +101,7 @@ internal class DownloadExportWorker(
 
         // null key ⇒ logged out / pre-first-unlock ⇒ permanent failure. No
         // notification spam: retrying without a key would never succeed.
-        val masterKey = workerMasterKeyProvider.unwrapWorkerKey()
+        val masterKey = masterKeyStore.unwrapWorkerKey()
             ?: run {
                 logger.warn(
                     tag = TAG,
@@ -600,9 +599,7 @@ internal class DownloadExportWorker(
         // deleted in doWork's finally.
         private const val TEMP_DIR_NAME = "export_cipher"
 
-        // Must match AndroidFileDownloadCacheStore.DIR_NAME — the worker reads
-        // the persistent cache .bin directly on a cache hit (path, not bytes).
-        private const val CACHE_DIR_NAME = "download_cipher_cache"
+        private const val CACHE_DIR_NAME = AndroidFileDownloadCacheStore.DIR_NAME
 
         // Distinct channel from upload ("upload_progress") / download
         // ("download_progress") so users control the export notification

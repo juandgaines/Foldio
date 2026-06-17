@@ -1,4 +1,4 @@
-package com.plcoding.foldio.externaledit.domain
+package com.plcoding.foldio.core.domain
 
 /**
  * Schedules the platform background runner that exports a decrypted file copy to

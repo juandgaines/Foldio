@@ -23,7 +23,6 @@ import com.plcoding.foldio.downloads.domain.DownloadCacheStore
 import com.plcoding.foldio.externaledit.data.FakeDownloadCacheStore
 import com.plcoding.foldio.externaledit.data.FakeDownloadDao
 import com.plcoding.foldio.externaledit.data.RecordingFileDecryptor
-import com.plcoding.foldio.externaledit.domain.DownloadsFolderWriter
 import com.plcoding.foldio.core.domain.download.DownloadUrlInfo
 import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.Result as DomainResult

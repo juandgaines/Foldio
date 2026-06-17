@@ -1,4 +1,4 @@
-package com.plcoding.foldio.externaledit.data
+package com.plcoding.foldio.downloads.data
 
 import android.content.Context
 import androidx.work.BackoffPolicy
@@ -8,9 +8,8 @@ import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.workDataOf
+import com.plcoding.foldio.core.domain.BackgroundExportScheduler
 import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
-import com.plcoding.foldio.downloads.data.DownloadExportWorker
-import com.plcoding.foldio.externaledit.domain.BackgroundExportScheduler
 import com.plcoding.foldio.sync.domain.SyncPreferences
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext

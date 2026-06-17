@@ -41,8 +41,8 @@ import com.plcoding.foldio.downloads.domain.DownloadCacheStore
 import com.plcoding.foldio.externaledit.data.IosEditEnvelopeBGTaskScheduler
 import com.plcoding.foldio.externaledit.data.IosEditEnvelopeCacheStore
 import com.plcoding.foldio.externaledit.domain.EditEnvelopeCacheStore
-import com.plcoding.foldio.externaledit.data.IosBackgroundExportScheduler
-import com.plcoding.foldio.externaledit.domain.BackgroundExportScheduler
+import com.plcoding.foldio.core.domain.BackgroundExportScheduler
+import com.plcoding.foldio.downloads.data.IosBackgroundExportScheduler
 import com.plcoding.foldio.externaledit.domain.ExternalEditor
 import com.plcoding.foldio.externaledit.domain.IosExternalEditor
 import com.plcoding.foldio.upload.domain.BackgroundUploadScheduler

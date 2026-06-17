@@ -44,9 +44,10 @@ import com.plcoding.foldio.downloads.domain.BackgroundDownloadScheduler
 import com.plcoding.foldio.downloads.domain.BackgroundRefreshScheduler
 import com.plcoding.foldio.downloads.domain.OpenEditGuard
 import com.plcoding.foldio.downloads.domain.DownloadCacheStore
-import com.plcoding.foldio.externaledit.data.AndroidBackgroundExportScheduler
+import com.plcoding.foldio.core.domain.BackgroundExportScheduler
+import com.plcoding.foldio.downloads.data.AndroidBackgroundExportScheduler
+import com.plcoding.foldio.downloads.data.DownloadsFolderWriter
 import com.plcoding.foldio.externaledit.data.AndroidEditEnvelopeCacheStore
-import com.plcoding.foldio.externaledit.domain.BackgroundExportScheduler
 import com.plcoding.foldio.externaledit.domain.EditEnvelopeCacheStore
 import com.plcoding.foldio.externaledit.data.EditEnvelopeSweeperScheduler
 import com.plcoding.foldio.externaledit.data.EditTempStore
@@ -315,7 +316,7 @@ actual val platformModule: Module = module {
     // editor — owns the DownloadsFolderWriter now (it does the MediaStore write
     // on its own thread, surviving app-kill). The writer is process-scoped (no
     // Activity reference).
-    single { com.plcoding.foldio.externaledit.domain.DownloadsFolderWriter(androidContext()) }
+    single { DownloadsFolderWriter(androidContext()) }
     single<BackgroundExportScheduler> {
         AndroidBackgroundExportScheduler(
             context = androidContext(),
@@ -328,7 +329,6 @@ actual val platformModule: Module = module {
             context = androidContext(),
             activityHolder = get<BiometricActivityHolder>(),
             backgroundExportScheduler = get(),
-            applicationScope = get(qualifier = ApplicationScopeQualifier),
             logger = get(),
         )
     }
