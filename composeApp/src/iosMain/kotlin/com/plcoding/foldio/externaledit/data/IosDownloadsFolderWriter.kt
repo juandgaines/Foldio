@@ -25,27 +25,13 @@ import platform.posix.rename
 import platform.posix.size_t
 
 /**
- * Writes the FINISHED plaintext of a #298 export into the app's
- * `NSDocumentDirectory/Downloads/` folder so it appears in the iOS Files app
- * under **On My iPhone → Foldio → Downloads** (requires `UIFileSharingEnabled`
- * + `LSSupportsOpeningDocumentsInPlace` in `Info.plist`).
- *
- * iOS receiver analog of Android's `DownloadsFolderWriter` (MediaStore →
- * `Download/Foldio/`); co-located with `IosExportEngine` in `externaledit.data`
- * (its only consumer). Holds ONLY finished plaintext — the encrypted ciphertext
- * temp lives under the ApplicationSupport `export_cipher/` dir (not Files-exposed)
- * and is wiped after decrypt.
- *
- * ## Streaming (#298 OOM bound)
- *
- * Plaintext is written chunk-by-chunk through [writeStreaming]: the decrypt
- * loop feeds one chunk at a time into the open `.partial` file, so a multi-GB
- * export never allocates the whole plaintext in RAM. Atomic publish — bytes go
- * to a `.<uuid>.partial` sibling, fsync'd via `fclose`, then POSIX-`rename`d to
- * the final name — so a crash / jetsam mid-write never leaves a truncated file.
- *
- * Collision handling mirrors the "Keep both" idiom: a name clash de-duplicates
- * to `name (1).ext`. NEVER logs plaintext bytes — only sizes and the file name.
+ * Writes the FINISHED plaintext of a #298 export into `Documents/Downloads/` so it
+ * appears in Files → On My iPhone → Foldio → Downloads (needs `UIFileSharingEnabled`
+ * + `LSSupportsOpeningDocumentsInPlace`). iOS analog of Android's DownloadsFolderWriter;
+ * holds only finished plaintext (the ciphertext temp lives under ApplicationSupport,
+ * not Files-exposed). [writeStreaming] writes chunk-by-chunk to a `.partial` sibling,
+ * fsyncs via `fclose`, then atomically renames — bounded RAM + no truncated file on a
+ * mid-write crash. A name clash de-duplicates to `name (1).ext`. Never logs plaintext.
  */
 @OptIn(ExperimentalForeignApi::class)
 internal class IosDownloadsFolderWriter(

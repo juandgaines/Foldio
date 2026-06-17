@@ -25,35 +25,15 @@ import org.koin.mp.KoinPlatformTools
 private const val DELEGATE_TAG = "ExportUrlSession"
 
 /**
- * Owns the singleton background `NSURLSession` for the #298 Files-Downloads
- * export and starts download tasks on it. The session is configured
- * `background(withIdentifier:)` so transfers run OUT OF PROCESS — they survive
- * app suspension / termination and relaunch the app on completion.
- *
- * ## The canonical background-session contract
- *
- *  - **EAGER recreation at launch.** Apple requires the SAME-identifier session
- *    to be recreated as soon as the app launches (foreground OR background
- *    relaunch), BEFORE any completion can be delivered. We recreate it in the
- *    engine's Koin construction (`createdAtStart`) so the delegate is wired
- *    before iOS delivers `urlSession:downloadTask:didFinishDownloadingTo:`.
- *  - **`sessionSendsLaunchEvents = true`** so finishing while terminated
- *    relaunches the app into the background.
- *  - **`isDiscretionary = false`** so the OS doesn't defer a user-initiated
- *    "Download" indefinitely.
- *  - **The stored Swift completion handler.** When iOS relaunches us in the
- *    background for a finished transfer it passes a completion handler via
- *    `application(_:handleEventsForBackgroundURLSession:completionHandler:)`.
- *    We stash it ([setPendingCompletionHandler]) and invoke it on the main
- *    queue from `urlSessionDidFinishEventsForBackgroundURLSession` — the signal
- *    that all enqueued delegate messages have been delivered.
- *
- * ## Delegate → engine, lazily
- *
- * The delegate ([Delegate]) forwards callbacks to [IosExportEngine], resolved
- * LAZILY from Koin on first use rather than constructor-injected — the engine
- * depends on this session, so a constructor edge both ways would be a Koin
- * cycle. By the time any delegate callback fires the graph is fully built.
+ * Owns the singleton background NSURLSession for the #298 Files-Downloads export
+ * (`background(withIdentifier:)`, `sessionSendsLaunchEvents = true`,
+ * `discretionary = false`) so transfers run OUT OF PROCESS — surviving suspension /
+ * termination and relaunching the app on completion. Apple requires the
+ * same-identifier session be recreated eagerly at launch before any completion is
+ * delivered (done in the engine's `createdAtStart` construction); the stashed Swift
+ * completion handler is invoked once all queued delegate events drain. The delegate
+ * forwards callbacks to [IosExportEngine], resolved LAZILY from Koin (the engine
+ * depends on this session, so constructor-injecting both ways would be a cycle).
  */
 @OptIn(ExperimentalForeignApi::class)
 internal class IosExportUrlSession(

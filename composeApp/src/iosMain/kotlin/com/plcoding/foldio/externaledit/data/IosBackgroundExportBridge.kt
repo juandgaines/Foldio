@@ -8,26 +8,12 @@ import kotlinx.coroutines.launch
 import org.koin.mp.KoinPlatformTools
 
 /**
- * Swift → Kotlin entry points for the #298 background-URLSession export, called
- * from `iosApp/iosApp/iOSApp.swift` (its AppDelegate). Top-level functions so
- * Swift gets a flat `IosBackgroundExportBridgeKt.handleEvents(...)` surface
- * (mirrors `handleDownloadBackgroundTask` / `handleUploadBackgroundTask`).
- *
- * Two responsibilities:
- *
- *  1. [handleEvents] — wired to
- *     `application(_:handleEventsForBackgroundURLSession:completionHandler:)`.
- *     iOS calls this when it relaunches us (possibly into the background) to
- *     deliver finished background-download events. We must:
- *       - verify the identifier is OURS (ignore other sessions' events),
- *       - EAGERLY recreate the same-identifier session so its delegate is wired
- *         before iOS delivers the queued `didFinishDownloadingTo` callbacks,
- *       - stash the [completionHandler] so the delegate's
- *         `urlSessionDidFinishEventsForBackgroundURLSession` can invoke it.
- *
- *  2. [resumeExports] — wired to app-becoming-active (foreground). Finishes
- *     exports the background relaunch couldn't (AWAITING_DECRYPT decrypt + write,
- *     AWAITING_BYTES re-enqueue) — the decrypt-resume-on-foreground mechanism.
+ * Swift → Kotlin entry points for the #298 background-URLSession export, called from
+ * iOSApp.swift's AppDelegate (flat `IosBackgroundExportBridgeKt.*` surface):
+ * [handleEvents] adopts a relaunch's background-download events (verify our identifier,
+ * eagerly recreate the same-identifier session so its delegate is wired before iOS
+ * delivers the queued callbacks, stash the completion handler); [resumeExports] finishes
+ * interrupted exports on foreground.
  */
 
 private const val BRIDGE_TAG = "ExportBridge"

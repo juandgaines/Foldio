@@ -46,48 +46,20 @@ import platform.posix.size_t
 import kotlin.time.Clock
 
 /**
- * Brain of the #298 background-URLSession Files-Downloads export. Owns the
- * durable [ExportJobEntity] state machine and the decrypt-and-write step; the
- * [IosExportUrlSession] delegate forwards raw URLSession callbacks here, the
- * [com.plcoding.foldio.downloads.data.IosBackgroundExportScheduler] starts new
- * exports through here, and the foreground resume scan ([resumeInterrupted])
- * drains rows the background relaunch couldn't finish.
+ * Brain of the #298 background-URLSession Files-Downloads export: owns the durable
+ * [ExportJobEntity] state machine + the decrypt-and-write step. [IosExportUrlSession]
+ * forwards URLSession callbacks here; [resumeInterrupted] drains rows a background
+ * relaunch couldn't finish.
  *
- * ## Why a single process-wide engine
- *
- * A background `NSURLSession` (configured `background(withIdentifier:)`) can
- * complete while the app is suspended / terminated and relaunch the app. The
- * relaunched process recreates the SAME-identifier session, whose delegate is
- * THIS engine — so the engine must be a process singleton with no caller-supplied
- * state (everything it needs comes from the durable row keyed by the OS task id).
- *
- * ## Decrypt happens here, not in the delegate
- *
- * The URLSession delegate's `didFinishDownloadingTo` MUST move the temp file
- * synchronously before it returns (the OS deletes the temp afterwards). Decrypt
- * is CPU-bound (AES-256-GCM, up to the 30s background-relaunch budget) and
- * suspendable, so the delegate only moves bytes + flips the row to
- * AWAITING_DECRYPT, then kicks [decryptAndFinish] on a background scope. If that
- * can't finish within the budget, the row stays AWAITING_DECRYPT and the next
- * foreground launch finishes it.
- *
- * ## Memory bound (#298 OOM fix, parity with DownloadExportWorker)
- *
- * Decrypt is streamed: [FileDecryptor.decryptStream] reads the staged cipher
- * file chunk-by-chunk and writes each plaintext chunk straight into the
- * Downloads sink, so a multi-GB export never allocates the whole ciphertext or
- * plaintext in RAM. The cache-hit path copies the cached `.bin` into the staged
- * cipher temp in chunks too — never a whole-buffer `DownloadCacheStore.read()`.
- *
- * ## Crypto
- *
- * Reuses [FileDecryptor.decryptStream] with the ADR-011 worker key from
- * [MasterKeyStore.unwrapWorkerKey] (the foreground vault is empty after process
- * death). No crypto is re-implemented. A null worker key (logged out) leaves the
- * row AWAITING_DECRYPT for a later authenticated foreground attempt rather than
- * failing it.
- *
- * NEVER logs plaintext — only sizes / names / states.
+ * Must be a process-wide singleton with no caller state: a background NSURLSession can
+ * finish while the app is dead and relaunch it, recreating the same-identifier session
+ * whose delegate is this engine — everything comes from the row keyed by the OS task id.
+ * The delegate only moves the temp synchronously (the OS deletes it on return) + flips to
+ * AWAITING_DECRYPT; the CPU-bound, suspendable decrypt runs here via
+ * [FileDecryptor.decryptStream] (streamed, so a multi-GB export never buffers whole) with
+ * the ADR-011 worker key ([MasterKeyStore.unwrapWorkerKey] — the foreground vault is empty
+ * after process death; a null key leaves the row AWAITING_DECRYPT for a later attempt).
+ * Never logs plaintext.
  */
 @OptIn(ExperimentalForeignApi::class)
 internal class IosExportEngine(
