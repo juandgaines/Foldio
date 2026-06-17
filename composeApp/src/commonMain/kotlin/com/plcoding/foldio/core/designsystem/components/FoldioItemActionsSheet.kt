@@ -35,6 +35,7 @@ import foldio.composeapp.generated.resources.action_delete
 import foldio.composeapp.generated.resources.action_download
 import foldio.composeapp.generated.resources.action_move
 import foldio.composeapp.generated.resources.action_rename
+import foldio.composeapp.generated.resources.external_edit_preparing
 import foldio.composeapp.generated.resources.file_action_edit
 import foldio.composeapp.generated.resources.versions_action_versions
 import org.jetbrains.compose.resources.stringResource
@@ -138,6 +139,11 @@ sealed interface ItemActionsKind {
  *   (AC-005-003). Inserted between Share and Delete in the file variant per
  *   design-cache §7 resolution. Ignored for folders (folders have no
  *   versions). Callers that don't yet wire versioning can pass a no-op.
+ * @param isEditGating File-only — when true the Edit row shows a "Preparing to
+ *   edit…" label and is non-tappable while the caller is download-gating this
+ *   item for external editing (Files' ADR-020 affordance). Default false so
+ *   Home / Recents, which route Edit into Files rather than gating in-place,
+ *   render the plain "Edit" label.
  * @param onDelete Always shown (destructive tint).
  * @param onDismiss Sheet drag-to-dismiss / scrim tap.
  * @param footerText Optional muted footer line ("Modified Mar 13, 2026 ·
@@ -165,6 +171,7 @@ fun FoldioItemActionsSheet(
     onShowVersions: () -> Unit = {},
     isOffline: Boolean = false,
     isDownloaded: Boolean = false,
+    isEditGating: Boolean = false,
     footerText: String? = null,
     sheetState: SheetState = rememberModalBottomSheetState(),
 ) {
@@ -182,6 +189,7 @@ fun FoldioItemActionsSheet(
         onDelete = onDelete,
         isOffline = isOffline,
         isDownloaded = isDownloaded,
+        isEditGating = isEditGating,
     )
 
     FoldioBottomSheet(
@@ -257,6 +265,7 @@ private fun actionsForKind(
     onDelete: () -> Unit,
     isOffline: Boolean,
     isDownloaded: Boolean,
+    isEditGating: Boolean,
 ): List<BottomSheetAction> {
     // Writes are blocked while offline (no offline write queue in v1), matching
     // the Files section's FileContextMenu gating: Rename / Move / Copy / Delete
@@ -271,7 +280,14 @@ private fun actionsForKind(
     val downloadLabel = stringResource(Res.string.action_download)
     val availableOfflineLabel = stringResource(Res.string.action_available_offline)
     val removeOfflineLabel = stringResource(Res.string.offline_files_remove_action)
-    val editLabel = stringResource(Res.string.file_action_edit)
+    // ADR-020 (Files): while download-gating the item for external editing the
+    // Edit row reads "Preparing to edit <name>…" and is disabled. Off by
+    // default (Home / Recents route Edit into Files rather than gating here).
+    val editLabel = if (isEditGating) {
+        stringResource(Res.string.external_edit_preparing, kind.name)
+    } else {
+        stringResource(Res.string.file_action_edit)
+    }
     val versionsLabel = stringResource(Res.string.versions_action_versions)
     val deleteLabel = stringResource(Res.string.action_delete)
 
@@ -340,13 +356,14 @@ private fun actionsForKind(
             }
             // #196 — "Edit" row (file-only). Opens the file in another app for
             // external editing. Offline it's only possible when the file is
-            // already downloaded (matches Files' canEdit gating).
+            // already downloaded (matches Files' canEdit gating); also disabled
+            // while [isEditGating] (a download fetch is already in flight).
             add(
                 BottomSheetAction(
                     icon = Icons.Filled.EditNote,
                     label = editLabel,
                     onClick = onEdit,
-                    enabled = isDownloaded || !isOffline,
+                    enabled = (isDownloaded || !isOffline) && !isEditGating,
                 ),
             )
             // AC-005-003 / design-cache §7 — "Versions" entry inserted between
