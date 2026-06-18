@@ -130,7 +130,6 @@ fun FoldioOperationsPill(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        // Leading 28dp plate, 8dp corner, accent @ 18%, centred 18sp glyph.
         Box(
             modifier = Modifier
                 .size(28.dp)
@@ -226,11 +225,7 @@ private fun pillLabel(
     }
 }
 
-/**
- * Lighten a colour toward white by [fraction] so the FAILED text (`#ff7a7a` in
- * Figma) reads as a softer tone than the saturated error plate, without adding a
- * new theme token. A pure-Compose lerp toward white — no platform deps.
- */
+/** Softens FAILED text vs the saturated error plate (Figma `#ff7a7a`) — avoids a new theme token. */
 private fun lighten(color: Color, fraction: Float = 0.4f): Color = Color(
     red = color.red + (1f - color.red) * fraction,
     green = color.green + (1f - color.green) * fraction,
