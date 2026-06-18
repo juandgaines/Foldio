@@ -68,23 +68,23 @@ class GlobalBatchUploadSheetViewModel(
 ) : ViewModel() {
 
     /**
-     * Whether the user has dismissed the persistent "Sync complete" pill. The
-     * live feeds go quiet on completion (every row leaves), so the pill needs an
-     * intent flag to keep showing "Sync complete" until the × is tapped. Cleared
-     * automatically when new activity arrives (a fresh transfer re-opens the pill).
+     * Reactive dismissal latch. A [MutableStateFlow] (not a plain var) so tapping ×
+     * re-emits [state] immediately. Set true on dismiss, cleared on the idle→busy
+     * edge by [observeWorkTransitions] so a fresh transfer re-opens the pill.
      */
     private val userDismissed = MutableStateFlow(false)
 
-    /** Tracks whether activity was non-empty on the previous combine tick. */
-    private var hadActivity = false
-
     /**
-     * Combined transfer feed → [GlobalSyncPillState]. The three durable feeds are
-     * each `.catch`-guarded so one failing feed never blanks the pill (REL — the
-     * pill must keep summarising the feeds that are still healthy). Hosted in
-     * `viewModelScope` with `WhileSubscribed` so it idles when no screen is mounted.
+     * Latched "Sync complete". The live feeds go quiet on completion (every row
+     * leaves), so completion can't be derived from a single drain tick (it would
+     * flip back to false on the next idle emission and the pill would vanish before
+     * the user could dismiss it). [observeWorkTransitions] latches it true on the
+     * busy→idle edge and clears it on dismiss / new work.
      */
-    val state: StateFlow<GlobalSyncPillState> =
+    private val syncComplete = MutableStateFlow(false)
+
+    /** Pill counts folded from the three durable transfer feeds (no intent state). */
+    private val pillCounts: Flow<GlobalSyncPillState> =
         combine(
             uploadProgressObserver.observeActivity()
                 .catch { emit(emptyList()) },
@@ -92,9 +92,18 @@ class GlobalBatchUploadSheetViewModel(
                 .catch { emit(emptyList()) },
             downloadRepository.observeRefreshing()
                 .catch { emit(emptyList()) },
-            userDismissed,
-        ) { uploads, downloads, refreshing, dismissed ->
-            applyDismissalIntent(toPillState(uploads, downloads, refreshing), dismissed)
+        ) { uploads, downloads, refreshing ->
+            toPillState(uploads, downloads, refreshing)
+        }
+
+    /**
+     * Pill state = counts + the dismissal/completion latches. A pure combine (the
+     * latches are driven separately by [observeWorkTransitions]), `WhileSubscribed`
+     * so it idles when no screen is mounted.
+     */
+    val state: StateFlow<GlobalSyncPillState> =
+        combine(pillCounts, userDismissed, syncComplete) { pill, dismissed, complete ->
+            pill.copy(userDismissed = dismissed, complete = complete)
         }
             .stateIn(
                 scope = viewModelScope,
@@ -124,6 +133,30 @@ class GlobalBatchUploadSheetViewModel(
                     uploadId = sample.uploadId,
                     fraction = sample.fraction,
                 )
+            }
+        }
+        observeWorkTransitions()
+    }
+
+    /**
+     * Drive the dismissal + completion latches off live-work edges: the idle→busy
+     * edge clears a stale dismissal (new transfer re-opens the pill); the busy→idle
+     * edge latches "Sync complete" until dismissed. Kept out of [state]'s transform
+     * so that combine stays a pure projection.
+     */
+    private fun observeWorkTransitions() {
+        viewModelScope.launch {
+            var hadLiveWork = false
+            pillCounts.collect { pill ->
+                val live =
+                    pill.activeCount > 0 || pill.queuedCount > 0 || pill.failedCount > 0
+                if (live) {
+                    if (!hadLiveWork) userDismissed.value = false
+                    syncComplete.value = false
+                } else if (hadLiveWork) {
+                    syncComplete.value = true
+                }
+                hadLiveWork = live
             }
         }
     }
@@ -169,33 +202,6 @@ class GlobalBatchUploadSheetViewModel(
     }
 
     /**
-     * Apply the [userDismissed] intent and "Sync complete" persistence:
-     *  - new activity arriving clears a stale dismissal (a fresh transfer re-opens
-     *    the pill);
-     *  - when everything finishes cleanly (no active/queued/failed) the pill shows
-     *    [GlobalSyncPillState.complete] until dismissed — UNLESS already dismissed.
-     */
-    private fun applyDismissalIntent(
-        pill: GlobalSyncPillState,
-        dismissed: Boolean,
-    ): GlobalSyncPillState {
-        val hasLiveWork =
-            pill.activeCount > 0 || pill.queuedCount > 0 || pill.failedCount > 0
-        // Idle → busy: a fresh transfer arrived after a dismissal, so re-open the
-        // pill. Writing back makes the reset stick on later ticks; it converges —
-        // next tick hadActivity is true so this branch can't re-fire.
-        if (hasLiveWork && !hadActivity && dismissed) {
-            userDismissed.value = false
-        }
-        val effectiveDismissed = if (hasLiveWork && !hadActivity) false else dismissed
-        // Show "Sync complete" only after we have actually seen work go through and
-        // it has now drained to nothing — not on a cold idle launch.
-        val justCompleted = !hasLiveWork && hadActivity
-        hadActivity = hasLiveWork
-        return pill.copy(complete = justCompleted, userDismissed = effectiveDismissed)
-    }
-
-    /**
      * The × was tapped with in-flight uploads present: cancel every upload, then
      * latch the dismissal so the pill clears. Downloads/refreshes are left running
      * (they self-evict); the confirm dialog copy is upload-scoped.
@@ -213,9 +219,10 @@ class GlobalBatchUploadSheetViewModel(
         }
     }
 
-    /** Dismiss the persistent pill (UI-only; in-flight transfers keep running). */
+    /** Dismiss the pill (UI-only; in-flight transfers keep running). */
     fun onDismiss() {
         userDismissed.value = true
+        syncComplete.value = false
     }
 
     /**
