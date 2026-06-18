@@ -21,6 +21,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import platform.FileProvider.NSFileProviderDomain
 import platform.FileProvider.NSFileProviderManager
+import platform.FileProvider.NSFileProviderWorkingSetContainerItemIdentifier
 import platform.Foundation.NSDocumentDirectory
 import platform.Foundation.NSError
 import platform.Foundation.NSFileManager
@@ -257,6 +258,14 @@ internal class IosExternalEditor(
             logger.warn(tag = TAG, message = "no NSFileProviderManager for domain (extension not configured?)")
             return null
         }
+        // Signal the working set so iOS enumerates the freshly-staged item before
+        // we ask for its user-visible URL. Without this, getUserVisibleURL can fail
+        // on a not-yet-enumerated item ("Sync is not enabled"). Best-effort.
+        val signaled = CompletableDeferred<Unit>()
+        manager.signalEnumeratorForContainerItemIdentifier(
+            NSFileProviderWorkingSetContainerItemIdentifier,
+        ) { _ -> signaled.complete(Unit) }
+        signaled.await()
         val deferred = CompletableDeferred<NSURL?>()
         manager.getUserVisibleURLForItemIdentifier(itemId) { url: NSURL?, error: NSError? ->
             if (error != null) {
