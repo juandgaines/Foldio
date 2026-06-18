@@ -13,5 +13,12 @@
 		-->
 		<string>applinks:foldio.app</string>
 	</array>
+	<!-- ADR-030 Track B — shared container with the FoldioFileProvider extension.
+	     Xcode's "App Groups" capability normally manages this entry; pre-seeded here
+	     so the value is explicit. The SAME group must be on the extension target. -->
+	<key>com.apple.security.application-groups</key>
+	<array>
+		<string>group.com.plcoding.foldio</string>
+	</array>
 </dict>
 </plist>

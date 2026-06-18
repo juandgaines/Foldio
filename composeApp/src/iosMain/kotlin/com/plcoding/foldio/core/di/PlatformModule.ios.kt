@@ -38,8 +38,11 @@ import com.plcoding.foldio.downloads.domain.BackgroundDownloadScheduler
 import com.plcoding.foldio.downloads.domain.BackgroundRefreshScheduler
 import com.plcoding.foldio.downloads.domain.OpenEditGuard
 import com.plcoding.foldio.downloads.domain.DownloadCacheStore
+import com.plcoding.foldio.externaledit.data.IosEditCaptureReconciler
 import com.plcoding.foldio.externaledit.data.IosEditEnvelopeBGTaskScheduler
 import com.plcoding.foldio.externaledit.data.IosEditEnvelopeCacheStore
+import com.plcoding.foldio.externaledit.data.IosEditExchangeStore
+import com.plcoding.foldio.externaledit.data.IosFileProviderDomainRegistrar
 import com.plcoding.foldio.externaledit.domain.EditEnvelopeCacheStore
 import com.plcoding.foldio.externaledit.domain.ExternalEditor
 import com.plcoding.foldio.externaledit.domain.IosExternalEditor
@@ -256,17 +259,46 @@ actual val platformModule: Module = module {
         IosEditEnvelopeBGTaskScheduler(logger = get())
     }
 
-    // External-Edit (issue #153, ADR-030 — supersedes ADR-020's Android-only
-    // scope). iOS has no system ACTION_EDIT, so:
+    // External-Edit (issue #153, ADR-030). iOS has no system ACTION_EDIT, so:
     //   - view()     → QLPreviewController (QuickLook) read-only preview
     //   - download() → UIActivityViewController (share sheet) save-as/open-with
-    //   - edit()     → best-effort share-sheet hand-off (true write-back needs a
-    //                  File Provider extension — Xcode target, see ADR-030)
-    // All three reuse the shared FileContentResolver decrypt-on-access path so
-    // no crypto is re-implemented on iOS.
+    //   - edit()     → image/pdf: QuickLook in-place (Track A, done);
+    //                  else: File Provider domain in-place edit (Track B), with a
+    //                  share-sheet fallback when the App Group/extension isn't ready.
     single<ExternalEditor> {
         IosExternalEditor(
             fileContentResolver = get(),
+            backgroundUploadScheduler = get(),
+            editExchangeStore = get(),
+            applicationScope = get(qualifier = ApplicationScopeQualifier),
+            dispatchers = get(),
+            logger = get(),
+        )
+    }
+
+    // ADR-030 Track B — File Provider edit round-trip (text/markdown/docs).
+    // App-Group byte shuttle between the main app and the FoldioFileProvider
+    // extension; degrades gracefully (no-ops) until the App Group is configured.
+    single { IosEditExchangeStore(dispatchers = get(), logger = get()) }
+
+    // Registers the NSFileProviderDomain once at launch so an editor can open a
+    // staged doc in-place. createdAtStart; benign if the extension isn't configured.
+    single(createdAtStart = true) {
+        IosFileProviderDomainRegistrar(
+            applicationScope = get(qualifier = ApplicationScopeQualifier),
+            dispatchers = get(),
+            logger = get(),
+        )
+    }
+
+    // Drains DIRTY exchange items into new versions (foreground didBecomeActive +
+    // launch). The com.plcoding.foldio.fileProviderCapture BGTask is the backstop.
+    single(createdAtStart = true) {
+        IosEditCaptureReconciler(
+            exchangeStore = get(),
+            uploadRepository = get(),
+            fileRepository = get(),
+            workerMasterKeyProvider = get(),
             applicationScope = get(qualifier = ApplicationScopeQualifier),
             dispatchers = get(),
             logger = get(),

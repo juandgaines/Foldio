@@ -84,6 +84,23 @@ struct iOSApp: App {
             }
             IosDownloadRefreshBGTaskHandlerKt.handleDownloadRefreshBackgroundTask(task: processingTask)
         }
+
+        // ADR-030 Track B — silent File Provider edit-capture drain
+        // BGProcessingTask. Backstop for "user edited a doc in another app via the
+        // FoldioFileProvider extension and didn't return to Foldio": the OS runs
+        // this to mint the new version from the DIRTY App-Group exchange item. The
+        // foreground didBecomeActive drain (IosEditCaptureReconciler) is primary.
+        // Identifier MUST match Info.plist + EDIT_CAPTURE_TASK_IDENTIFIER.
+        BGTaskScheduler.shared.register(
+            forTaskWithIdentifier: "com.plcoding.foldio.fileProviderCapture",
+            using: nil
+        ) { task in
+            guard let processingTask = task as? BGProcessingTask else {
+                task.setTaskCompleted(success: false)
+                return
+            }
+            IosEditCaptureBGTaskHandlerKt.handleFileProviderCaptureBackgroundTask(task: processingTask)
+        }
     }
 
     var body: some Scene {
