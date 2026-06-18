@@ -49,8 +49,13 @@ import com.plcoding.foldio.core.designsystem.components.FoldioVersionActionsShee
 import com.plcoding.foldio.core.designsystem.components.FoldioVersionRow
 import com.plcoding.foldio.core.designsystem.components.InlineCardKind
 import com.plcoding.foldio.core.presentation.util.ObserveAsEvents
+import com.plcoding.foldio.core.presentation.util.formatFileSize
 import com.plcoding.foldio.versioning.domain.Version
 import foldio.composeapp.generated.resources.Res
+import foldio.composeapp.generated.resources.external_edit_large_cancel
+import foldio.composeapp.generated.resources.external_edit_large_download
+import foldio.composeapp.generated.resources.external_edit_large_title
+import foldio.composeapp.generated.resources.external_view_large_body
 import foldio.composeapp.generated.resources.versions_all_versions_label
 import foldio.composeapp.generated.resources.versions_cleanup_dialog_body
 import foldio.composeapp.generated.resources.versions_cleanup_dialog_body_one
@@ -267,6 +272,24 @@ private fun FileVersionsScreen(
             isConfirmLoading = deleteConfirm.id in state.pendingDeleteIds,
             onConfirm = { onAction(FileVersionsAction.ConfirmDelete) },
             onCancel = { onAction(FileVersionsAction.DismissDeleteConfirm) },
+        )
+    }
+
+    // Large-version "download first" guard (parity with the Files large-edit
+    // dialog) — viewing a big, not-yet-downloaded version would pull it whole
+    // into the warm cache during the SAF open. Confirm downloads it first.
+    state.pendingLargeViewVersion?.let { largeVersion ->
+        FoldioDialog(
+            title = stringResource(Res.string.external_edit_large_title),
+            body = stringResource(
+                Res.string.external_view_large_body,
+                formatFileSize(largeVersion.plaintextSize),
+            ),
+            confirmText = stringResource(Res.string.external_edit_large_download),
+            cancelText = stringResource(Res.string.external_edit_large_cancel),
+            kind = FoldioDialogKind.INFO,
+            onConfirm = { onAction(FileVersionsAction.OnConfirmLargeViewDownload) },
+            onCancel = { onAction(FileVersionsAction.OnDismissLargeViewDialog) },
         )
     }
 }
