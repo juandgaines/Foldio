@@ -6,6 +6,7 @@ import com.plcoding.foldio.core.data.network.NetworkObserver
 import com.plcoding.foldio.core.designsystem.components.FoldioSnackbarKind
 import com.plcoding.foldio.core.designsystem.components.FoldioVersionState
 import com.plcoding.foldio.core.designsystem.components.VersionDeviceKind
+import com.plcoding.foldio.core.domain.policy.LargeFilePolicy
 import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.Result
 import com.plcoding.foldio.core.presentation.util.UiText
@@ -17,7 +18,6 @@ import com.plcoding.foldio.downloads.domain.DownloadState
 import com.plcoding.foldio.externaledit.domain.DownloadLaunchResult
 import com.plcoding.foldio.externaledit.domain.ExternalEditor
 import com.plcoding.foldio.externaledit.domain.ViewLaunchResult
-import com.plcoding.foldio.filemanagement.domain.EditPolicy
 import com.plcoding.foldio.filemanagement.domain.FileRepository
 import com.plcoding.foldio.versioning.domain.Version
 import com.plcoding.foldio.versioning.domain.VersionError
@@ -291,15 +291,8 @@ internal class FileVersionsViewModel(
     // ------------------------------------------------------------------------
 
     private fun onViewVersion(version: Version) {
-        // "View this version" opens the SELECTED version READ-ONLY via
-        // [ExternalEditor.view] (versioned doc URI → the SAF provider decrypts
-        // exactly that version's bytes). Previously this routed through
-        // [ExternalEditor.edit], whose doc URI is fileId-only — so it always
-        // opened the file's CURRENT version and every version in the list
-        // "opened the same file". Editing a past version isn't supported by the
-        // coordinator anyway (its writable close is gated off for past
-        // versions), so a read-only view is both the correct content and the
-        // correct affordance for a "preview".
+        // view() encodes versionId in the SAF doc URI; edit() was fileId-only and
+        // always opened the current version regardless of which row was tapped.
         _state.update { it.copy(selectedVersion = null) }
         // A downloaded version is already in the persistent cache: it opens
         // instantly, works offline, and skips the large-file guard.
@@ -319,7 +312,7 @@ internal class FileVersionsViewModel(
         // (potentially 200 MB) version into the warm cache during the SAF open,
         // with no progress and no guard. Mirror the Files large-edit gate —
         // prompt to download first; the user re-taps View once it's cached.
-        if (version.plaintextSize > EditPolicy.LARGE_EDIT_THRESHOLD_BYTES && !cached) {
+        if (version.plaintextSize > LargeFilePolicy.LARGE_THRESHOLD_BYTES && !cached) {
             _state.update { it.copy(pendingLargeViewVersion = version) }
             return
         }

@@ -1281,8 +1281,9 @@ class FileVersionsViewModelTest {
     @Test
     fun onDownloadVersionInvokesExternalEditorDownload() = runTest {
         // #298 — download tap invokes ExternalEditor.download, which now places
-        // the file directly into Download/Foldio/ (no SAF picker). On LAUNCHED
-        // the VM surfaces a SUCCESS "Saved to Downloads" snackbar.
+        // the file directly into Download/Foldio/ (no SAF picker, background
+        // Worker). On LAUNCHED the VM acks with an INFO "queued" snackbar; the
+        // completion notification owns the final "Saved to Downloads" message.
         val past = sampleVersion(id = "past", versionNumber = 2, isCurrent = false)
         val fakeEditor = FakeExternalEditor() // default LAUNCHED
         val vm = FileVersionsViewModel(
@@ -1313,9 +1314,10 @@ class FileVersionsViewModelTest {
         // past = v2.
         assertEquals("Report-v2.pdf", call.displayName)
 
-        // #298: LAUNCHED surfaces a SUCCESS snackbar confirming the save.
+        // #298: LAUNCHED surfaces an INFO "queued" snackbar (completion
+        // notification owns the final "Saved to Downloads" confirmation).
         val snackbar = events.filterIsInstance<FileVersionsEvent.ShowSnackbar>().single()
-        assertEquals(FoldioSnackbarKind.SUCCESS, snackbar.kind)
+        assertEquals(FoldioSnackbarKind.INFO, snackbar.kind)
 
         eventJob.cancel()
         job.cancel()
