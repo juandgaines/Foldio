@@ -45,25 +45,10 @@ import foldio.composeapp.generated.resources.ds_sync_pill_some_failed
 import org.jetbrains.compose.resources.stringResource
 
 /**
- * Ongoing-operations / sync pill per Figma `upload-bar` (2790:14909).
- *
- * A dark rounded bar (56dp tall, 14dp corner, 1dp border, up to 358dp wide /
- * fill-capped) holding a leading icon PLATE, the status copy, and the trailing
- * chevron + close affordances. Distinct from [FoldioSyncStatusPill] (SSE/sync
- * engine connection dot): this bar summarises in-flight transfers and surfaces
- * failures inline.
- *
- * Design tokens (dark-theme values from the Figma frame):
- *  - bar: `extended.surfaceElevated` fill + `extended.outlineSubtle` 1dp border.
- *  - leading 28dp / 8dp-corner plate, 18sp glyph centred:
- *      ACTIVE   → `primary` @ 18% plate + `primary` glyph (CloudSync).
- *      COMPLETE → `success` @ 18% plate + `success` glyph (CheckCircle).
- *      FAILED   → `error`   @ 18% plate + `error`   glyph (ErrorOutline).
- *  - text (14sp medium): `onSurface`, except FAILED → a lighter `error` tone.
- *  - trailing (`onSurfaceVariant`): chevron 22sp (ACTIVE + FAILED, NOT complete),
- *    then close 18sp in a 28dp tappable box (ALL states).
- *
- * Stateless: every count + the dismiss intent comes from the caller.
+ * Ongoing-operations / sync pill — Figma `upload-bar` (2790:14909). A dark rounded
+ * bar: leading status plate, copy, trailing chevron + close. Distinct from
+ * [FoldioSyncStatusPill] (the SSE connection dot). Stateless — counts + dismiss
+ * intent come from the caller; visual tokens live in the draw code + Figma.
  *
  * State semantics:
  *   - ACTIVE          -> blue plate; "Syncing N items" (SYNC) / "Syncing N of M
@@ -82,17 +67,7 @@ enum class OperationsPillState {
     COMPLETE,
 }
 
-/**
- * Which copy set the pill renders. The pill is used by two surfaces:
- *  - [UPLOAD] — the upload-only copy ("Syncing N of M items", "Upload complete",
- *    "Some uploads failed"); kept for any remaining upload-scoped consumer.
- *  - [SYNC] — the app-global sync pill that summarises ALL transfer activity
- *    (uploads single + batch, downloads, pinned refreshes). Generic "Syncing N
- *    items" / "Sync complete" / "Some items failed" copy.
- *
- * Only the strings differ across variants — the visual is identical. The DS atom
- * stays stateless: the variant is a caller-supplied parameter.
- */
+/** Copy set: [UPLOAD] for upload-scoped consumers, [SYNC] for the app-global pill. */
 enum class OperationsPillCopy {
     UPLOAD,
     SYNC,
