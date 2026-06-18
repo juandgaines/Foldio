@@ -621,7 +621,7 @@
     <string name="ds_sync_pill_one">Syncing 1 item</string>
     <string name="ds_sync_pill_complete">Sync complete</string>
     <string name="ds_sync_pill_some_failed">Some items failed</string>
-    <string name="ds_sync_pill_partial">%1$d of %2$d done · %3$d failed</string>
+    <string name="ds_sync_pill_partial">Syncing %1$d · %2$d failed</string>
 
     <!-- DS components: encryption status card (Wave 6 deferred consumer) -->
     <string name="ds_encryption_status_ok_title">Encryption active</string>

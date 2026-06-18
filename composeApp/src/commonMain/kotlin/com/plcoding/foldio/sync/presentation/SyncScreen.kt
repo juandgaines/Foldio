@@ -478,10 +478,10 @@ fun SyncScreenContent(
                             queuedDownloads = queuedDownloadRows,
                             failedDownloads = failedDownloadRows,
                             refreshing = refreshingRows,
-                            // Bottom padding leaves room for the app-global pill (now
-                            // docked above the bottom bar) so the last row isn't
-                            // occluded when transfers are active.
-                            contentBottomPadding = if (showBody) 72.dp else 8.dp,
+                            // Baseline padding only — the app-global pill is suppressed
+                            // on the Sync route (it IS the transfers view), so there is
+                            // no pill here to reserve clearance for.
+                            contentBottomPadding = 8.dp,
                             onAction = gatedAction,
                             modifier = Modifier.fillMaxSize(),
                         )

@@ -166,8 +166,8 @@ class GlobalBatchUploadSheetViewModel(
      * `SyncState.combined*`: uploads (Uploading→active, Failed→failed, Queued is
      * waiting-but-not-active), downloads (DOWNLOADING→active, FAILED→failed,
      * QUEUED/PAUSED→waiting, COMPLETED ignored — it left the feed), and pinned
-     * refreshes (each an active transfer). [doneCount] has no basis under the
-     * durable model (a completed transfer leaves the feed), so it stays 0.
+     * refreshes (each an active transfer). There is no done-count under the durable
+     * model (a completed transfer leaves the feed); the pill uses active/failed copy.
      */
     private fun toPillState(
         uploads: List<UploadActivity>,

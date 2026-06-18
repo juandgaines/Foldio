@@ -87,10 +87,6 @@ fun GlobalBatchUploadSheetHost(
             // "Syncing {active} items" reads the in-progress count.
             activeCount = state.activeCount,
             onClick = viewModel::onPillTapped,
-            // Durable model: a completed transfer leaves the feed, so the partial-
-            // failure "{done} of {total} done" reads 0 done — only surviving
-            // (active + failed) rows are counted.
-            doneCount = 0,
             totalCount = state.totalCount,
             failedCount = state.failedCount,
             // × is a pure dismiss — hides the pill until the next upload; it cancels

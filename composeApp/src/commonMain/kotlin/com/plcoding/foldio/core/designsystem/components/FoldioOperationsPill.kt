@@ -69,7 +69,7 @@ import org.jetbrains.compose.resources.stringResource
  *   - ACTIVE          -> blue plate; "Syncing N items" (SYNC) / "Syncing N of M
  *                        items" or "N in progress" (UPLOAD).
  *   - HAS_FAILURES    -> red plate; "Some items/uploads failed".
- *   - PARTIAL_FAILURE -> red-text active row; "{done} of {total} done · {failed}
+ *   - PARTIAL_FAILURE -> red-text active row; "Syncing {active} · {failed}
  *                        failed" (SYNC) / upload-scoped partial copy.
  *   - COMPLETE        -> green plate; "Sync/Upload complete"; no chevron.
  */
@@ -104,7 +104,6 @@ fun FoldioOperationsPill(
     activeCount: Int,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    doneCount: Int = 0,
     totalCount: Int = 0,
     failedCount: Int = 0,
     copy: OperationsPillCopy = OperationsPillCopy.UPLOAD,
@@ -136,7 +135,6 @@ fun FoldioOperationsPill(
         state = state,
         copy = copy,
         activeCount = activeCount,
-        doneCount = doneCount,
         totalCount = totalCount,
         failedCount = failedCount,
     )
@@ -217,7 +215,6 @@ private fun pillLabel(
     state: OperationsPillState,
     copy: OperationsPillCopy,
     activeCount: Int,
-    doneCount: Int,
     totalCount: Int,
     failedCount: Int,
 ): String = when (state) {
@@ -244,7 +241,7 @@ private fun pillLabel(
     }
     OperationsPillState.PARTIAL_FAILURE -> when (copy) {
         OperationsPillCopy.SYNC ->
-            stringResource(Res.string.ds_sync_pill_partial, doneCount, totalCount, failedCount)
+            stringResource(Res.string.ds_sync_pill_partial, activeCount, failedCount)
         OperationsPillCopy.UPLOAD ->
             stringResource(Res.string.ds_operations_pill_partial, activeCount, totalCount, failedCount)
     }
