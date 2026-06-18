@@ -484,13 +484,24 @@ fun App() {
                     //
                     // The body tap is "drill into transfers": the host emits a
                     // one-shot NavigateToSync event which we map to SyncRoute here,
-                    // so the ViewModel never learns nav types exist. launchSingleTop
-                    // avoids stacking duplicate Sync entries on repeated taps.
+                    // so the ViewModel never learns nav types exist.
+                    //
+                    // Sync is a top-level bottom-nav destination, so navigating to
+                    // it MUST use the same tab-switch nav options as the bottom bar
+                    // / GlobalQuotaRecoveryHost (popUpTo start + saveState +
+                    // restoreState). A bare `launchSingleTop` pushed Sync without
+                    // saving the prior tab's state, which corrupted the saved-state
+                    // map and made the NEXT bottom-bar tap a no-op (only system
+                    // back worked) — same class of bug as #107-B.
                     if (showChrome && !onSyncRoute) {
                         GlobalBatchUploadSheetHost(
                             onNavigateToSync = {
                                 navController.navigate(SyncRoute) {
+                                    popUpTo(navController.graph.findStartDestination().id) {
+                                        saveState = true
+                                    }
                                     launchSingleTop = true
+                                    restoreState = true
                                 }
                             },
                         )
