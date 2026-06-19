@@ -1,9 +1,64 @@
 import SwiftUI
 import BackgroundTasks
+import UserNotifications
 import ComposeApp
+
+/**
+ * AppDelegate for UIKit lifecycle hooks SwiftUI's `App` can't express (#298):
+ *
+ *  - `application(_:handleEventsForBackgroundURLSession:completionHandler:)` —
+ *    iOS relaunches the app (possibly into the background) when the #298 export's
+ *    background URLSession finishes. We forward to Kotlin
+ *    (`IosBackgroundExportBridgeKt.handleEvents`) which eagerly recreates the
+ *    same-identifier session (so its delegate is wired before the queued
+ *    completion callbacks arrive) and stashes `completionHandler` to call from
+ *    `urlSessionDidFinishEventsForBackgroundURLSession`.
+ *  - `UNUserNotificationCenter` delegate set in `didFinishLaunching` so the
+ *    export's completion banner can show even while the app is foregrounded.
+ */
+class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
+
+    func application(
+        _ application: UIApplication,
+        didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
+    ) -> Bool {
+        // Must be set before launch finishes so foreground banners present.
+        UNUserNotificationCenter.current().delegate = self
+        return true
+    }
+
+    func application(
+        _ application: UIApplication,
+        handleEventsForBackgroundURLSession identifier: String,
+        completionHandler: @escaping () -> Void
+    ) {
+        // Hand the relaunch's background-session events to Kotlin. If the
+        // identifier isn't ours, Kotlin returns false and we must still satisfy
+        // iOS by calling the handler ourselves.
+        let adopted = IosBackgroundExportBridgeKt.handleEvents(
+            identifier: identifier,
+            completionHandler: completionHandler
+        )
+        if !adopted {
+            completionHandler()
+        }
+    }
+
+    // Show the export completion banner even when the app is in the foreground.
+    func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        willPresent notification: UNNotification,
+        withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
+    ) {
+        completionHandler([.banner, .sound])
+    }
+}
 
 @main
 struct iOSApp: App {
+
+    @UIApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
+    @Environment(\.scenePhase) private var scenePhase
 
     // BGTaskScheduler requires identifiers to be registered BEFORE
     // application:didFinishLaunchingWithOptions: returns (Apple BGTask
@@ -101,6 +156,14 @@ struct iOSApp: App {
                     guard let url = userActivity.webpageURL else { return }
                     _ = IOSDeepLinkBridgeKt.handleAuthDeepLink(urlString: url.absoluteString)
                 }
+        }
+        // #298 — on returning to the foreground, finish any export the
+        // background relaunch couldn't (decrypt-resume + re-enqueue interrupted
+        // transfers). Cheap no-op when there are no pending export_jobs rows.
+        .onChange(of: scenePhase) { newPhase in
+            if newPhase == .active {
+                IosBackgroundExportBridgeKt.resumeExports()
+            }
         }
     }
 }

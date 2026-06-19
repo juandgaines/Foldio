@@ -20,8 +20,9 @@ import com.plcoding.foldio.core.database.pagination.RemoteKeysEntity
         RefreshBudgetEntity::class,
         VersionEntity::class,
         EditEnvelopeEntity::class,
+        ExportJobEntity::class,
     ],
-    version = 17
+    version = 18
 )
 @ConstructedBy(FoldioDatabaseConstructor::class)
 abstract class FoldioDatabase : RoomDatabase() {
@@ -34,6 +35,7 @@ abstract class FoldioDatabase : RoomDatabase() {
     abstract fun refreshBudgetDao(): RefreshBudgetDao
     abstract fun versionDao(): VersionDao
     abstract fun editEnvelopeDao(): EditEnvelopeDao
+    abstract fun exportJobDao(): ExportJobDao
 
     /** Cross-entity reads spanning items + downloads (core/database). */
     abstract fun offlineFilesDao(): OfflineFilesDao
