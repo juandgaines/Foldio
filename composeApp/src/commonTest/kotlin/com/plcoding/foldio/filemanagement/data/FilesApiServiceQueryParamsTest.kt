@@ -6,6 +6,7 @@ import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.Parameters
 import io.ktor.http.headersOf
 import io.ktor.serialization.kotlinx.json.json
 import io.ktor.utils.io.ByteReadChannel
@@ -13,6 +14,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
@@ -24,8 +26,8 @@ class FilesApiServiceQueryParamsTest {
 
     @Test
     fun `getItems sends sort and order and kind on the query string`() = runTest {
-        var capturedQuery: String? = null
-        val service = serviceCapturing { url -> capturedQuery = url.parameters.toString() }
+        var captured: Parameters? = null
+        val service = serviceCapturing { url -> captured = url.parameters }
 
         val result = service.getItems(
             parentId = "p-1",
@@ -37,18 +39,18 @@ class FilesApiServiceQueryParamsTest {
         )
 
         assertTrue(result is Result.Success)
-        val q = requireNotNull(capturedQuery)
-        assertTrue("sort=date" in q, "expected sort=date in $q")
-        assertTrue("order=desc" in q, "expected order=desc in $q")
-        assertTrue("kind=IMAGE" in q, "expected kind=IMAGE in $q")
-        assertTrue("parentId=p-1" in q, "expected parentId=p-1 in $q")
-        assertTrue("limit=20" in q, "expected limit=20 in $q")
+        val q = requireNotNull(captured)
+        assertEquals("date", q["sort"], "expected sort=date in $q")
+        assertEquals("desc", q["order"], "expected order=desc in $q")
+        assertEquals("IMAGE", q["kind"], "expected kind=IMAGE in $q")
+        assertEquals("p-1", q["parentId"], "expected parentId=p-1 in $q")
+        assertEquals("20", q["limit"], "expected limit=20 in $q")
     }
 
     @Test
     fun `getItems omits kind from query string when null`() = runTest {
-        var capturedQuery: String? = null
-        val service = serviceCapturing { url -> capturedQuery = url.parameters.toString() }
+        var captured: Parameters? = null
+        val service = serviceCapturing { url -> captured = url.parameters }
 
         service.getItems(
             parentId = null,
@@ -59,9 +61,9 @@ class FilesApiServiceQueryParamsTest {
             kind = null,
         )
 
-        val q = requireNotNull(capturedQuery)
-        assertTrue(
-            "kind" !in q,
+        val q = requireNotNull(captured)
+        assertNull(
+            q["kind"],
             "kind must not appear when null — null means All, including folders. q=$q",
         )
     }
@@ -70,25 +72,25 @@ class FilesApiServiceQueryParamsTest {
     fun `getItems uses default sort name and order asc when caller omits them`() = runTest {
         // Back-compat assertion (UPG-002-013): existing call sites that only
         // pass parentId continue to work and produce a sensible request.
-        var capturedQuery: String? = null
-        val service = serviceCapturing { url -> capturedQuery = url.parameters.toString() }
+        var captured: Parameters? = null
+        val service = serviceCapturing { url -> captured = url.parameters }
 
         service.getItems(parentId = null, cursor = null, limit = 20)
 
-        val q = requireNotNull(capturedQuery)
-        assertTrue("sort=name" in q)
-        assertTrue("order=asc" in q)
-        assertTrue("kind" !in q)
+        val q = requireNotNull(captured)
+        assertEquals("name", q["sort"])
+        assertEquals("asc", q["order"])
+        assertNull(q["kind"])
     }
 
     @Test
     fun `getItems omits parentId from query when null - matches root listing contract`() = runTest {
-        var capturedQuery: String? = null
-        val service = serviceCapturing { url -> capturedQuery = url.parameters.toString() }
+        var captured: Parameters? = null
+        val service = serviceCapturing { url -> captured = url.parameters }
 
         service.getItems(parentId = null, cursor = null, limit = 20)
-        val q = requireNotNull(capturedQuery)
-        assertTrue("parentId" !in q, "root-level list omits parentId; q=$q")
+        val q = requireNotNull(captured)
+        assertNull(q["parentId"], "root-level list omits parentId; q=$q")
     }
 
     // #106: force literal server JSON (with the new breadcrumb array) through the

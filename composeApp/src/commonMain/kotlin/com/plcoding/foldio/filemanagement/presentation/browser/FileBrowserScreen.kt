@@ -6,6 +6,7 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -164,6 +165,7 @@ import com.plcoding.foldio.core.designsystem.components.FoldioSyncStatusPill
 import com.plcoding.foldio.core.designsystem.components.FoldioTextField
 import com.plcoding.foldio.core.designsystem.components.SortDirection
 import com.plcoding.foldio.sync.domain.SyncStatus
+import com.plcoding.foldio.core.designsystem.theme.ListBottomBarClearance
 import com.plcoding.foldio.core.designsystem.theme.extended
 import com.plcoding.foldio.filemanagement.domain.FileKind
 import com.plcoding.foldio.filemanagement.domain.FolderCrumb
@@ -373,8 +375,12 @@ fun FileBrowserScreen(
                     // layer has not yet flipped isOffline, the pill simply hides
                     // rather than rendering a conflicting chip.
                     SyncStatus.OFFLINE -> Unit
-                    SyncStatus.CONNECTING,
+                    // No banner on a healthy heartbeat: SYNCED means connected and
+                    // CONNECTING is transitional — both are conveyed by the top-bar
+                    // status dot, so a "Sync" pill here is noise (device feedback).
                     SyncStatus.SYNCED,
+                    SyncStatus.CONNECTING -> Unit
+                    // PAUSED stays — it's actionable ("waiting for Wi-Fi").
                     SyncStatus.PAUSED -> FoldioSyncStatusPill(
                         status = state.syncStatus,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
@@ -1341,9 +1347,12 @@ private fun FileListContent(
         // primaryContainer selection-state background reads as discrete
         // chips instead of one continuous blob across selected items.
         verticalArrangement = Arrangement.spacedBy(4.dp),
-        // A little breathing room top/bottom so the first/last row isn't flush
-        // against the filter chips / bottom nav.
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 12.dp),
+        // A little breathing room up top; a larger bottom clearance so the last
+        // row scrolls well clear of the bottom nav bar (device-confirmed clip).
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(
+            top = 12.dp,
+            bottom = ListBottomBarClearance,
+        ),
     ) {
         items(
             count = items.itemCount,
@@ -1629,6 +1638,10 @@ private fun FileItemRowWithDrag(
             isOffline = state.isOffline,
             isDownloaded = item.id in state.downloadedFileIds,
         ),
+        // Device feedback: drop the per-row sync badge in the Files browser. We
+        // keep syncStatus so UNAVAILABLE rows still dim; only the badge plate is
+        // suppressed. Home / Recents / Sync keep the badge.
+        showSyncBadge = false,
         onClick = { onAction(FileBrowserAction.OnItemClick(item)) },
         onOverflowClick = { onAction(FileBrowserAction.OnItemOverflowClick(item)) },
         // UPG-010 BUG FIX: the unified gesture handler on the outer modifier
@@ -1728,7 +1741,9 @@ private fun FileGridContent(
 ) {
     LazyVerticalGrid(
         columns = GridCells.Fixed(fileBrowserGridColumns(currentDeviceConfiguration())),
-        modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
+        modifier = Modifier.fillMaxSize(),
+        // contentPadding (not Modifier.padding) lets the last row scroll clear of the bottom bar.
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = ListBottomBarClearance),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -1764,6 +1779,8 @@ private fun FileGridContent(
                     isOffline = state.isOffline,
                     isDownloaded = item.id in state.downloadedFileIds,
                 ),
+                // Device feedback: no per-card sync badge in the Files browser.
+                showSyncBadge = false,
                 onOverflowClick = { onAction(FileBrowserAction.OnItemOverflowClick(item)) },
             )
         }

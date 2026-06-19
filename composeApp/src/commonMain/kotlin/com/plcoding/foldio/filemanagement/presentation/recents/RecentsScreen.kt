@@ -54,6 +54,7 @@ import com.plcoding.foldio.core.designsystem.components.FoldioSnackbarVisuals
 import com.plcoding.foldio.core.designsystem.components.SnackbarAction
 import com.plcoding.foldio.core.designsystem.components.InlineCardKind
 import com.plcoding.foldio.core.designsystem.components.PaginationFooterState
+import com.plcoding.foldio.core.designsystem.theme.ListBottomBarClearance
 import com.plcoding.foldio.filemanagement.domain.FileType
 import com.plcoding.foldio.filemanagement.domain.Item
 import com.plcoding.foldio.core.presentation.util.formatFileSize
@@ -414,6 +415,8 @@ fun RecentsLoadedBody(
         modifier = modifier
             .fillMaxSize()
             .testTag("recents-list"),
+        // contentPadding (not Modifier.padding) lets the last item scroll clear of the bottom bar.
+        contentPadding = PaddingValues(bottom = ListBottomBarClearance),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         // AC-W7-024 — offline `inline-card · Kind=Info` banner above the

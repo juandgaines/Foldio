@@ -68,6 +68,20 @@ internal data class FileVersionsState(
     val pendingDeleteIds: Set<String> = emptySet(),
     val restoreConfirmVersion: Version? = null,
     val deleteConfirmVersion: Version? = null,
+    /**
+     * Version ids that are downloaded (a COMPLETED `downloads` row) for this
+     * file. A cached version opens (and previews offline) instantly and skips
+     * the large-file "download first" guard. Sourced from
+     * `DownloadRepository.observeDownloads()`.
+     */
+    val downloadedVersionIds: Set<String> = emptySet(),
+    /**
+     * Non-null when the user tapped "View" on a large, not-yet-downloaded
+     * version: the screen shows a "download first" confirm dialog (parity with
+     * the Files large-edit guard) so we never silently pull a 200 MB version
+     * into the warm cache during the SAF open.
+     */
+    val pendingLargeViewVersion: Version? = null,
 ) {
     /**
      * True for any [versionId] whose pin-toggle, restore, or delete network

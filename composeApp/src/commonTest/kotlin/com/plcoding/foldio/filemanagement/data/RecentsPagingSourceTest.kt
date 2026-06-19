@@ -53,9 +53,9 @@ class RecentsPagingSourceTest {
 
         assertTrue(result is PagingSource.LoadResult.Page)
         assertEquals(1, captured.size)
-        val params = captured[0].parameters.toString()
-        assertTrue("cursor=" !in params, "initial page must omit cursor; params=$params")
-        assertTrue("limit=30" in params, "limit must be forwarded; params=$params")
+        val params = captured[0].parameters
+        assertNull(params["cursor"], "initial page must omit cursor; params=$params")
+        assertEquals("30", params["limit"], "limit must be forwarded; params=$params")
     }
 
     @Test
@@ -79,8 +79,8 @@ class RecentsPagingSourceTest {
         assertNull(page2.nextKey, "terminal page must report nextKey=null")
 
         assertEquals(2, captured.size)
-        assertTrue("cursor=" !in captured[0].parameters.toString())
-        assertTrue("cursor=cursor-2" in captured[1].parameters.toString())
+        assertNull(captured[0].parameters["cursor"])
+        assertEquals("cursor-2", captured[1].parameters["cursor"])
     }
 
     @Test

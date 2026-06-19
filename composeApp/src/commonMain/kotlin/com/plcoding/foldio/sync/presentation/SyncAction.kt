@@ -42,6 +42,9 @@ sealed interface SyncAction {
      */
     data class OnConflictClick(val fileId: String) : SyncAction
 
+    /** × on a conflict row — one-tap local-only discard (accept server, drop local edit). */
+    data class OnDiscardConflict(val fileId: String) : SyncAction
+
     /**
      * User tapped the × on an in-flight download row (W5b / ADR-018). Aborts the
      * download and drops partial bytes (`DownloadRepository.cancelDownload`). The

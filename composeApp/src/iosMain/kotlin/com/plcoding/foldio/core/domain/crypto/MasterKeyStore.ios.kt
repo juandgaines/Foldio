@@ -84,6 +84,15 @@ import kotlin.coroutines.resume
 class IosMasterKeyStore(
     private val dispatchers: DispatcherProvider,
     private val logger: FoldioLogger,
+    // Worker-slot Keychain ops go through this seam so the enroll/unwrap/clear
+    // logic is unit-testable against an in-memory double (the real Security
+    // framework can't be written from a bare simulator test binary). Defaults to
+    // the real implementation so production DI / callers are unchanged.
+    private val workerKeychain: KeychainAccess = RealKeychainAccess(
+        service = KEYCHAIN_SERVICE,
+        dispatchers = dispatchers,
+        logger = logger,
+    ),
 ) : MasterKeyStore {
 
     override suspend fun isBiometricAvailable(): Boolean = withContext(dispatchers.default) {
@@ -290,141 +299,29 @@ class IosMasterKeyStore(
     override suspend fun enrollWorkerKey(masterKey: MasterKey) {
         val keyBytes = masterKey.copyBytes()
         try {
-            withContext(dispatchers.default) {
-                // Idempotent replace: delete any prior item before adding so we never
-                // hit errSecDuplicateItem on re-enrolment (login / cold-start refresh
-                // / password change). Matches the SecureTokenStorage pattern.
-                deleteWorkerItem()
-                memScoped {
-                    val data = keyBytes.usePinned { pinned ->
-                        NSData.dataWithBytes(pinned.addressOf(0), keyBytes.size.toULong())
-                    }
-                    val query = CFDictionaryCreateMutable(
-                        kCFAllocatorDefault, 6,
-                        kCFTypeDictionaryKeyCallBacks.ptr,
-                        kCFTypeDictionaryValueCallBacks.ptr,
-                    )
-                    val serviceRef = CFBridgingRetain(NSString.create(string = KEYCHAIN_SERVICE))
-                    val accountRef = CFBridgingRetain(NSString.create(string = WORKER_ACCOUNT))
-                    val dataRef = CFBridgingRetain(data)
-                    try {
-                        CFDictionarySetValue(query, kSecClass, kSecClassGenericPassword)
-                        CFDictionarySetValue(query, kSecAttrService, serviceRef)
-                        CFDictionarySetValue(query, kSecAttrAccount, accountRef)
-                        CFDictionarySetValue(query, kSecValueData, dataRef)
-                        // AfterFirstUnlock (NOT WhenUnlocked) so BGTaskScheduler can
-                        // read the slot with the screen locked — see ADR-011 §iOS.
-                        CFDictionarySetValue(
-                            query,
-                            kSecAttrAccessible,
-                            kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
-                        )
-                        CFDictionarySetValue(query, kSecAttrSynchronizable, kCFBooleanFalse)
-                        val status = SecItemAdd(query, null)
-                        if (status != errSecSuccess) {
-                            logger.error(
-                                LOG_TAG,
-                                "SecItemAdd failed for worker master key (OSStatus=$status)",
-                            )
-                        }
-                    } finally {
-                        CFBridgingRelease(serviceRef)
-                        CFBridgingRelease(accountRef)
-                        CFBridgingRelease(dataRef)
-                        CFRelease(query)
-                    }
-                }
-            }
+            // The seam does the idempotent delete-then-add under
+            // AfterFirstUnlockThisDeviceOnly + Synchronizable=false (ADR-011 §iOS).
+            workerKeychain.put(WORKER_ACCOUNT, keyBytes)
         } finally {
             keyBytes.fill(0)
         }
     }
 
-    override suspend fun unwrapWorkerKey(): MasterKey? = withContext(dispatchers.default) {
-        memScoped {
-            val query = CFDictionaryCreateMutable(
-                kCFAllocatorDefault, 5,
-                kCFTypeDictionaryKeyCallBacks.ptr,
-                kCFTypeDictionaryValueCallBacks.ptr,
-            )
-            val serviceRef = CFBridgingRetain(NSString.create(string = KEYCHAIN_SERVICE))
-            val accountRef = CFBridgingRetain(NSString.create(string = WORKER_ACCOUNT))
-            try {
-                CFDictionarySetValue(query, kSecClass, kSecClassGenericPassword)
-                CFDictionarySetValue(query, kSecAttrService, serviceRef)
-                CFDictionarySetValue(query, kSecAttrAccount, accountRef)
-                CFDictionarySetValue(query, kSecMatchLimit, kSecMatchLimitOne)
-                CFDictionarySetValue(query, kSecReturnData, kCFBooleanTrue)
-
-                val result = alloc<CFTypeRefVar>()
-                val status = SecItemCopyMatching(query, result.ptr)
-                when (status) {
-                    errSecSuccess -> Unit
-                    errSecItemNotFound -> return@memScoped null
-                    else -> {
-                        logger.error(
-                            LOG_TAG,
-                            "SecItemCopyMatching failed for worker master key (OSStatus=$status)",
-                        )
-                        return@memScoped null
-                    }
-                }
-
-                val nsData = CFBridgingRelease(result.value) as? NSData
-                    ?: return@memScoped null
-                val length = nsData.length.toInt()
-                if (length != MasterKey.BYTES) return@memScoped null
-                val bytes = ByteArray(length)
-                bytes.usePinned { pinned ->
-                    platform.posix.memcpy(
-                        pinned.addressOf(0),
-                        nsData.bytes,
-                        length.toULong(),
-                    )
-                }
-                try {
-                    MasterKey(bytes)
-                } finally {
-                    bytes.fill(0)
-                }
-            } finally {
-                CFBridgingRelease(serviceRef)
-                CFBridgingRelease(accountRef)
-                CFRelease(query)
-            }
+    override suspend fun unwrapWorkerKey(): MasterKey? {
+        val bytes = workerKeychain.read(WORKER_ACCOUNT) ?: return null
+        if (bytes.size != MasterKey.BYTES) {
+            bytes.fill(0)
+            return null
+        }
+        return try {
+            MasterKey(bytes)
+        } finally {
+            bytes.fill(0)
         }
     }
 
-    override suspend fun clearWorkerKey() = withContext(dispatchers.default) {
-        deleteWorkerItem()
-    }
-
-    private fun deleteWorkerItem() {
-        memScoped {
-            val query = CFDictionaryCreateMutable(
-                kCFAllocatorDefault, 3,
-                kCFTypeDictionaryKeyCallBacks.ptr,
-                kCFTypeDictionaryValueCallBacks.ptr,
-            )
-            val serviceRef = CFBridgingRetain(NSString.create(string = KEYCHAIN_SERVICE))
-            val accountRef = CFBridgingRetain(NSString.create(string = WORKER_ACCOUNT))
-            try {
-                CFDictionarySetValue(query, kSecClass, kSecClassGenericPassword)
-                CFDictionarySetValue(query, kSecAttrService, serviceRef)
-                CFDictionarySetValue(query, kSecAttrAccount, accountRef)
-                val status = SecItemDelete(query)
-                if (status != errSecSuccess && status != errSecItemNotFound) {
-                    logger.warn(
-                        LOG_TAG,
-                        "SecItemDelete returned OSStatus=$status for worker master key (continuing)",
-                    )
-                }
-            } finally {
-                CFBridgingRelease(serviceRef)
-                CFBridgingRelease(accountRef)
-                CFRelease(query)
-            }
-        }
+    override suspend fun clearWorkerKey() {
+        workerKeychain.remove(WORKER_ACCOUNT)
     }
 
     private fun clearInternal() {

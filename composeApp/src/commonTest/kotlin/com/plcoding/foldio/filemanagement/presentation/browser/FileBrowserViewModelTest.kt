@@ -37,6 +37,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -292,29 +293,34 @@ class FileBrowserViewModelTest {
 
         // Activate the paging flow so combine() resolves and fileRepository.pagedItems is invoked.
         val pagingJob = launch { viewModel.pagedItems.toList(mutableListOf()) }
-        runCurrent()
 
-        // Baseline: at least one pagedItems call with default params.
-        assertTrue(repository.pagedItemsCalls.isNotEmpty(), "paging flow must materialize on subscribe")
-        val initial = repository.pagedItemsCalls.last()
-        assertEquals(SortBy.NAME, initial.sortBy)
-        assertEquals(SortOrder.ASC, initial.sortOrder)
+        viewModel.state.test {
+            runCurrent()
 
-        viewModel.onAction(FileBrowserAction.SetSort(SortBy.DATE, SortOrder.DESC))
-        runCurrent()
+            // Baseline: at least one pagedItems call with default params.
+            assertTrue(repository.pagedItemsCalls.isNotEmpty(), "paging flow must materialize on subscribe")
+            val initial = repository.pagedItemsCalls.last()
+            assertEquals(SortBy.NAME, initial.sortBy)
+            assertEquals(SortOrder.ASC, initial.sortOrder)
 
-        assertEquals(SortBy.DATE, viewModel.state.value.sortBy)
-        assertEquals(SortOrder.DESC, viewModel.state.value.sortOrder)
+            viewModel.onAction(FileBrowserAction.SetSort(SortBy.DATE, SortOrder.DESC))
+            runCurrent()
 
-        // flatMapLatest must rebuild the upstream → fileRepository.pagedItems called again
-        // with the new sort params (UPG-002-016).
-        val latest = repository.pagedItemsCalls.last()
-        assertEquals(SortBy.DATE, latest.sortBy)
-        assertEquals(SortOrder.DESC, latest.sortOrder)
-        assertTrue(
-            repository.pagedItemsCalls.size >= 2,
-            "paging flow must restart on sort change (got ${repository.pagedItemsCalls.size} calls)",
-        )
+            assertEquals(SortBy.DATE, viewModel.state.value.sortBy)
+            assertEquals(SortOrder.DESC, viewModel.state.value.sortOrder)
+
+            // flatMapLatest must rebuild the upstream → fileRepository.pagedItems called again
+            // with the new sort params (UPG-002-016).
+            val latest = repository.pagedItemsCalls.last()
+            assertEquals(SortBy.DATE, latest.sortBy)
+            assertEquals(SortOrder.DESC, latest.sortOrder)
+            assertTrue(
+                repository.pagedItemsCalls.size >= 2,
+                "paging flow must restart on sort change (got ${repository.pagedItemsCalls.size} calls)",
+            )
+
+            cancelAndIgnoreRemainingEvents()
+        }
 
         pagingJob.cancel()
     }
@@ -327,19 +333,24 @@ class FileBrowserViewModelTest {
         val viewModel = createViewModel(fileRepository = repository)
 
         val pagingJob = launch { viewModel.pagedItems.toList(mutableListOf()) }
-        runCurrent()
-        val baselineCallCount = repository.pagedItemsCalls.size
 
-        viewModel.onAction(FileBrowserAction.SetKindFilter(FileKind.IMAGE))
-        runCurrent()
+        viewModel.state.test {
+            runCurrent()
+            val baselineCallCount = repository.pagedItemsCalls.size
 
-        assertEquals(FileKind.IMAGE, viewModel.state.value.kindFilter)
-        val latest = repository.pagedItemsCalls.last()
-        assertEquals(FileKind.IMAGE, latest.kindFilter)
-        assertTrue(
-            repository.pagedItemsCalls.size > baselineCallCount,
-            "paging flow must restart on kind-filter change",
-        )
+            viewModel.onAction(FileBrowserAction.SetKindFilter(FileKind.IMAGE))
+            runCurrent()
+
+            assertEquals(FileKind.IMAGE, viewModel.state.value.kindFilter)
+            val latest = repository.pagedItemsCalls.last()
+            assertEquals(FileKind.IMAGE, latest.kindFilter)
+            assertTrue(
+                repository.pagedItemsCalls.size > baselineCallCount,
+                "paging flow must restart on kind-filter change",
+            )
+
+            cancelAndIgnoreRemainingEvents()
+        }
 
         pagingJob.cancel()
     }
@@ -350,24 +361,29 @@ class FileBrowserViewModelTest {
         val viewModel = createViewModel(fileRepository = repository)
 
         val pagingJob = launch { viewModel.pagedItems.toList(mutableListOf()) }
-        runCurrent()
 
-        // First apply a filter, then clear it.
-        viewModel.onAction(FileBrowserAction.SetKindFilter(FileKind.VIDEO))
-        runCurrent()
-        assertEquals(FileKind.VIDEO, viewModel.state.value.kindFilter)
-        val countAfterApply = repository.pagedItemsCalls.size
+        viewModel.state.test {
+            runCurrent()
 
-        viewModel.onAction(FileBrowserAction.SetKindFilter(null))
-        runCurrent()
+            // First apply a filter, then clear it.
+            viewModel.onAction(FileBrowserAction.SetKindFilter(FileKind.VIDEO))
+            runCurrent()
+            assertEquals(FileKind.VIDEO, viewModel.state.value.kindFilter)
+            val countAfterApply = repository.pagedItemsCalls.size
 
-        assertNull(viewModel.state.value.kindFilter)
-        val latest = repository.pagedItemsCalls.last()
-        assertNull(latest.kindFilter)
-        assertTrue(
-            repository.pagedItemsCalls.size > countAfterApply,
-            "paging flow must restart on clearing kind filter",
-        )
+            viewModel.onAction(FileBrowserAction.SetKindFilter(null))
+            runCurrent()
+
+            assertNull(viewModel.state.value.kindFilter)
+            val latest = repository.pagedItemsCalls.last()
+            assertNull(latest.kindFilter)
+            assertTrue(
+                repository.pagedItemsCalls.size > countAfterApply,
+                "paging flow must restart on clearing kind filter",
+            )
+
+            cancelAndIgnoreRemainingEvents()
+        }
 
         pagingJob.cancel()
     }
@@ -378,27 +394,35 @@ class FileBrowserViewModelTest {
     fun `SetSortFilterSheetOpen while offline does not open sheet`() = runTest {
         val networkObserver = FakeNetworkObserver(initial = false)
         val viewModel = createViewModel(networkObserver = networkObserver)
-        runCurrent()
-        assertTrue(viewModel.state.value.isOffline, "VM must reflect offline after observer emits")
 
-        viewModel.onAction(FileBrowserAction.SetSortFilterSheetOpen(open = true))
-        runCurrent()
+        viewModel.state.test {
+            runCurrent() // let .onStart{} observers start so isOffline mirrors in
+            assertTrue(viewModel.state.value.isOffline, "VM must reflect offline after observer emits")
 
-        assertFalse(
-            viewModel.state.value.showSortFilterSheet,
-            "Sort/filter sheet must stay closed while offline (UPG-002-022)",
-        )
+            viewModel.onAction(FileBrowserAction.SetSortFilterSheetOpen(open = true))
+            runCurrent()
+
+            assertFalse(
+                viewModel.state.value.showSortFilterSheet,
+                "Sort/filter sheet must stay closed while offline (UPG-002-022)",
+            )
+            cancelAndIgnoreRemainingEvents()
+        }
     }
 
     @Test
     fun `SetSortFilterSheetOpen while online opens sheet`() = runTest {
         val viewModel = createViewModel()
-        runCurrent()
 
-        viewModel.onAction(FileBrowserAction.SetSortFilterSheetOpen(open = true))
-        runCurrent()
+        viewModel.state.test {
+            runCurrent()
 
-        assertTrue(viewModel.state.value.showSortFilterSheet)
+            viewModel.onAction(FileBrowserAction.SetSortFilterSheetOpen(open = true))
+            runCurrent()
+
+            assertTrue(viewModel.state.value.showSortFilterSheet)
+            cancelAndIgnoreRemainingEvents()
+        }
     }
 
     // --- fix-loop-1b: Above-threshold routing to async -----------------------
@@ -416,6 +440,9 @@ class FileBrowserViewModelTest {
             )
         }
         val viewModel = createViewModel(fileRepository = repository)
+        val stateJob = launch { viewModel.state.collect {} }
+        val events = mutableListOf<FileBrowserEvent>()
+        val eventJob = launch { viewModel.events.toList(events) }
         runCurrent()
 
         val items = sampleItems(count = 101)
@@ -423,7 +450,7 @@ class FileBrowserViewModelTest {
         runCurrent()
 
         viewModel.onAction(FileBrowserAction.ConfirmBatchDelete)
-        runCurrent()
+        advanceUntilIdle()
 
         assertTrue(
             repository.batchDeleteCalls.isEmpty(),
@@ -436,14 +463,17 @@ class FileBrowserViewModelTest {
         )
         assertEquals(items.map { it.id }.toSet(), repository.batchDeleteAsyncCalls.single().toSet())
 
-        // VM should clear selection and store the active batch handle.
+        // VM clears selection and acks with an in-flight snackbar; batch progress
+        // is driven by SSE OPERATION_* events, not mirrored into state.
         val state = viewModel.state.value
         assertFalse(state.isSelectionMode, "must exit selection mode on async accept")
         assertTrue(state.selectedIds.isEmpty())
-        val progress = state.activeBatchOperation
-        assertEquals("op-del-1", progress?.operationId)
-        assertEquals(BatchKind.DELETE, progress?.kind)
-        assertEquals(101, progress?.totalItems)
+        assertEquals(
+            FileBrowserEvent.ShowDeleteInflightSnackbar(count = 101),
+            events.filterIsInstance<FileBrowserEvent.ShowDeleteInflightSnackbar>().single(),
+        )
+        stateJob.cancel()
+        eventJob.cancel()
     }
 
     @Test
@@ -454,6 +484,9 @@ class FileBrowserViewModelTest {
             )
         }
         val viewModel = createViewModel(fileRepository = repository)
+        val stateJob = launch { viewModel.state.collect {} }
+        val events = mutableListOf<FileBrowserEvent>()
+        val eventJob = launch { viewModel.events.toList(events) }
         runCurrent()
 
         val items = sampleItems(count = 250)
@@ -461,7 +494,7 @@ class FileBrowserViewModelTest {
         runCurrent()
 
         viewModel.onAction(FileBrowserAction.ConfirmBatchMove(targetParentId = "target-folder"))
-        runCurrent()
+        advanceUntilIdle()
 
         assertTrue(
             repository.batchMoveCalls.isEmpty(),
@@ -476,13 +509,21 @@ class FileBrowserViewModelTest {
         assertEquals(items.map { it.id }.toSet(), ids.toSet())
         assertEquals("target-folder", target)
 
+        // VM clears selection and acks with an in-flight move snackbar; progress
+        // is driven by SSE OPERATION_* events, not mirrored into state.
         val state = viewModel.state.value
         assertFalse(state.isSelectionMode)
         assertTrue(state.selectedIds.isEmpty())
-        val progress = state.activeBatchOperation
-        assertEquals("op-mv-1", progress?.operationId)
-        assertEquals(BatchKind.MOVE, progress?.kind)
-        assertEquals(250, progress?.totalItems)
+        assertEquals(
+            1,
+            events.filterIsInstance<FileBrowserEvent.ShowMoveInflightSnackbar>().size,
+        )
+        assertEquals(
+            250,
+            events.filterIsInstance<FileBrowserEvent.ShowMoveInflightSnackbar>().single().count,
+        )
+        stateJob.cancel()
+        eventJob.cancel()
     }
 
     // --- Track D (ADR-020): external-edit download-gating --------------------
@@ -766,17 +807,21 @@ class FileBrowserViewModelTest {
             downloadRepository = downloads,
             externalEditor = editor,
         )
-        // `runCurrent()` lets the onStart network observer mirror isOffline into
-        // state (same pattern as the UPG-010-017 offline-gate test).
-        runCurrent()
-        assertTrue(viewModel.state.value.isOffline, "precondition: VM must be offline")
+        // A live state subscriber starts the onStart network observer so
+        // isOffline is mirrored into state (same pattern as the UPG-010-017
+        // offline-gate test).
+        viewModel.state.test {
+            runCurrent()
+            assertTrue(viewModel.state.value.isOffline, "precondition: VM must be offline")
 
-        viewModel.onAction(FileBrowserAction.OnEditClick(item))
-        runCurrent()
+            viewModel.onAction(FileBrowserAction.OnEditClick(item))
+            runCurrent()
 
-        assertTrue(downloads.queued.isEmpty())
-        assertTrue(editor.edited.isEmpty())
-        assertNull(viewModel.state.value.editGatingItemId)
+            assertTrue(downloads.queued.isEmpty())
+            assertTrue(editor.edited.isEmpty())
+            assertNull(viewModel.state.value.editGatingItemId)
+            cancelAndIgnoreRemainingEvents()
+        }
     }
 
     @Test
@@ -801,22 +846,25 @@ class FileBrowserViewModelTest {
             downloadRepository = downloads,
             externalEditor = editor,
         )
-        runCurrent()
-        assertTrue(viewModel.state.value.isOffline, "precondition: VM must be offline")
-        assertTrue(
-            item.id in viewModel.state.value.downloadedFileIds,
-            "precondition: VM must observe the downloaded file",
-        )
+        viewModel.state.test {
+            runCurrent()
+            assertTrue(viewModel.state.value.isOffline, "precondition: VM must be offline")
+            assertTrue(
+                item.id in viewModel.state.value.downloadedFileIds,
+                "precondition: VM must observe the downloaded file",
+            )
 
-        viewModel.onAction(FileBrowserAction.OnEditClick(item))
-        runCurrent()
+            viewModel.onAction(FileBrowserAction.OnEditClick(item))
+            runCurrent()
 
-        // No download queued (already cached). No error event. Editor invoked
-        // exactly once with the canonical args.
-        assertTrue(downloads.queued.isEmpty(), "downloaded file must not be re-queued")
-        assertEquals(1, editor.edited.size)
-        assertEquals(item.id, editor.edited.single().fileId)
-        assertNull(viewModel.state.value.editGatingItemId)
+            // No download queued (already cached). No error event. Editor invoked
+            // exactly once with the canonical args.
+            assertTrue(downloads.queued.isEmpty(), "downloaded file must not be re-queued")
+            assertEquals(1, editor.edited.size)
+            assertEquals(item.id, editor.edited.single().fileId)
+            assertNull(viewModel.state.value.editGatingItemId)
+            cancelAndIgnoreRemainingEvents()
+        }
     }
 
     @Test
@@ -1054,14 +1102,18 @@ class FileBrowserViewModelTest {
         )
         val editor = FakeExternalEditor()
         val viewModel = createViewModel(externalEditor = editor)
-        runCurrent()
 
-        viewModel.onAction(FileBrowserAction.OnItemClick(folder))
-        runCurrent()
+        viewModel.state.test {
+            runCurrent()
 
-        assertTrue(editor.edited.isEmpty(), "folder tap must NOT launch the editor")
-        assertTrue(editor.viewed.isEmpty(), "folder tap must NOT launch the viewer")
-        assertEquals(folder.id, viewModel.state.value.currentFolder?.id)
+            viewModel.onAction(FileBrowserAction.OnItemClick(folder))
+            runCurrent()
+
+            assertTrue(editor.edited.isEmpty(), "folder tap must NOT launch the editor")
+            assertTrue(editor.viewed.isEmpty(), "folder tap must NOT launch the viewer")
+            assertEquals(folder.id, viewModel.state.value.currentFolder?.id)
+            cancelAndIgnoreRemainingEvents()
+        }
     }
 
     // --- Issue #194: Copy clipboard + Paste here flow (Figma 1173:5025) ------
@@ -1198,6 +1250,8 @@ class FileBrowserViewModelTest {
             )
         }
         val viewModel = createViewModel(fileRepository = repository)
+        backgroundScope.launch { viewModel.state.collect {} }
+        runCurrent()
 
         viewModel.events.test {
             viewModel.onAction(FileBrowserAction.OnCopyClick(item))
@@ -1263,6 +1317,8 @@ class FileBrowserViewModelTest {
             )
         }
         val viewModel = createViewModel(fileRepository = repository)
+        backgroundScope.launch { viewModel.state.collect {} }
+        runCurrent()
 
         viewModel.events.test {
             viewModel.onAction(FileBrowserAction.OnCopyClick(item))
@@ -1294,6 +1350,8 @@ class FileBrowserViewModelTest {
             )
         }
         val viewModel = createViewModel(fileRepository = repository)
+        backgroundScope.launch { viewModel.state.collect {} }
+        runCurrent()
 
         viewModel.events.test {
             viewModel.onAction(FileBrowserAction.OnCopyClick(item))
@@ -1315,6 +1373,8 @@ class FileBrowserViewModelTest {
             nextCopyFileResult = Result.Failure(DataError.Remote.NOT_FOUND)
         }
         val viewModel = createViewModel(fileRepository = repository)
+        backgroundScope.launch { viewModel.state.collect {} }
+        runCurrent()
 
         viewModel.events.test {
             viewModel.onAction(FileBrowserAction.OnCopyClick(item))
@@ -1397,6 +1457,8 @@ class FileBrowserViewModelTest {
             fileRepository = repository,
             copyClipboard = clipboard,
         )
+        backgroundScope.launch { viewModel.state.collect {} }
+        runCurrent()
 
         viewModel.events.test {
             viewModel.onAction(FileBrowserAction.OnCopyClick(item))

@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -28,6 +27,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudQueue
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.ErrorOutline
@@ -40,6 +40,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -52,16 +56,17 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.plcoding.foldio.core.designsystem.components.BrowseTopBarVariant
-import com.plcoding.foldio.core.designsystem.components.ConnectionPinState
 import com.plcoding.foldio.core.designsystem.components.FileTypeIcon
 import com.plcoding.foldio.core.designsystem.components.FoldioBrowseTopBar
 import com.plcoding.foldio.core.designsystem.components.FoldioButtonSize
-import com.plcoding.foldio.core.designsystem.components.FoldioConnectionPin
+import com.plcoding.foldio.core.designsystem.components.FoldioDialog
+import com.plcoding.foldio.core.designsystem.components.FoldioDialogCancelVariant
+import com.plcoding.foldio.core.designsystem.components.FoldioDialogKind
+import com.plcoding.foldio.core.designsystem.components.FoldioDialogLayout
 import com.plcoding.foldio.core.designsystem.components.FoldioEmptyState
 import com.plcoding.foldio.core.designsystem.components.FoldioGhostButton
 import com.plcoding.foldio.core.designsystem.components.FoldioInlineCard
 import com.plcoding.foldio.core.designsystem.components.FoldioListSectionHeader
-import com.plcoding.foldio.core.designsystem.components.FoldioOperationsPill
 import com.plcoding.foldio.core.designsystem.components.FoldioScaffold
 import com.plcoding.foldio.core.designsystem.components.FoldioSnackbar
 import com.plcoding.foldio.core.designsystem.components.FoldioSnackbarKind
@@ -69,7 +74,6 @@ import com.plcoding.foldio.core.designsystem.components.FoldioSnackbarVisuals
 import com.plcoding.foldio.core.designsystem.components.FoldioSyncErrorBanner
 import com.plcoding.foldio.core.designsystem.components.HorizontalSpacer
 import com.plcoding.foldio.core.designsystem.components.InlineCardKind
-import com.plcoding.foldio.core.designsystem.components.OperationsPillState
 import com.plcoding.foldio.core.designsystem.util.currentDeviceConfiguration
 import com.plcoding.foldio.core.presentation.util.formatFileSize
 import com.plcoding.foldio.core.designsystem.theme.extended
@@ -80,6 +84,7 @@ import foldio.composeapp.generated.resources.sync_banner_offline
 import foldio.composeapp.generated.resources.sync_banner_paused
 import foldio.composeapp.generated.resources.sync_banner_wifi_only
 import foldio.composeapp.generated.resources.sync_chip_all
+import foldio.composeapp.generated.resources.sync_conflict_discard_a11y
 import foldio.composeapp.generated.resources.sync_conflict_row_a11y
 import foldio.composeapp.generated.resources.sync_conflict_supporting
 import foldio.composeapp.generated.resources.sync_conflict_unknown_file
@@ -94,9 +99,10 @@ import foldio.composeapp.generated.resources.sync_chip_queued
 import foldio.composeapp.generated.resources.sync_chip_transferring
 import foldio.composeapp.generated.resources.sync_failed_clear_all
 import foldio.composeapp.generated.resources.sync_failed_clear_row_a11y
-import foldio.composeapp.generated.resources.sync_failed_retry
 import foldio.composeapp.generated.resources.sync_failed_retry_all
-import foldio.composeapp.generated.resources.sync_failed_row_a11y
+import foldio.composeapp.generated.resources.sync_failed_row_retry_a11y
+import foldio.composeapp.generated.resources.sync_failed_tap_to_retry
+import foldio.composeapp.generated.resources.sync_download_failed_row_retry_a11y
 import foldio.composeapp.generated.resources.sync_failed_section
 import foldio.composeapp.generated.resources.sync_failed_section_count
 import foldio.composeapp.generated.resources.sync_empty_no_conflicts_subtitle
@@ -105,8 +111,21 @@ import foldio.composeapp.generated.resources.sync_empty_nothing_subtitle
 import foldio.composeapp.generated.resources.sync_empty_nothing_title
 import foldio.composeapp.generated.resources.sync_empty_nothing_to_sync_subtitle
 import foldio.composeapp.generated.resources.sync_empty_nothing_to_sync_title
+import foldio.composeapp.generated.resources.sync_empty_offline_title
 import foldio.composeapp.generated.resources.sync_empty_synced_subtitle
 import foldio.composeapp.generated.resources.sync_empty_synced_title
+import foldio.composeapp.generated.resources.sync_cancel_upload_confirm
+import foldio.composeapp.generated.resources.sync_cancel_upload_dialog_body
+import foldio.composeapp.generated.resources.sync_cancel_upload_dialog_title
+import foldio.composeapp.generated.resources.sync_cancel_upload_dismiss
+import foldio.composeapp.generated.resources.sync_retry_upload_confirm
+import foldio.composeapp.generated.resources.sync_retry_upload_dialog_body
+import foldio.composeapp.generated.resources.sync_retry_upload_dialog_title
+import foldio.composeapp.generated.resources.sync_retry_upload_dismiss
+import foldio.composeapp.generated.resources.sync_retry_download_confirm
+import foldio.composeapp.generated.resources.sync_retry_download_dialog_body
+import foldio.composeapp.generated.resources.sync_retry_download_dialog_title
+import foldio.composeapp.generated.resources.sync_retry_download_dismiss
 import foldio.composeapp.generated.resources.sync_header_connecting
 import foldio.composeapp.generated.resources.sync_header_error
 import foldio.composeapp.generated.resources.sync_header_offline
@@ -204,6 +223,90 @@ fun SyncScreenContent(
     modifier: Modifier = Modifier,
     snackbarHostState: SnackbarHostState? = null,
 ) {
+    // The destructive cancel and the failed-row retry are gated behind confirm
+    // dialogs at the UI layer (a pending-target holder) so the VM contract stays
+    // unchanged — confirm just dispatches the existing action. The dialog body's
+    // displayName is resolved from the row that triggered it.
+    var pendingCancel by remember { mutableStateOf<SyncCancelTarget?>(null) }
+    var pendingRetry by remember { mutableStateOf<SyncRetryTarget?>(null) }
+
+    // Intercept the cancel + retry actions before they reach the VM and open the
+    // matching confirm dialog instead; every other action passes straight through.
+    val gatedAction: (SyncAction) -> Unit = { action ->
+        when (action) {
+            is SyncAction.OnCancelTransfer -> {
+                val name = state.transfers.firstOrNull { it.uploadId == action.uploadId }?.displayName
+                pendingCancel = SyncCancelTarget(displayName = name.orEmpty(), action = action)
+            }
+            is SyncAction.OnRetryFailed -> {
+                val name = state.failed.firstOrNull { it.uploadId == action.uploadId }?.displayName
+                pendingRetry = SyncRetryTarget(displayName = name.orEmpty(), action = action)
+            }
+            is SyncAction.OnRetryDownload ->
+                pendingRetry = SyncRetryTarget(displayName = action.displayName, action = action)
+            else -> onAction(action)
+        }
+    }
+
+    pendingCancel?.let { target ->
+        FoldioDialog(
+            title = stringResource(Res.string.sync_cancel_upload_dialog_title),
+            body = stringResource(Res.string.sync_cancel_upload_dialog_body, target.displayName),
+            confirmText = stringResource(Res.string.sync_cancel_upload_confirm),
+            cancelText = stringResource(Res.string.sync_cancel_upload_dismiss),
+            kind = FoldioDialogKind.DESTRUCTIVE,
+            cancelButtonVariant = FoldioDialogCancelVariant.GHOST,
+            layout = FoldioDialogLayout.STACKED,
+            onConfirm = {
+                onAction(target.action)
+                pendingCancel = null
+            },
+            onCancel = { pendingCancel = null },
+        )
+    }
+
+    pendingRetry?.let { target ->
+        // The secondary "Cancel" button must actually cancel/clear the transfer
+        // (not just dismiss): uploads → OnClearFailed, downloads → OnCancelDownload.
+        val retryAction = target.action
+        val isDownload = retryAction is SyncAction.OnRetryDownload
+        val cancelAction = if (retryAction is SyncAction.OnRetryDownload) {
+            SyncAction.OnCancelDownload(retryAction.fileId)
+        } else {
+            SyncAction.OnClearFailed((retryAction as SyncAction.OnRetryFailed).uploadId)
+        }
+        FoldioDialog(
+            title = stringResource(
+                if (isDownload) Res.string.sync_retry_download_dialog_title
+                else Res.string.sync_retry_upload_dialog_title,
+            ),
+            body = stringResource(
+                if (isDownload) Res.string.sync_retry_download_dialog_body
+                else Res.string.sync_retry_upload_dialog_body,
+                target.displayName,
+            ),
+            confirmText = stringResource(
+                if (isDownload) Res.string.sync_retry_download_confirm
+                else Res.string.sync_retry_upload_confirm,
+            ),
+            cancelText = stringResource(
+                if (isDownload) Res.string.sync_retry_download_dismiss
+                else Res.string.sync_retry_upload_dismiss,
+            ),
+            kind = FoldioDialogKind.INFO,
+            cancelButtonVariant = FoldioDialogCancelVariant.GHOST,
+            layout = FoldioDialogLayout.STACKED,
+            onConfirm = {
+                onAction(target.action)
+                pendingRetry = null
+            },
+            onCancel = {
+                onAction(cancelAction)
+                pendingRetry = null
+            },
+        )
+    }
+
     // Per-bucket section grouping (designer Ruling 1): each section's header must
     // match the rows beneath it. Uploading rows sit under "Transferring", Queued
     // rows under "Queued", Failed rows under "Failed". Compute each bucket once
@@ -329,16 +432,14 @@ fun SyncScreenContent(
                 onChipSelected = { onAction(SyncAction.OnChipSelected(it)) },
             )
 
-            // sync-rows-spec §9 + designer Ruling 2: the pill summarizes work that
-            // is ACTIVELY in progress or has FAILED. Queued-but-not-started is NOT
-            // "in progress" — an all-queued state (active=0) must hide the pill.
-            val pillVisible = state.combinedTransferringCount > 0 ||
-                state.combinedFailedCount > 0
+            // The floating transfers pill was removed from this screen: the app-
+            // global sync pill (GlobalBatchUploadSheetHost in App.kt) now renders on
+            // every tab INCLUDING Sync, so a screen-local pill would stack a second
+            // pill in the same slot. The Sync screen keeps only its transfer LIST.
 
             // The body region fills the remaining height below the full-width
-            // banner + chips. On wide screens it splits into two columns; the pill
-            // docks bottom-right INSIDE this Box. On phones it is a single column
-            // with the pill as a full-width footer below the body.
+            // banner + chips. On wide screens it splits into two columns; on phones
+            // it is a single column.
             Box(
                 modifier = Modifier
                     .weight(1f)
@@ -358,23 +459,11 @@ fun SyncScreenContent(
                         failedDownloads = failedDownloadRows,
                         refreshing = refreshingRows,
                         emptyState = { SyncEmptyBody(state = state) },
-                        onAction = onAction,
+                        onAction = gatedAction,
                         modifier = Modifier.fillMaxSize(),
                     )
-                    // AC-W5a-4-020: docked bottom-right, wrap-content (max ~360dp),
-                    // 16dp end + bottom inset — NOT full width.
-                    if (pillVisible) {
-                        SyncTransfersPill(
-                            state = state,
-                            modifier = Modifier
-                                .align(Alignment.BottomEnd)
-                                .padding(end = 16.dp, bottom = 16.dp)
-                                .widthIn(max = 360.dp),
-                        )
-                    }
                 } else {
-                    // Phone single column: body fills the Box; the full-width footer
-                    // pill is anchored to the bottom (unchanged from W5a-2/3).
+                    // Phone single column: body fills the Box.
                     if (showBody) {
                         // A single scrollable body so Transferring + Queued + Failed +
                         // Conflicts stack under ALL without nested scroll containers.
@@ -389,10 +478,11 @@ fun SyncScreenContent(
                             queuedDownloads = queuedDownloadRows,
                             failedDownloads = failedDownloadRows,
                             refreshing = refreshingRows,
-                            // Phone bottom padding leaves room for the docked pill so
-                            // the last row isn't occluded when transfers are active.
-                            contentBottomPadding = if (pillVisible) 72.dp else 8.dp,
-                            onAction = onAction,
+                            // Baseline padding only — the app-global pill is suppressed
+                            // on the Sync route (it IS the transfers view), so there is
+                            // no pill here to reserve clearance for.
+                            contentBottomPadding = 8.dp,
+                            onAction = gatedAction,
                             modifier = Modifier.fillMaxSize(),
                         )
                     } else {
@@ -404,15 +494,6 @@ fun SyncScreenContent(
                         ) {
                             SyncEmptyBody(state = state)
                         }
-                    }
-                    if (pillVisible) {
-                        SyncTransfersPill(
-                            state = state,
-                            modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 8.dp),
-                        )
                     }
                 }
             }
@@ -760,6 +841,22 @@ private fun SyncConflictItem(
             contentDescription = stringResource(Res.string.sync_status_conflict),
             contentTint = MaterialTheme.colorScheme.scrim,
         )
+        // Trailing × — one-tap, local-only discard (accept server, drop local
+        // edit). The IconButton consumes its own tap so the outer row clickable
+        // (OnConflictClick → resolution dialog) does not also fire.
+        IconButton(
+            onClick = { onAction(SyncAction.OnDiscardConflict(row.fileId)) },
+            modifier = Modifier
+                .size(24.dp)
+                .testTag("sync-conflict-discard"),
+        ) {
+            Icon(
+                imageVector = Icons.Default.Close,
+                contentDescription = stringResource(Res.string.sync_conflict_discard_a11y, displayName),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp),
+            )
+        }
     }
 }
 
@@ -783,32 +880,29 @@ private fun SyncFailedItem(
     // string; null (or an unrecognized code) falls back to the generic
     // "Upload failed" copy inside uploadErrorCodeToUiText.
     val errorMessage = uploadErrorCodeToUiText(row.errorCode).asString()
-    val metadata = syncRowMetadata(
-        folderName = row.folderName,
-        sizeBytes = row.sizeBytes,
-        tail = errorMessage,
-    )
+    // The whole row is the retry target (no inline chip), so the subtitle carries
+    // the canonical "Upload failed · tap to retry" prompt; the mapped error still
+    // feeds the a11y description so screen-reader users hear the reason.
+    val metadata = stringResource(Res.string.sync_failed_tap_to_retry)
     val rowDescription =
-        stringResource(Res.string.sync_failed_row_a11y, row.displayName, errorMessage)
+        stringResource(Res.string.sync_failed_row_retry_a11y, row.displayName)
 
     SyncRowCard(
-        modifier = Modifier.semantics { contentDescription = rowDescription },
+        modifier = Modifier
+            .testTag("sync-failed-row")
+            // Whole-row tap → retry-confirm dialog → existing OnRetryFailed. The
+            // × clear stays a separate affordance.
+            .clickable { onAction(SyncAction.OnRetryFailed(row.uploadId)) }
+            .semantics { contentDescription = rowDescription },
     ) {
         SyncFileTypeIcon(displayName = row.displayName)
         HorizontalSpacer(width = 12.dp)
         SyncRowTextColumn(
             name = row.displayName,
             metadata = metadata,
-            // sync-rows-spec §3 / phone-D: failed rows are NOT a wall of red —
-            // the filename stays onSurface (handled in SyncRowTextColumn) and the
-            // `{folder} · {size} · {reason}` metadata line stays neutral gray
-            // (onSurfaceVariant). Only the error badge + section dot are red.
-            metadataColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            metadataColor = MaterialTheme.colorScheme.error,
             modifier = Modifier.weight(1f),
         )
-        HorizontalSpacer(width = 8.dp)
-        // sync-rows-spec §5b: outlined ↻ Retry chip (67×28dp, 10dp radius).
-        SyncRetryChip(onClick = { onAction(SyncAction.OnRetryFailed(row.uploadId)) })
         HorizontalSpacer(width = 8.dp)
         SyncBadge(
             icon = Icons.Default.ErrorOutline,
@@ -958,7 +1052,9 @@ private fun SyncDownloadItem(
         sizeBytes = row.sizeBytes,
         tail = tail,
     )
-    val rowDescription = if (isDownloading) {
+    val rowDescription = if (isFailed) {
+        stringResource(Res.string.sync_download_failed_row_retry_a11y, row.displayName)
+    } else if (isDownloading) {
         stringResource(Res.string.sync_download_row_a11y, row.displayName, percent)
     } else {
         stringResource(Res.string.sync_download_state_row_a11y, row.displayName, tail)
@@ -976,6 +1072,19 @@ private fun SyncDownloadItem(
         },
         modifier = Modifier
             .testTag("sync-download-row")
+            // A FAILED download row is whole-row tap-to-retry (no inline chip) →
+            // existing OnRetryDownload. Other states are not row-tappable.
+            .then(
+                if (isFailed) {
+                    Modifier.clickable {
+                        onAction(
+                            SyncAction.OnRetryDownload(row.fileId, row.versionId, row.displayName),
+                        )
+                    }
+                } else {
+                    Modifier
+                },
+            )
             .semantics { contentDescription = rowDescription },
     ) {
         SyncFileTypeIcon(displayName = row.displayName)
@@ -988,15 +1097,7 @@ private fun SyncDownloadItem(
         )
         HorizontalSpacer(width = 8.dp)
         if (isFailed) {
-            // Re-queue the same version. Mirrors the upload retry chip.
-            SyncRetryChip(
-                onClick = {
-                    onAction(
-                        SyncAction.OnRetryDownload(row.fileId, row.versionId, row.displayName),
-                    )
-                },
-            )
-            HorizontalSpacer(width = 8.dp)
+            // Retry is the whole-row tap (no inline chip); the badge is STATUS only.
             SyncBadge(
                 icon = Icons.Default.ErrorOutline,
                 background = MaterialTheme.colorScheme.error,
@@ -1210,40 +1311,6 @@ private fun SyncBadge(
 }
 
 /**
- * Outlined `↻ Retry` chip (sync-rows-spec §5b): 28dp tall, 10dp radius, 1dp
- * subtle outline, `onSurface` glyph + label.
- */
-@Composable
-private fun SyncRetryChip(onClick: () -> Unit) {
-    Row(
-        modifier = Modifier
-            .height(28.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .border(
-                width = 1.dp,
-                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.14f),
-                shape = RoundedCornerShape(10.dp),
-            )
-            .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        Icon(
-            imageVector = Icons.Default.Refresh,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.size(14.dp),
-        )
-        Text(
-            text = stringResource(Res.string.sync_failed_retry),
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurface,
-        )
-    }
-}
-
-/**
  * The 3dp determinate progress bar pinned to a transfer card's bottom edge
  * (sync-rows-spec §6): full card width, square ends, `surfaceVariant` track with
  * a `primary` fill proportional to [fraction].
@@ -1289,57 +1356,10 @@ private fun syncRowMetadata(
 }
 
 /**
- * Docked footer pill summarising the batch (AC-W5a-2-017..021). State is
- * derived from the live counts: failures flip it to the failure / partial
- * variant, otherwise ACTIVE shows the sync progress. The pill's own
- * `bodyMedium` label carries its semantics, so no contentDescription override.
- * `onClick` is a no-op placeholder (tap-to-detail is W5a-5 — OOS-004).
- *
- * Closes DEV-W5a-2-001: the [FoldioOperationsPill] ACTIVE variant now renders
- * sync-rows-spec §9 copy "Syncing {active} of {total} items" — the first number
- * is the in-progress/transferring count (because we pass a non-zero `totalCount`)
- * — and the failure variant renders "{done} of {total} done · {failed} failed".
- */
-@Composable
-private fun SyncTransfersPill(
-    state: SyncState,
-    modifier: Modifier = Modifier,
-) {
-    // ADR-018: the pill summarises BOTH directions (uploads + downloads) via the
-    // combined counts, so "Syncing N items" / the failure copy reflects all
-    // in-flight transfers, not just uploads.
-    val pillState = when {
-        state.combinedFailedCount > 0 && state.combinedTransferringCount == 0 ->
-            OperationsPillState.HAS_FAILURES
-        state.combinedFailedCount > 0 -> OperationsPillState.PARTIAL_FAILURE
-        else -> OperationsPillState.ACTIVE
-    }
-    // The pill's total counts every surviving in-flight transfer row in both
-    // directions (uploads' total + the download rows). Conflicts are NOT a
-    // transfer, so they stay out of the pill's denominator.
-    val pillTotal = state.transfersTotalCount + state.downloads.size
-    FoldioOperationsPill(
-        state = pillState,
-        activeCount = state.combinedTransferringCount,
-        onClick = {},
-        // ADR-017 retired the Done state: a completed upload deletes its durable
-        // row and leaves the feed, so there is no surviving "done" count to show.
-        // The failure-variant copy "{done} of {total} done · {failed} failed"
-        // therefore reads "0 of N done" — only the surviving (active + failed)
-        // rows are counted. (FLAG for team-lead: the §9 failure copy assumed a
-        // done count that the durable model no longer tracks.)
-        doneCount = 0,
-        totalCount = pillTotal,
-        failedCount = state.combinedFailedCount,
-        modifier = modifier,
-    )
-}
-
-/**
- * Connection-pin + status label rendered in the browse top bar's trailing
- * `actions` slot (AC-006-107). The pin only renders for non-healthy states
- * (RECONNECTING / OFFLINE per [ConnectionPinState]); for SYNCED the label
- * colour (green) carries the "up to date" cue.
+ * Connection-status dot rendered in the browse top bar's trailing `actions`
+ * slot (AC-006-107). A single colour-coded circle (no text label): green when
+ * synced, orange while connecting/paused, red on error/offline. The status name
+ * is carried in the contentDescription for screen readers.
  *
  * Confined to this composable so a status-only change doesn't recompose the
  * chip row or the empty body (PERF-W5a-002).
@@ -1360,37 +1380,26 @@ private fun SyncStatusIndicator(
         SyncStatus.ERROR -> stringResource(Res.string.sync_header_error)
         SyncStatus.OFFLINE -> stringResource(Res.string.sync_header_offline)
     }
-    val pinState = when (status) {
-        SyncStatus.CONNECTING -> ConnectionPinState.RECONNECTING
-        SyncStatus.OFFLINE -> ConnectionPinState.OFFLINE
-        SyncStatus.ERROR -> ConnectionPinState.OFFLINE
-        SyncStatus.PAUSED -> ConnectionPinState.RECONNECTING
-        SyncStatus.SYNCED -> ConnectionPinState.HIDDEN
-    }
-    val labelColor = when (status) {
+    // Device feedback: the top-bar connection status is now a colour-coded dot
+    // only (no text label). green = synced, orange = connecting/syncing,
+    // red = error/offline. Per-status colour:
+    val dotColor = when (status) {
         SyncStatus.SYNCED -> MaterialTheme.colorScheme.extended.success
+        SyncStatus.CONNECTING, SyncStatus.PAUSED -> MaterialTheme.colorScheme.extended.warning
         SyncStatus.ERROR, SyncStatus.OFFLINE -> MaterialTheme.colorScheme.error
-        SyncStatus.PAUSED -> MaterialTheme.colorScheme.extended.warning
-        SyncStatus.CONNECTING -> MaterialTheme.colorScheme.onSurfaceVariant
     }
+    // Keep the status name in the contentDescription so screen readers still
+    // announce the connection state even though the visible label is gone.
     val indicatorDescription = stringResource(Res.string.sync_status_indicator_a11y, label)
 
-    Row(
+    Box(
         modifier = Modifier
             .padding(end = 12.dp)
+            .size(10.dp)
+            .clip(CircleShape)
+            .background(dotColor)
             .semantics { contentDescription = indicatorDescription },
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        FoldioConnectionPin(state = pinState)
-        if (pinState != ConnectionPinState.HIDDEN) {
-            HorizontalSpacer(width = 8.dp)
-        }
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelLarge,
-            color = labelColor,
-        )
-    }
+    )
 }
 
 /**
@@ -1570,17 +1579,29 @@ private fun chipCount(chip: SyncScopeChip, state: SyncState): Int = when (chip) 
  */
 @Composable
 private fun SyncEmptyBody(state: SyncState) {
-    data class EmptyCopy(val title: String, val subtitle: String, val icon: ImageVector)
+    data class EmptyCopy(
+        val title: String,
+        val subtitle: String?,
+        val icon: ImageVector,
+        val iconTint: Color? = null,
+    )
 
-    val degraded = state.status == SyncStatus.OFFLINE ||
-        state.status == SyncStatus.ERROR ||
-        state.status == SyncStatus.PAUSED
+    // OFFLINE gets its OWN empty body (grey tray glyph + "No files saved for
+    // offline", no subtitle) — distinct from the generic ERROR/PAUSED degraded
+    // "Nothing to sync" copy.
+    val degraded = state.status == SyncStatus.ERROR || state.status == SyncStatus.PAUSED
 
     val copy = when {
         state.selectedChip == SyncScopeChip.CONFLICTS -> EmptyCopy(
             title = stringResource(Res.string.sync_empty_no_conflicts_title),
             subtitle = stringResource(Res.string.sync_empty_no_conflicts_subtitle),
             icon = Icons.Default.CheckCircle,
+        )
+        state.status == SyncStatus.OFFLINE -> EmptyCopy(
+            title = stringResource(Res.string.sync_empty_offline_title),
+            subtitle = null,
+            icon = Icons.Default.Download,
+            iconTint = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         degraded -> EmptyCopy(
             title = stringResource(Res.string.sync_empty_nothing_to_sync_title),
@@ -1590,7 +1611,8 @@ private fun SyncEmptyBody(state: SyncState) {
         state.hasSyncedAtLeastOnce -> EmptyCopy(
             title = stringResource(Res.string.sync_empty_synced_title),
             subtitle = stringResource(Res.string.sync_empty_synced_subtitle),
-            icon = Icons.Default.CheckCircle,
+            icon = Icons.Default.CloudDone,
+            iconTint = MaterialTheme.colorScheme.extended.success,
         )
         else -> EmptyCopy(
             title = stringResource(Res.string.sync_empty_nothing_title),
@@ -1603,5 +1625,18 @@ private fun SyncEmptyBody(state: SyncState) {
         message = copy.title,
         subtitle = copy.subtitle,
         icon = copy.icon,
+        iconTint = copy.iconTint,
     )
 }
+
+/** UI-only holder for a pending cancel-upload confirm dialog. */
+private data class SyncCancelTarget(
+    val displayName: String,
+    val action: SyncAction.OnCancelTransfer,
+)
+
+/** UI-only holder for a pending retry confirm dialog (upload or download [action]). */
+private data class SyncRetryTarget(
+    val displayName: String,
+    val action: SyncAction,
+)

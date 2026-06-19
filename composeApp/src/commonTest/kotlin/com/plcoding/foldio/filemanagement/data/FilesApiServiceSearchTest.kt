@@ -6,13 +6,15 @@ import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.Parameters
 import io.ktor.http.headersOf
 import io.ktor.serialization.kotlinx.json.json
 import io.ktor.utils.io.ByteReadChannel
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlin.test.Test
-import kotlin.test.assertFalse
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
@@ -23,25 +25,25 @@ class FilesApiServiceSearchTest {
 
     @Test
     fun `search omits parentId from query when null - matches everywhere scope`() = runTest {
-        var capturedQuery: String? = null
-        val service = serviceCapturing { url -> capturedQuery = url.parameters.toString() }
+        var captured: Parameters? = null
+        val service = serviceCapturing { url -> captured = url.parameters }
 
         val result = service.search(query = "report", cursor = null, limit = 30, parentId = null)
 
         assertTrue(result is Result.Success)
-        val q = requireNotNull(capturedQuery)
-        assertTrue("q=report" in q, "expected q=report in $q")
-        assertTrue("limit=30" in q, "expected limit=30 in $q")
-        assertFalse(
-            "parentId" in q,
+        val q = requireNotNull(captured)
+        assertEquals("report", q["q"], "expected q=report in $q")
+        assertEquals("30", q["limit"], "expected limit=30 in $q")
+        assertNull(
+            q["parentId"],
             "parentId must be omitted when null — server treats absence as 'everywhere'. q=$q",
         )
     }
 
     @Test
     fun `search includes parentId in query when non-null - scopes to folder subtree`() = runTest {
-        var capturedQuery: String? = null
-        val service = serviceCapturing { url -> capturedQuery = url.parameters.toString() }
+        var captured: Parameters? = null
+        val service = serviceCapturing { url -> captured = url.parameters }
 
         service.search(
             query = "report",
@@ -50,15 +52,15 @@ class FilesApiServiceSearchTest {
             parentId = "folder-abc",
         )
 
-        val q = requireNotNull(capturedQuery)
-        assertTrue("q=report" in q, "expected q=report in $q")
-        assertTrue("parentId=folder-abc" in q, "expected parentId=folder-abc in $q")
+        val q = requireNotNull(captured)
+        assertEquals("report", q["q"], "expected q=report in $q")
+        assertEquals("folder-abc", q["parentId"], "expected parentId=folder-abc in $q")
     }
 
     @Test
     fun `search forwards opaque cursor verbatim on subsequent pages`() = runTest {
-        var capturedQuery: String? = null
-        val service = serviceCapturing { url -> capturedQuery = url.parameters.toString() }
+        var captured: Parameters? = null
+        val service = serviceCapturing { url -> captured = url.parameters }
 
         service.search(
             query = "report",
@@ -67,15 +69,15 @@ class FilesApiServiceSearchTest {
             parentId = "folder-abc",
         )
 
-        val q = requireNotNull(capturedQuery)
-        assertTrue("cursor=page2-cursor" in q, "expected cursor in $q")
-        assertTrue("parentId=folder-abc" in q, "parentId must persist across pages; q=$q")
+        val q = requireNotNull(captured)
+        assertEquals("page2-cursor", q["cursor"], "expected cursor in $q")
+        assertEquals("folder-abc", q["parentId"], "parentId must persist across pages; q=$q")
     }
 
     @Test
     fun `search keeps q value verbatim - no client-side transformation`() = runTest {
-        var capturedQuery: String? = null
-        val service = serviceCapturing { url -> capturedQuery = url.parameters.toString() }
+        var captured: Parameters? = null
+        val service = serviceCapturing { url -> captured = url.parameters }
 
         service.search(
             query = "Mixed CASE WHITESPACE",
@@ -84,11 +86,13 @@ class FilesApiServiceSearchTest {
             parentId = null,
         )
 
-        val q = requireNotNull(capturedQuery)
-        // Ktor URL-encodes spaces as `+` in query params; the underlying value
-        // is unchanged, which is what AC-W6-023 asserts.
-        assertTrue(
-            "q=Mixed+CASE+WHITESPACE" in q || "q=Mixed%20CASE%20WHITESPACE" in q,
+        val q = requireNotNull(captured)
+        // Assert the decoded value is verbatim — the client applies no
+        // trim/lowercase/normalisation. Wire-level `+` vs `%20` encoding is a
+        // Ktor detail, not a client transformation. (AC-W6-023)
+        assertEquals(
+            "Mixed CASE WHITESPACE",
+            q["q"],
             "client must not transform the query string; got q=$q",
         )
     }

@@ -31,6 +31,10 @@ data class BatchUploadState(
     val failedCount: Int,
     val inProgressCount: Int,
     val isVisible: Boolean,
+    // Latches the user's × dismissal of the persistent ops pill (which has no
+    // auto-hide). A new batch ([BatchUploadAggregator.beginBatch] / [startBatch])
+    // clears it. Distinct from [isVisible] (the retired sheet's >1-row gate).
+    val userDismissed: Boolean = false,
 ) {
 
     /**
@@ -53,13 +57,15 @@ data class BatchUploadState(
 
         /**
          * Derive a fresh [BatchUploadState] from a `Map<uploadId, UploadRowState>`,
-         * recomputing the aggregate counters. [isVisible] is preserved from
-         * the caller (the user's Dismiss tap is a UI-only flag that must
-         * not be flipped back to true by a state update — AC-R5-2d-028).
+         * recomputing the aggregate counters. [isVisible] and [userDismissed] are
+         * preserved from the caller (both are UI-only flags that must not be
+         * flipped back by a state update — AC-R5-2d-028 / the persistent-pill
+         * dismissal must survive subsequent progress/terminal ticks).
          */
         fun fromRows(
             rows: Map<String, UploadRowState>,
             isVisible: Boolean,
+            userDismissed: Boolean = false,
         ): BatchUploadState {
             var done = 0
             var failed = 0
@@ -79,6 +85,7 @@ data class BatchUploadState(
                 failedCount = failed,
                 inProgressCount = inProgress,
                 isVisible = isVisible,
+                userDismissed = userDismissed,
             )
         }
     }

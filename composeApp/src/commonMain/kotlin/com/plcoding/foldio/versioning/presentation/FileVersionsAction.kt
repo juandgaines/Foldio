@@ -40,6 +40,12 @@ internal sealed interface FileVersionsAction {
     data class OnViewVersion(val version: Version) : FileVersionsAction
     data class OnDownloadVersion(val version: Version) : FileVersionsAction
 
+    /** Confirm "Download to view" on the large-version guard → starts the
+     *  download only (no auto-open); the user re-taps View once it's cached. */
+    data object OnConfirmLargeViewDownload : FileVersionsAction
+    /** Dismiss the large-version "download first" dialog without downloading. */
+    data object OnDismissLargeViewDialog : FileVersionsAction
+
     /** Sheet "Restore" tap → dismiss sheet + open the restore confirm dialog
      *  (Issue 2). No network call until [ConfirmRestore]. */
     data class OnRestoreVersion(val version: Version) : FileVersionsAction

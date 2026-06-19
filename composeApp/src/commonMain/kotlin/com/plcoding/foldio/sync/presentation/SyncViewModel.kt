@@ -33,6 +33,7 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import foldio.composeapp.generated.resources.Res
+import foldio.composeapp.generated.resources.sync_discard_conflict_failed
 import foldio.composeapp.generated.resources.sync_retry_enqueue_failed
 
 /**
@@ -207,6 +208,30 @@ class SyncViewModel(
             is SyncAction.OnCancelDownload -> cancelDownload(action.fileId)
             is SyncAction.OnRetryDownload ->
                 retryDownload(action.fileId, action.versionId, action.displayName)
+            is SyncAction.OnDiscardConflict -> discardConflict(action.fileId)
+        }
+    }
+
+    /** Local-only discard — accept server version, drop local edit; failure is surfaced so the user can retry (ADR-017). */
+    private fun discardConflict(fileId: String) {
+        viewModelScope.launch {
+            try {
+                val result = conflictRepository.discardLocal(fileId)
+                if (result is Result.Failure) {
+                    eventChannel.send(
+                        SyncEvent.ShowError(
+                            UiText.Resource(Res.string.sync_discard_conflict_failed),
+                        ),
+                    )
+                }
+            } catch (e: Throwable) {
+                coroutineContext.ensureActive()
+                eventChannel.send(
+                    SyncEvent.ShowError(
+                        UiText.Resource(Res.string.sync_discard_conflict_failed),
+                    ),
+                )
+            }
         }
     }
 

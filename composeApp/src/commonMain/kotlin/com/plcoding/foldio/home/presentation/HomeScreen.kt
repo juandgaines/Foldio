@@ -70,6 +70,7 @@ import com.plcoding.foldio.core.designsystem.components.StorageCardLayout
 import com.plcoding.foldio.core.designsystem.components.StorageSegment
 import com.plcoding.foldio.core.designsystem.components.SyncCardState
 import com.plcoding.foldio.core.designsystem.components.formatStorageBytes
+import com.plcoding.foldio.core.designsystem.theme.ListBottomBarClearance
 import com.plcoding.foldio.core.designsystem.theme.extended
 import com.plcoding.foldio.core.designsystem.util.DeviceConfiguration
 import com.plcoding.foldio.core.designsystem.util.currentDeviceConfiguration
@@ -419,7 +420,7 @@ private fun HomeSinglePane(
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = 16.dp),
+        contentPadding = PaddingValues(bottom = ListBottomBarClearance),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         item {
@@ -465,7 +466,7 @@ private fun HomeTabletLandscape(
     LazyVerticalGrid(
         columns = GridCells.Fixed(2),
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = ListBottomBarClearance),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -545,7 +546,7 @@ private fun HomeMobileLandscape(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxHeight(),
-            contentPadding = PaddingValues(bottom = 16.dp),
+            contentPadding = PaddingValues(bottom = ListBottomBarClearance),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             item(key = "landscape-breakdown") {

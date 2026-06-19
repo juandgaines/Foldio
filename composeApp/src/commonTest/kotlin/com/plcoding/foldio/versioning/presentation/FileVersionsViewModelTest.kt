@@ -5,6 +5,8 @@ import com.plcoding.foldio.core.designsystem.components.FoldioSnackbarKind
 import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.Result
 import com.plcoding.foldio.core.domain.download.DownloadUrlInfo
+import com.plcoding.foldio.downloads.domain.DownloadState
+import com.plcoding.foldio.downloads.domain.DownloadStatus
 import com.plcoding.foldio.externaledit.fakes.FakeExternalEditor
 import com.plcoding.foldio.versioning.domain.Version
 import com.plcoding.foldio.versioning.domain.VersionError
@@ -46,8 +48,9 @@ import kotlin.time.Instant
  *    full-screen (no cache)
  *  - restore confirm dialog (Issue 2): OnRestoreVersion opens the dialog w/o
  *    network; ConfirmRestore fires the call; Dismiss clears; offline suppresses
- *  - View → edit (Issue 3): OnViewVersion calls externalEditor.edit (not view)
- *    for current AND past; OnRowClick opens the actions sheet
+ *  - View → read-only view: OnViewVersion calls externalEditor.view (NOT edit)
+ *    with the SELECTED version's id for current AND past; OnRowClick opens the
+ *    actions sheet
  *  - delete pre-flight guards (AC-005-023 / AC-005-024) suppress the network
  *    call AND emit the right blocked-reason snackbar without opening the dialog
  *  - delete confirm dialog (Issue 7): OnDeleteVersion opens the dialog w/o
@@ -89,6 +92,7 @@ class FileVersionsViewModelTest {
             networkObserver = FakeNetworkObserver(initial = true),
             externalEditor = FakeExternalEditor(),
             fileRepository = FakeFileVersionsFileRepository(),
+            downloadRepository = com.plcoding.foldio.downloads.presentation.fakes.FakeDownloadRepository(),
             chooserActivityCoordinator = com.plcoding.foldio.auth.domain.ChooserActivityCoordinator(),
         )
 
@@ -119,6 +123,7 @@ class FileVersionsViewModelTest {
             networkObserver = FakeNetworkObserver(initial = true),
             externalEditor = FakeExternalEditor(),
             fileRepository = FakeFileVersionsFileRepository(),
+            downloadRepository = com.plcoding.foldio.downloads.presentation.fakes.FakeDownloadRepository(),
             chooserActivityCoordinator = com.plcoding.foldio.auth.domain.ChooserActivityCoordinator(),
         )
 
@@ -157,6 +162,7 @@ class FileVersionsViewModelTest {
             networkObserver = FakeNetworkObserver(initial = true),
             externalEditor = FakeExternalEditor(),
             fileRepository = FakeFileVersionsFileRepository(),
+            downloadRepository = com.plcoding.foldio.downloads.presentation.fakes.FakeDownloadRepository(),
             chooserActivityCoordinator = com.plcoding.foldio.auth.domain.ChooserActivityCoordinator(),
         )
 
@@ -186,6 +192,7 @@ class FileVersionsViewModelTest {
             networkObserver = FakeNetworkObserver(initial = true),
             externalEditor = FakeExternalEditor(),
             fileRepository = FakeFileVersionsFileRepository(),
+            downloadRepository = com.plcoding.foldio.downloads.presentation.fakes.FakeDownloadRepository(),
             chooserActivityCoordinator = com.plcoding.foldio.auth.domain.ChooserActivityCoordinator(),
         )
 
@@ -212,6 +219,7 @@ class FileVersionsViewModelTest {
             networkObserver = FakeNetworkObserver(initial = true),
             externalEditor = FakeExternalEditor(),
             fileRepository = FakeFileVersionsFileRepository(),
+            downloadRepository = com.plcoding.foldio.downloads.presentation.fakes.FakeDownloadRepository(),
             chooserActivityCoordinator = com.plcoding.foldio.auth.domain.ChooserActivityCoordinator(),
         )
 
@@ -246,6 +254,7 @@ class FileVersionsViewModelTest {
             networkObserver = FakeNetworkObserver(initial = true),
             externalEditor = FakeExternalEditor(),
             fileRepository = FakeFileVersionsFileRepository(),
+            downloadRepository = com.plcoding.foldio.downloads.presentation.fakes.FakeDownloadRepository(),
             chooserActivityCoordinator = com.plcoding.foldio.auth.domain.ChooserActivityCoordinator(),
         )
 
@@ -275,6 +284,7 @@ class FileVersionsViewModelTest {
             networkObserver = FakeNetworkObserver(initial = true),
             externalEditor = FakeExternalEditor(),
             fileRepository = FakeFileVersionsFileRepository(),
+            downloadRepository = com.plcoding.foldio.downloads.presentation.fakes.FakeDownloadRepository(),
             chooserActivityCoordinator = com.plcoding.foldio.auth.domain.ChooserActivityCoordinator(),
         )
 
@@ -302,6 +312,7 @@ class FileVersionsViewModelTest {
             networkObserver = FakeNetworkObserver(initial = true),
             externalEditor = FakeExternalEditor(),
             fileRepository = FakeFileVersionsFileRepository(),
+            downloadRepository = com.plcoding.foldio.downloads.presentation.fakes.FakeDownloadRepository(),
             chooserActivityCoordinator = com.plcoding.foldio.auth.domain.ChooserActivityCoordinator(),
         )
 
@@ -341,6 +352,7 @@ class FileVersionsViewModelTest {
             networkObserver = FakeNetworkObserver(initial = true),
             externalEditor = FakeExternalEditor(),
             fileRepository = FakeFileVersionsFileRepository(),
+            downloadRepository = com.plcoding.foldio.downloads.presentation.fakes.FakeDownloadRepository(),
             chooserActivityCoordinator = com.plcoding.foldio.auth.domain.ChooserActivityCoordinator(),
         )
 
@@ -374,6 +386,7 @@ class FileVersionsViewModelTest {
             networkObserver = FakeNetworkObserver(initial = true),
             externalEditor = FakeExternalEditor(),
             fileRepository = FakeFileVersionsFileRepository(),
+            downloadRepository = com.plcoding.foldio.downloads.presentation.fakes.FakeDownloadRepository(),
             chooserActivityCoordinator = com.plcoding.foldio.auth.domain.ChooserActivityCoordinator(),
         )
 
@@ -418,6 +431,7 @@ class FileVersionsViewModelTest {
             networkObserver = FakeNetworkObserver(initial = true),
             externalEditor = FakeExternalEditor(),
             fileRepository = FakeFileVersionsFileRepository(),
+            downloadRepository = com.plcoding.foldio.downloads.presentation.fakes.FakeDownloadRepository(),
             chooserActivityCoordinator = com.plcoding.foldio.auth.domain.ChooserActivityCoordinator(),
         )
 
@@ -464,6 +478,7 @@ class FileVersionsViewModelTest {
             networkObserver = FakeNetworkObserver(initial = true),
             externalEditor = FakeExternalEditor(),
             fileRepository = FakeFileVersionsFileRepository(),
+            downloadRepository = com.plcoding.foldio.downloads.presentation.fakes.FakeDownloadRepository(),
             chooserActivityCoordinator = com.plcoding.foldio.auth.domain.ChooserActivityCoordinator(),
         )
 
@@ -497,6 +512,7 @@ class FileVersionsViewModelTest {
             networkObserver = FakeNetworkObserver(initial = true),
             externalEditor = FakeExternalEditor(),
             fileRepository = FakeFileVersionsFileRepository(),
+            downloadRepository = com.plcoding.foldio.downloads.presentation.fakes.FakeDownloadRepository(),
             chooserActivityCoordinator = com.plcoding.foldio.auth.domain.ChooserActivityCoordinator(),
         )
 
@@ -540,6 +556,7 @@ class FileVersionsViewModelTest {
             networkObserver = FakeNetworkObserver(initial = true),
             externalEditor = FakeExternalEditor(),
             fileRepository = FakeFileVersionsFileRepository(),
+            downloadRepository = com.plcoding.foldio.downloads.presentation.fakes.FakeDownloadRepository(),
             chooserActivityCoordinator = com.plcoding.foldio.auth.domain.ChooserActivityCoordinator(),
         )
 
@@ -574,6 +591,7 @@ class FileVersionsViewModelTest {
             networkObserver = FakeNetworkObserver(initial = true),
             externalEditor = FakeExternalEditor(),
             fileRepository = FakeFileVersionsFileRepository(),
+            downloadRepository = com.plcoding.foldio.downloads.presentation.fakes.FakeDownloadRepository(),
             chooserActivityCoordinator = com.plcoding.foldio.auth.domain.ChooserActivityCoordinator(),
         )
 
@@ -604,6 +622,7 @@ class FileVersionsViewModelTest {
             networkObserver = FakeNetworkObserver(initial = true),
             externalEditor = FakeExternalEditor(),
             fileRepository = FakeFileVersionsFileRepository(),
+            downloadRepository = com.plcoding.foldio.downloads.presentation.fakes.FakeDownloadRepository(),
             chooserActivityCoordinator = com.plcoding.foldio.auth.domain.ChooserActivityCoordinator(),
         )
 
@@ -635,6 +654,7 @@ class FileVersionsViewModelTest {
             networkObserver = FakeNetworkObserver(initial = false),
             externalEditor = FakeExternalEditor(),
             fileRepository = FakeFileVersionsFileRepository(),
+            downloadRepository = com.plcoding.foldio.downloads.presentation.fakes.FakeDownloadRepository(),
             chooserActivityCoordinator = com.plcoding.foldio.auth.domain.ChooserActivityCoordinator(),
         )
 
@@ -650,12 +670,14 @@ class FileVersionsViewModelTest {
         job.cancel()
     }
 
-    // ----- View → edit mode (Issue 3) ----------------------------------------
+    // ----- View → read-only view of the SELECTED version ---------------------
 
     @Test
-    fun onViewVersionPastVersionInvokesEditNotView() = runTest {
-        // AC-VHP-3-003: "View this version" calls externalEditor.edit (R/W), not
-        // view.
+    fun onViewVersionPastVersionInvokesViewWithThatVersionId() = runTest {
+        // "View this version" must open the SELECTED version read-only via
+        // externalEditor.view (versioned doc URI), NOT edit() (fileId-only URI →
+        // always the current version, which made every version "open the same
+        // file").
         val past = sampleVersion(id = "past", versionNumber = 2, isCurrent = false)
         val fakeEditor = FakeExternalEditor()
         val vm = FileVersionsViewModel(
@@ -665,6 +687,7 @@ class FileVersionsViewModelTest {
             networkObserver = FakeNetworkObserver(initial = true),
             externalEditor = fakeEditor,
             fileRepository = FakeFileVersionsFileRepository(),
+            downloadRepository = com.plcoding.foldio.downloads.presentation.fakes.FakeDownloadRepository(),
             chooserActivityCoordinator = com.plcoding.foldio.auth.domain.ChooserActivityCoordinator(),
         )
 
@@ -674,17 +697,17 @@ class FileVersionsViewModelTest {
         vm.onAction(FileVersionsAction.OnViewVersion(past))
         advanceUntilIdle()
 
-        assertEquals(1, fakeEditor.edited.size, "edit() invoked exactly once")
-        assertEquals(past.id, fakeEditor.edited.first().versionId)
-        assertEquals(0, fakeEditor.viewed.size, "view() must not be invoked")
+        assertEquals(1, fakeEditor.viewed.size, "view() invoked exactly once")
+        assertEquals(past.id, fakeEditor.viewed.first().versionId)
+        assertEquals(0, fakeEditor.edited.size, "edit() must not be invoked")
 
         job.cancel()
     }
 
     @Test
-    fun onViewVersionCurrentVersionAlsoInvokesEdit() = runTest {
-        // AC-VHP-3-004: View on the CURRENT version still opens the editor (the
-        // old current-version early-return is gone).
+    fun onViewVersionCurrentVersionAlsoInvokesViewWithItsVersionId() = runTest {
+        // View on the CURRENT version also goes through view() (with its own
+        // versionId) — read-only preview is the affordance for every row.
         val current = sampleVersion(id = "cur", versionNumber = 4, isCurrent = true)
         val fakeEditor = FakeExternalEditor()
         val vm = FileVersionsViewModel(
@@ -694,6 +717,7 @@ class FileVersionsViewModelTest {
             networkObserver = FakeNetworkObserver(initial = true),
             externalEditor = fakeEditor,
             fileRepository = FakeFileVersionsFileRepository(),
+            downloadRepository = com.plcoding.foldio.downloads.presentation.fakes.FakeDownloadRepository(),
             chooserActivityCoordinator = com.plcoding.foldio.auth.domain.ChooserActivityCoordinator(),
         )
 
@@ -703,9 +727,90 @@ class FileVersionsViewModelTest {
         vm.onAction(FileVersionsAction.OnViewVersion(current))
         advanceUntilIdle()
 
-        assertEquals(1, fakeEditor.edited.size, "edit() invoked for the current version too")
-        assertEquals(current.id, fakeEditor.edited.first().versionId)
-        assertEquals(0, fakeEditor.viewed.size)
+        assertEquals(1, fakeEditor.viewed.size, "view() invoked for the current version too")
+        assertEquals(current.id, fakeEditor.viewed.first().versionId)
+        assertEquals(0, fakeEditor.edited.size)
+
+        job.cancel()
+    }
+
+    // ----- large-version "download first" guard ------------------------------
+
+    @Test
+    fun onViewLargeNotDownloadedVersionShowsDownloadFirstGuardInsteadOfOpening() = runTest {
+        // A big, not-yet-downloaded version must NOT be pulled whole into the
+        // warm cache during open — show the "download first" dialog (parity with
+        // the Files large-edit guard); confirming starts the download only.
+        val big = sampleVersion(id = "big", versionNumber = 2, plaintextSize = 200L * 1024 * 1024)
+        val fakeEditor = FakeExternalEditor()
+        val downloads = com.plcoding.foldio.downloads.presentation.fakes.FakeDownloadRepository()
+        val vm = FileVersionsViewModel(
+            fileId = FILE_ID,
+            fileName = FILE_NAME,
+            versionRepository = FakeVersionRepository(initialVersions = listOf(big)),
+            networkObserver = FakeNetworkObserver(initial = true),
+            externalEditor = fakeEditor,
+            fileRepository = FakeFileVersionsFileRepository(),
+            downloadRepository = downloads,
+            chooserActivityCoordinator = com.plcoding.foldio.auth.domain.ChooserActivityCoordinator(),
+        )
+
+        val job = subscribe(vm, this)
+        advanceUntilIdle()
+
+        vm.onAction(FileVersionsAction.OnViewVersion(big))
+        advanceUntilIdle()
+
+        assertEquals(big.id, vm.state.value.pendingLargeViewVersion?.id, "guard dialog shown")
+        assertEquals(0, fakeEditor.viewed.size, "viewer must not launch for a large uncached version")
+        assertEquals(0, downloads.queued.size, "no download until the user confirms")
+
+        vm.onAction(FileVersionsAction.OnConfirmLargeViewDownload)
+        advanceUntilIdle()
+
+        assertEquals(null, vm.state.value.pendingLargeViewVersion, "dialog cleared after confirm")
+        assertEquals(1, downloads.queued.size, "confirm starts the download")
+        assertEquals(big.id, downloads.queued.first().second)
+        assertEquals(0, fakeEditor.viewed.size, "confirm downloads only — does not auto-open")
+
+        job.cancel()
+    }
+
+    @Test
+    fun onViewLargeButDownloadedVersionOpensDirectly() = runTest {
+        // A large version that's already cached skips the guard and opens.
+        val big = sampleVersion(id = "big", versionNumber = 2, plaintextSize = 200L * 1024 * 1024)
+        val fakeEditor = FakeExternalEditor()
+        val downloads = com.plcoding.foldio.downloads.presentation.fakes.FakeDownloadRepository(
+            initial = listOf(
+                DownloadStatus(
+                    fileId = FILE_ID,
+                    versionId = "big",
+                    displayName = FILE_NAME,
+                    state = DownloadState.COMPLETED,
+                ),
+            ),
+        )
+        val vm = FileVersionsViewModel(
+            fileId = FILE_ID,
+            fileName = FILE_NAME,
+            versionRepository = FakeVersionRepository(initialVersions = listOf(big)),
+            networkObserver = FakeNetworkObserver(initial = true),
+            externalEditor = fakeEditor,
+            fileRepository = FakeFileVersionsFileRepository(),
+            downloadRepository = downloads,
+            chooserActivityCoordinator = com.plcoding.foldio.auth.domain.ChooserActivityCoordinator(),
+        )
+
+        val job = subscribe(vm, this)
+        advanceUntilIdle()
+
+        vm.onAction(FileVersionsAction.OnViewVersion(big))
+        advanceUntilIdle()
+
+        assertEquals(null, vm.state.value.pendingLargeViewVersion, "cached large version skips the guard")
+        assertEquals(1, fakeEditor.viewed.size, "cached version opens directly")
+        assertEquals(big.id, fakeEditor.viewed.first().versionId)
 
         job.cancel()
     }
@@ -725,6 +830,7 @@ class FileVersionsViewModelTest {
             networkObserver = FakeNetworkObserver(initial = true),
             externalEditor = FakeExternalEditor(),
             fileRepository = FakeFileVersionsFileRepository(),
+            downloadRepository = com.plcoding.foldio.downloads.presentation.fakes.FakeDownloadRepository(),
             chooserActivityCoordinator = com.plcoding.foldio.auth.domain.ChooserActivityCoordinator(),
         )
 
@@ -757,6 +863,7 @@ class FileVersionsViewModelTest {
             networkObserver = FakeNetworkObserver(initial = true),
             externalEditor = FakeExternalEditor(),
             fileRepository = FakeFileVersionsFileRepository(),
+            downloadRepository = com.plcoding.foldio.downloads.presentation.fakes.FakeDownloadRepository(),
             chooserActivityCoordinator = com.plcoding.foldio.auth.domain.ChooserActivityCoordinator(),
         )
 
@@ -791,6 +898,7 @@ class FileVersionsViewModelTest {
             networkObserver = FakeNetworkObserver(initial = true),
             externalEditor = FakeExternalEditor(),
             fileRepository = FakeFileVersionsFileRepository(),
+            downloadRepository = com.plcoding.foldio.downloads.presentation.fakes.FakeDownloadRepository(),
             chooserActivityCoordinator = com.plcoding.foldio.auth.domain.ChooserActivityCoordinator(),
         )
 
@@ -829,6 +937,7 @@ class FileVersionsViewModelTest {
             networkObserver = FakeNetworkObserver(initial = true),
             externalEditor = FakeExternalEditor(),
             fileRepository = FakeFileVersionsFileRepository(),
+            downloadRepository = com.plcoding.foldio.downloads.presentation.fakes.FakeDownloadRepository(),
             chooserActivityCoordinator = com.plcoding.foldio.auth.domain.ChooserActivityCoordinator(),
         )
 
@@ -859,6 +968,7 @@ class FileVersionsViewModelTest {
             networkObserver = FakeNetworkObserver(initial = true),
             externalEditor = FakeExternalEditor(),
             fileRepository = FakeFileVersionsFileRepository(),
+            downloadRepository = com.plcoding.foldio.downloads.presentation.fakes.FakeDownloadRepository(),
             chooserActivityCoordinator = com.plcoding.foldio.auth.domain.ChooserActivityCoordinator(),
         )
 
@@ -903,6 +1013,7 @@ class FileVersionsViewModelTest {
             networkObserver = FakeNetworkObserver(initial = true),
             externalEditor = FakeExternalEditor(),
             fileRepository = FakeFileVersionsFileRepository(),
+            downloadRepository = com.plcoding.foldio.downloads.presentation.fakes.FakeDownloadRepository(),
             chooserActivityCoordinator = com.plcoding.foldio.auth.domain.ChooserActivityCoordinator(),
         )
 
@@ -936,6 +1047,7 @@ class FileVersionsViewModelTest {
             networkObserver = FakeNetworkObserver(initial = true),
             externalEditor = FakeExternalEditor(),
             fileRepository = FakeFileVersionsFileRepository(),
+            downloadRepository = com.plcoding.foldio.downloads.presentation.fakes.FakeDownloadRepository(),
             chooserActivityCoordinator = com.plcoding.foldio.auth.domain.ChooserActivityCoordinator(),
         )
 
@@ -965,6 +1077,7 @@ class FileVersionsViewModelTest {
             networkObserver = FakeNetworkObserver(initial = true),
             externalEditor = FakeExternalEditor(),
             fileRepository = FakeFileVersionsFileRepository(),
+            downloadRepository = com.plcoding.foldio.downloads.presentation.fakes.FakeDownloadRepository(),
             chooserActivityCoordinator = com.plcoding.foldio.auth.domain.ChooserActivityCoordinator(),
         )
 
@@ -1003,6 +1116,7 @@ class FileVersionsViewModelTest {
             networkObserver = FakeNetworkObserver(initial = true),
             externalEditor = FakeExternalEditor(),
             fileRepository = FakeFileVersionsFileRepository(),
+            downloadRepository = com.plcoding.foldio.downloads.presentation.fakes.FakeDownloadRepository(),
             chooserActivityCoordinator = com.plcoding.foldio.auth.domain.ChooserActivityCoordinator(),
         )
 
@@ -1030,6 +1144,7 @@ class FileVersionsViewModelTest {
             networkObserver = FakeNetworkObserver(initial = true),
             externalEditor = FakeExternalEditor(),
             fileRepository = FakeFileVersionsFileRepository(),
+            downloadRepository = com.plcoding.foldio.downloads.presentation.fakes.FakeDownloadRepository(),
             chooserActivityCoordinator = com.plcoding.foldio.auth.domain.ChooserActivityCoordinator(),
         )
 
@@ -1067,6 +1182,7 @@ class FileVersionsViewModelTest {
             networkObserver = FakeNetworkObserver(initial = true),
             externalEditor = FakeExternalEditor(),
             fileRepository = FakeFileVersionsFileRepository(),
+            downloadRepository = com.plcoding.foldio.downloads.presentation.fakes.FakeDownloadRepository(),
             chooserActivityCoordinator = com.plcoding.foldio.auth.domain.ChooserActivityCoordinator(),
         )
 
@@ -1100,6 +1216,7 @@ class FileVersionsViewModelTest {
             networkObserver = networkObserver,
             externalEditor = FakeExternalEditor(),
             fileRepository = FakeFileVersionsFileRepository(),
+            downloadRepository = com.plcoding.foldio.downloads.presentation.fakes.FakeDownloadRepository(),
             chooserActivityCoordinator = com.plcoding.foldio.auth.domain.ChooserActivityCoordinator(),
         )
 
@@ -1143,6 +1260,7 @@ class FileVersionsViewModelTest {
             networkObserver = FakeNetworkObserver(initial = true),
             externalEditor = fakeEditor,
             fileRepository = FakeFileVersionsFileRepository(),
+            downloadRepository = com.plcoding.foldio.downloads.presentation.fakes.FakeDownloadRepository(),
             chooserActivityCoordinator = com.plcoding.foldio.auth.domain.ChooserActivityCoordinator(),
         )
 
@@ -1163,8 +1281,9 @@ class FileVersionsViewModelTest {
     @Test
     fun onDownloadVersionInvokesExternalEditorDownload() = runTest {
         // #298 — download tap invokes ExternalEditor.download, which now places
-        // the file directly into Download/Foldio/ (no SAF picker). On LAUNCHED
-        // the VM surfaces a SUCCESS "Saved to Downloads" snackbar.
+        // the file directly into Download/Foldio/ (no SAF picker, background
+        // Worker). On LAUNCHED the VM acks with an INFO "queued" snackbar; the
+        // completion notification owns the final "Saved to Downloads" message.
         val past = sampleVersion(id = "past", versionNumber = 2, isCurrent = false)
         val fakeEditor = FakeExternalEditor() // default LAUNCHED
         val vm = FileVersionsViewModel(
@@ -1174,6 +1293,7 @@ class FileVersionsViewModelTest {
             networkObserver = FakeNetworkObserver(initial = true),
             externalEditor = fakeEditor,
             fileRepository = FakeFileVersionsFileRepository(),
+            downloadRepository = com.plcoding.foldio.downloads.presentation.fakes.FakeDownloadRepository(),
             chooserActivityCoordinator = com.plcoding.foldio.auth.domain.ChooserActivityCoordinator(),
         )
 
@@ -1194,9 +1314,10 @@ class FileVersionsViewModelTest {
         // past = v2.
         assertEquals("Report-v2.pdf", call.displayName)
 
-        // #298: LAUNCHED surfaces a SUCCESS snackbar confirming the save.
+        // #298: LAUNCHED surfaces an INFO "queued" snackbar (completion
+        // notification owns the final "Saved to Downloads" confirmation).
         val snackbar = events.filterIsInstance<FileVersionsEvent.ShowSnackbar>().single()
-        assertEquals(FoldioSnackbarKind.SUCCESS, snackbar.kind)
+        assertEquals(FoldioSnackbarKind.INFO, snackbar.kind)
 
         eventJob.cancel()
         job.cancel()
@@ -1240,6 +1361,7 @@ class FileVersionsViewModelTest {
             networkObserver = FakeNetworkObserver(initial = true),
             externalEditor = fakeEditor,
             fileRepository = FakeFileVersionsFileRepository(),
+            downloadRepository = com.plcoding.foldio.downloads.presentation.fakes.FakeDownloadRepository(),
             chooserActivityCoordinator = com.plcoding.foldio.auth.domain.ChooserActivityCoordinator(),
         )
 
@@ -1271,6 +1393,7 @@ class FileVersionsViewModelTest {
             networkObserver = FakeNetworkObserver(initial = false),
             externalEditor = fakeEditor,
             fileRepository = FakeFileVersionsFileRepository(),
+            downloadRepository = com.plcoding.foldio.downloads.presentation.fakes.FakeDownloadRepository(),
             chooserActivityCoordinator = com.plcoding.foldio.auth.domain.ChooserActivityCoordinator(),
         )
 
@@ -1306,6 +1429,7 @@ class FileVersionsViewModelTest {
             networkObserver = FakeNetworkObserver(initial = true),
             externalEditor = FakeExternalEditor(),
             fileRepository = FakeFileVersionsFileRepository(),
+            downloadRepository = com.plcoding.foldio.downloads.presentation.fakes.FakeDownloadRepository(),
             chooserActivityCoordinator = com.plcoding.foldio.auth.domain.ChooserActivityCoordinator(),
         )
 
@@ -1349,6 +1473,7 @@ class FileVersionsViewModelTest {
             networkObserver = FakeNetworkObserver(initial = true),
             externalEditor = FakeExternalEditor(),
             fileRepository = FakeFileVersionsFileRepository(),
+            downloadRepository = com.plcoding.foldio.downloads.presentation.fakes.FakeDownloadRepository(),
             chooserActivityCoordinator = com.plcoding.foldio.auth.domain.ChooserActivityCoordinator(),
         )
 
@@ -1389,6 +1514,7 @@ class FileVersionsViewModelTest {
             networkObserver = FakeNetworkObserver(initial = true),
             externalEditor = FakeExternalEditor(),
             fileRepository = FakeFileVersionsFileRepository(),
+            downloadRepository = com.plcoding.foldio.downloads.presentation.fakes.FakeDownloadRepository(),
             chooserActivityCoordinator = com.plcoding.foldio.auth.domain.ChooserActivityCoordinator(),
         )
 
@@ -1422,6 +1548,7 @@ class FileVersionsViewModelTest {
             networkObserver = FakeNetworkObserver(initial = true),
             externalEditor = FakeExternalEditor(),
             fileRepository = FakeFileVersionsFileRepository(),
+            downloadRepository = com.plcoding.foldio.downloads.presentation.fakes.FakeDownloadRepository(),
             chooserActivityCoordinator = com.plcoding.foldio.auth.domain.ChooserActivityCoordinator(),
         )
 
@@ -1456,6 +1583,7 @@ class FileVersionsViewModelTest {
             networkObserver = FakeNetworkObserver(initial = true),
             externalEditor = FakeExternalEditor(),
             fileRepository = FakeFileVersionsFileRepository(),
+            downloadRepository = com.plcoding.foldio.downloads.presentation.fakes.FakeDownloadRepository(),
             chooserActivityCoordinator = com.plcoding.foldio.auth.domain.ChooserActivityCoordinator(),
         )
 
@@ -1491,6 +1619,7 @@ class FileVersionsViewModelTest {
             networkObserver = FakeNetworkObserver(initial = false),
             externalEditor = fakeEditor,
             fileRepository = FakeFileVersionsFileRepository(),
+            downloadRepository = com.plcoding.foldio.downloads.presentation.fakes.FakeDownloadRepository(),
             chooserActivityCoordinator = com.plcoding.foldio.auth.domain.ChooserActivityCoordinator(),
         )
 
@@ -1502,6 +1631,7 @@ class FileVersionsViewModelTest {
         vm.onAction(FileVersionsAction.OnViewVersion(past))
         advanceUntilIdle()
 
+        assertEquals(0, fakeEditor.viewed.size, "offline View must not launch the viewer")
         assertEquals(0, fakeEditor.edited.size, "offline View must not launch the editor")
         val snackbar = events.filterIsInstance<FileVersionsEvent.ShowSnackbar>().single()
         assertEquals(FoldioSnackbarKind.INFO, snackbar.kind)
@@ -1521,6 +1651,7 @@ class FileVersionsViewModelTest {
             networkObserver = FakeNetworkObserver(initial = true),
             externalEditor = FakeExternalEditor(),
             fileRepository = FakeFileVersionsFileRepository(),
+            downloadRepository = com.plcoding.foldio.downloads.presentation.fakes.FakeDownloadRepository(),
             chooserActivityCoordinator = com.plcoding.foldio.auth.domain.ChooserActivityCoordinator(),
         )
 
@@ -1554,12 +1685,13 @@ private fun sampleVersion(
     isCurrent: Boolean = false,
     isPinned: Boolean = false,
     deviceName: String? = "MacBook Pro",
+    plaintextSize: Long = 1_024L,
 ): Version = Version(
     id = id,
     fileId = "file-1",
     versionNumber = versionNumber,
-    sizeBytes = 1_024L,
-    plaintextSize = 1_024L,
+    sizeBytes = plaintextSize,
+    plaintextSize = plaintextSize,
     chunkSize = 1_024,
     chunkCount = 1,
     createdAt = Instant.fromEpochSeconds(1_700_000_000L),

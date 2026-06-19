@@ -74,7 +74,10 @@ class OfflineFilesViewModelTest {
         vm.state.test {
             awaitItem()
             downloads.emit(listOf(status("active", DownloadState.DOWNLOADING)))
-            val latest = expectMostRecentItem()
+            // A non-completed download yields an empty offline list with loading
+            // cleared; that can be value-equal to the initial state, so StateFlow
+            // de-dups (no new emission) — read the settled value directly.
+            val latest = vm.state.value
             assertTrue(latest.files.isEmpty())
             assertTrue(!latest.isLoading)
             cancelAndIgnoreRemainingEvents()

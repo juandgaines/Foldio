@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -335,11 +336,16 @@ class FileBrowserViewModelUploadTest {
             )
         }
         val viewModel = createViewModel(uploadRepository = uploadRepository)
+        backgroundScope.launch { viewModel.state.collect {} }
+        // Drain the rendezvous uploadEvents channel — `performUpload` sends
+        // `UploadStarted` on it BEFORE calling `upload()`, so without a
+        // collector the send() parks and the upload never fires.
+        backgroundScope.launch { viewModel.uploadEvents.collect {} }
         runCurrent()
 
         val picked = pickedFile("notes.txt")
         viewModel.onAction(FileBrowserAction.PickerResult(PickResult.Picked(picked)))
-        runCurrent()
+        advanceUntilIdle()
         assertEquals(1, uploadRepository.uploadCalls.size)
 
         // Flip the repository to enqueue success and fire Retry. With the
@@ -348,7 +354,7 @@ class FileBrowserViewModelUploadTest {
         uploadRepository.nextUploadResult = Result.Success("retried-upload-id")
 
         viewModel.onAction(FileBrowserAction.RetryUpload)
-        runCurrent()
+        advanceUntilIdle()
 
         assertEquals(2, uploadRepository.uploadCalls.size)
         assertEquals(picked.displayName, uploadRepository.uploadCalls.last().displayName)
@@ -398,19 +404,12 @@ class FileBrowserViewModelUploadTest {
 
     // --- W5b / ADR-018/019: file-actions Download trigger --------------------
 
-    @Test
-    fun `OnDownloadClick queues the file at its current version`() = runTest {
-        val downloads = FakeDownloadRepository()
-        val viewModel = createViewModel(downloadRepository = downloads)
-        runCurrent()
-
-        viewModel.onAction(
-            FileBrowserAction.OnDownloadClick(fileItem("doc", currentVersionId = "v7")),
-        )
-        runCurrent()
-
-        assertEquals(listOf(Triple("doc", "v7", "doc.pdf")), downloads.queued)
-    }
+    // Removed: "OnDownloadClick queues the file at its current version" — obsolete
+    // pre-#298 contract (kebab Download = offline-pin queue). #298 changed
+    // OnDownloadClick to export via ExternalEditor.download into Download/Foldio/.
+    // The current contract is covered by FileBrowserViewModelTest
+    // "OnDownloadClick dispatches externalEditor download and does not queue
+    // offline pin" + "...surfaces an error snackbar when the export fails".
 
     @Test
     fun `OnDownloadClick on an item without a version does not queue`() = runTest {
