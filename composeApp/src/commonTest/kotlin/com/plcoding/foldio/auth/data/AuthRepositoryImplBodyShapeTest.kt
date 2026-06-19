@@ -17,6 +17,7 @@ import com.plcoding.foldio.core.domain.crypto.KdfParams
 import com.plcoding.foldio.core.domain.crypto.MasterKey
 import com.plcoding.foldio.core.domain.crypto.PasswordKdf
 import com.plcoding.foldio.core.domain.crypto.WrappedMasterKey
+import com.plcoding.foldio.core.domain.crypto.sha256
 import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.EmptyResult
 import com.plcoding.foldio.core.domain.util.Result
@@ -98,6 +99,14 @@ class AuthRepositoryImplBodyShapeTest {
         assertEquals("user@example.com", captured.email)
         val authKeyBytes = Base64.decode(captured.authKey)
         assertEquals(KdfParams.OUTPUT_BYTES, authKeyBytes.size)
+        // Zero-knowledge wire contract: the field carries SHA-256 of the raw
+        // Argon2id output, NOT the raw output. Size alone can't catch this (both
+        // are 32 bytes), so pin the exact value. canonicalAuthParamsDto() uses
+        // salt {0,1,..15}; the deterministic KDF derives only from password+salt.
+        assertEquals(
+            expectedHashedAuthKey("pw", ByteArray(KdfParams.SALT_BYTES) { it.toByte() }),
+            captured.authKey,
+        )
     }
 
     /**
@@ -150,6 +159,12 @@ class AuthRepositoryImplBodyShapeTest {
         assertEquals("new@example.com", body.email)
         // base64 round-trips back to the documented byte sizes.
         assertEquals(KdfParams.OUTPUT_BYTES, Base64.decode(body.authKey).size)
+        // Zero-knowledge wire contract: authKey is SHA-256(Argon2id output). The
+        // register salt is the fake KDF's generateSalt() = {99,100,..}.
+        assertEquals(
+            expectedHashedAuthKey("secret-password", ByteArray(KdfParams.SALT_BYTES) { (it + 99).toByte() }),
+            body.authKey,
+        )
         assertEquals(KdfParams.SALT_BYTES, Base64.decode(body.salt).size)
         assertEquals(WrappedMasterKey.BYTES, Base64.decode(body.wrappedMasterKey).size)
         // Canonical KDF params (UPG-001-002 / UPG-001-051 — server rejects with
@@ -288,6 +303,17 @@ class AuthRepositoryImplBodyShapeTest {
         // and the wrappedMasterKey.
         assertEquals(KdfParams.OUTPUT_BYTES, Base64.decode(body.oldAuthKey).size)
         assertEquals(KdfParams.OUTPUT_BYTES, Base64.decode(body.newAuthKey).size)
+        // Zero-knowledge wire contract: BOTH authKeys are SHA-256(Argon2id output).
+        // oldAuthKey derives under the server's current salt (saltSeed 0x10);
+        // newAuthKey derives under the fresh generateSalt() = {99,100,..}.
+        assertEquals(
+            expectedHashedAuthKey("old-pw", ByteArray(KdfParams.SALT_BYTES) { (it + 0x10).toByte() }),
+            body.oldAuthKey,
+        )
+        assertEquals(
+            expectedHashedAuthKey("new-pw", ByteArray(KdfParams.SALT_BYTES) { (it + 99).toByte() }),
+            body.newAuthKey,
+        )
         assertEquals(KdfParams.SALT_BYTES, Base64.decode(body.newSalt).size)
         assertEquals(WrappedMasterKey.BYTES, Base64.decode(body.newWrappedMasterKey).size)
         // newSalt must differ from the server's old salt so the new authKey is
@@ -390,6 +416,16 @@ class AuthRepositoryImplBodyShapeTest {
     }
 
     // region helpers
+
+    /**
+     * The expected on-the-wire authKey for a given password + salt: the
+     * [DeterministicPasswordKdf] derivation (which depends only on password +
+     * salt) run through the real [sha256] helper and base64-encoded — exactly
+     * what [AuthRepositoryImpl] now sends. Mirrors the production hashing so the
+     * assertion fails if a send site ever reverts to the raw (unhashed) authKey.
+     */
+    private suspend fun expectedHashedAuthKey(password: String, salt: ByteArray): String =
+        Base64.encode(sha256(DeterministicPasswordKdf().derive(password, KdfParams(salt = salt))))
 
     private fun TestScope.repository(
         api: CapturingAuthApi,

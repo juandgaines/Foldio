@@ -18,6 +18,7 @@ import com.plcoding.foldio.core.domain.crypto.MasterKeyStore
 import com.plcoding.foldio.core.domain.crypto.MasterKeyVault
 import com.plcoding.foldio.core.domain.crypto.PasswordKdf
 import com.plcoding.foldio.core.domain.crypto.WrappedMasterKey
+import com.plcoding.foldio.core.domain.crypto.sha256
 import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.EmptyResult
 import com.plcoding.foldio.core.domain.util.Result
@@ -122,7 +123,10 @@ internal class AuthRepositoryImpl(
         val loginResult = authApiService.loginZk(
             LoginRequestDto(
                 email = email,
-                authKey = Base64.encode(authKey),
+                // Zero-knowledge: send SHA-256 of the Argon2id output, not the raw
+                // authKey, so the raw derivation never reaches server memory. The
+                // server applies a second SHA-256 before comparing its stored hash.
+                authKey = Base64.encode(sha256(authKey)),
             ),
         )
         val response = when (loginResult) {
@@ -148,7 +152,8 @@ internal class AuthRepositoryImpl(
                 authApiService.loginZk(
                     LoginRequestDto(
                         email = email,
-                        authKey = Base64.encode(authKey),
+                        // Same SHA-256 hardening as the first attempt above.
+                        authKey = Base64.encode(sha256(authKey)),
                     ),
                 ).getOrElse { return Result.Failure(it) }
             }
@@ -258,7 +263,9 @@ internal class AuthRepositoryImpl(
         val registerResult = authApiService.registerZk(
             RegisterRequestDto(
                 email = email,
-                authKey = Base64.encode(authKey),
+                // Zero-knowledge: hash the Argon2id output client-side (raw never
+                // hits server memory); the server applies its own second SHA-256.
+                authKey = Base64.encode(sha256(authKey)),
                 salt = Base64.encode(clientSalt),
                 kdfFunction = kdfParams.kdfFunction,
                 kdfMemoryKb = kdfParams.kdfMemoryKb,
@@ -324,8 +331,10 @@ internal class AuthRepositoryImpl(
 
         return authApiService.changePassword(
             body = PasswordChangeRequestDto(
-                oldAuthKey = Base64.encode(oldAuthKey),
-                newAuthKey = Base64.encode(newAuthKey),
+                // Zero-knowledge: both authKeys are SHA-256(Argon2id output) on the
+                // wire; the server re-hashes. wrappingKey stays raw (see above).
+                oldAuthKey = Base64.encode(sha256(oldAuthKey)),
+                newAuthKey = Base64.encode(sha256(newAuthKey)),
                 newSalt = Base64.encode(newSalt),
                 newKdfFunction = newKdfParams.kdfFunction,
                 newKdfMemoryKb = newKdfParams.kdfMemoryKb,
