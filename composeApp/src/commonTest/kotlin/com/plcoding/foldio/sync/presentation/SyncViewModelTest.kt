@@ -22,6 +22,7 @@ import com.plcoding.foldio.filemanagement.domain.SortBy
 import com.plcoding.foldio.filemanagement.domain.SortOrder
 import com.plcoding.foldio.core.domain.storage.StorageUsage
 import com.plcoding.foldio.sync.domain.SyncEvent
+import com.plcoding.foldio.sync.presentation.SyncEvent as UiSyncEvent
 import com.plcoding.foldio.sync.domain.SyncPreferences
 import com.plcoding.foldio.sync.domain.SyncRepository
 import com.plcoding.foldio.sync.domain.SyncStatus
@@ -41,7 +42,9 @@ import androidx.paging.PagingData
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -49,6 +52,7 @@ import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import kotlin.test.AfterTest
@@ -788,14 +792,24 @@ class SyncViewModelTest {
             source.emitActivity(listOf(failedActivity("u1", "a.png", "SESSION_EXPIRED")))
             assertEquals(1, expectMostRecentItem().failedCount)
 
-            vm.events.test {
-                vm.onAction(SyncAction.OnRetryFailed("u1"))
-                assertEquals(listOf("u1"), uploadRepository.reinitiateCalls)
-                assertTrue(awaitItem() is SyncEvent.ShowError)
-                cancelAndIgnoreRemainingEvents()
-            }
-            // The row is unchanged — the feed never re-emitted it as Uploading.
-            assertEquals(1, expectMostRecentItem().failedCount)
+            // Pre-subscribe to the (rendezvous) event channel before triggering so
+            // the one-shot ShowError is observed deterministically.
+            val events = mutableListOf<UiSyncEvent>()
+            val eventJob = backgroundScope.launch { vm.events.toList(events) }
+            runCurrent()
+
+            vm.onAction(SyncAction.OnRetryFailed("u1"))
+            runCurrent()
+
+            assertEquals(listOf("u1"), uploadRepository.reinitiateCalls)
+            assertTrue(
+                events.any { it is UiSyncEvent.ShowError },
+                "reinitiate failure must emit ShowError; events=$events",
+            )
+            // The row is unchanged — the feed never re-emitted it as Uploading
+            // (value-equal, so StateFlow de-dups; read the settled value).
+            assertEquals(1, vm.state.value.failedCount)
+            eventJob.cancel()
             cancelAndIgnoreRemainingEvents()
         }
     }
@@ -892,14 +906,24 @@ class SyncViewModelTest {
             source.emitActivity(listOf(failedActivity("u1", "a.png", "FILE_TOO_LARGE")))
             assertEquals(1, expectMostRecentItem().failedCount)
 
-            vm.events.test {
-                vm.onAction(SyncAction.OnRetryFailed("u1"))
-                assertEquals(listOf("u1"), scheduler.enqueuedIds)
-                assertTrue(awaitItem() is SyncEvent.ShowError)
-                cancelAndIgnoreRemainingEvents()
-            }
-            // The row is unchanged (the feed never re-emitted it as Uploading).
-            assertEquals(1, expectMostRecentItem().failedCount)
+            // Pre-subscribe to the (rendezvous) event channel before triggering so
+            // the one-shot ShowError is observed deterministically.
+            val events = mutableListOf<UiSyncEvent>()
+            val eventJob = backgroundScope.launch { vm.events.toList(events) }
+            runCurrent()
+
+            vm.onAction(SyncAction.OnRetryFailed("u1"))
+            runCurrent()
+
+            assertEquals(listOf("u1"), scheduler.enqueuedIds)
+            assertTrue(
+                events.any { it is UiSyncEvent.ShowError },
+                "enqueue failure must emit ShowError; events=$events",
+            )
+            // The row is unchanged (the feed never re-emitted it as Uploading;
+            // value-equal, so StateFlow de-dups — read the settled value).
+            assertEquals(1, vm.state.value.failedCount)
+            eventJob.cancel()
             cancelAndIgnoreRemainingEvents()
         }
     }
@@ -1033,22 +1057,27 @@ class SyncViewModelTest {
     }
 
     @Test
-    fun `OnConflictClick is a no-op - emits no event and does not mutate state`() = runTest {
-        // AC-W5a-4-009 / OOS-006 — the row looks tappable (future W5' deep-link)
-        // but the handler is a stub: no SyncEvent, no state change.
+    fun `OnConflictClick emits OpenConflictResolution without mutating the feed`() = runTest {
+        // AC-W5p-B-001 — W5' wire-up replaced the W5a-4 no-op stub: the click now
+        // emits a one-shot OpenConflictResolution(fileId) the SyncRoute turns into
+        // a modal nav. The conflict row itself is NOT mutated — SSE clears it
+        // post-resolution (ADR-017, feed is the source of truth).
         val conflicts = FakeConflictRepository(initial = listOf(conflictRecord("c1")))
         val vm = viewModel(conflictRepository = conflicts)
 
         vm.state.test {
             val before = awaitItem()
-            vm.events.test {
-                vm.onAction(SyncAction.OnConflictClick("c1"))
-                expectNoEvents()
-                cancelAndIgnoreRemainingEvents()
-            }
-            // No new state emission was produced by the click.
-            expectNoEvents()
+
+            val events = mutableListOf<UiSyncEvent>()
+            val eventJob = backgroundScope.launch { vm.events.toList(events) }
+            runCurrent()
+
+            vm.onAction(SyncAction.OnConflictClick("c1"))
+            runCurrent()
+
+            assertEquals(listOf<UiSyncEvent>(UiSyncEvent.OpenConflictResolution("c1")), events)
             assertEquals(before.conflicts, vm.state.value.conflicts)
+            eventJob.cancel()
             cancelAndIgnoreRemainingEvents()
         }
     }
@@ -1068,7 +1097,7 @@ class SyncViewModelTest {
             awaitItem()
             vm.events.test {
                 vm.onAction(SyncAction.OnDiscardConflict("c1"))
-                assertTrue(awaitItem() is SyncEvent.ShowError)
+                assertTrue(awaitItem() is UiSyncEvent.ShowError)
                 cancelAndIgnoreRemainingEvents()
             }
             cancelAndIgnoreRemainingEvents()
@@ -1236,7 +1265,7 @@ class SyncViewModelTest {
             awaitItem()
             vm.events.test {
                 vm.onAction(SyncAction.OnRetryDownload("f1", "v1", "report.pdf"))
-                assertTrue(awaitItem() is SyncEvent.ShowError)
+                assertTrue(awaitItem() is UiSyncEvent.ShowError)
                 cancelAndIgnoreRemainingEvents()
             }
             cancelAndIgnoreRemainingEvents()

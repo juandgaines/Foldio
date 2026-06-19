@@ -8,6 +8,7 @@ import io.ktor.client.statement.HttpResponse
 import io.ktor.util.network.UnresolvedAddressException
 import kotlinx.coroutines.ensureActive
 import kotlinx.serialization.SerializationException
+import kotlin.coroutines.cancellation.CancellationException
 import platform.Foundation.NSURLErrorCallIsActive
 import platform.Foundation.NSURLErrorCannotFindHost
 import platform.Foundation.NSURLErrorDNSLookupFailed
@@ -27,6 +28,12 @@ actual suspend fun <T> platformSafeCall(
     return try {
         val response = execute()
         handleResponse(response)
+    } catch (e: CancellationException) {
+        // Structured-concurrency invariant (kmp-architecture): a cancellation
+        // must propagate, never be mapped to a DataError. CancellationException
+        // is an IllegalStateException, so the generic catch below would swallow
+        // it — rethrow explicitly first.
+        throw e
     } catch (e: DarwinHttpRequestException) {
         handleDarwinException(e)
     } catch (e: UnresolvedAddressException) {

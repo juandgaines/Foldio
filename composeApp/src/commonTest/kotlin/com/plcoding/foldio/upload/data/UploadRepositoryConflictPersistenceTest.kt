@@ -87,18 +87,6 @@ class UploadRepositoryConflictPersistenceTest {
         assertIs<Result.Failure<*>>(result)
         assertIs<UploadError.VersionConflict>(result.error)
 
-        // Temp ciphertext must remain on disk so Keep Mine can re-upload it.
-        val handles = tempStore.run {
-            // We don't know the exact handle (it's `tmp-$fileId`), but at least one
-            // must still be present.
-            (0 until 1).map { "tmp-existing-file" }
-        }
-        val tempHandle = "tmp-existing-file"
-        assertTrue(
-            tempStore.present(tempHandle),
-            "temp ciphertext must be preserved on VersionConflict (ADR-025)",
-        )
-
         // Pending row must exist with AWAITING status.
         val rows = dao.rows.values
         assertEquals(1, rows.size, "exactly one AWAITING row must be persisted")
@@ -109,9 +97,18 @@ class UploadRepositoryConflictPersistenceTest {
             "row must carry AWAITING_CONFLICT_RESOLUTION status",
         )
         assertEquals("existing-file", row.fileId, "fileId must match the upload target")
-        assertEquals(tempHandle, row.temporaryCipherFilePath, "row points at preserved temp")
+        // The store allocates the handle as `mem://tmp-$fileId` (see
+        // InMemoryTempCipherStore.allocate); the row must record that exact handle.
+        assertEquals("mem://tmp-existing-file", row.temporaryCipherFilePath, "row points at preserved temp")
         assertEquals("VERSION_CONFLICT", row.lastErrorCode)
         assertNotNull(row.wrappedDek, "row must persist the wrapped DEK so the Keep Mine path can decrypt")
+
+        // Temp ciphertext must remain on disk under the handle the row points at
+        // so Keep Mine can re-upload it.
+        assertTrue(
+            tempStore.present(row.temporaryCipherFilePath),
+            "temp ciphertext must be preserved on VersionConflict (ADR-025)",
+        )
     }
 
     @Test
@@ -130,13 +127,14 @@ class UploadRepositoryConflictPersistenceTest {
         assertIs<Result.Failure<*>>(result)
         assertEquals(UploadError.FileNotFound, result.error)
 
-        assertTrue(
-            tempStore.present("tmp-existing-file"),
-            "temp ciphertext must be preserved on FileNotFound",
-        )
         val row = dao.rows.values.single()
         assertEquals(PendingUploadEntity.STATUS_AWAITING_CONFLICT_RESOLUTION, row.status)
         assertEquals("FILE_NOT_FOUND", row.lastErrorCode)
+        assertEquals("mem://tmp-existing-file", row.temporaryCipherFilePath)
+        assertTrue(
+            tempStore.present(row.temporaryCipherFilePath),
+            "temp ciphertext must be preserved on FileNotFound",
+        )
     }
 
     @Test
