@@ -6,6 +6,7 @@ import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.Parameters
 import io.ktor.http.headersOf
 import io.ktor.serialization.kotlinx.json.json
 import io.ktor.utils.io.ByteReadChannel
@@ -14,6 +15,7 @@ import kotlinx.serialization.json.Json
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
@@ -25,9 +27,9 @@ class SearchPagingSourceTest {
 
     @Test
     fun `load forwards parentId on the initial page request`() = runTest {
-        val capturedQueries = mutableListOf<String>()
+        val capturedQueries = mutableListOf<Parameters>()
         val service = serviceWith(
-            capture = { url -> capturedQueries += url.parameters.toString() },
+            capture = { url -> capturedQueries += url.parameters },
             responses = listOf(PAGE_ONE_WITH_MORE),
         )
 
@@ -41,15 +43,15 @@ class SearchPagingSourceTest {
 
         assertTrue(result is PagingSource.LoadResult.Page)
         assertEquals(1, capturedQueries.size)
-        assertTrue("parentId=folder-abc" in capturedQueries[0])
-        assertTrue("q=report" in capturedQueries[0])
+        assertEquals("folder-abc", capturedQueries[0]["parentId"])
+        assertEquals("report", capturedQueries[0]["q"])
     }
 
     @Test
     fun `load forwards parentId on subsequent append page with cursor`() = runTest {
-        val capturedQueries = mutableListOf<String>()
+        val capturedQueries = mutableListOf<Parameters>()
         val service = serviceWith(
-            capture = { url -> capturedQueries += url.parameters.toString() },
+            capture = { url -> capturedQueries += url.parameters },
             responses = listOf(PAGE_ONE_WITH_MORE, PAGE_TWO_TERMINAL),
         )
 
@@ -70,18 +72,18 @@ class SearchPagingSourceTest {
 
         assertEquals(2, capturedQueries.size)
         // Same parentId on both requests — the scope is stable across pages.
-        assertTrue("parentId=folder-abc" in capturedQueries[0])
-        assertTrue("parentId=folder-abc" in capturedQueries[1])
+        assertEquals("folder-abc", capturedQueries[0]["parentId"])
+        assertEquals("folder-abc", capturedQueries[1]["parentId"])
         // Cursor only on the append.
-        assertTrue("cursor=" !in capturedQueries[0])
-        assertTrue("cursor=cursor-2" in capturedQueries[1])
+        assertNull(capturedQueries[0]["cursor"])
+        assertEquals("cursor-2", capturedQueries[1]["cursor"])
     }
 
     @Test
     fun `load omits parentId when scope is everywhere`() = runTest {
-        val capturedQueries = mutableListOf<String>()
+        val capturedQueries = mutableListOf<Parameters>()
         val service = serviceWith(
-            capture = { url -> capturedQueries += url.parameters.toString() },
+            capture = { url -> capturedQueries += url.parameters },
             responses = listOf(PAGE_TWO_TERMINAL),
         )
 
@@ -93,17 +95,17 @@ class SearchPagingSourceTest {
 
         val result = source.load(PagingSource.LoadParams.Refresh(null, 30, false))
         assertTrue(result is PagingSource.LoadResult.Page)
-        assertTrue(
-            "parentId" !in capturedQueries[0],
+        assertNull(
+            capturedQueries[0]["parentId"],
             "parentId must be omitted for Everywhere scope; q=${capturedQueries[0]}",
         )
     }
 
     @Test
     fun `load returns empty page without hitting the network when query is blank`() = runTest {
-        val capturedQueries = mutableListOf<String>()
+        val capturedQueries = mutableListOf<Parameters>()
         val service = serviceWith(
-            capture = { url -> capturedQueries += url.parameters.toString() },
+            capture = { url -> capturedQueries += url.parameters },
             responses = listOf(PAGE_TWO_TERMINAL),
         )
 
