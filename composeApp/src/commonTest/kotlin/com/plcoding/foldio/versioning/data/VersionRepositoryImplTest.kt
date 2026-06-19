@@ -12,9 +12,12 @@ import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.MockRequestHandleScope
 import io.ktor.client.engine.mock.respond
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
+import io.ktor.client.plugins.defaultRequest
 import io.ktor.client.request.HttpResponseData
+import io.ktor.http.ContentType
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.contentType
 import io.ktor.http.headersOf
 import io.ktor.serialization.kotlinx.json.json
 import io.ktor.utils.io.ByteReadChannel
@@ -710,6 +713,10 @@ class VersionRepositoryImplTest {
     ): VersionRepositoryImpl {
         val client = HttpClient(mock.engine) {
             install(ContentNegotiation) { json(Json { ignoreUnknownKeys = true }) }
+            // Mirror production HttpClientFactory's defaultRequest so typed PATCH/POST
+            // bodies (e.g. PinPatchBody) get a Content-Type and serialize; without it
+            // setBody fails with "Fail to prepare request body for sending".
+            defaultRequest { contentType(ContentType.Application.Json) }
         }
         return VersionRepositoryImpl(
             apiService = VersionsApiService(client),
@@ -904,7 +911,9 @@ private class MockApiHarness {
             "/api/v1/content-items/$fileId/versions/$versionId/download-url",
             HandlerEntry.Respond(
                 HttpStatusCode.OK,
-                """{"signedUrl":"$signedUrl","expiresAt":"$expiresAt"}""",
+                // ADR-023: the response carries the per-version DEK envelope +
+                // chunk geometry; all three are required by VersionDownloadUrlDto.
+                """{"signedUrl":"$signedUrl","expiresAt":"$expiresAt","wrappedDek":"QUJDRA==","chunkSize":65536,"chunkCount":1}""",
             ),
         )
     }

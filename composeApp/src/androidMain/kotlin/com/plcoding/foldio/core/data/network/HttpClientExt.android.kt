@@ -7,6 +7,7 @@ import io.ktor.client.statement.HttpResponse
 import io.ktor.util.network.UnresolvedAddressException
 import kotlinx.coroutines.ensureActive
 import kotlinx.serialization.SerializationException
+import kotlin.coroutines.cancellation.CancellationException
 import java.net.ConnectException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
@@ -19,6 +20,11 @@ actual suspend fun <T> platformSafeCall(
     return try {
         val response = execute()
         handleResponse(response)
+    } catch (e: CancellationException) {
+        // Structured-concurrency invariant (kmp-architecture): cancellation must
+        // propagate. CancellationException is an IllegalStateException, so the
+        // generic catch below would otherwise swallow it — rethrow first.
+        throw e
     } catch (e: UnknownHostException) {
         Result.Failure(DataError.Remote.NO_INTERNET)
     } catch (e: UnresolvedAddressException) {
