@@ -169,16 +169,31 @@ class MainViewModel(
             return
         }
 
-        // Issue 3 — lock on cold start. We no longer SILENTLY unwrap the master
-        // key for DEVICE_CREDENTIAL on launch. Publishing the enrolment without
-        // populating the vault makes the gate resolve to `LoggedInLocked`, so a
-        // cold start (incl. after the user kills the app) routes to the unlock
-        // screen and requires an explicit unlock — password (always available
-        // offline) or biometric (BIOMETRIC enrolments only). The in-memory vault
-        // died with the process and is intentionally NOT auto-repopulated.
-        // Background uploads after process death are unaffected: they read the
-        // separate hardware Worker-key slot (ADR-011), not this foreground vault,
-        // and that slot is refreshed at login / foreground unlock.
+        // Issue 3 — lock on cold start, WITHOUT breaking background uploads.
+        //
+        // We do NOT populate the foreground [MasterKeyVault] here, so the gate
+        // resolves to `LoggedInLocked` and a cold start (incl. after the user
+        // kills the app) routes to the unlock screen — password (always offline)
+        // or biometric (BIOMETRIC only). The foreground stays locked.
+        //
+        // But we STILL refresh the background Worker-key slot (ADR-011) by
+        // silently unwrapping the device-credential blob (no prompt for this
+        // kind). That slot — not the foreground vault — is what UploadWorker and
+        // the external-edit save-back read after process death. The pre-Issue-3
+        // auto-unwrap path refreshed it on every launch; removing the WHOLE path
+        // (not just the vault write) regressed save-back to "master key slot
+        // empty" whenever the slot was absent/stale (login/unlock enrol it but
+        // non-fatally, so a transient hiccup left it missing with nothing to
+        // repair it). Re-enrolling here on every launch restores that resilience.
+        // Non-fatal: a failure just defers the slot to the next login/unlock.
+        try {
+            val masterKey = masterKeyStore.unwrap()
+            masterKeyStore.enrollWorkerKey(masterKey)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (t: Throwable) {
+            logger.warn(TAG, "cold-start Worker-key slot refresh failed (non-fatal)", t)
+        }
         _enrolledKind.value = EnrolmentKindResolution.Resolved(
             EnrolmentKind.DEVICE_CREDENTIAL,
         )

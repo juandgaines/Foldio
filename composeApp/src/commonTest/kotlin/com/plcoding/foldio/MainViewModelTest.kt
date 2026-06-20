@@ -170,16 +170,17 @@ class MainViewModelTest {
     }
 
     @Test
-    fun `device-credential enrolment locks on cold start and never auto-unwraps`() =
+    fun `device-credential cold start locks the foreground but refreshes the worker slot`() =
         runTest {
             // Issue 3 (lock on cold start): a user with tokens persisted AND a
-            // DEVICE_CREDENTIAL enrolment must NO LONGER land directly on Home.
-            // The gate publishes the enrolment without populating the vault, so a
-            // cold start (incl. after the app is killed) resolves to LoggedInLocked
-            // and requires an explicit unlock. The master key is never unwrapped
-            // by the gate (the in-memory vault died with the process and stays
-            // empty). `hasBiometricEnrolment` is false → the unlock screen offers
-            // password (biometric CTA hidden).
+            // DEVICE_CREDENTIAL enrolment must NO LONGER land directly on Home —
+            // the gate resolves to LoggedInLocked and requires an explicit unlock
+            // (password; biometric CTA hidden as hasBiometricEnrolment is false).
+            // The FOREGROUND vault stays empty. BUT the gate still refreshes the
+            // background Worker-key slot (silent unwrap → enrollWorkerKey) so
+            // background uploads / external-edit save-back keep working after a
+            // kill — regression fix: removing this left the slot "empty" and
+            // save-back failed (device-tested).
             val vault = FakeMasterKeyVault()
             val store = FakeMasterKeyStore(
                 enrolled = MasterKey(ByteArray(MasterKey.BYTES) { 1 }),
@@ -198,8 +199,11 @@ class MainViewModelTest {
 
             assertIs<MainUiState.LoggedInLocked>(state)
             assertEquals(false, state.hasBiometricEnrolment)
-            assertEquals(0, store.unwrapCallCount)
+            // The lock: foreground vault stays empty → unlock required.
             assertFalse(vault.isUnlocked.value)
+            // The fix: unwrap ran ONCE to feed the Worker slot (not the vault).
+            assertEquals(1, store.unwrapCallCount)
+            assertEquals(1, store.enrollWorkerKeyCallCount)
         }
 
     @Test
