@@ -98,7 +98,7 @@ class ExternalEditCoordinatorRestoreRaceTest {
         decryptor = RecordingFileDecryptor()
         downloadDao = FakeDownloadDao()
         val dispatchers = TestDispatchers()
-        val editTempStore = EditTempStore(context, silentLogger)
+        val editTempStore = EditTempStore(context, RecordingBackgroundUploadScheduler(), silentLogger)
         fakeFiles = FakeFileRepository(mutableMapOf("doc-1" to preRestore))
         applicationScope = CoroutineScope(SupervisorJob() + dispatchers.io)
         coordinator = ExternalEditCoordinator(
