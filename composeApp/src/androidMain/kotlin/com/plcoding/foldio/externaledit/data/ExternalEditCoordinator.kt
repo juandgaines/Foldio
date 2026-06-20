@@ -112,6 +112,12 @@ internal class ExternalEditCoordinator(
     private val sessionMonitor = Any()
     private val openFdCounts = HashMap<String, Int>()
     private val sawCleanWrite = HashMap<String, Boolean>()
+    // Issue 1 — docIds whose CURRENT open session was served from an UNSYNCED
+    // offline edit ([tryServeUnsyncedOfflineEdit]). The edit temp is owned by the
+    // still-queued save-back Worker, so a no-write close MUST NOT wipe it (else
+    // the queued offline edit is destroyed and a re-open reverts to the stale
+    // cache — the "second revisit loses the edit" bug). Guarded by [sessionMonitor].
+    private val unsyncedOfflineServe = HashMap<String, Boolean>()
 
     /**
      * `true` while [docId] has a live open-edit pin (Phase J / issue #199).
@@ -541,10 +547,13 @@ internal class ExternalEditCoordinator(
         )
         return lockFor(docId).withLock {
             // The temp already holds the edited plaintext — reuse it verbatim
-            // (no decrypt, no overwrite). Pin + fd-count exactly as the other legs.
+            // (no decrypt, no overwrite). Pin + fd-count exactly as the other legs,
+            // and mark this session so a no-write close preserves (not wipes) the
+            // Worker-owned temp.
             pinnedVersionIds.putIfAbsent(docId, openTimeVersionId)
             synchronized(sessionMonitor) {
                 openFdCounts[docId] = (openFdCounts[docId] ?: 0) + 1
+                unsyncedOfflineServe[docId] = true
             }
             temp
         }
@@ -974,6 +983,7 @@ internal class ExternalEditCoordinator(
         val cleanWrite = writable && !hadError && !isPastVersion
         val lastClose: Boolean
         val shouldCapture: Boolean
+        val wasUnsyncedServe: Boolean
         synchronized(sessionMonitor) {
             if (cleanWrite) sawCleanWrite[docId] = true
             // `?: 1` defends the past-version path (its opens don't increment the
@@ -983,10 +993,12 @@ internal class ExternalEditCoordinator(
             if (remaining == 0) {
                 openFdCounts.remove(docId)
                 shouldCapture = sawCleanWrite.remove(docId) == true
+                wasUnsyncedServe = unsyncedOfflineServe.remove(docId) == true
                 lastClose = true
             } else {
                 openFdCounts[docId] = remaining
                 shouldCapture = false
+                wasUnsyncedServe = false
                 lastClose = false
             }
         }
@@ -996,6 +1008,20 @@ internal class ExternalEditCoordinator(
             // released immediately rather than pinned for the upload pipeline.
             applicationScope.launch(dispatchers.io) { captureNewVersion(docId) }
             return true
+        }
+        if (wasUnsyncedServe) {
+            // Issue 1 — the session re-opened an UNSYNCED offline edit and closed
+            // WITHOUT a new write. The edit temp belongs to the still-queued
+            // save-back Worker, so we must NOT wipe it (that destroyed the queued
+            // edit → second re-open reverted to the stale cache). Clear the OCC pin
+            // (symmetric with discard) but leave the temp for the Worker.
+            logger.info(
+                tag = TAG,
+                message = "fd close: preserving unsynced offline-edit temp for $docId " +
+                    "(save-back still queued; no-write close)",
+            )
+            pinnedVersionIds.remove(docId)
+            return false
         }
         discard(docId)
         return false
