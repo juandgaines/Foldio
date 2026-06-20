@@ -1987,6 +1987,10 @@ class FileBrowserViewModel(
                 }
             } catch (e: Throwable) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
+                // The launch threw before any hand-off, so the app never
+                // backgrounded — lower the chooser flag so a later real
+                // background still re-locks the vault (review NOTE-001).
+                chooserActivityCoordinator.onChooserResultConsumed()
                 eventChannel.send(
                     FileBrowserEvent.ShowError(
                         UiText.Resource(Res.string.external_edit_failed, arrayOf(item.name)),
@@ -2069,6 +2073,10 @@ class FileBrowserViewModel(
                 }
             } catch (e: Throwable) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
+                // The launch threw before any hand-off, so the app never
+                // backgrounded — lower the chooser flag so a later real
+                // background still re-locks the vault (review NOTE-001).
+                chooserActivityCoordinator.onChooserResultConsumed()
                 eventChannel.send(
                     FileBrowserEvent.ShowError(
                         UiText.Resource(Res.string.external_view_failed, arrayOf(item.name)),
