@@ -325,14 +325,20 @@ internal class SyncEventDispatcher(
                     // skip editEnvelopeAligner.onItemVersionAdvanced below — which
                     // the aligner does not cover. Neither check is dead code.
                     val hasPendingLocalEdit = try {
-                        pendingUploads.findByFileId(item.id) != null
+                        // A pending_uploads row covers the post-initiate (online) case;
+                        // hasPendingExternalEditUpload covers the offline / pre-initiate
+                        // case (Issue 1) AND the reconnect race where SSE ITEM_UPDATED
+                        // arrives before the save-back Worker re-initiates and creates
+                        // the row.
+                        pendingUploads.findByFileId(item.id) != null ||
+                            backgroundUploadScheduler.hasPendingExternalEditUpload(item.id)
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Throwable) {
                         // A probe failure must not crash the dispatcher; default
                         // to "no pending edit" so a transient DAO hiccup doesn't
                         // permanently freeze cache-advance for the file.
-                        logger.warn(TAG, "offline-edit guard: findByFileId threw for ${item.id}", e)
+                        logger.warn(TAG, "offline-edit guard: pending-edit probe threw for ${item.id}", e)
                         false
                     }
                     if (hasPendingLocalEdit) {
