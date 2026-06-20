@@ -1,5 +1,14 @@
 # 4. File Preview
 
+> **⚠️ Superseded by deviation (2026-06-02, `docs/deviations/004-preview-delegated.md`).**
+> In-app native preview/playback was **descoped from the MVP**. Foldio does not render images,
+> PDFs, video, or audio itself — every file is opened in a compatible external app via the
+> platform "Open with" / SAF flow (`externaledit/`, ADR-020 Android, ADR-030 iOS). The
+> behavioral requirements and acceptance items in §4.2/§4.3 below describe the *original*
+> intent and are retained for history; the **delegated** behavior is the shipped behavior.
+> What still holds as written: the "open in external app" path (BR5/BR6), the offline-cache
+> behavior (§4.3 Offline preview), and the no-silent-failure requirement.
+
 ## 4.1 Overview
 
 **Problem statement**

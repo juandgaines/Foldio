@@ -35,7 +35,7 @@ Files are only useful if users can organize, find, and act on them quickly. The 
 - The system must allow users to search for files and folders by name
 - The system must communicate the maximum available storage for the user's account
 - The system must surface recently modified files so users can return to recent work without manual navigation
-- The system must allow users to share or export any file to other apps installed on the device
+- The system must allow users to share or export any file to other apps on the device. **Shipped via two paths:** (1) **export** — "Save to…" via the SAF document picker (`OnDownloadClick` → SAF export, single-file); (2) **open in another app** — the "Open with" external-edit flow (`externaledit/`, ADR-020/030). A dedicated system **share sheet** (`ACTION_SEND` / `UIActivityViewController`) is not implemented; export + open-with cover the requirement in v1.
 
 ---
 
@@ -81,8 +81,9 @@ Files are only useful if users can organize, find, and act on them quickly. The 
 - [ ] The user's available account storage is visible and accurately reflects current usage
 - [ ] Recently modified files are surfaced without requiring the user to navigate to their original folder
 
-**Share / export**
-- [ ] A user can share a file to another app installed on the device
+**Share / export** *(via SAF export + "Open with" — no dedicated share sheet in v1, see §2.2)*
+- [ ] A user can export a file to device storage via the SAF "Save to…" picker
+- [ ] A user can open a file in another installed app via "Open with" (external edit)
 - [ ] The file opens correctly in the receiving app
 
 ---
@@ -118,9 +119,13 @@ recents list; pagination is not exposed to the UI in this iteration. See
 
 **Optimistic concurrency on writes**
 
-`PATCH /api/v1/files/{id}` requires `baseVersionId` in the request body to enforce OCC.
-`DELETE /api/v1/files/{id}` likewise requires `baseVersionId` (R3 — pending backend confirmation,
-see `docs/backend-api/03-items.md` and replan §R3). Conflicts return `409 FILE_VERSION_CONFLICT`.
+`PATCH /api/v1/files/{id}` requires `baseVersionId` in the request body to enforce OCC;
+conflicts return `409 FILE_VERSION_CONFLICT`.
+`DELETE /api/v1/files/{id}` does **not** enforce OCC — the backend accepts no `baseVersionId`
+on delete, so deletes are last-write-wins. Only PATCH is OCC-guarded. (Backend-confirmed; the
+earlier "pending backend confirmation" note is resolved — see
+`docs/deviations/DEV-R3-001-delete-no-occ.md`.) `FileRepository.deleteItem(id)` takes no
+version argument accordingly.
 
 **Batch operations**
 
