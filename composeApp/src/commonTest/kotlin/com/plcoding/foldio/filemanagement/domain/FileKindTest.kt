@@ -2,6 +2,8 @@ package com.plcoding.foldio.filemanagement.domain
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 /**
  * Pins the client-side `mimeType → FileKind` classifier that backs the local
@@ -9,6 +11,23 @@ import kotlin.test.assertEquals
  * this, so a regression here silently breaks cached-data filtering.
  */
 class FileKindTest {
+
+    @Test
+    fun `editsByDefaultOnTap is true only for documents`() {
+        // Issue 4 — tap-open policy: documents/text open editable; media,
+        // archives, and unknown open read-only (view). Firing ACTION_EDIT at
+        // an image produced the "Editing is not supported" gallery error.
+        assertTrue(FileKind.editsByDefaultOnTap("application/pdf"))
+        assertTrue(FileKind.editsByDefaultOnTap("text/plain"))
+        assertTrue(FileKind.editsByDefaultOnTap("application/msword"))
+
+        assertFalse(FileKind.editsByDefaultOnTap("image/jpeg"))
+        assertFalse(FileKind.editsByDefaultOnTap("video/mp4"))
+        assertFalse(FileKind.editsByDefaultOnTap("audio/mpeg"))
+        assertFalse(FileKind.editsByDefaultOnTap("application/zip"))
+        assertFalse(FileKind.editsByDefaultOnTap("application/octet-stream"))
+        assertFalse(FileKind.editsByDefaultOnTap(null))
+    }
 
     @Test
     fun `image mime types map to IMAGE`() {

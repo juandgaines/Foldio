@@ -33,6 +33,19 @@ enum class FileKind(val wire: String) {
          * A `null`/blank or unrecognised `mimeType` falls back to [OTHER]; this
          * function is total (never returns null) for that reason.
          */
+        /**
+         * Tap-open policy (Issue 4): a single tap on a file opens it in the
+         * mode that matches its kind. Documents/text open in an EDITor
+         * (`ACTION_EDIT`) because editing-in-place is the common intent and
+         * round-trips back as a new version; everything else (images, video,
+         * audio, archives, unknown) opens in a read-only VIEWer (`ACTION_VIEW`)
+         * — firing `ACTION_EDIT` at an image just yields "Editing is not
+         * supported" from the gallery app. The kebab/long-press "Edit" action
+         * is unaffected: it always forces the editor regardless of kind.
+         */
+        fun editsByDefaultOnTap(mimeType: String?): Boolean =
+            fromMimeType(mimeType) == DOCUMENT
+
         fun fromMimeType(mimeType: String?): FileKind {
             val mime = mimeType?.trim()?.lowercase().orEmpty()
             if (mime.isEmpty()) return OTHER
