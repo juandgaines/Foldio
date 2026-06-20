@@ -203,6 +203,31 @@ class MainViewModelTest {
         }
 
     @Test
+    fun `device-credential blob with no session is cleaned up on cold start`() = runTest {
+        // Issue 3 (review NOTE-003) — defensive cleanup: a DEVICE_CREDENTIAL blob
+        // left behind with no live session (a logout that failed to clear it, or
+        // uninstall+reinstall) must be wiped so it can't offer an unlock for a dead
+        // session. Both the foreground blob and the Worker slot are cleared (ADR-011),
+        // and the master key is never unwrapped.
+        val store = FakeMasterKeyStore(
+            enrolled = MasterKey(ByteArray(MasterKey.BYTES) { 1 }),
+            enrolledKindValue = EnrolmentKind.DEVICE_CREDENTIAL,
+        )
+        val vm = viewModel(
+            // hydrated but no access token → not logged in.
+            sessionManager = FakeSessionManager(initialIsHydrated = true),
+            store = store,
+        )
+
+        val state = vm.uiState.first { it is MainUiState.NotLoggedIn }
+
+        assertIs<MainUiState.NotLoggedIn>(state)
+        assertEquals(1, store.clearCallCount)
+        assertEquals(1, store.clearWorkerKeyCallCount)
+        assertEquals(0, store.unwrapCallCount)
+    }
+
+    @Test
     fun `biometric enrolment surfaces LoggedInLocked without auto-unwrapping`() = runTest {
         // FIX-LOOP-2 #3: a BIOMETRIC enrolment must NOT trigger a silent unwrap
         // — the user-driven biometric prompt happens on BiometricUnlockScreen,
