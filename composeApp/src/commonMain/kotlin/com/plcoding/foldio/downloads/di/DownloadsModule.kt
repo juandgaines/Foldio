@@ -129,6 +129,9 @@ val downloadsModule: Module = module {
             downloadRepository = get(),
             refreshBudgetDao = get(),
             openEditGuard = get(),
+            // Issue #1 — pending-upload guard skips proactive refresh while an
+            // unresolved local edit is queued (PendingUploadQuery bound in UploadModule).
+            pendingUploads = get(),
             syncPreferences = get(),
             scheduler = get(),
             bandwidthStore = get(),
