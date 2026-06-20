@@ -36,6 +36,7 @@ import com.plcoding.foldio.auth.domain.SessionEventBus
 import com.plcoding.foldio.auth.platform.AuthDeepLink
 import com.plcoding.foldio.auth.platform.AuthDeepLinkRouter
 import com.plcoding.foldio.auth.presentation.biometric.BiometricEnrolmentDialog
+import com.plcoding.foldio.conflicts.presentation.GlobalConflictHost
 import com.plcoding.foldio.core.designsystem.components.FoldioLoadingIndicator
 import com.plcoding.foldio.core.presentation.batch.GlobalBatchUploadSheetHost
 import com.plcoding.foldio.externaledit.presentation.GlobalExternalEditErrorHost
@@ -47,6 +48,7 @@ import com.plcoding.foldio.core.designsystem.util.navigationRailWidth
 import com.plcoding.foldio.notifications.NotificationsRationalePreferences
 import com.plcoding.foldio.navigation.AuthGraph
 import com.plcoding.foldio.navigation.BiometricUnlockRoute
+import com.plcoding.foldio.navigation.ConflictResolutionRoute
 import com.plcoding.foldio.navigation.FileBrowserRoute
 import com.plcoding.foldio.navigation.FoldioBottomBar
 import com.plcoding.foldio.navigation.FoldioNavigationRail
@@ -529,6 +531,23 @@ fun App() {
                     // fetch on the SAF binder thread, while Foldio is backgrounded)
                     // via a global snackbar on the root host.
                     GlobalExternalEditErrorHost(snackbarHostState = rootSnackbarHostState)
+
+                    // Issue #1 — app-global conflict surfacing. Without this, an
+                    // offline-edit 409 conflict only ever surfaced on the Sync
+                    // screen, so a user on Home/Files never saw it ("no conflict
+                    // appears"). Raises a WARNING snackbar + "Resolve" action from
+                    // any unlocked shell screen and routes to the existing modal.
+                    // Gated on LoggedInUnlocked so it never fires over auth/locked
+                    // screens (where the dialog route isn't in the graph anyway).
+                    GlobalConflictHost(
+                        snackbarHostState = rootSnackbarHostState,
+                        isActive = state is MainUiState.LoggedInUnlocked,
+                        onResolveConflict = { fileId ->
+                            navController.navigate(ConflictResolutionRoute(fileId = fileId)) {
+                                launchSingleTop = true
+                            }
+                        },
+                    )
                 }
             }
         }

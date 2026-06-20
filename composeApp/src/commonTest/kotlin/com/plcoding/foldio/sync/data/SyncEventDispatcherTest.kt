@@ -532,6 +532,7 @@ class SyncEventDispatcherTest {
                 downloadRepository = NoOpDownloadRepository,
                 refreshBudgetDao = NoOpRefreshBudgetDao,
                 openEditGuard = NoOpOpenEditGuard,
+                pendingUploads = NoOpPendingUploadQuery,
                 syncPreferences = com.plcoding.foldio.sync.data.fakes.FakeSyncPreferences(),
                 scheduler = NoOpBackgroundRefreshScheduler,
                 bandwidthStore = noOpRefreshBandwidthStore(),
