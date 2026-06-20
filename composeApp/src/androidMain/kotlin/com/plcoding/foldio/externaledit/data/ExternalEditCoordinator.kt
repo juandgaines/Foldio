@@ -324,7 +324,7 @@ internal class ExternalEditCoordinator(
         // row's own baseVersionId so a re-save still conflicts against the
         // original base rather than silently overwriting. Vault locked / decode
         // failure / no pending row all fall through to the normal path.
-        val pendingTemp = tryServePendingLocalEdit(docId)
+        val pendingTemp = tryServePendingLocalEdit(docId, versionId)
         if (pendingTemp != null) return pendingTemp
 
         // ADR-026 §5 / Phase I — lazy refresh of pinned files. When the user
@@ -428,17 +428,36 @@ internal class ExternalEditCoordinator(
      * blob instead and writes it to the edit temp.
      *
      * OCC pin: we pin to the PENDING ROW's `baseVersionId` (the version the
-     * local edit was derived from), not the server current, so a re-save still
-     * conflicts against the original base — never a silent overwrite of a
-     * version another device may have pushed since.
+     * local edit was derived from) so a re-save still conflicts against the
+     * original base — never a silent overwrite of a version another device may
+     * have pushed since. When the pending row's `baseVersionId` is null (a
+     * new-file external-edit interrupted before `/uploads/initiate` recorded a
+     * base), we fall back to [openTimeVersionId] — the server-confirmed
+     * current version resolved by `freshItemForOpen` — rather than leaving the
+     * pin unset. Leaving it unset would make `captureNewVersion` fall back to
+     * the CLOSE-time `currentVersionId`, which SSE may have advanced to another
+     * device's version, re-opening the exact silent-overwrite hole this fix
+     * closes (review MAJOR-001).
      *
      * Returns the temp [File] on success, or `null` (fall through to the normal
-     * path, unchanged) when: no pending row, the vault is locked / key
-     * unavailable, the decode fails (missing / corrupt / wrong key), or the
-     * temp write fails.
+     * path, unchanged) when: no pending row, a DAO error reading it, the vault
+     * is locked / key unavailable, the decode fails (missing / corrupt / wrong
+     * key), or the temp write fails.
      */
-    private suspend fun tryServePendingLocalEdit(docId: String): File? {
-        val row = pendingUploads.findByFileId(docId) ?: return null
+    private suspend fun tryServePendingLocalEdit(docId: String, openTimeVersionId: String): File? {
+        val row = try {
+            pendingUploads.findByFileId(docId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            logger.warn(
+                tag = TAG,
+                message = "tryServePendingLocalEdit: findByFileId threw for $docId — " +
+                    "falling through to normal path",
+                throwable = e,
+            )
+            null
+        } ?: return null
         // Foreground key only — same vault [DefaultFileDecryptor] reads. Locked
         // vault → fall through; we never fail the open on a missing key.
         val masterKey = masterKeyVault.get() ?: run {
@@ -461,7 +480,8 @@ internal class ExternalEditCoordinator(
         logger.info(
             tag = TAG,
             message = "edit open: serving pending local edit (${plaintext.size} bytes, " +
-                "sha=${sha12(plaintext)}) for $docId; pinning OCC base=${row.baseVersionId}",
+                "sha=${sha12(plaintext)}) for $docId; pinning OCC base=" +
+                "${row.baseVersionId ?: openTimeVersionId}",
         )
         // Same lock/write critical section + pin + fd-count increment as the
         // normal success path, so a concurrent close/open is serialised
@@ -484,10 +504,14 @@ internal class ExternalEditCoordinator(
                 editTempStore.wipe(temp)
                 return@withLock null
             }
-            // Pin to the pending row's base (nullable) so a re-save conflicts
-            // against the ORIGINAL base. putIfAbsent enforces the once-per-session
-            // invariant exactly as the normal leg (fix-loop 1s).
-            row.baseVersionId?.let { pinnedVersionIds.putIfAbsent(docId, it) }
+            // Pin so a re-save conflicts against the ORIGINAL base: the pending
+            // row's baseVersionId when set, else the server-confirmed open-time
+            // version (MAJOR-001 — never leave the pin unset, which would let
+            // captureNewVersion fall back to an SSE-advanced close-time current
+            // and silently overwrite another device's version). putIfAbsent
+            // enforces the once-per-session invariant exactly as the normal leg
+            // (fix-loop 1s).
+            pinnedVersionIds.putIfAbsent(docId, row.baseVersionId ?: openTimeVersionId)
             synchronized(sessionMonitor) {
                 openFdCounts[docId] = (openFdCounts[docId] ?: 0) + 1
             }

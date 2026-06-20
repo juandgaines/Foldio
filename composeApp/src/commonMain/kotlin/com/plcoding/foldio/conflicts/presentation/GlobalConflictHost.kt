@@ -4,7 +4,6 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.remember
 import com.plcoding.foldio.conflicts.domain.ConflictRecord
 import com.plcoding.foldio.conflicts.domain.ConflictRepository
@@ -59,8 +58,10 @@ fun GlobalConflictHost(
     val conflictRepository = koinInject<ConflictRepository>()
     // Process-composition memory of fileIds already surfaced this session so a
     // durable feed re-emission (it replays the full list on every change) does
-    // not re-raise the same prompt.
-    val surfaced = remember { mutableStateListOf<String>() }
+    // not re-raise the same prompt. A plain MutableList (not mutableStateListOf):
+    // it is only read/written inside the LaunchedEffect coroutine and never drives
+    // rendering, so it must not trigger snapshot recompositions (review NOTE-002).
+    val surfaced = remember { mutableListOf<String>() }
     val resolveLabel = stringResource(Res.string.conflict_resolve_action)
     val message = stringResource(Res.string.conflict_detected_foreground_snackbar_generic)
 
@@ -84,7 +85,10 @@ fun GlobalConflictHost(
                 surfaced.retainAll { it in openIds }
                 val next = openIds.firstOrNull { it !in surfaced } ?: return@collect
                 surfaced.add(next)
-                snackbarHostState.currentSnackbarData?.dismiss()
+                // No preemptive dismiss() — rootSnackbarHostState is shared with
+                // session/quota/edit-error producers; showSnackbar suspends until
+                // any active snackbar finishes, so the conflict prompt queues
+                // behind it rather than silently dropping it (review MINOR-002).
                 val result = snackbarHostState.showSnackbar(
                     FoldioSnackbarVisuals(
                         message = message,

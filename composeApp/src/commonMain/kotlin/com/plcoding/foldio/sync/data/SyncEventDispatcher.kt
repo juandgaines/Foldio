@@ -317,6 +317,13 @@ internal class SyncEventDispatcher(
                     // displayName above (onItemUpserted) — that never touches
                     // bytes or the version pointer — and let the conflict path
                     // surface once the Worker re-initiates on reconnect.
+                    //
+                    // Intentional double-guard with DownloadsAligner.maybeEnqueueRefresh
+                    // (step-4b): the aligner's guard is independently required for
+                    // the reconcileAll path (which bypasses this dispatcher-level
+                    // refreshItem), and THIS guard is independently required to also
+                    // skip editEnvelopeAligner.onItemVersionAdvanced below — which
+                    // the aligner does not cover. Neither check is dead code.
                     val hasPendingLocalEdit = try {
                         pendingUploads.findByFileId(item.id) != null
                     } catch (e: CancellationException) {
