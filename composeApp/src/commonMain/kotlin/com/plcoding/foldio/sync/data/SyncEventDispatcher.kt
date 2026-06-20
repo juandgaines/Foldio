@@ -302,6 +302,40 @@ internal class SyncEventDispatcher(
                             if (it is CancellationException) throw it
                             logger.warn(TAG, "downloads aligner onItemUpserted failed for $itemId", it)
                         }
+                    // ── Offline-edit data-loss guard (Issue #1 / ADR-026 §6).
+                    // If THIS device has an unresolved local edit for the file
+                    // (a pending IN_FLIGHT save-back or an AWAITING_CONFLICT_
+                    // RESOLUTION row), a remote ITEM_UPDATED must NOT advance
+                    // the local caches to the server's version — doing so would
+                    // (a) swap the persistent cache out from under the pending
+                    // upload via the Phase-J refresh enqueue and (b) evict the
+                    // warm entry the local edit still needs, silently dropping
+                    // the user's offline edit before its upload Worker can 409.
+                    // `OpenEditGuard` only covers files open RIGHT NOW; the pin
+                    // is cleared at edit-close, so the post-save/pre-upload
+                    // window is otherwise unprotected. We still mirror the
+                    // displayName above (onItemUpserted) — that never touches
+                    // bytes or the version pointer — and let the conflict path
+                    // surface once the Worker re-initiates on reconnect.
+                    val hasPendingLocalEdit = try {
+                        pendingUploads.findByFileId(item.id) != null
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Throwable) {
+                        // A probe failure must not crash the dispatcher; default
+                        // to "no pending edit" so a transient DAO hiccup doesn't
+                        // permanently freeze cache-advance for the file.
+                        logger.warn(TAG, "offline-edit guard: findByFileId threw for ${item.id}", e)
+                        false
+                    }
+                    if (hasPendingLocalEdit) {
+                        logger.info(
+                            TAG,
+                            "ITEM_UPDATED cache-advance SKIP for ${item.id.take(8)} — " +
+                                "unresolved local edit pending (offline-edit guard)",
+                        )
+                        return@onSuccess
+                    }
                     // Phase J (issue #199) — proactive background refresh trigger.
                     // `item.currentVersionId` is already populated here (used by
                     // editEnvelopeAligner below), so no extra fetch. The aligner's
