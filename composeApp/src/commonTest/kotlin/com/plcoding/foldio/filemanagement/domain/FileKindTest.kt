@@ -13,13 +13,22 @@ import kotlin.test.assertTrue
 class FileKindTest {
 
     @Test
-    fun `editsByDefaultOnTap is true only for documents`() {
-        // Issue 4 — tap-open policy: documents/text open editable; media,
-        // archives, and unknown open read-only (view). Firing ACTION_EDIT at
-        // an image produced the "Editing is not supported" gallery error.
-        assertTrue(FileKind.editsByDefaultOnTap("application/pdf"))
+    fun `editsByDefaultOnTap is true for text and office docs but not pdf or media`() {
+        // Issue 4 — tap-open policy: text/office documents open editable; media,
+        // archives, unknown — and PDFs — open read-only (view). Firing ACTION_EDIT
+        // at an image produced "Editing is not supported"; at a PDF it would
+        // dead-end on "no app to edit" (most PDF apps are viewers only).
         assertTrue(FileKind.editsByDefaultOnTap("text/plain"))
         assertTrue(FileKind.editsByDefaultOnTap("application/msword"))
+        assertTrue(
+            FileKind.editsByDefaultOnTap(
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            ),
+        )
+
+        // PDF is a DOCUMENT but views on tap (explicit Edit still forces editor).
+        assertFalse(FileKind.editsByDefaultOnTap("application/pdf"))
+        assertFalse(FileKind.editsByDefaultOnTap("APPLICATION/PDF"))
 
         assertFalse(FileKind.editsByDefaultOnTap("image/jpeg"))
         assertFalse(FileKind.editsByDefaultOnTap("video/mp4"))
