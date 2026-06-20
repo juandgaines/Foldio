@@ -45,12 +45,9 @@ internal fun recoverUploadIdFromTags(tags: Set<String>): String? =
         ?.takeIf { it.isNotEmpty() }
 
 /**
- * Ranks a [WorkInfo.State] for the "which worker represents this uploadId"
- * pick in `observeActivity` when a REPLACE left several workers for one upload.
- * A live worker (the replacement) outranks a finished one (the superseded
- * original), so the durable list never classifies a still-progressing upload
- * as Failed off a stale CANCELLED/FAILED sibling. SUCCEEDED ranks highest for
- * completeness but never occurs here (the row is deleted on success).
+ * Ranks [WorkInfo.State] so a live replacement (REPLACE policy) outranks a stale
+ * CANCELLED/FAILED sibling — `observeActivity` never misreads a still-running
+ * upload as failed. (SUCCEEDED rank is dead — the row is deleted on success.)
  */
 private fun workInfoActivityPriority(state: WorkInfo.State): Int = when (state) {
     WorkInfo.State.RUNNING -> 5

@@ -418,31 +418,13 @@ internal class ExternalEditCoordinator(
     }
 
     /**
-     * Issue 1 — serve a queued local edit on re-open, if one exists.
-     *
-     * When the user edits offline (or before the background save-back
-     * completes), the edit is captured as a preserved ciphertext blob on the
-     * `pending_uploads` row. The persistent/warm cache still holds the OLD
-     * version, so the normal [resolvePlaintext] path would surface the stale
-     * bytes and silently drop the local edit. This leg decrypts the preserved
-     * blob instead and writes it to the edit temp.
-     *
-     * OCC pin: we pin to the PENDING ROW's `baseVersionId` (the version the
-     * local edit was derived from) so a re-save still conflicts against the
-     * original base — never a silent overwrite of a version another device may
-     * have pushed since. When the pending row's `baseVersionId` is null (a
-     * new-file external-edit interrupted before `/uploads/initiate` recorded a
-     * base), we fall back to [openTimeVersionId] — the server-confirmed
-     * current version resolved by `freshItemForOpen` — rather than leaving the
-     * pin unset. Leaving it unset would make `captureNewVersion` fall back to
-     * the CLOSE-time `currentVersionId`, which SSE may have advanced to another
-     * device's version, re-opening the exact silent-overwrite hole this fix
-     * closes (review MAJOR-001).
-     *
-     * Returns the temp [File] on success, or `null` (fall through to the normal
-     * path, unchanged) when: no pending row, a DAO error reading it, the vault
-     * is locked / key unavailable, the decode fails (missing / corrupt / wrong
-     * key), or the temp write fails.
+     * Issue 1 / ADR-026 §6 — on re-open, serve the user's queued local edit
+     * (the preserved `pending_uploads` ciphertext) instead of the stale cache.
+     * OCC base pins to the pending row's `baseVersionId`, falling back to
+     * [openTimeVersionId] when null so a re-save can't silently overwrite via a
+     * close-time SSE-advanced version (review MAJOR-001). Returns `null` (fall
+     * through to the normal path) on no pending row / DAO error / locked vault /
+     * decode failure / temp-write failure.
      */
     private suspend fun tryServePendingLocalEdit(docId: String, openTimeVersionId: String): File? {
         val row = try {

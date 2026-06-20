@@ -20,34 +20,12 @@ import org.koin.compose.koinInject
 /**
  * App-global conflict surfacing (Issue #1 — offline-edit data-loss visibility).
  *
- * The conflict-resolution modal ([ConflictResolutionScreen] via the
- * `dialog<ConflictResolutionRoute>` route) is only ever reachable today by
- * tapping a row on the **Sync** screen or via the Sync VM's foreground
- * "conflict detected" snackbar (`AC-W5p-B-048`). Both fire only while
- * `SyncViewModel` is active — so an offline-edit 409 that synthesises a
- * `ConflictRecord` while the user is on Home/Files is invisible until they
- * happen to open Sync ("no conflict appears"). The conflict row is durable
- * (it persists in Room), but the user is never prompted.
- *
- * This host mirrors the established `AC-W5p-B-048` pattern app-wide: from any
- * authed, unlocked shell screen it raises a one-time WARNING snackbar with a
- * "Resolve" action the moment a NEW open conflict appears, routing the tap to
- * the existing modal via [onResolveConflict]. It re-uses the durable
- * `observeConflicts()` feed, so it needs no new state plumbing.
- *
- * De-dup contract: each fileId is surfaced at most once per session; the
- * surfaced set is pruned of ids that leave the open feed (resolved here or on
- * another device), so a genuinely new later conflict on the same file
- * re-surfaces. Dismissing the snackbar (no "Resolve" tap) leaves the conflict
- * on the Sync screen + the durable feed — never silently dropped.
- *
- * @param snackbarHostState the root host (App.kt) so the prompt shows over any
- *   shell screen.
- * @param isActive `true` only on the authed + unlocked shell — gates so a
- *   conflict that arrives while locked / logged-out isn't surfaced before the
- *   user can act on it; flipping it true (post-unlock) restarts collection.
- * @param onResolveConflict invoked with the conflict's fileId when the user
- *   taps "Resolve"; the host maps it to `ConflictResolutionRoute`.
+ * The conflict modal was only reachable from the Sync screen (`AC-W5p-B-048`),
+ * so an offline-edit 409 conflict was invisible elsewhere ("no conflict
+ * appears"). This raises that same WARNING-snackbar + "Resolve" prompt app-wide
+ * off the durable `observeConflicts()` feed. [isActive] gates to the unlocked
+ * shell. De-dup invariant: each fileId surfaces once, then is pruned when it
+ * leaves the open feed so a genuinely new conflict on it can re-surface.
  */
 @Composable
 fun GlobalConflictHost(
