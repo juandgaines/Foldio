@@ -297,6 +297,12 @@ actual val platformModule: Module = module {
             fileDecryptor = get(),
             fileContentResolver = get(),
             backgroundUploadScheduler = get(),
+            // Issue 1 — pending-local-edit priority on edit-open. Both bound in
+            // UploadModule (PendingUploadQuery / PreservedTempDecoder); MasterKeyVault
+            // is the same in-memory foreground key DefaultFileDecryptor reads.
+            pendingUploads = get(),
+            preservedTempDecoder = get(),
+            masterKeyVault = get(),
             editTempStore = get(),
             // ADR-026 Phase C — warm-cache leg between persistent cache
             // and network. Side-effect write on every successful network
