@@ -2112,23 +2112,20 @@ class FileBrowserViewModel(
             downloadRepository.observeRefreshingFileIds(),
             // #280: new-version uploads of existing files → Uploading / Failed badge.
             uploadRepository.observeUploadsByFileId(),
-        ) { statuses, conflicts, refreshingIds, uploadActivity ->
+            // Align with Home/Recents: the pinned (offline-available) set drives
+            // the offline dot directly, not only inferred from COMPLETED download
+            // rows — so Files shows the same per-item badge those screens do.
+            fileRepository.observeOfflineAvailableItems(OFFLINE_AVAILABLE_BADGE_LIMIT),
+        ) { statuses, conflicts, refreshingIds, uploadActivity, offlineItems ->
             val completedIds = statuses.asSequence()
                 .filter { it.state == DownloadState.COMPLETED }
                 .map { it.fileId }
                 .toSet()
 
-            // #197 / #277-B / #281 — #274 review: the badge-priority projection
-            // lives in ONE place ([buildItemSyncStatusMap]); this VM keeps only
-            // the thin repo wiring. Files does NOT observe
-            // `observeOfflineAvailableItems`, so `offlineAvailableIds` is empty
-            // here — offline readiness already flows through the COMPLETED
-            // download rows in `downloadFacetById`. The resolved key set is the
-            // union of download-tracked + conflicted + refreshing ids; items with
-            // none of these get their badge resolved at the row instead
-            // (offline-unreachable fallback via `resolveRowSyncStatus`).
+            // #274 review: the badge-priority projection lives in ONE place
+            // ([buildItemSyncStatusMap]); this VM keeps only the thin repo wiring.
             val syncStatusByItemId = buildItemSyncStatusMap(
-                offlineAvailableIds = emptySet(),
+                offlineAvailableIds = offlineItems.map { it.id }.toSet(),
                 downloadFacetById = statuses.associate { it.fileId to it.state.toDownloadFacet() },
                 conflictFileIds = conflicts.map { it.fileId }.toSet(),
                 refreshingFileIds = refreshingIds,
@@ -2919,6 +2916,11 @@ class FileBrowserViewModel(
 
         // Cycle/runaway guard for the local breadcrumb parent-chain walk.
         const val MAX_BREADCRUMB_DEPTH = 64
+
+        // Upper bound for the offline-available (pinned) set that feeds the
+        // per-item dot. Pinned files are an explicitly-chosen, small set; this
+        // ceiling just bounds the query (mirrors Home/Recents' limited observe).
+        const val OFFLINE_AVAILABLE_BADGE_LIMIT = 1_000
     }
 }
 
