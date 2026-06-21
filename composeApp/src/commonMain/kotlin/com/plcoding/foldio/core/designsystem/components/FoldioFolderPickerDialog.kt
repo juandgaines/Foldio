@@ -321,7 +321,10 @@ private fun PickerTitle(mode: FolderPickerMode) {
         fontSize = 18.sp,
         fontWeight = FontWeight.SemiBold,
         color = MaterialTheme.colorScheme.onSurface,
-        modifier = Modifier.semantics { traversalIndex = 0f },
+        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+        modifier = Modifier
+            .fillMaxWidth()
+            .semantics { traversalIndex = 0f },
     )
 }
 
@@ -338,7 +341,10 @@ private fun PickerSubtitle(mode: FolderPickerMode, state: FolderPickerState) {
         fontSize = 13.sp,
         fontWeight = FontWeight.Normal,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.semantics { traversalIndex = 1f },
+        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+        modifier = Modifier
+            .fillMaxWidth()
+            .semantics { traversalIndex = 1f },
     )
 }
 
