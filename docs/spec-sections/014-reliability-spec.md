@@ -32,7 +32,7 @@ Users trust Foldio with files that matter. An upload that silently fails, restar
 **Upload survival**
 - [ ] Force-killing the app during an upload and relaunching resumes the upload automatically — the user does not need to reinitiate it
 - [ ] Restarting the device during an upload resumes it automatically in the background once the device boots and has connectivity
-- [ ] A background notification confirms the upload is resuming after a device restart
+- [ ] A background notification reflects the resumed upload after a device restart — Android shows the upload foreground-service notification with live progress while the resumed upload runs; iOS shows the BGContinuedProcessingTask pill in Control Center (ADR-014). There is no separate one-shot "resuming" toast.
 
 **Connectivity handling**
 - [ ] When network connectivity drops during an upload, the upload pauses automatically

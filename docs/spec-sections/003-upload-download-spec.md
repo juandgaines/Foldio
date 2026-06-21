@@ -6,7 +6,7 @@
 Mobile file uploads are inherently unreliable. A user uploading a 600 MB video can lose all progress due to a tunnel, a dropped Wi-Fi signal, a phone call, or the OS killing the app to reclaim memory. Restarting from zero is not just frustrating — on metered connections it is a real cost. The system must treat interrupted uploads as a normal operating condition, not an error state.
 
 **Goals**
-- Support uploads up to 1 GB from gallery, camera, and file picker
+- Support uploads up to 1 GB from gallery and file picker
 - Resume interrupted uploads from the last confirmed chunk
 - Survive app kill and device restart without losing progress
 - Show visible progress including when backgrounded
@@ -27,7 +27,6 @@ Mobile file uploads are inherently unreliable. A user uploading a 600 MB video c
 
 - The system must allow users to upload files from the photo library or gallery
 - The system must allow users to upload files using the device file picker, supporting any file type
-- The system must allow users to capture a photo or video using the in-app camera and upload it directly without leaving the app
 - The system must support uploading files up to 1 GB in size
 - The system must allow the user to cancel an upload or download that is in progress at any point
 - Uploads must resume from where they left off when interrupted by connectivity loss or process termination — not from the beginning
@@ -42,7 +41,6 @@ Mobile file uploads are inherently unreliable. A user uploading a 600 MB video c
 **Successful upload**
 - [ ] A file selected from the gallery begins uploading and shows a progress indicator
 - [ ] A file selected via the file picker begins uploading and shows a progress indicator
-- [ ] A file captured via the in-app camera enters the upload flow without the system camera app opening
 - [ ] When an upload completes, the file appears in the correct folder immediately without a manual refresh
 - [ ] The file is accessible and previewable after upload completes
 
@@ -83,10 +81,15 @@ Mobile file uploads are inherently unreliable. A user uploading a 600 MB video c
 - [ ] A "waiting for Wi-Fi" indicator is shown, not an error
 - [ ] When the device returns to Wi-Fi, the upload resumes automatically
 
-**Storage full**
-- [ ] When device storage fills during an upload, the upload pauses immediately
-- [ ] A storage-full warning is shown
-- [ ] The upload session is preserved; once space is freed, the user can resume manually
+**Storage full** *(two distinct cases — see §3.4)*
+
+_Cloud quota exceeded_ (the common case — the account's cloud allowance is full):
+- [ ] When `POST /uploads/initiate` returns `409 STORAGE_QUOTA_EXCEEDED`, the upload fails fast (it does not start streaming chunks)
+- [ ] A quota-recovery overlay is shown with the storage breakdown and clear-space actions
+- [ ] The user frees cloud space (delete files / remove versions) and re-initiates the upload — the session is **not** preserved across a quota failure (per ADR-031)
+
+_Device storage full_ (no room on the device for the temp/cache bytes):
+- [ ] A write failure to local storage surfaces as a transient error and is retried; the OS, not the app, is the backstop here
 
 ---
 
@@ -110,9 +113,24 @@ checksums (`400 CHUNK_CHECKSUM_MISMATCH`).
 
 **Download URL TTL**
 
-`GET /api/v1/items/{id}/download` returns a presigned URL with a **15-minute TTL**
-(the `expiresAt` field indicates the exact expiry). The client must handle URL expiry
-gracefully for large or slow downloads — if the download has not completed before the
-URL expires, the client should request a fresh URL and resume or restart the download.
+`GET /api/v1/content-items/{fileId}/versions/{versionId}/download-url` returns a presigned
+URL with a **15-minute TTL** (the `expiresAt` field indicates the exact expiry). This is a
+**version-specific** endpoint — the client can download any version of a file, not just the
+current one (used by version restore/preview as well as normal opens). The client must handle
+URL expiry gracefully for large or slow downloads — if the download has not completed before
+the URL expires, the client requests a fresh URL and resumes (Range request) or restarts the
+download.
+
+> Implemented in `downloads/data/DownloadApiService.kt` (`getDownloadUrl`). The earlier
+> `GET /api/v1/items/{id}/download` form is not used by the client.
+
+**Cloud quota recovery**
+
+Cloud-quota exhaustion is detected at session initiation: `POST /api/v1/uploads/initiate`
+returns `409 STORAGE_QUOTA_EXCEEDED`. This is **terminal** for that upload attempt — the
+client surfaces a quota-recovery overlay (storage breakdown + clear-space CTAs) and the user
+must free space and re-pick/re-initiate. The temp ciphertext for the failed attempt is not
+retained. See `docs/decisions/031-quota-exceeded-upload-recovery.md` for the full flow
+(`quotarecovery/` feature, `QuotaRecoverySignal` + `GlobalQuotaRecoveryHost`).
 
 ---
