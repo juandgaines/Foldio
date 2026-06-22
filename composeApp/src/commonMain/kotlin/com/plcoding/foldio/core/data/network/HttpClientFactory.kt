@@ -70,6 +70,7 @@ fun createHttpClient(
     isDebug: Boolean,
     foldioLogger: FoldioLogger,
     deviceIdProvider: DeviceIdProvider,
+    apiKeyProvider: ApiKeyProvider,
     extraConfig: HttpClientConfig<*>.() -> Unit = {},
 ): HttpClient {
     return HttpClient(createPlatformEngine()) {
@@ -144,9 +145,15 @@ fun createHttpClient(
             // distinguish which physical device of a given user did what.
             // Tolerated as missing by the server (legacy client builds);
             // present on every request from this build forward.
+            //
+            // feature/api-key-auth: the server's ApiKeyAuthFilter rejects
+            // every request without a valid `x-api-key` (except the public
+            // auth + key-mint surface). We attach it here once, on the
+            // shared client, so every feature inherits it.
             headers {
                 set("X-Device-Id", deviceIdProvider.deviceId())
                 set("X-App-Platform", deviceIdProvider.platform.wireValue)
+                set("x-api-key", apiKeyProvider.apiKey())
             }
         }
         extraConfig()

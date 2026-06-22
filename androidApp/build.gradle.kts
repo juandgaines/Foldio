@@ -7,6 +7,23 @@ plugins {
     alias(libs.plugins.screenshot)
 }
 
+// feature/api-key-auth — pull the backend `x-api-key` value from local.properties
+// (untracked) into BuildConfig.API_KEY so the shared HTTP client can attach it
+// on every outbound request. Mirrors the Tasky Android app's flow:
+//   local.properties → BuildConfig.API_KEY → ApiKeyInterceptor.
+// Empty fallback keeps fresh checkouts compiling; in that state the server's
+// ApiKeyAuthFilter will (correctly) return 401 until a real key is provisioned.
+val foldioApiKey: String = providers
+    .fileContents(rootProject.layout.projectDirectory.file("local.properties"))
+    .asText
+    .orNull
+    ?.lineSequence()
+    ?.firstOrNull { it.startsWith("FOLDIO_API_KEY=") }
+    ?.substringAfter('=')
+    ?.trim()
+    ?: System.getenv("FOLDIO_API_KEY")
+    ?: ""
+
 android {
     namespace = "com.plcoding.foldio"
     compileSdk = libs.versions.android.compileSdk.get().toInt()
@@ -17,6 +34,8 @@ android {
         targetSdk = libs.versions.android.targetSdk.get().toInt()
         versionCode = 1
         versionName = "1.0"
+
+        buildConfigField("String", "API_KEY", "\"$foldioApiKey\"")
     }
     // Required so `BuildConfig.DEBUG` is generated and readable from FoldioApplication.
     // AGP 8+ disables BuildConfig generation by default to speed up builds.
