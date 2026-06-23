@@ -1,9 +1,9 @@
 package com.plcoding.foldio.core.data.network
 
-import io.ktor.client.HttpClient
+import com.plcoding.foldio.core.domain.DevicePlatform
+import com.plcoding.foldio.core.logging.FoldioLogger
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
-import io.ktor.client.plugins.DefaultRequest
 import io.ktor.client.request.get
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
@@ -15,34 +15,41 @@ import kotlin.test.assertNotNull
 
 class HttpClientFactoryApiKeyTest {
 
-    @Test
-    fun `StaticApiKeyProvider returns the value it was constructed with`() {
-        assertEquals("abc-key", StaticApiKeyProvider("abc-key").apiKey())
-        assertEquals("", StaticApiKeyProvider("").apiKey())
+    private object FakeDeviceIdProvider : DeviceIdProvider {
+        override val platform: DevicePlatform = DevicePlatform.ANDROID
+        override fun deviceId(): String = "test-device-id"
+    }
+
+    private object SilentLogger : FoldioLogger {
+        override fun debug(tag: String, message: String, throwable: Throwable?) = Unit
+        override fun info(tag: String, message: String, throwable: Throwable?) = Unit
+        override fun warn(tag: String, message: String, throwable: Throwable?) = Unit
+        override fun error(tag: String, message: String, throwable: Throwable?) = Unit
     }
 
     @Test
-    fun `defaultRequest attaches x-api-key header from the provider on every call`() = runTest {
+    fun `createHttpClient attaches x-api-key from the provider on every request`() = runTest {
         val captured = mutableListOf<String?>()
-        val engine = MockEngine { request ->
-            captured += request.headers["x-api-key"]
-            respond(
-                content = ByteReadChannel("{}"),
-                status = HttpStatusCode.OK,
-                headers = headersOf("Content-Type", "application/json"),
-            )
-        }
-        val provider: ApiKeyProvider = StaticApiKeyProvider("my-secret-key")
-        val client = HttpClient(engine) {
-            install(DefaultRequest) {
-                headers {
-                    set("x-api-key", provider.apiKey())
-                }
-            }
-        }
+        // Drives the REAL factory: the MockEngine records the header the factory's
+        // own defaultRequest block sets. Deleting the x-api-key line in
+        // HttpClientFactory now fails this test.
+        val client = createHttpClient(
+            isDebug = false,
+            foldioLogger = SilentLogger,
+            deviceIdProvider = FakeDeviceIdProvider,
+            apiKeyProvider = StaticApiKeyProvider("my-secret-key"),
+            engine = MockEngine { request ->
+                captured += request.headers["x-api-key"]
+                respond(
+                    content = ByteReadChannel("{}"),
+                    status = HttpStatusCode.OK,
+                    headers = headersOf("Content-Type", "application/json"),
+                )
+            },
+        )
 
-        client.get("https://example.com/api/v1/files")
-        client.get("https://example.com/api/v1/storage/usage")
+        client.get("files")
+        client.get("storage/usage")
         client.close()
 
         assertEquals(2, captured.size)
@@ -50,5 +57,11 @@ class HttpClientFactoryApiKeyTest {
             assertNotNull(headerValue, "x-api-key header must be present")
             assertEquals("my-secret-key", headerValue)
         }
+    }
+
+    @Test
+    fun `StaticApiKeyProvider returns the value it was constructed with`() {
+        assertEquals("abc-key", StaticApiKeyProvider("abc-key").apiKey())
+        assertEquals("", StaticApiKeyProvider("").apiKey())
     }
 }
