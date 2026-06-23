@@ -56,9 +56,6 @@ fun initKoin(
             // Platform-provided flags that are available to every other module via Koin.
             module {
                 single(IsDebugBuildQualifier) { isDebug }
-                // feature/api-key-auth — the build-time API key threaded in from each
-                // platform's entry point. The shared HTTP client reads it once per
-                // request via the `defaultRequest` block.
                 single<ApiKeyProvider> { StaticApiKeyProvider(apiKey) }
             },
             coreModule,

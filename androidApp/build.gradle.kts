@@ -7,12 +7,6 @@ plugins {
     alias(libs.plugins.screenshot)
 }
 
-// feature/api-key-auth — pull the backend `x-api-key` value from local.properties
-// (untracked) into BuildConfig.API_KEY so the shared HTTP client can attach it
-// on every outbound request. Mirrors the Tasky Android app's flow:
-//   local.properties → BuildConfig.API_KEY → ApiKeyInterceptor.
-// Empty fallback keeps fresh checkouts compiling; in that state the server's
-// ApiKeyAuthFilter will (correctly) return 401 until a real key is provisioned.
 val foldioApiKey: String = providers
     .fileContents(rootProject.layout.projectDirectory.file("local.properties"))
     .asText

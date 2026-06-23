@@ -13,15 +13,6 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 
-/**
- * Pins the contract that the shared HTTP client attaches `x-api-key` to every
- * outbound request from the value supplied by [ApiKeyProvider]. The production
- * factory ([createHttpClient]) wires a platform engine that can't be MockEngine-
- * substituted, so we mirror its `defaultRequest` header block here and validate
- * the same mechanism end-to-end with MockEngine. Any drift between production
- * `defaultRequest` and this test will be loud — the constant header name is the
- * Tasky-mandated wire shape.
- */
 class HttpClientFactoryApiKeyTest {
 
     @Test
@@ -45,8 +36,6 @@ class HttpClientFactoryApiKeyTest {
         val client = HttpClient(engine) {
             install(DefaultRequest) {
                 headers {
-                    // EXACT replica of the header set in createHttpClient.defaultRequest —
-                    // if this drifts, the production header drifts too.
                     set("x-api-key", provider.apiKey())
                 }
             }
