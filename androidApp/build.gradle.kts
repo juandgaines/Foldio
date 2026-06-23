@@ -7,6 +7,17 @@ plugins {
     alias(libs.plugins.screenshot)
 }
 
+val foldioApiKey: String = providers
+    .fileContents(rootProject.layout.projectDirectory.file("local.properties"))
+    .asText
+    .orNull
+    ?.lineSequence()
+    ?.firstOrNull { it.startsWith("FOLDIO_API_KEY=") }
+    ?.substringAfter('=')
+    ?.trim()
+    ?: System.getenv("FOLDIO_API_KEY")
+    ?: ""
+
 android {
     namespace = "com.plcoding.foldio"
     compileSdk = libs.versions.android.compileSdk.get().toInt()
@@ -17,6 +28,8 @@ android {
         targetSdk = libs.versions.android.targetSdk.get().toInt()
         versionCode = 1
         versionName = "1.0"
+
+        buildConfigField("String", "API_KEY", "\"$foldioApiKey\"")
     }
     // Required so `BuildConfig.DEBUG` is generated and readable from FoldioApplication.
     // AGP 8+ disables BuildConfig generation by default to speed up builds.
