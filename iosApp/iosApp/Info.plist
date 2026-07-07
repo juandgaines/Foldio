@@ -6,6 +6,10 @@
 	<true/>
 	<key>UILaunchStoryboardName</key>
 	<string>LaunchScreen</string>
+	<!-- Required: the app uses Face ID to unlock the encrypted vault (biometric master-key unwrap).
+	     iOS crashes any app that touches LocalAuthentication without this usage description. -->
+	<key>NSFaceIDUsageDescription</key>
+	<string>Foldio uses Face ID to unlock your encrypted files and keep your vault secure.</string>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>
