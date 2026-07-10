@@ -102,7 +102,7 @@ actual val platformModule: Module = module {
     single {
         NetworkObserverImpl(scope = get(qualifier = ApplicationScopeQualifier))
     } bind NetworkObserver::class
-    single { AppLifecycleObserverImpl(get()) } bind AppLifecycleObserver::class
+    single { AppLifecycleObserverImpl(get(), get()) } bind AppLifecycleObserver::class
     single<DeviceIdProvider> { IosDeviceIdProvider() }
     single<DeviceInfoProvider> { IosDeviceInfoProvider() }
 

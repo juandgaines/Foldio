@@ -115,21 +115,25 @@ class GlobalBatchUploadSheetViewModel(
      */
     private fun observeWorkTransitions() {
         viewModelScope.launch {
-            var hadLiveWork = false
+            var hadTransfer = false
             pillCounts.collect { pill ->
-                // "Live" = transitioning work only (active/queued), NOT failed: failed
-                // upload rows are durable and re-emit until deleted, so counting them
-                // here would pin hadLiveWork true forever — the idle→busy edge that
-                // re-opens a dismissed pill (and the busy→idle complete latch) could
-                // then never fire again while a stale failed row lingers.
-                val live = pill.activeCount > 0 || pill.queuedCount > 0
-                if (live) {
-                    if (!hadLiveWork) userDismissed.value = false
+                // Drive the dismissal + completion latches off TRANSFER work only
+                // (uploads + downloads), NOT background pinned refreshes. Phase-J
+                // proactive refreshes (DownloadsAligner) churn on every app
+                // foreground / FULL_SYNC; counting them here re-fired "Sync
+                // complete" and un-dismissed the pill on every return to the app
+                // even after the user dismissed it (user-reported bug). Refreshes
+                // still count toward the live pill summary (toPillState), just not
+                // toward these latches. Failed transfers are durable and excluded
+                // (they'd pin hadTransfer forever and block the next idle→busy edge).
+                val transfer = pill.transferActive
+                if (transfer) {
+                    if (!hadTransfer) userDismissed.value = false
                     syncComplete.value = false
-                } else if (hadLiveWork && pill.failedCount == 0) {
+                } else if (hadTransfer && pill.failedCount == 0) {
                     syncComplete.value = true
                 }
-                hadLiveWork = live
+                hadTransfer = transfer
             }
         }
     }
@@ -169,6 +173,10 @@ class GlobalBatchUploadSheetViewModel(
             queuedCount = uploadQueued + downloadQueued,
             failedCount = uploadFailed + downloadFailed,
             totalCount = uploadInFlight + downloadInFlight + refreshCount,
+            // Transfer = user-initiated upload/download work only (excludes
+            // background pinned refreshes). Drives the completion/dismissal
+            // latches in observeWorkTransitions.
+            transferActive = (uploadActive + uploadQueued + downloadActive + downloadQueued) > 0,
         )
     }
 
@@ -214,6 +222,13 @@ data class GlobalSyncPillState(
     val totalCount: Int = 0,
     val complete: Boolean = false,
     val userDismissed: Boolean = false,
+    /**
+     * `true` when any upload/download is active or queued (excludes background
+     * pinned refreshes). Drives the completion + dismissal latches so a
+     * background refresh never re-fires "Sync complete" or un-dismisses the
+     * pill. Not rendered directly.
+     */
+    val transferActive: Boolean = false,
 ) {
     companion object {
         val Empty = GlobalSyncPillState()

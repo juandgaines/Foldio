@@ -170,13 +170,17 @@ class MainViewModelTest {
     }
 
     @Test
-    fun `device-credential enrolment silently unwraps and surfaces LoggedInUnlocked`() =
+    fun `device-credential cold start locks the foreground but refreshes the worker slot`() =
         runTest {
-            // FIX-LOOP-2 #3: a user with tokens persisted AND a DEVICE_CREDENTIAL
-            // enrolment must land directly on Home — no biometric prompt, no
-            // re-login. The MainViewModel reads the enrolment kind, calls
-            // unwrap() under the hood (which returns silently for this kind),
-            // and populates the vault before settling the routing state.
+            // Issue 3 (lock on cold start): a user with tokens persisted AND a
+            // DEVICE_CREDENTIAL enrolment must NO LONGER land directly on Home —
+            // the gate resolves to LoggedInLocked and requires an explicit unlock
+            // (password; biometric CTA hidden as hasBiometricEnrolment is false).
+            // The FOREGROUND vault stays empty. BUT the gate still refreshes the
+            // background Worker-key slot (silent unwrap → enrollWorkerKey) so
+            // background uploads / external-edit save-back keep working after a
+            // kill — regression fix: removing this left the slot "empty" and
+            // save-back failed (device-tested).
             val vault = FakeMasterKeyVault()
             val store = FakeMasterKeyStore(
                 enrolled = MasterKey(ByteArray(MasterKey.BYTES) { 1 }),
@@ -191,12 +195,41 @@ class MainViewModelTest {
                 store = store,
             )
 
-            val state = vm.uiState.first { it is MainUiState.LoggedInUnlocked }
+            val state = vm.uiState.first { it is MainUiState.LoggedInLocked }
 
-            assertEquals(MainUiState.LoggedInUnlocked, state)
+            assertIs<MainUiState.LoggedInLocked>(state)
+            assertEquals(false, state.hasBiometricEnrolment)
+            // The lock: foreground vault stays empty → unlock required.
+            assertFalse(vault.isUnlocked.value)
+            // The fix: unwrap ran ONCE to feed the Worker slot (not the vault).
             assertEquals(1, store.unwrapCallCount)
-            assertTrue(vault.isUnlocked.value)
+            assertEquals(1, store.enrollWorkerKeyCallCount)
         }
+
+    @Test
+    fun `device-credential blob with no session is cleaned up on cold start`() = runTest {
+        // Issue 3 (review NOTE-003) — defensive cleanup: a DEVICE_CREDENTIAL blob
+        // left behind with no live session (a logout that failed to clear it, or
+        // uninstall+reinstall) must be wiped so it can't offer an unlock for a dead
+        // session. Both the foreground blob and the Worker slot are cleared (ADR-011),
+        // and the master key is never unwrapped.
+        val store = FakeMasterKeyStore(
+            enrolled = MasterKey(ByteArray(MasterKey.BYTES) { 1 }),
+            enrolledKindValue = EnrolmentKind.DEVICE_CREDENTIAL,
+        )
+        val vm = viewModel(
+            // hydrated but no access token → not logged in.
+            sessionManager = FakeSessionManager(initialIsHydrated = true),
+            store = store,
+        )
+
+        val state = vm.uiState.first { it is MainUiState.NotLoggedIn }
+
+        assertIs<MainUiState.NotLoggedIn>(state)
+        assertEquals(1, store.clearCallCount)
+        assertEquals(1, store.clearWorkerKeyCallCount)
+        assertEquals(0, store.unwrapCallCount)
+    }
 
     @Test
     fun `biometric enrolment surfaces LoggedInLocked without auto-unwrapping`() = runTest {

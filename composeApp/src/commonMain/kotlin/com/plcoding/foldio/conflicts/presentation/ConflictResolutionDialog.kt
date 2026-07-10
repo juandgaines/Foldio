@@ -118,16 +118,22 @@ private fun ColumnScopeTitleRow(
     onCloseClick: () -> Unit,
     closeEnabled: Boolean,
 ) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
+    // Title centered across the full width; the close ✕ stays pinned top-right.
+    Box(modifier = Modifier.fillMaxWidth()) {
         Text(
             text = title,
             style = MaterialTheme.typography.titleMedium,
             color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.weight(1f),
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            modifier = Modifier
+                .fillMaxWidth()
+                .align(Alignment.Center),
         )
-        IconButton(onClick = onCloseClick, enabled = closeEnabled) {
+        IconButton(
+            onClick = onCloseClick,
+            enabled = closeEnabled,
+            modifier = Modifier.align(Alignment.CenterEnd),
+        ) {
             Icon(
                 imageVector = Icons.Filled.Close,
                 contentDescription = stringResource(Res.string.conflict_dialog_close_a11y),
@@ -157,6 +163,8 @@ private fun EditEditBody(
         text = stringResource(Res.string.conflict_dialog_d1_subtitle, fileNameOrFallback),
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
+        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+        modifier = Modifier.fillMaxWidth(),
     )
 
     val mine = state.mineCell
@@ -240,6 +248,8 @@ private fun DeletedElsewhereBody(
         text = stringResource(Res.string.conflict_dialog_d2_subtitle, fileNameOrFallback),
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
+        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+        modifier = Modifier.fillMaxWidth(),
     )
 
     state.mineCell?.let { mine ->

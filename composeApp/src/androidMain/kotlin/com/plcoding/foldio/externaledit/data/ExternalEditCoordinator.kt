@@ -4,6 +4,7 @@ import com.plcoding.foldio.core.data.network.NetworkObserver
 import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
 import com.plcoding.foldio.core.domain.crypto.DecryptionException
 import com.plcoding.foldio.core.domain.crypto.FileDecryptor
+import com.plcoding.foldio.core.domain.crypto.MasterKeyVault
 import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.Result
 import com.plcoding.foldio.core.logging.FoldioLogger
@@ -18,6 +19,8 @@ import com.plcoding.foldio.externaledit.domain.composeDocId
 import com.plcoding.foldio.filemanagement.domain.FileRepository
 import com.plcoding.foldio.filemanagement.domain.Item
 import com.plcoding.foldio.upload.domain.BackgroundUploadScheduler
+import com.plcoding.foldio.upload.domain.PendingUploadQuery
+import com.plcoding.foldio.upload.domain.PreservedTempDecoder
 import com.plcoding.foldio.versioning.domain.Version
 import com.plcoding.foldio.versioning.domain.VersionRepository
 import kotlinx.coroutines.CancellationException
@@ -53,6 +56,13 @@ internal class ExternalEditCoordinator(
     private val fileDecryptor: FileDecryptor,
     private val fileContentResolver: FileContentResolver,
     private val backgroundUploadScheduler: BackgroundUploadScheduler,
+    // Issue 1 — pending-local-edit priority on edit-open. A save made while
+    // offline (or before its background upload completes) lives only as a
+    // preserved ciphertext blob on the `pending_uploads` row; re-opening must
+    // surface THAT edit, never the stale persistent-cache version.
+    private val pendingUploads: PendingUploadQuery,
+    private val preservedTempDecoder: PreservedTempDecoder,
+    private val masterKeyVault: MasterKeyVault,
     private val editTempStore: EditTempStore,
     private val editEnvelopeCacheStore: EditEnvelopeCacheStore,
     private val editEnvelopeDao: EditEnvelopeDao,
@@ -102,6 +112,12 @@ internal class ExternalEditCoordinator(
     private val sessionMonitor = Any()
     private val openFdCounts = HashMap<String, Int>()
     private val sawCleanWrite = HashMap<String, Boolean>()
+    // Issue 1 — docIds whose CURRENT open session was served from an UNSYNCED
+    // offline edit ([tryServeUnsyncedOfflineEdit]). The edit temp is owned by the
+    // still-queued save-back Worker, so a no-write close MUST NOT wipe it (else
+    // the queued offline edit is destroyed and a re-open reverts to the stale
+    // cache — the "second revisit loses the edit" bug). Guarded by [sessionMonitor].
+    private val unsyncedOfflineServe = HashMap<String, Boolean>()
 
     /**
      * `true` while [docId] has a live open-edit pin (Phase J / issue #199).
@@ -304,6 +320,19 @@ internal class ExternalEditCoordinator(
                 "mime=${item.mimeType} storedSize=${item.sizeBytes} (encrypted; plaintext derived from envelope)",
         )
 
+        // Issue 1 — pending-local-edit priority. If an unresolved local edit is
+        // queued (offline save, or its background upload hasn't completed), its
+        // bytes live ONLY in the preserved `pending_uploads` ciphertext blob.
+        // Re-opening must surface THAT edit, not the server/persistent-cache
+        // version — and must NOT refresh the persistent cache forward (that
+        // would discard the local edit). So this leg runs BEFORE the lazy pinned
+        // refresh and BEFORE resolvePlaintext. We pin OCC against the pending
+        // row's own baseVersionId so a re-save still conflicts against the
+        // original base rather than silently overwriting. Vault locked / decode
+        // failure / no pending row all fall through to the normal path.
+        val pendingTemp = tryServePendingLocalEdit(docId, versionId)
+        if (pendingTemp != null) return pendingTemp
+
         // ADR-026 §5 / Phase I — lazy refresh of pinned files. When the user
         // taps Edit on a pinned file AND we're online AND the server's
         // currentVersionId is newer than the persistent-cache pin, refresh
@@ -389,6 +418,142 @@ internal class ExternalEditCoordinator(
             // returns above never produce an fd, so they never produce a close.
             synchronized(sessionMonitor) {
                 openFdCounts[docId] = (openFdCounts[docId] ?: 0) + 1
+            }
+            temp
+        }
+    }
+
+    /**
+     * Issue 1 / ADR-026 §6 — on re-open, serve the user's unresolved local edit
+     * instead of the stale cache. Two cases:
+     *  - post-`/uploads/initiate` (online): decrypt the preserved `pending_uploads`
+     *    ciphertext; OCC base pins to the row's `baseVersionId` (→ [openTimeVersionId]
+     *    when null, review MAJOR-001).
+     *  - pre-initiate (offline, [tryServeUnsyncedOfflineEdit]): no row exists yet,
+     *    but the save-back Worker is still queued and the edited plaintext is in the
+     *    edit temp — serve it directly.
+     * Returns `null` (fall through to the normal path) when no unresolved edit /
+     * DAO error / locked vault / decode failure / temp-write failure.
+     */
+    private suspend fun tryServePendingLocalEdit(docId: String, openTimeVersionId: String): File? {
+        val row = try {
+            pendingUploads.findByFileId(docId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            logger.warn(
+                tag = TAG,
+                message = "tryServePendingLocalEdit: findByFileId threw for $docId — " +
+                    "falling through to normal path",
+                throwable = e,
+            )
+            null
+        }
+        // Offline / pre-initiate: no pending_uploads row exists until the save-back
+        // reaches /uploads/initiate (needs network). If a save-back Worker is still
+        // queued, the edited plaintext lives in the edit temp — serve THAT.
+        if (row == null) return tryServeUnsyncedOfflineEdit(docId, openTimeVersionId)
+        // Foreground key only — same vault [DefaultFileDecryptor] reads. Locked
+        // vault → fall through; we never fail the open on a missing key.
+        val masterKey = masterKeyVault.get() ?: run {
+            logger.info(
+                tag = TAG,
+                message = "edit open: pending local edit for $docId but vault locked — " +
+                    "falling through to normal path",
+            )
+            return null
+        }
+        val plaintext = preservedTempDecoder.decryptPreservedTemp(row, masterKey)
+        if (plaintext == null) {
+            logger.warn(
+                tag = TAG,
+                message = "edit open: pending-edit decode returned null for $docId " +
+                    "(missing/corrupt/wrong-key) — falling through to normal path",
+            )
+            return null
+        }
+        logger.info(
+            tag = TAG,
+            message = "edit open: serving pending local edit (${plaintext.size} bytes, " +
+                "sha=${sha12(plaintext)}) for $docId; pinning OCC base=" +
+                "${row.baseVersionId ?: openTimeVersionId}",
+        )
+        // Same lock/write critical section + pin + fd-count increment as the
+        // normal success path, so a concurrent close/open is serialised
+        // identically and captureNewVersion finds the right OCC base.
+        return lockFor(docId).withLock {
+            val temp = editTempStore.tempFileFor(docId)
+            try {
+                withContext(dispatchers.io) {
+                    temp.parentFile?.mkdirs()
+                    temp.outputStream().use { it.write(plaintext) }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                logger.warn(
+                    tag = TAG,
+                    message = "edit open: writing pending-edit temp failed for $docId",
+                    throwable = e,
+                )
+                editTempStore.wipe(temp)
+                return@withLock null
+            }
+            // Pin so a re-save conflicts against the ORIGINAL base: the pending
+            // row's baseVersionId when set, else the server-confirmed open-time
+            // version (MAJOR-001 — never leave the pin unset, which would let
+            // captureNewVersion fall back to an SSE-advanced close-time current
+            // and silently overwrite another device's version). putIfAbsent
+            // enforces the once-per-session invariant exactly as the normal leg
+            // (fix-loop 1s).
+            pinnedVersionIds.putIfAbsent(docId, row.baseVersionId ?: openTimeVersionId)
+            synchronized(sessionMonitor) {
+                openFdCounts[docId] = (openFdCounts[docId] ?: 0) + 1
+            }
+            temp
+        }
+    }
+
+    /**
+     * Issue 1 (offline) — serve an unresolved local edit that has NOT reached
+     * `/uploads/initiate` yet (so there is no `pending_uploads` row), e.g. a save
+     * made offline. The save-back Worker is still queued ([hasPendingExternalEditUpload])
+     * and the edited PLAINTEXT is sitting in the edit temp; we reuse it verbatim
+     * so re-opening shows the local edit, never the stale cache/server version.
+     *
+     * OCC base pins to [openTimeVersionId] (the version the offline edit was made
+     * from) so a re-save still conflicts against it. Returns `null` (fall through)
+     * when no save-back is queued, the temp is gone, or the query throws.
+     */
+    private suspend fun tryServeUnsyncedOfflineEdit(
+        docId: String,
+        openTimeVersionId: String,
+    ): File? {
+        val hasPendingEdit = try {
+            backgroundUploadScheduler.hasPendingExternalEditUpload(docId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            logger.warn(tag = TAG, message = "hasPendingExternalEditUpload threw for $docId", throwable = e)
+            false
+        }
+        if (!hasPendingEdit) return null
+        val temp = editTempStore.tempFileFor(docId)
+        if (!temp.exists()) return null
+        logger.info(
+            tag = TAG,
+            message = "edit open: serving UNSYNCED offline edit from temp for $docId " +
+                "(save-back still queued); pinning OCC base=$openTimeVersionId",
+        )
+        return lockFor(docId).withLock {
+            // The temp already holds the edited plaintext — reuse it verbatim
+            // (no decrypt, no overwrite). Pin + fd-count exactly as the other legs,
+            // and mark this session so a no-write close preserves (not wipes) the
+            // Worker-owned temp.
+            pinnedVersionIds.putIfAbsent(docId, openTimeVersionId)
+            synchronized(sessionMonitor) {
+                openFdCounts[docId] = (openFdCounts[docId] ?: 0) + 1
+                unsyncedOfflineServe[docId] = true
             }
             temp
         }
@@ -818,6 +983,7 @@ internal class ExternalEditCoordinator(
         val cleanWrite = writable && !hadError && !isPastVersion
         val lastClose: Boolean
         val shouldCapture: Boolean
+        val wasUnsyncedServe: Boolean
         synchronized(sessionMonitor) {
             if (cleanWrite) sawCleanWrite[docId] = true
             // `?: 1` defends the past-version path (its opens don't increment the
@@ -827,10 +993,12 @@ internal class ExternalEditCoordinator(
             if (remaining == 0) {
                 openFdCounts.remove(docId)
                 shouldCapture = sawCleanWrite.remove(docId) == true
+                wasUnsyncedServe = unsyncedOfflineServe.remove(docId) == true
                 lastClose = true
             } else {
                 openFdCounts[docId] = remaining
                 shouldCapture = false
+                wasUnsyncedServe = false
                 lastClose = false
             }
         }
@@ -840,6 +1008,20 @@ internal class ExternalEditCoordinator(
             // released immediately rather than pinned for the upload pipeline.
             applicationScope.launch(dispatchers.io) { captureNewVersion(docId) }
             return true
+        }
+        if (wasUnsyncedServe) {
+            // Issue 1 — the session re-opened an UNSYNCED offline edit and closed
+            // WITHOUT a new write. The edit temp belongs to the still-queued
+            // save-back Worker, so we must NOT wipe it (that destroyed the queued
+            // edit → second re-open reverted to the stale cache). Clear the OCC pin
+            // (symmetric with discard) but leave the temp for the Worker.
+            logger.info(
+                tag = TAG,
+                message = "fd close: preserving unsynced offline-edit temp for $docId " +
+                    "(save-back still queued; no-write close)",
+            )
+            pinnedVersionIds.remove(docId)
+            return false
         }
         discard(docId)
         return false

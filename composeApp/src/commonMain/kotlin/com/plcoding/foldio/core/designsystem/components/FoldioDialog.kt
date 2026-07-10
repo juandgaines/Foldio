@@ -116,12 +116,13 @@ fun FoldioDialog(
             // layouts. Text + CTAs follow layout (centered for Horizontal,
             // start-aligned for Stacked). Override the column's start
             // alignment for the icon via `Modifier.align(CenterHorizontally)`.
-            val isHorizontal = layout == FoldioDialogLayout.HORIZONTAL
+            // Title + body are ALWAYS centered (per design feedback) — the layout
+            // flavour no longer changes their alignment, only the button row does.
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(24.dp),
-                horizontalAlignment = if (isHorizontal) Alignment.CenterHorizontally else Alignment.Start,
+                horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 DialogIconPlate(
                     kind = effectiveKind,
@@ -133,7 +134,7 @@ fun FoldioDialog(
                     text = title,
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onSurface,
-                    textAlign = if (isHorizontal) androidx.compose.ui.text.style.TextAlign.Center else null,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                 )
 
                 if (body != null) {
@@ -142,7 +143,7 @@ fun FoldioDialog(
                         text = body,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = if (isHorizontal) androidx.compose.ui.text.style.TextAlign.Center else null,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                     )
                 }
 

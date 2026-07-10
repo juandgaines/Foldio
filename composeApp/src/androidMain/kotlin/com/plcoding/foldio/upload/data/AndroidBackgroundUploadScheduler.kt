@@ -173,6 +173,19 @@ internal class AndroidBackgroundUploadScheduler(
         Unit
     }
 
+    override suspend fun hasPendingExternalEditUpload(fileId: String): Boolean =
+        withContext(dispatchers.io) {
+            // The save-back Worker is enqueued as unique work named by fileId; it
+            // stays ENQUEUED/RUNNING (retrying with backoff) across an offline
+            // window until it reaches /uploads/initiate. A non-finished WorkInfo
+            // means a local edit hasn't synced yet — even before any pending_uploads
+            // row exists (Issue 1, offline case).
+            val infos = workManager
+                .getWorkInfosForUniqueWork("$EXTERNAL_EDIT_WORK_PREFIX$fileId")
+                .get()
+            infos.any { !it.state.isFinished }
+        }
+
     /**
      * UNMETERED when the user opted into Wi-Fi-only sync (#145), else CONNECTED.
      * Read fresh per enqueue so a Settings change is picked up by new work without

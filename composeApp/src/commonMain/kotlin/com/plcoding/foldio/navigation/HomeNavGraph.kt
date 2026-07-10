@@ -970,7 +970,12 @@ fun NavGraphBuilder.homeNavGraph(navController: NavController) {
                         )
                     }
                     is SyncEvent.OpenConflictResolution -> {
-                        navController.navigate(ConflictResolutionRoute(fileId = event.fileId))
+                        // launchSingleTop so a fast double-tap on the conflict row
+                        // doesn't stack two identical dialogs (the second would then
+                        // resolve an already-resolved conflict).
+                        navController.navigate(ConflictResolutionRoute(fileId = event.fileId)) {
+                            launchSingleTop = true
+                        }
                     }
                     is SyncEvent.ShowConflictDetectedSnackbar -> {
                         // Choose parameterised or generic copy depending on whether
@@ -997,7 +1002,9 @@ fun NavGraphBuilder.homeNavGraph(navController: NavController) {
                         if (result == SnackbarResult.ActionPerformed) {
                             navController.navigate(
                                 ConflictResolutionRoute(fileId = event.fileId),
-                            )
+                            ) {
+                                launchSingleTop = true
+                            }
                         }
                     }
                 }

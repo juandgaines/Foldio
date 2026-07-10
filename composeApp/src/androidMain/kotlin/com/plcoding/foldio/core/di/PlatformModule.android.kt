@@ -276,7 +276,7 @@ actual val platformModule: Module = module {
     // and pulls these from the global Koin context; the ExternalEditor impl
     // takes the Context + the shared BiometricActivityHolder to reach the
     // foreground Activity.
-    single { EditTempStore(androidContext(), get()) }
+    single { EditTempStore(androidContext(), get<BackgroundUploadScheduler>(), get()) }
     // Narrow seam for Settings "Clear cache" (constitution §II — no settings/data
     // → externaledit/data dependency); same singleton instance, interface key.
     single<EditTempCleaner> { get<EditTempStore>() }
@@ -297,6 +297,12 @@ actual val platformModule: Module = module {
             fileDecryptor = get(),
             fileContentResolver = get(),
             backgroundUploadScheduler = get(),
+            // Issue 1 — pending-local-edit priority on edit-open. Both bound in
+            // UploadModule (PendingUploadQuery / PreservedTempDecoder); MasterKeyVault
+            // is the same in-memory foreground key DefaultFileDecryptor reads.
+            pendingUploads = get(),
+            preservedTempDecoder = get(),
+            masterKeyVault = get(),
             editTempStore = get(),
             // ADR-026 Phase C — warm-cache leg between persistent cache
             // and network. Side-effect write on every successful network

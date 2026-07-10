@@ -721,8 +721,37 @@ internal class UploadRepositoryImpl(
         }
 
         when (UploadSessionStatus.parse(status.status)) {
-            UploadSessionStatus.COMPLETED ->
-                return Result.Failure(UploadError.FatalUploadProtocol)
+            UploadSessionStatus.COMPLETED -> {
+                // The server already finalized this session (a prior /complete
+                // committed server-side but the client didn't register success —
+                // e.g. a post-commit network blip — leaving the row IN_FLIGHT).
+                // The upload SUCCEEDED. Treating it as a fatal failure surfaced a
+                // false FAILURE AND, because the IN_FLIGHT row kept being re-driven
+                // (rescheduleActiveWork / cold-start sweep), looped forever
+                // (device-tested via Keep-Mine). Clean the row + temp so it is not
+                // re-driven, and report success with the refreshed item; the new
+                // version also flows in via SSE ITEM_UPDATED.
+                pendingUploadDao.delete(uploadId)
+                runCatching { tempCipherStore.delete(record.temporaryCipherFilePath) }
+                // The upload SUCCEEDED — report success with an item synthesised
+                // from the (now-current) upload record. The authoritative item
+                // refreshes via SSE ITEM_UPDATED / the next browse; we only need a
+                // non-failing terminal so the Worker stops and no false failure
+                // shows.
+                return Result.Success(
+                    com.plcoding.foldio.filemanagement.domain.Item(
+                        id = record.fileId,
+                        name = record.displayName,
+                        type = com.plcoding.foldio.filemanagement.domain.FileType.REGULAR,
+                        parentId = record.parentId,
+                        mimeType = record.mimeType,
+                        sizeBytes = record.plaintextSize,
+                        currentVersionId = record.versionId,
+                        createdAt = kotlin.time.Instant.fromEpochMilliseconds(record.createdAt),
+                        updatedAt = kotlin.time.Instant.fromEpochMilliseconds(record.createdAt),
+                    ),
+                )
+            }
             UploadSessionStatus.FAILED,
             UploadSessionStatus.CANCELLED ->
                 return Result.Failure(UploadError.SessionExpired)

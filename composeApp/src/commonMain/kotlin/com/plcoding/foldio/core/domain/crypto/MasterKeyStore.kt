@@ -4,11 +4,12 @@ package com.plcoding.foldio.core.domain.crypto
  * Hardware-backed persistent storage for the wrapped master key.
  *
  * Two enrolment kinds are supported (see [EnrolmentKind]):
- *  - [EnrolmentKind.DEVICE_CREDENTIAL] — silent unwrap on cold start. The blob is
- *    encrypted under a hardware-backed key but not biometric-gated, so the master
- *    key auto-restores after process death without prompting the user. This is the
- *    default "remember me" experience and is what makes session retention work
- *    across app launches (FIX-LOOP-2 #3).
+ *  - [EnrolmentKind.DEVICE_CREDENTIAL] — hardware-backed, NOT silent on cold start
+ *    (Issue 3 / lock-on-cold-start). The blob is encrypted under a hardware-backed
+ *    key and is readable without a biometric prompt, BUT the cold-start gate no
+ *    longer auto-unwraps it: it routes to [BiometricUnlockScreen] where the user
+ *    unlocks via password (offline KDF re-derive). The silent auto-unwrap was
+ *    removed so the in-memory vault is never auto-repopulated after process death.
  *  - [EnrolmentKind.BIOMETRIC] — biometric-gated unwrap. Higher security; cold start
  *    routes through [BiometricUnlockScreen] which calls [unwrap], triggering a
  *    Face ID / Touch ID / fingerprint prompt. Opt-in via the post-login enrolment
@@ -19,9 +20,11 @@ package com.plcoding.foldio.core.domain.crypto
  * Lifecycle:
  *  - [enroll]: called after a successful login (DEVICE_CREDENTIAL by default) or
  *    when the user opts in to biometric (BIOMETRIC).
- *  - [unwrap]: called on cold start when [enrolledKind] returns non-null. For
- *    DEVICE_CREDENTIAL it returns silently; for BIOMETRIC it triggers the platform
- *    prompt. On failure throws [BiometricUnwrapException].
+ *  - [unwrap]: called from the unlock screen for BIOMETRIC (triggers the platform
+ *    prompt). Post-Issue-3 it is NO LONGER called on cold start for
+ *    DEVICE_CREDENTIAL — that path routes to password unlock instead. The method
+ *    itself still returns silently for DEVICE_CREDENTIAL if invoked. On failure
+ *    throws [BiometricUnwrapException].
  *  - [clear]: called from `SessionManager.clearSession()` so logout / token reuse /
  *    inactivity expiry remove the wrapped blob alongside server tokens.
  *
@@ -54,7 +57,8 @@ interface MasterKeyStore {
      * Which kind of enrolment is currently persisted, or `null` if none is. Cold-start
      * routing (see [com.plcoding.foldio.MainViewModel]) uses this to decide between:
      *  - `null` → user must log in
-     *  - `DEVICE_CREDENTIAL` → call [unwrap] silently and route to Home
+     *  - `DEVICE_CREDENTIAL` → route to BiometricUnlockScreen (password-only path,
+     *    `hasBiometric=false`); cold start does NOT auto-unwrap (Issue 3)
      *  - `BIOMETRIC` → route to BiometricUnlockScreen which calls [unwrap] under a prompt
      */
     suspend fun enrolledKind(): EnrolmentKind?
@@ -135,9 +139,11 @@ interface MasterKeyStore {
  */
 enum class EnrolmentKind {
     /**
-     * Silent cold-start unwrap. Encrypted under a hardware-backed key but not
-     * biometric-gated. Used by the default "remember me" experience after a
-     * successful login.
+     * Hardware-backed, readable without a biometric prompt — but post-Issue-3 it
+     * requires an explicit unlock on every cold start (the gate routes to the
+     * password unlock screen; no silent auto-unwrap / auto-restore after process
+     * death). Worker-key background access is a separate slot (see
+     * [MasterKeyStore.enrollWorkerKey]) and is unaffected.
      */
     DEVICE_CREDENTIAL,
 
