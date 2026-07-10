@@ -64,6 +64,7 @@ val versioningModule = module {
             fileRepository = get(),
             downloadRepository = get(),
             chooserActivityCoordinator = get(),
+            logger = get(),
         )
     }
 }

@@ -38,6 +38,8 @@ import com.plcoding.foldio.downloads.domain.BackgroundDownloadScheduler
 import com.plcoding.foldio.downloads.domain.BackgroundRefreshScheduler
 import com.plcoding.foldio.downloads.domain.OpenEditGuard
 import com.plcoding.foldio.downloads.domain.DownloadCacheStore
+import com.plcoding.foldio.downloads.domain.DownloadRepository
+import com.plcoding.foldio.sync.data.WifiOnlySyncGate
 import com.plcoding.foldio.externaledit.data.IosEditEnvelopeBGTaskScheduler
 import com.plcoding.foldio.externaledit.data.IosEditEnvelopeCacheStore
 import com.plcoding.foldio.externaledit.domain.EditEnvelopeCacheStore
@@ -207,6 +209,11 @@ actual val platformModule: Module = module {
         IosBackgroundDownloadScheduler(
             dispatchers = get(),
             logger = get(),
+            appLifecycleObserver = get(),
+            // Lazy provider breaks the Scheduler <-> Repository construction cycle
+            // (DownloadRepositoryImpl depends on BackgroundDownloadScheduler).
+            downloadRepositoryProvider = { get<DownloadRepository>() },
+            isSyncAllowed = { get<WifiOnlySyncGate>().isSyncAllowed() },
         )
     }
 
