@@ -10,6 +10,8 @@ import com.plcoding.foldio.core.database.DownloadDao
 import com.plcoding.foldio.core.database.DownloadEntity
 import com.plcoding.foldio.core.database.RefreshBudgetDao
 import com.plcoding.foldio.core.database.VersionDao
+import com.plcoding.foldio.core.logging.FoldioLogger
+import com.plcoding.foldio.core.logging.NoOpFoldioLogger
 import com.plcoding.foldio.downloads.domain.BackgroundDownloadScheduler
 import com.plcoding.foldio.downloads.domain.DownloadCacheStore
 import com.plcoding.foldio.downloads.domain.DownloadRepository
@@ -66,6 +68,11 @@ internal class DownloadRepositoryImpl(
     private val scheduler: BackgroundDownloadScheduler,
     private val diskSpaceProbe: DiskSpaceProbe,
     private val dispatchers: DispatcherProvider,
+    // Bug C — tap-path visibility: log the QUEUED->enqueue handoff and the
+    // QUEUED->DOWNLOADING flip so a stuck 'Available offline' download can be
+    // traced (whether the transfer ever actually started). Defaults to a no-op
+    // for tests; production DI supplies the real logger.
+    private val logger: FoldioLogger = NoOpFoldioLogger,
     private val clock: Clock = Clock.System,
 ) : DownloadRepository {
 
@@ -222,6 +229,10 @@ internal class DownloadRepositoryImpl(
             // inserted the row + enqueued. No-op (queueIfAbsent is @Transaction).
             return Result.Success(Unit)
         }
+        logger.info(
+            tag = TAG,
+            message = "queueDownload: row QUEUED (fileId=$fileId, versionId=$versionId) -> scheduler.enqueue",
+        )
         scheduler.enqueueDownload(fileId, versionId)
         return Result.Success(Unit)
     }
@@ -235,6 +246,10 @@ internal class DownloadRepositoryImpl(
             // Idempotent re-run (e.g. a duplicate Worker) — already done.
             return Result.Success(Unit)
         }
+        logger.info(
+            tag = TAG,
+            message = "resumeDownload: QUEUED->DOWNLOADING (fileId=$fileId, versionId=$versionId) — transfer starting",
+        )
         downloadDao.upsert(existing.copy(state = DownloadState.DOWNLOADING.name, errorReason = null))
 
         var urlInfo = when (val r = apiService.getDownloadUrl(fileId, versionId)) {
@@ -705,6 +720,9 @@ internal class DownloadRepositoryImpl(
     private companion object {
         /** Free-space headroom required beyond the download's own size (W5b). */
         const val DISK_HEADROOM_BYTES = 50L * 1024 * 1024
+
+        /** Log tag for the tap-path download trace (Bug C). */
+        const val TAG = "Downloads"
 
         /**
          * Throttle for live `bytesDownloaded` row updates while streaming — one

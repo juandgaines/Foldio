@@ -1,5 +1,8 @@
 package com.plcoding.foldio.versioning.presentation
 
+import com.plcoding.foldio.core.logging.FoldioLogger
+import com.plcoding.foldio.core.logging.NoOpFoldioLogger
+
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.plcoding.foldio.core.data.network.NetworkObserver
@@ -84,6 +87,10 @@ internal class FileVersionsViewModel(
      * return). (#298: Download no longer backgrounds the app — it writes
      * directly into Downloads — so only View uses this now.)
      */
+    // Bug C — tap-path visibility: log swallowed download-queue failures so a
+    // stuck 'Available offline' pin is traceable. Defaults to no-op for tests;
+    // production DI supplies the real logger (viewModelOf resolves the bound one).
+    private val logger: FoldioLogger = NoOpFoldioLogger,
     private val chooserActivityCoordinator: com.plcoding.foldio.auth.domain.ChooserActivityCoordinator,
 ) : ViewModel() {
 
@@ -342,8 +349,10 @@ internal class FileVersionsViewModel(
                 )
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
-            } catch (_: Throwable) {
-                // Best-effort — the Sync feed surfaces a failed download row.
+            } catch (e: Throwable) {
+                // Bug C — was swallowed silently; the Sync feed still surfaces the
+                // failed row, but log so a stuck tap-path download is traceable.
+                logger.warn(tag = "Downloads", message = "queueDownload threw for offline pin (fileId=$fileId)", throwable = e)
             }
         }
     }

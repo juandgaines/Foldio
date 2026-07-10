@@ -93,6 +93,7 @@ val downloadsModule: Module = module {
             scheduler = get(),
             diskSpaceProbe = get(),
             dispatchers = get(),
+            logger = get(),
         )
     }
 
