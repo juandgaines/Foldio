@@ -1,9 +1,8 @@
 package com.plcoding.foldio.externaledit.data
 
+import com.plcoding.foldio.core.data.transfer.IosTransferSession
 import com.plcoding.foldio.core.logging.FoldioLogger
 import kotlinx.cinterop.ExperimentalForeignApi
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import platform.Foundation.NSError
 import platform.Foundation.NSFileManager
 import platform.Foundation.NSURL
@@ -12,88 +11,49 @@ import platform.Foundation.NSURLErrorCancelled
 import platform.Foundation.NSURLErrorDomain
 import platform.Foundation.NSURLRequest
 import platform.Foundation.NSURLSession
-import platform.Foundation.NSURLSessionConfiguration
+import platform.Foundation.NSURLSessionDelegateProtocol
 import platform.Foundation.NSURLSessionDownloadDelegateProtocol
 import platform.Foundation.NSURLSessionDownloadTask
 import platform.Foundation.NSURLSessionTask
 import platform.Foundation.NSUUID
 import platform.darwin.NSObject
-import platform.darwin.dispatch_async
-import platform.darwin.dispatch_get_main_queue
 import org.koin.mp.KoinPlatformTools
 
 private const val DELEGATE_TAG = "ExportUrlSession"
 
 /**
- * Owns the singleton background NSURLSession for the #298 Files-Downloads export
- * (`background(withIdentifier:)`, `sessionSendsLaunchEvents = true`,
- * `discretionary = false`) so transfers run OUT OF PROCESS — surviving suspension /
- * termination and relaunching the app on completion. Apple requires the
- * same-identifier session be recreated eagerly at launch before any completion is
- * delivered (done in the engine's `createdAtStart` construction); the stashed Swift
- * completion handler is invoked once all queued delegate events drain. The delegate
- * forwards callbacks to [IosExportEngine], resolved LAZILY from Koin (the engine
+ * The #298 Files-Downloads export's background NSURLSession (identifier
+ * `com.plcoding.foldio.export`). Reuses [IosTransferSession] for the concern-agnostic spine
+ * (session creation, pending-task stash, `resume`, the stashed-completion-handler
+ * discipline) and adds only the export-specific `downloadTask` + download delegate. The
+ * delegate forwards callbacks to [IosExportEngine], resolved LAZILY from Koin (the engine
  * depends on this session, so constructor-injecting both ways would be a cycle).
  */
 @OptIn(ExperimentalForeignApi::class)
 internal class IosExportUrlSession(
-    private val logger: FoldioLogger,
-) : ExportTransfer {
+    logger: FoldioLogger,
+) : IosTransferSession(SESSION_IDENTIFIER, logger), ExportTransfer {
 
-    private val delegate = Delegate(logger)
-
-    // Tasks created but not yet resumed, keyed by taskIdentifier — so the engine
-    // can persist the id BEFORE resume() starts the out-of-process download (else
-    // a fast finish races the still-NO_TASK row).
-    private val pendingMutex = Mutex()
-    private val pendingTasks = mutableMapOf<Long, NSURLSessionDownloadTask>()
-
-    // The background session. `lazy` so construction (which the Koin
-    // `createdAtStart` engine triggers) eagerly recreates the same-identifier
-    // session at launch.
-    private val session: NSURLSession by lazy {
-        val config = NSURLSessionConfiguration.backgroundSessionConfigurationWithIdentifier(SESSION_IDENTIFIER)
-        config.sessionSendsLaunchEvents = true
-        config.discretionary = false
-        NSURLSession.sessionWithConfiguration(
-            configuration = config,
-            delegate = delegate,
-            delegateQueue = null,
-        )
-    }
-
-    /** Force the session into existence (eager recreation at launch). */
-    fun ensureSession() {
-        session
-    }
+    override val delegate: NSURLSessionDelegateProtocol = Delegate(logger, completionStash)
 
     override suspend fun createDownload(url: String): Long {
         val nsUrl = NSURL.URLWithString(url) ?: return NO_TASK
         val task: NSURLSessionDownloadTask = session.downloadTaskWithRequest(NSURLRequest.requestWithURL(nsUrl))
         val id = task.taskIdentifier.toLong()
-        pendingMutex.withLock { pendingTasks[id] = task }
+        stashPendingTask(id, task)
         return id
     }
 
-    override suspend fun resume(taskId: Long) {
-        val task = pendingMutex.withLock { pendingTasks.remove(taskId) }
-        task?.resume()
-    }
-
-    /** Stash the Swift `handleEventsForBackgroundURLSession` completion handler. */
-    fun setPendingCompletionHandler(handler: (() -> Unit)?) {
-        delegate.pendingCompletionHandler = handler
-    }
-
     /**
-     * NSURLSession download delegate. Forwards to the engine; on finish it
-     * MOVES the temp file synchronously (the OS deletes it once this returns).
+     * NSURLSession download delegate — a FINAL `NSObject` (K/N can't subclass the base's
+     * delegate). Forwards to the engine; on finish it MOVES the temp file synchronously (the
+     * OS deletes it once this returns). `URLSessionDidFinishEventsForBackgroundURLSession`
+     * forwards to the shared [IosTransferSession.CompletionHandlerStash].
      */
     private class Delegate(
         private val logger: FoldioLogger,
+        private val completionStash: IosTransferSession.CompletionHandlerStash,
     ) : NSObject(), NSURLSessionDownloadDelegateProtocol {
-
-        var pendingCompletionHandler: (() -> Unit)? = null
 
         private val engine: IosExportEngine?
             get() = KoinPlatformTools.defaultContext().getOrNull()?.get()
@@ -155,13 +115,7 @@ internal class IosExportUrlSession(
         }
 
         override fun URLSessionDidFinishEventsForBackgroundURLSession(session: NSURLSession) {
-            // All queued delegate messages delivered — tell iOS we're done so it
-            // can snapshot / re-suspend. Apple requires this on the main queue.
-            val handler = pendingCompletionHandler
-            pendingCompletionHandler = null
-            dispatch_async(dispatch_get_main_queue()) {
-                handler?.invoke()
-            }
+            completionStash.finishEvents()
         }
 
         /** Move the URLSession temp into `ApplicationSupport/export_cipher/<uuid>.bin`. Sync. */
@@ -192,12 +146,11 @@ internal class IosExportUrlSession(
     companion object {
         /**
          * Background-session identifier. Recreated with this exact id at launch
-         * (foreground or background relaunch) and matched by the Swift
-         * `application(_:handleEventsForBackgroundURLSession:)` guard in
-         * `iOSApp.swift` so we only adopt OUR session's events.
+         * (foreground or background relaunch) and matched by the
+         * [com.plcoding.foldio.core.data.transfer.handleEvents] routing table (called from
+         * `iOSApp.swift`'s `application(_:handleEventsForBackgroundURLSession:)`) so we only
+         * adopt OUR session's events.
          */
         const val SESSION_IDENTIFIER = "com.plcoding.foldio.export"
-
-        const val NO_TASK = -1L
     }
 }

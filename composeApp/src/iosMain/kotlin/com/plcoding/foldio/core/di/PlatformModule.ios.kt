@@ -290,7 +290,8 @@ actual val platformModule: Module = module {
     // The background NSURLSession + its delegate. Created at app start so the
     // SAME-identifier session is eagerly recreated before iOS can deliver a
     // finished background transfer's events (the canonical background-session
-    // bug). The Swift AppDelegate also calls IosBackgroundExportBridge.handleEvents.
+    // bug). The Swift AppDelegate routes relaunch events through the identifier-keyed
+    // IosBackgroundTransferBridge.handleEvents.
     single { IosExportUrlSession(logger = get()) }
 
     // Completion / progress / failure local notifications (UNUserNotificationCenter).
