@@ -7,12 +7,12 @@ import ComposeApp
  * AppDelegate for UIKit lifecycle hooks SwiftUI's `App` can't express (#298):
  *
  *  - `application(_:handleEventsForBackgroundURLSession:completionHandler:)` —
- *    iOS relaunches the app (possibly into the background) when the #298 export's
- *    background URLSession finishes. We forward to Kotlin
- *    (`IosBackgroundExportBridgeKt.handleEvents`) which eagerly recreates the
- *    same-identifier session (so its delegate is wired before the queued
- *    completion callbacks arrive) and stashes `completionHandler` to call from
- *    `urlSessionDidFinishEventsForBackgroundURLSession`.
+ *    iOS relaunches the app (possibly into the background) when a Foldio background
+ *    URLSession finishes. We forward to Kotlin's identifier-routed bridge
+ *    (`IosBackgroundTransferBridgeKt.handleEvents`) which dispatches by identifier to the
+ *    owning session, eagerly recreates the same-identifier session (so its delegate is
+ *    wired before the queued completion callbacks arrive), and stashes `completionHandler`
+ *    to call from `urlSessionDidFinishEventsForBackgroundURLSession`.
  *  - `UNUserNotificationCenter` delegate set in `didFinishLaunching` so the
  *    export's completion banner can show even while the app is foregrounded.
  */
@@ -32,10 +32,10 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
         handleEventsForBackgroundURLSession identifier: String,
         completionHandler: @escaping () -> Void
     ) {
-        // Hand the relaunch's background-session events to Kotlin. If the
-        // identifier isn't ours, Kotlin returns false and we must still satisfy
-        // iOS by calling the handler ourselves.
-        let adopted = IosBackgroundExportBridgeKt.handleEvents(
+        // Hand the relaunch's background-session events to Kotlin's identifier-routed
+        // bridge. If the identifier matches no registered session, Kotlin returns false
+        // and we must still satisfy iOS by calling the handler ourselves.
+        let adopted = IosBackgroundTransferBridgeKt.handleEvents(
             identifier: identifier,
             completionHandler: completionHandler
         )
