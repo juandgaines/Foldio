@@ -1,8 +1,5 @@
 package com.plcoding.foldio.upload.data
 
-import com.plcoding.foldio.core.data.network.ApiKeyProvider
-import com.plcoding.foldio.core.data.network.DeviceIdProvider
-import com.plcoding.foldio.core.data.network.constructRoute
 import com.plcoding.foldio.core.database.PendingUploadDao
 import com.plcoding.foldio.core.database.PendingUploadEntity
 import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
@@ -21,11 +18,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import platform.Foundation.NSMutableURLRequest
-import platform.Foundation.NSURL
-import platform.Foundation.NSURLRequest
-import platform.Foundation.setHTTPMethod
-import platform.Foundation.setValue
 
 /**
  * Brain of the upload chunk-transfer background-URLSession state machine (PR4a). Owns the durable
@@ -45,9 +37,10 @@ import platform.Foundation.setValue
  * so none of that is duplicated here; the engine only maps the terminal onto the same buses the
  * BGTask handler used ([IosUploadTerminalEventBus] / [IosUploadRunningProgressBus]).
  *
- * Auth (PR4a): the chunk `PUT` targets our authenticated backend, so [buildChunkRequest] stamps the
- * SAME headers Ktor attaches ([getAccessToken] bearer, `x-api-key`, device, checksum). PR4b extracts
- * this behind a swappable `ChunkRequestFactory` + adds the token-refresh / resume-scan resilience.
+ * Auth (PR4b): the chunk `PUT` request is built by the swappable [ChunkRequestFactory] seam so the
+ * engine never depends on concrete auth. A background 401 (token expired at daemon-send time) is NOT
+ * refreshed in the delegate window — the row stays IN_FLIGHT and the next foreground [resumeInterrupted]
+ * scan refreshes the token then re-enqueues from the durable cursor (§2.5 defer-to-foreground).
  */
 @OptIn(ExperimentalForeignApi::class)
 internal class IosUploadEngine(
@@ -57,10 +50,7 @@ internal class IosUploadEngine(
     // ADR-011 Worker-slot key (`WorkerMasterKeyProvider.unwrapWorkerKey`), lambda-seamed for testability.
     private val unwrapWorkerKey: suspend () -> MasterKey?,
     private val uploadTransfer: UploadTransfer,
-    // Current session bearer — same source Ktor's `loadTokens` reads (SessionManager.getAccessToken).
-    private val getAccessToken: suspend () -> String?,
-    private val apiKeyProvider: ApiKeyProvider,
-    private val deviceIdProvider: DeviceIdProvider,
+    private val chunkRequestFactory: ChunkRequestFactory,
     // #145 Wi-Fi-only gate, evaluated at enqueue time (a background task freezes its config).
     private val isSyncAllowed: suspend () -> Boolean,
     private val applicationScope: CoroutineScope,
@@ -93,6 +83,29 @@ internal class IosUploadEngine(
         lockFor(uploadId).withLock { enqueueChunk(row, row.lastSuccessfulChunk + 1) }
     }
 
+    /**
+     * Foreground / cold-start resume scan (§2.3). Refreshes the token ONCE up-front (the §2.5
+     * foreground 401-recovery), then re-enqueues each IN_FLIGHT row from its durable
+     * `lastSuccessfulChunk + 1`. Fire-and-forget; idempotent per [lockFor].
+     */
+    suspend fun resumeInterrupted() = withContext(dispatchers.io) {
+        val rows = try {
+            pendingUploadDao.findAllByStatus(PendingUploadEntity.STATUS_IN_FLIGHT)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            logger.warn(tag = TAG, message = "resume scan findAllByStatus threw", throwable = e)
+            return@withContext
+        }
+        if (rows.isEmpty()) return@withContext
+        if (!isSyncAllowed()) {
+            logger.info(tag = TAG, message = "Wi-Fi-only ON + metered — deferring resume of ${rows.size} upload(s)")
+            return@withContext
+        }
+        chunkRequestFactory.refreshCredentials() // §2.5 — re-send background-401'd chunks with a fresh bearer
+        rows.forEach { row -> lockFor(row.uploadId).withLock { enqueueChunk(row, row.lastSuccessfulChunk + 1) } }
+    }
+
     /** Chunk task finished with NO transport error; [httpStatus] is the backend's HTTP status. */
     fun onChunkCompleted(uploadId: String, chunkIndex: Int, httpStatus: Int?) {
         applicationScope.launch(dispatchers.io) {
@@ -108,8 +121,8 @@ internal class IosUploadEngine(
                         finalize(uploadId, row.displayName)
                     }
                 } else {
-                    // Non-2xx (incl. 401). Leave IN_FLIGHT — PR4b adds the foreground token-refresh /
-                    // resume-scan recovery; here the row simply awaits a later re-enqueue.
+                    // Non-2xx (incl. 401 = token expired at daemon-send time). Leave IN_FLIGHT, do NOT
+                    // advance; the next foreground [resumeInterrupted] refreshes the token + re-enqueues.
                     logger.warn(tag = TAG, message = "chunk $chunkIndex http=$httpStatus for $uploadId — leaving IN_FLIGHT")
                 }
             }
@@ -176,7 +189,7 @@ internal class IosUploadEngine(
         tempCipherStore.append(scratchHandle, bytes)
         rememberScratch(uploadId, index, scratchHandle)
 
-        val request = buildChunkRequest(uploadId, index, checksum)
+        val request = chunkRequestFactory.requestFor(uploadId, index, checksum)
         if (request == null) {
             deleteScratch(uploadId, index) // no bearer (logged out) — leave IN_FLIGHT
             return
@@ -223,26 +236,6 @@ internal class IosUploadEngine(
                 }
                 IosUploadTerminalEventBus.emit(UploadTerminalEvent.Failed(uploadId, displayName, outcome.error))
             }
-        }
-    }
-
-    /** Build `PUT /uploads/{id}/chunks/{i}` with the same auth/device/checksum headers Ktor attaches.
-     *  `null` when logged out (no bearer). PR4b extracts this behind a swappable ChunkRequestFactory. */
-    private suspend fun buildChunkRequest(uploadId: String, chunkIndex: Int, checksumHex: String): NSURLRequest? {
-        val token = getAccessToken()
-        if (token.isNullOrBlank()) {
-            logger.warn(tag = TAG, message = "no access token — deferring chunk $chunkIndex")
-            return null
-        }
-        val url = NSURL.URLWithString(constructRoute("/uploads/$uploadId/chunks/$chunkIndex")) ?: return null
-        return NSMutableURLRequest(uRL = url).apply {
-            setHTTPMethod("PUT")
-            setValue("Bearer $token", forHTTPHeaderField = "Authorization")
-            setValue(apiKeyProvider.apiKey(), forHTTPHeaderField = "x-api-key")
-            setValue(deviceIdProvider.deviceId(), forHTTPHeaderField = "X-Device-Id")
-            setValue(deviceIdProvider.platform.wireValue, forHTTPHeaderField = "X-App-Platform")
-            setValue("application/octet-stream", forHTTPHeaderField = "Content-Type")
-            setValue("sha256:$checksumHex", forHTTPHeaderField = "X-Chunk-Checksum")
         }
     }
 

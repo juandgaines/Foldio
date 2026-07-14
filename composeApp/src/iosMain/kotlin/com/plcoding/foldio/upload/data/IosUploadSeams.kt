@@ -38,3 +38,19 @@ internal interface UploadTransfer {
         fun key(uploadId: String, chunkIndex: Int) = "$uploadId|$chunkIndex"
     }
 }
+
+/**
+ * HYBRID auth seam (PR4b): builds the chunk `PUT` request so the ENGINE never depends on concrete
+ * auth. Today's [AuthedChunkRequestFactory] targets our authenticated backend; a future
+ * `PresignedChunkRequestFactory` (presigned-S3 per-chunk URL) is a drop-in DI swap with zero engine
+ * change. [refreshCredentials] is the foreground 401-recovery hook (§2.5).
+ */
+@OptIn(ExperimentalForeignApi::class)
+internal interface ChunkRequestFactory {
+
+    /** Build `PUT /uploads/{uploadId}/chunks/{chunkIndex}`. `null` when it can't (e.g. no bearer). */
+    suspend fun requestFor(uploadId: String, chunkIndex: Int, checksumHex: String): NSURLRequest?
+
+    /** Force a token refresh before the resume scan re-enqueues rows that may have 401'd in background. */
+    suspend fun refreshCredentials()
+}
