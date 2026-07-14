@@ -29,6 +29,8 @@ import com.plcoding.foldio.core.data.IosDiskSpaceProbe
 import com.plcoding.foldio.core.domain.DiskSpaceProbe
 import com.plcoding.foldio.core.domain.storage.DeviceStorageProvider
 import com.plcoding.foldio.core.data.transfer.IosTransferSession
+import com.plcoding.foldio.core.data.transfer.IosTransferNotifier
+import com.plcoding.foldio.core.data.transfer.TransferNotifier
 import com.plcoding.foldio.downloads.data.IosBackgroundDownloadScheduler
 import com.plcoding.foldio.downloads.data.IosDownloadEngine
 import com.plcoding.foldio.downloads.data.IosDownloadUrlSession
@@ -63,6 +65,8 @@ import com.plcoding.foldio.upload.data.ChunkRequestFactory
 import com.plcoding.foldio.upload.data.IosBackgroundUploadScheduler
 import com.plcoding.foldio.upload.data.IosFileTempCipherStore
 import com.plcoding.foldio.upload.data.IosUploadEngine
+import com.plcoding.foldio.upload.data.IosUploadHandoffCoordinator
+import com.plcoding.foldio.upload.data.UploadHandoffCoordinator
 import com.plcoding.foldio.upload.data.IosUploadUrlSession
 import com.plcoding.foldio.upload.data.WorkerMasterKeyProvider
 import com.plcoding.foldio.upload.data.IosSourceFileFactory
@@ -75,9 +79,12 @@ import okio.Path.Companion.toPath
 import org.koin.core.module.Module
 import org.koin.dsl.bind
 import org.koin.dsl.module
+import kotlinx.coroutines.withContext
 import platform.Foundation.NSDocumentDirectory
 import platform.Foundation.NSFileManager
 import platform.Foundation.NSUserDomainMask
+import platform.UIKit.UIApplication
+import platform.UIKit.UIApplicationState
 
 private const val SESSION_DATASTORE_FILE = "session.preferences_pb"
 
@@ -210,6 +217,23 @@ actual val platformModule: Module = module {
     // appCacheBytes sums the SAME NSCachesDirectory dirs IosCacheManager clears.
     single<DeviceStorageProvider> { IosDeviceStorageProvider(get()) }
 
+    // Terminal OS notifications for background download + upload transfers. Reads the current foreground
+    // state on the main thread (UIApplication.applicationState) to suppress banners while the app is on
+    // screen (the in-app snackbar already shows the result); posts only for suspended-then-completed ones.
+    single<TransferNotifier> {
+        val dispatchers = get<DispatcherProvider>()
+        IosTransferNotifier(
+            isForeground = {
+                withContext(dispatchers.main) {
+                    val s = UIApplication.sharedApplication.applicationState
+                    s == UIApplicationState.UIApplicationStateActive ||
+                        s == UIApplicationState.UIApplicationStateInactive
+                }
+            },
+            logger = get(),
+        )
+    }
+
     // PR2 — offline-download background URLSession (com.plcoding.foldio.download), replacing the
     // in-process Ktor drain. Bound ALSO as IosTransferSession so the generic handleEvents bridge
     // (ARCH-001) resolves it via getAll. The engine is createdAtStart so it eagerly recreates the
@@ -222,6 +246,7 @@ actual val platformModule: Module = module {
             apiService = get(),
             diskSpaceProbe = get(),
             urlSession = get<IosDownloadUrlSession>().also { it.ensureSession() },
+            notifier = get(),
             applicationScope = get(qualifier = ApplicationScopeQualifier),
             dispatchers = get(),
             logger = get(),
@@ -375,6 +400,10 @@ actual val platformModule: Module = module {
         )
     }
 
+    // Guards the delegate -> chunk-N+1 handoff (UIApplication background-execution assertion + deferred
+    // completion-handler release) so a suspended app hands N+1 to nsurlsessiond before it can re-suspend.
+    single<UploadHandoffCoordinator> { IosUploadHandoffCoordinator(logger = get()) }
+
     // Durable ordered-chunk state machine for the URLSession path. createdAtStart so it eagerly
     // recreates the same-identifier session BEFORE iOS delivers a finished chunk's events. Reuses
     // UploadRepository.resumeUpload for /complete + Phase-E promotion + terminal mapping.
@@ -386,6 +415,8 @@ actual val platformModule: Module = module {
             unwrapWorkerKey = { get<WorkerMasterKeyProvider>().unwrapWorkerKey() },
             uploadTransfer = get<IosUploadUrlSession>().also { it.ensureSession() },
             chunkRequestFactory = get(),
+            handoffCoordinator = get(),
+            notifier = get(),
             isSyncAllowed = { get<WifiOnlySyncGate>().isSyncAllowed() },
             applicationScope = get(qualifier = ApplicationScopeQualifier),
             dispatchers = get(),

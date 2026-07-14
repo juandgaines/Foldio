@@ -47,6 +47,41 @@ internal class RecordingUploadTransfer(
     data class Created(val fromFilePath: String, val uploadId: String, val chunkIndex: Int)
 }
 
+/**
+ * Records [UploadHandoffCoordinator] calls and faithfully reproduces the prod defer logic (no UIKit): a
+ * [begin] increments pending, [end] decrements + flushes the deferred finish when it drains, and
+ * [onFinishEvents] runs immediately only when no handoff is in flight. Lets the ordering test assert that
+ * a simulated "app about to re-suspend" (finishEvents) can't precede the N+1 handoff.
+ */
+internal class RecordingHandoffCoordinator : UploadHandoffCoordinator {
+    var beginCount = 0
+        private set
+    var endCount = 0
+        private set
+    private var pending = 0
+    private var deferredFinish: (() -> Unit)? = null
+
+    override fun begin(label: String): Long {
+        beginCount++
+        pending++
+        return beginCount.toLong()
+    }
+
+    override fun end(token: Long) {
+        endCount++
+        if (pending > 0) pending--
+        if (pending == 0) {
+            val f = deferredFinish
+            deferredFinish = null
+            f?.invoke()
+        }
+    }
+
+    override fun onFinishEvents(finish: () -> Unit) {
+        if (pending == 0) finish() else deferredFinish = finish
+    }
+}
+
 @OptIn(ExperimentalForeignApi::class)
 internal class StubChunkRequestFactory(
     var token: String? = "live-token",

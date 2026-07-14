@@ -1,5 +1,6 @@
 package com.plcoding.foldio.downloads.data
 
+import com.plcoding.foldio.core.data.transfer.TransferNotifier
 import com.plcoding.foldio.core.database.DownloadDao
 import com.plcoding.foldio.core.database.DownloadEntity
 import com.plcoding.foldio.core.domain.DiskSpaceProbe
@@ -32,6 +33,8 @@ internal class IosDownloadEngine(
     private val apiService: DownloadApiService,
     private val diskSpaceProbe: DiskSpaceProbe,
     private val urlSession: DownloadTransfer,
+    // Terminal OS notification for a suspended-then-completed download (foreground-suppressed).
+    private val notifier: TransferNotifier,
     private val applicationScope: CoroutineScope,
     private val dispatchers: DispatcherProvider,
     private val logger: FoldioLogger,
@@ -147,6 +150,8 @@ internal class IosDownloadEngine(
                 urlSession.clearResumeData(fileId) // done — drop any stale resume-data blob (CRIT-001)
                 lastReportedBytes.remove(fileId)
                 logger.info(tag = TAG, message = "download COMPLETED for $fileId ($envelopeSize bytes)")
+                // Terminal OS banner for a suspended-then-completed download; suppressed when foreground.
+                notifier.notifyDownloadComplete(row.displayName)
             }
         }
     }
@@ -218,6 +223,7 @@ internal class IosDownloadEngine(
             ),
         )
         logger.warn(tag = TAG, message = "download FAILED ($reason) for ${row.fileId}")
+        notifier.notifyDownloadFailed(row.displayName)
     }
 
     private suspend fun lockFor(fileId: String): Mutex = locksGuard.withLock {

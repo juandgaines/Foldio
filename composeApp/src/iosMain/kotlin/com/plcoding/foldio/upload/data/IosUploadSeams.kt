@@ -54,3 +54,27 @@ internal interface ChunkRequestFactory {
     /** Force a token refresh before the resume scan re-enqueues rows that may have 401'd in background. */
     suspend fun refreshCredentials()
 }
+
+/**
+ * Guards the delegate -> chunk-N+1 handoff against the iOS re-suspend race: when a chunk's completion is
+ * delivered to a SUSPENDED app, iOS re-suspends as soon as the background-URLSession completion handler
+ * fires -- which, with a fire-and-forget next-chunk enqueue, happens BEFORE N+1 reaches `nsurlsessiond`,
+ * stalling the upload until the next foreground resume.
+ *
+ * [begin] (synchronous, on the delegate thread, BEFORE the enqueue coroutine launches) takes a
+ * `UIApplication` background-execution assertion so iOS grants the window to hand N+1 off, and registers
+ * a pending handoff. [end] releases the assertion once N+1's `resume()` (or the terminal) has settled.
+ * [onFinishEvents] releases the URLSession completion handler ONLY once the last pending handoff drains,
+ * so `finishEvents()` can never precede the N+1 handoff. Prod impl: `IosUploadHandoffCoordinator`.
+ */
+internal interface UploadHandoffCoordinator {
+
+    /** Take a background-execution assertion + register a pending handoff. Returns an [end] token. */
+    fun begin(label: String): Long
+
+    /** Release the assertion for [token]; when the last handoff drains, flush any deferred [onFinishEvents]. */
+    fun end(token: Long)
+
+    /** Run [finish] now if no handoff is in flight, else defer it until the last handoff [end]s. */
+    fun onFinishEvents(finish: () -> Unit)
+}

@@ -1,5 +1,6 @@
 package com.plcoding.foldio.upload.data
 
+import com.plcoding.foldio.core.data.transfer.TransferNotifier
 import com.plcoding.foldio.core.database.PendingUploadDao
 import com.plcoding.foldio.core.database.PendingUploadEntity
 import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
@@ -51,6 +52,10 @@ internal class IosUploadEngine(
     private val unwrapWorkerKey: suspend () -> MasterKey?,
     private val uploadTransfer: UploadTransfer,
     private val chunkRequestFactory: ChunkRequestFactory,
+    // Guards the delegate -> chunk-N+1 handoff so the app can't re-suspend before N+1 reaches nsurlsessiond.
+    private val handoffCoordinator: UploadHandoffCoordinator,
+    // Terminal OS notification for a suspended-then-completed upload (foreground-suppressed).
+    private val notifier: TransferNotifier,
     // #145 Wi-Fi-only gate, evaluated at enqueue time (a background task freezes its config).
     private val isSyncAllowed: suspend () -> Boolean,
     private val applicationScope: CoroutineScope,
@@ -108,26 +113,41 @@ internal class IosUploadEngine(
 
     /** Chunk task finished with NO transport error; [httpStatus] is the backend's HTTP status. */
     fun onChunkCompleted(uploadId: String, chunkIndex: Int, httpStatus: Int?) {
+        // Take the background-execution assertion + register the pending handoff SYNCHRONOUSLY here, on
+        // the delegate thread, BEFORE launching — so the app can't re-suspend (and [onBackgroundEventsFinished]
+        // can't release the URLSession completion handler) until chunk N+1's resume() has reached nsurlsessiond.
+        val handoffToken = handoffCoordinator.begin("upload-chunk-handoff-$uploadId")
         applicationScope.launch(dispatchers.io) {
-            deleteScratch(uploadId, chunkIndex)
-            lockFor(uploadId).withLock {
-                val row = pendingUploadDao.findById(uploadId) ?: return@withLock
-                if (httpStatus != null && httpStatus in 200..299) {
-                    pendingUploadDao.setLastSuccessfulChunk(uploadId, chunkIndex)
-                    val next = chunkIndex + 1
-                    if (next < row.chunkCount) {
-                        enqueueChunk(row.copy(lastSuccessfulChunk = chunkIndex), next)
+            try {
+                deleteScratch(uploadId, chunkIndex)
+                lockFor(uploadId).withLock {
+                    val row = pendingUploadDao.findById(uploadId) ?: return@withLock
+                    if (httpStatus != null && httpStatus in 200..299) {
+                        pendingUploadDao.setLastSuccessfulChunk(uploadId, chunkIndex)
+                        val next = chunkIndex + 1
+                        if (next < row.chunkCount) {
+                            enqueueChunk(row.copy(lastSuccessfulChunk = chunkIndex), next)
+                        } else {
+                            finalize(uploadId, row.displayName)
+                        }
                     } else {
-                        finalize(uploadId, row.displayName)
+                        // Non-2xx (incl. 401 = token expired at daemon-send time). Leave IN_FLIGHT, do NOT
+                        // advance; the next foreground [resumeInterrupted] refreshes the token + re-enqueues.
+                        logger.warn(tag = TAG, message = "chunk $chunkIndex http=$httpStatus for $uploadId — leaving IN_FLIGHT")
                     }
-                } else {
-                    // Non-2xx (incl. 401 = token expired at daemon-send time). Leave IN_FLIGHT, do NOT
-                    // advance; the next foreground [resumeInterrupted] refreshes the token + re-enqueues.
-                    logger.warn(tag = TAG, message = "chunk $chunkIndex http=$httpStatus for $uploadId — leaving IN_FLIGHT")
                 }
+            } finally {
+                // Handoff settled (N+1 resumed, finalized, or deferred) — release the assertion; when the
+                // last handoff drains this flushes any deferred completion handler and lets iOS re-suspend.
+                handoffCoordinator.end(handoffToken)
             }
         }
     }
+
+    /** The upload background-URLSession delivered all queued events (app about to re-suspend). Release the
+     *  Swift completion handler ONLY once any in-flight chunk handoff has resumed N+1 — else iOS re-suspends
+     *  before N+1 reaches nsurlsessiond, stalling the upload until the next foreground resume. */
+    fun onBackgroundEventsFinished(finish: () -> Unit) = handoffCoordinator.onFinishEvents(finish)
 
     /** Chunk task ended with a TRANSPORT error (no HTTP response). Leaves the row IN_FLIGHT. */
     fun onChunkFailed(uploadId: String, chunkIndex: Int, httpStatus: Int?, recoverable: Boolean) {
@@ -223,7 +243,12 @@ internal class IosUploadEngine(
         lastFraction.remove(uploadId)
         IosUploadRunningProgressBus.clearActive()
         when (outcome) {
-            is Result.Success -> IosUploadTerminalEventBus.emit(UploadTerminalEvent.Completed(uploadId, displayName))
+            is Result.Success -> {
+                IosUploadTerminalEventBus.emit(UploadTerminalEvent.Completed(uploadId, displayName))
+                // Terminal OS banner for a suspended-then-completed upload; suppressed when foreground
+                // (the in-app snackbar off the terminal bus already shows it).
+                notifier.notifyUploadComplete(displayName)
+            }
             is Result.Failure -> {
                 // Persist the mapped code before the terminal so a surviving Failed row shows the real
                 // reason in the durable feed (success deletes the row; only a Failure keeps it).
@@ -235,6 +260,7 @@ internal class IosUploadEngine(
                     logger.warn(tag = TAG, message = "setLastErrorCode failed for $uploadId", throwable = e)
                 }
                 IosUploadTerminalEventBus.emit(UploadTerminalEvent.Failed(uploadId, displayName, outcome.error))
+                notifier.notifyUploadFailed(displayName)
             }
         }
     }
