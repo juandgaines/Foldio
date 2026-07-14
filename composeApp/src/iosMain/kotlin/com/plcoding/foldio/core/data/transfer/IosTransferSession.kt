@@ -20,7 +20,12 @@ import platform.darwin.dispatch_get_main_queue
  */
 @OptIn(ExperimentalForeignApi::class)
 internal abstract class IosTransferSession(
-    private val sessionIdentifier: String,
+    // Public (ARCH-001): the identifier-routed [IosBackgroundTransferBridge]
+    // resolves the owning session generically via `koin.getAll<IosTransferSession>()`
+    // filtered on this val — so `core.data.transfer` never names a concrete
+    // feature session type. Each feature binds its own session in the platform
+    // DI module (also `bind IosTransferSession::class`).
+    val sessionIdentifier: String,
     private val logger: FoldioLogger,
 ) {
 

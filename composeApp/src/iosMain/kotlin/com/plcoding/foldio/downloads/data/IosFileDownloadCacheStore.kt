@@ -59,7 +59,7 @@ internal class IosFileDownloadCacheStore(
         // COMPLETED → next decrypt-on-access hits an AES-GCM tag mismatch on a
         // file marked "Available offline". Write to a `.tmp` sibling, fsync via
         // fclose, then POSIX-rename — atomic on the same filesystem.
-        val path = pathFor(fileId, versionId)
+        val path = binPathFor(fileId, versionId)
         val tmp = "$path.tmp"
         val manager = NSFileManager.defaultManager
         // Clean any leftover .tmp from a prior crashed write.
@@ -98,7 +98,7 @@ internal class IosFileDownloadCacheStore(
 
     override suspend fun read(fileId: String, versionId: String): ByteArray? =
         withContext(dispatchers.io) {
-            val path = pathFor(fileId, versionId)
+            val path = binPathFor(fileId, versionId)
             if (!NSFileManager.defaultManager.fileExistsAtPath(path)) {
                 return@withContext null
             }
@@ -138,7 +138,7 @@ internal class IosFileDownloadCacheStore(
 
     override suspend fun size(fileId: String, versionId: String): Long? =
         withContext(dispatchers.io) {
-            val path = pathFor(fileId, versionId)
+            val path = binPathFor(fileId, versionId)
             if (!NSFileManager.defaultManager.fileExistsAtPath(path)) {
                 return@withContext null
             }
@@ -157,7 +157,7 @@ internal class IosFileDownloadCacheStore(
         // after the Room row is deleted, leaving the two stores inconsistent.
         // Matches AndroidFileDownloadCacheStore.delete.
         withContext(dispatchers.io + NonCancellable) {
-            remove(pathFor(fileId, versionId))
+            remove(binPathFor(fileId, versionId))
             Unit
         }
 
@@ -229,7 +229,7 @@ internal class IosFileDownloadCacheStore(
     override suspend fun promotePartial(fileId: String, versionId: String): String =
         withContext(dispatchers.io) {
             val partPath = partPathFor(fileId, versionId)
-            val binPath = pathFor(fileId, versionId)
+            val binPath = binPathFor(fileId, versionId)
             // Atomic publish: POSIX rename overwrites any existing `.bin` on the
             // same filesystem, so a re-download replaces the prior cache without
             // a transient missing-file window.
@@ -247,29 +247,6 @@ internal class IosFileDownloadCacheStore(
             Unit
         }
 
-    private fun partPathFor(fileId: String, versionId: String): String =
-        "${pathFor(fileId, versionId)}.part"
-
-    private fun pathFor(fileId: String, versionId: String): String {
-        val dir = ensureDir()
-        return "$dir/${fileId}_$versionId.bin"
-    }
-
-    private fun ensureDir(): String {
-        val docs = directoryPath(NSDocumentDirectory)
-        val dir = "$docs/$DIR_NAME"
-        val manager = NSFileManager.defaultManager
-        if (!manager.fileExistsAtPath(dir)) {
-            manager.createDirectoryAtPath(
-                dir,
-                withIntermediateDirectories = true,
-                attributes = null,
-                error = null,
-            )
-        }
-        return dir
-    }
-
     private fun directoryPath(directory: NSSearchPathDirectory): String {
         val url = NSFileManager.defaultManager.URLForDirectory(
             directory = directory,
@@ -281,8 +258,31 @@ internal class IosFileDownloadCacheStore(
         return requireNotNull(url) { "iOS directory path unavailable for $directory" }
     }
 
-    private companion object {
+    companion object {
         const val DIR_NAME = "download_cipher_cache"
         const val SCHEME = "file://"
+
+        // Path builders on the companion (single source of truth) so the IosDownloadUrlSession
+        // delegate lands the finished temp at the exact path promotePartial renames from
+        // (WARN-001: independent path strings drift = lost file).
+        fun binPathFor(fileId: String, versionId: String): String = "${ensureDir()}/${fileId}_$versionId.bin"
+
+        fun partPathFor(fileId: String, versionId: String): String = "${binPathFor(fileId, versionId)}.part"
+
+        private fun ensureDir(): String {
+            val docs = NSFileManager.defaultManager.URLForDirectory(
+                directory = NSDocumentDirectory,
+                inDomain = NSUserDomainMask,
+                appropriateForURL = null,
+                create = false,
+                error = null,
+            )?.path ?: error("iOS NSDocumentDirectory unavailable")
+            val dir = "$docs/$DIR_NAME"
+            val manager = NSFileManager.defaultManager
+            if (!manager.fileExistsAtPath(dir)) {
+                manager.createDirectoryAtPath(dir, withIntermediateDirectories = true, attributes = null, error = null)
+            }
+            return dir
+        }
     }
 }
