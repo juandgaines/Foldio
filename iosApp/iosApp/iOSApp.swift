@@ -204,6 +204,15 @@ struct iOSApp: App {
                 // (refreshes the token first for the background-401 recovery). Cheap no-op when there
                 // are no pending_uploads rows.
                 IosUploadResumeBridgeKt.resumeUploads()
+            } else if newPhase == .background {
+                // INVERSE edge of the .active resume above: the app is confirmed-backgrounding, so post
+                // each active transfer's ongoing notification ONCE. This is the FIRST genuine (alerting)
+                // delivery of the "Uploading… N%" / "Downloading… / Saving for offline access" banner —
+                // per-chunk/progress callbacks don't fire while suspended, so this is the only moment it
+                // both appears on the lock screen AND is actually useful. Gated on .background (not
+                // .inactive) so a transient Control-Centre pulldown / call overlay doesn't fire it.
+                IosBackgroundDownloadBridgeKt.postDownloadOngoingForBackground()
+                IosUploadResumeBridgeKt.postUploadOngoingForBackground()
             }
         }
     }

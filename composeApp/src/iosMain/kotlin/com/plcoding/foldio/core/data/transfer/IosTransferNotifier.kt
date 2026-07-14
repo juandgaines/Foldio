@@ -2,6 +2,7 @@ package com.plcoding.foldio.core.data.transfer
 
 import com.plcoding.foldio.core.logging.FoldioLogger
 import com.plcoding.foldio.core.logging.bgLog
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import platform.UserNotifications.UNMutableNotificationContent
@@ -20,10 +21,14 @@ import platform.UserNotifications.UNUserNotificationCenter
  *    otherwise miss (no foreground snackbar surface). Per-file stacking identifier.
  * 2. ONGOING / PROGRESS — an in-place-updating "in progress" banner (STABLE per-transfer identifier so
  *    re-posts REPLACE rather than stack). Compensates for the weak `BGContinuedProcessingTask` pill on
- *    non-Dynamic-Island hardware (e.g. iPhone 13). Upload updates per chunk with a live percent (the app
- *    wakes on every delegate handoff); download posts ONE static "in progress" banner (iOS gives no
- *    progress callbacks while the single background task runs suspended — see [postDownloadOngoing]).
- *    Cleared on terminal and on foreground return (so a stale "45%" can't linger behind the in-app bar).
+ *    non-Dynamic-Island hardware (e.g. iPhone 13). iOS only ALERTS on the FIRST delivery of an identifier
+ *    (same-id re-posts refresh the centre silently), and while suspended NO progress callbacks fire — so
+ *    the first genuine delivery is forced at the foreground->background transition (`postOngoingForBackground`
+ *    on each engine, wired to `scenePhase == .background`). After that, upload refreshes the same id per
+ *    chunk with a live percent; download has no live % (one static banner). The per-upload percent throttle
+ *    advances its cursor ONLY on an actual delivery (see [OngoingNotificationPolicy.nextCursor]) so a
+ *    foreground-suppressed sample can't skip the first backgrounded post. Cleared on terminal and on
+ *    foreground return (so a stale "45%" can't linger behind the in-app bar).
  *
  * Copy matches the Android `UploadWorker` / `DownloadWorker` ongoing notifications verbatim (see
  * [OngoingNotificationPolicy]) so the two platforms read identically.
@@ -94,6 +99,26 @@ internal object OngoingNotificationPolicy {
         else -> false
     }
 
+    /**
+     * Next value of the per-upload last-posted percent cursor. The single load-bearing rule behind the
+     * "ongoing never appears" bug: the cursor advances **only on an ACTUAL delivery**, so a
+     * foreground-suppressed or throttled sample can never silently spend the [MIN_PERCENT_STEP] budget
+     * the first REAL (backgrounded) delivery still needs.
+     *
+     *  - [foregroundSuppressed] -> reset to null. The in-app bar covers the foreground case; resetting
+     *    means a later background resume re-posts from scratch (a genuine first delivery that alerts on
+     *    the lock screen) instead of being throttled against a stale percent.
+     *  - [delivered] (backgrounded + add() succeeded) -> advance to [postedPercent].
+     *  - throttled / not-delivered -> leave the cursor UNCHANGED so the next sample re-evaluates against
+     *    the last percent that actually reached the notification centre.
+     */
+    fun nextCursor(current: Int?, foregroundSuppressed: Boolean, delivered: Boolean, postedPercent: Int): Int? =
+        when {
+            foregroundSuppressed -> null
+            delivered -> postedPercent
+            else -> current
+        }
+
     /** Android `UploadWorker` parity — "Uploading <name>" / "Uploading…" (real `…`, U+2026). */
     fun uploadTitle(displayName: String): String =
         if (displayName.isNotEmpty()) "Uploading $displayName" else "Uploading…"
@@ -133,35 +158,50 @@ internal class IosTransferNotifier(
         if (!OngoingNotificationPolicy.shouldPost(isForeground())) {
             // Foreground: the in-app bar covers it; drop the throttle cursor so a later background
             // resume re-posts from scratch instead of being throttled against a stale percent.
-            throttleGuard.withLock { lastUploadPercent.remove(uploadId) }
+            throttleGuard.withLock {
+                val next = OngoingNotificationPolicy.nextCursor(
+                    current = lastUploadPercent[uploadId], foregroundSuppressed = true,
+                    delivered = false, postedPercent = 0,
+                )
+                if (next == null) lastUploadPercent.remove(uploadId) else lastUploadPercent[uploadId] = next
+            }
+            bgLog("notif ONGOING SUPPRESSED (foreground) upload=$uploadId")
             return
         }
         val percent = OngoingNotificationPolicy.percentOf(fraction)
-        val post = throttleGuard.withLock {
-            if (OngoingNotificationPolicy.shouldUpdate(lastUploadPercent[uploadId], percent)) {
-                lastUploadPercent[uploadId] = percent
-                true
-            } else {
-                false
-            }
+        // Decide against the CURRENT cursor WITHOUT advancing it — the cursor only moves once the add()
+        // below actually delivers (fix #1: a throttled/suppressed sample must never spend the step budget).
+        val shouldTry = throttleGuard.withLock {
+            OngoingNotificationPolicy.shouldUpdate(lastUploadPercent[uploadId], percent)
         }
-        if (!post) return
-        bgLog("notif ONGOING upload=$uploadId pct=$percent")
-        postOngoing(
+        if (!shouldTry) {
+            bgLog("notif ONGOING THROTTLED upload=$uploadId pct=$percent")
+            return
+        }
+        val delivered = postOngoing(
             identifier = OngoingNotificationPolicy.uploadIdentifier(uploadId),
             title = OngoingNotificationPolicy.uploadTitle(displayName),
             body = OngoingNotificationPolicy.percentBody(percent),
         )
+        if (delivered) {
+            throttleGuard.withLock {
+                lastUploadPercent[uploadId] = percent // advance ONLY on actual delivery
+            }
+            bgLog("notif ONGOING POSTED upload=$uploadId pct=$percent")
+        }
     }
 
     override suspend fun postDownloadOngoing(fileId: String, displayName: String, fraction: Float) {
-        if (!OngoingNotificationPolicy.shouldPost(isForeground())) return
-        bgLog("notif ONGOING download=$fileId")
-        postOngoing(
+        if (!OngoingNotificationPolicy.shouldPost(isForeground())) {
+            bgLog("notif ONGOING SUPPRESSED (foreground) download=$fileId")
+            return
+        }
+        val delivered = postOngoing(
             identifier = OngoingNotificationPolicy.downloadIdentifier(fileId),
             title = OngoingNotificationPolicy.DOWNLOAD_TITLE,
             body = OngoingNotificationPolicy.downloadBody(fraction),
         )
+        if (delivered) bgLog("notif ONGOING POSTED download=$fileId")
     }
 
     override suspend fun clearUploadOngoing(uploadId: String) {
@@ -192,27 +232,33 @@ internal class IosTransferNotifier(
         bgLog("notifier POSTING kind=$kind title=$title")
         UNUserNotificationCenter.currentNotificationCenter().addNotificationRequest(request) { error ->
             if (error != null) {
+                bgLog("notif ADD error=${error.localizedDescription} kind=$kind")
                 logger.warn(tag = TAG, message = "transfer notification add failed ($kind): ${error.localizedDescription}")
             }
         }
     }
 
-    /** Post/replace an ongoing banner. NO sound — an in-place progress update must not ding on every
-     *  percent step (Android parity: PRIORITY_LOW + setOnlyAlertOnce). The stable [identifier] makes iOS
-     *  REPLACE the previously delivered request rather than stacking a new one. */
-    private fun postOngoing(identifier: String, title: String, body: String) {
-        val content = UNMutableNotificationContent().apply {
-            setTitle(title)
-            setBody(body)
-            // Deliberately no sound (silent in-place update).
-        }
-        val request = UNNotificationRequest.requestWithIdentifier(identifier, content, null)
-        UNUserNotificationCenter.currentNotificationCenter().addNotificationRequest(request) { error ->
-            if (error != null) {
-                logger.warn(tag = TAG, message = "ongoing notification add failed ($identifier): ${error.localizedDescription}")
+    /** Post/replace an ongoing banner and SUSPEND until iOS confirms the add(). NO sound — an in-place
+     *  progress update must not ding on every percent step (Android parity: PRIORITY_LOW +
+     *  setOnlyAlertOnce). The stable [identifier] makes iOS REPLACE the previously delivered request
+     *  rather than stacking a new one. Returns true only on an ACTUAL delivery (no error) so the caller
+     *  advances its throttle cursor solely when the notification really reached the centre. */
+    private suspend fun postOngoing(identifier: String, title: String, body: String): Boolean =
+        suspendCancellableCoroutine { cont ->
+            val content = UNMutableNotificationContent().apply {
+                setTitle(title)
+                setBody(body)
+                // Deliberately no sound (silent in-place update).
+            }
+            val request = UNNotificationRequest.requestWithIdentifier(identifier, content, null)
+            UNUserNotificationCenter.currentNotificationCenter().addNotificationRequest(request) { error ->
+                if (error != null) {
+                    bgLog("notif ADD error=${error.localizedDescription} id=$identifier")
+                    logger.warn(tag = TAG, message = "ongoing notification add failed ($identifier): ${error.localizedDescription}")
+                }
+                if (cont.isActive) cont.resumeWith(Result.success(error == null))
             }
         }
-    }
 
     /** Remove both the delivered banner and any still-pending request for [identifier]. */
     private fun removeOngoing(identifier: String) {

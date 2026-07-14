@@ -239,6 +239,32 @@ internal class IosDownloadEngine(
         }
     }
 
+    /**
+     * Foreground -> background transition (the INVERSE edge of [clearOngoingNotifications]): force ONE
+     * ongoing OS banner post for every active (DOWNLOADING/QUEUED) download at the moment the app
+     * backgrounds. This is the fix for "the ongoing notification never appears" on downloads: iOS gives
+     * NO progress callbacks while the single background task runs suspended, and the only prior post
+     * (in [enqueueDownload]) happened while foregrounded and was suppressed — so the banner would never
+     * make its FIRST (alerting) lock-screen delivery. Cheap no-op when idle. Called from the
+     * [postDownloadOngoingForBackground] scenePhase-background bridge.
+     */
+    suspend fun postOngoingForBackground() = withContext(dispatchers.io) {
+        try {
+            downloadDao.observeAll().first()
+                .filter { it.state == DownloadState.DOWNLOADING.name || it.state == DownloadState.QUEUED.name }
+                .forEach { row ->
+                    val total = row.totalBytes ?: 0L
+                    val fraction = if (total > 0L) (row.bytesDownloaded.toFloat() / total.toFloat()) else 0f
+                    bgLog("notif ONGOING on-background post id=${row.fileId}")
+                    notifier.postDownloadOngoing(row.fileId, row.displayName, fraction)
+                }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            logger.warn(tag = TAG, message = "postOngoingForBackground scan threw", throwable = e)
+        }
+    }
+
     suspend fun cancelTransfer(fileId: String) = urlSession.cancel(fileId)
 
     suspend fun cancelAllTransfers() = urlSession.cancelAll()
