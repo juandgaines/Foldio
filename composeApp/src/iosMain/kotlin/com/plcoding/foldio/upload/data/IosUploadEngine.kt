@@ -198,6 +198,11 @@ internal class IosUploadEngine(
         applicationScope.launch(dispatchers.io) {
             var chainAlive = false
             try {
+                // Cold-relaunch guard: a jetsam kill mid-upload → iOS relaunches into background → Koin
+                // rebuilds a FRESH engine (empty [activeChains]) → the daemon delivers this completion here.
+                // Reserve the slot BEFORE driving N+1 so a concurrent foreground [resumeInterrupted] for the
+                // same id becomes a NO-OP instead of spawning a second producer from the stale cursor.
+                reserveChain(uploadId)
                 deleteScratch(uploadId, chunkIndex)
                 chainAlive = lockFor(uploadId).withLock {
                     val row = pendingUploadDao.findById(uploadId) ?: return@withLock false
@@ -242,6 +247,10 @@ internal class IosUploadEngine(
      *  single-flight slot so the next foreground [resumeInterrupted] restarts exactly one chain. */
     fun onChunkFailed(uploadId: String, chunkIndex: Int, httpStatus: Int?, recoverable: Boolean) {
         applicationScope.launch(dispatchers.io) {
+            // Same cold-relaunch guard as [onChunkCompleted]: reserve idempotently before releasing so a
+            // concurrent [resumeInterrupted] can't slip a second chain in during this window; the endChain
+            // below then frees the slot as before, leaving the row IN_FLIGHT for the next foreground restart.
+            reserveChain(uploadId)
             deleteScratch(uploadId, chunkIndex)
             endChain(uploadId) // chain stalled on a transport error — let a later resume restart it
             logger.info(tag = TAG, message = "chunk $chunkIndex transport-failed for $uploadId (recoverable=$recoverable)")
@@ -318,7 +327,7 @@ internal class IosUploadEngine(
         val checksum = sha256Hex(bytes)
         // Write the slice to its own backup-excluded file under NSDocumentDirectory (reuses
         // IosFileTempCipherStore's persistence) so the daemon can point a fromFile task at it.
-        val scratchHandle = tempCipherStore.allocate("$uploadId.chunk$index")
+        val scratchHandle = tempCipherStore.allocate(scratchName(uploadId, index))
         tempCipherStore.append(scratchHandle, bytes)
         rememberScratch(uploadId, index, scratchHandle)
 
@@ -381,6 +390,14 @@ internal class IosUploadEngine(
         }
     }
 
+    /** Idempotently reserve the single-flight slot on a DELEGATE-DRIVEN continuation ([onChunkCompleted] /
+     *  [onChunkFailed]). After a cold background relaunch iOS delivers the delegate callback to a fresh
+     *  engine whose [activeChains] is empty; reserving here makes a concurrent [resumeInterrupted] for the
+     *  same id a NO-OP. A Set add is naturally idempotent, so [endChain] still releases the slot exactly once. */
+    private suspend fun reserveChain(uploadId: String) = chainsGuard.withLock {
+        if (activeChains.add(uploadId)) bgLog("chain RESERVED slot (delegate relaunch) uploadId=$uploadId")
+    }
+
     /** Reserve the single-flight slot for [uploadId]. Returns `false` if a chain is already running. */
     private suspend fun tryStartChain(uploadId: String): Boolean = chainsGuard.withLock {
         if (uploadId in activeChains) {
@@ -408,8 +425,30 @@ internal class IosUploadEngine(
         scratchGuard.withLock { scratchHandles[UploadTransfer.key(uploadId, index)] = handle }
 
     private suspend fun deleteScratch(uploadId: String, index: Int) {
-        val handle = scratchGuard.withLock { scratchHandles.remove(UploadTransfer.key(uploadId, index)) } ?: return
-        runCatching { tempCipherStore.delete(handle) }
+        // On a fresh-process relaunch the in-memory map is empty, so reconstruct the deterministic scratch
+        // handle from the durable row and delete NOW — otherwise the encrypted slice lingers until the
+        // UploadTempCipherSweeper reclaims it (>1h). Best-effort: skip if the row itself is already gone.
+        val handle = scratchGuard.withLock { scratchHandles.remove(UploadTransfer.key(uploadId, index)) }
+            ?: reconstructScratchHandle(uploadId, index)
+            ?: return
+        try {
+            tempCipherStore.delete(handle)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            logger.warn(tag = TAG, message = "scratch delete failed for ${UploadTransfer.key(uploadId, index)}", throwable = e)
+        }
+    }
+
+    /** Deterministic scratch name (mirrors [enqueueChunk]'s `allocate` call). */
+    private fun scratchName(uploadId: String, index: Int) = "$uploadId.chunk$index"
+
+    /** Rebuild a scratch handle without the in-memory map: same directory as the durable temp-cipher blob +
+     *  the [scratchName] the store allocated under, with its `.bin` extension. Null if the row is gone. */
+    private suspend fun reconstructScratchHandle(uploadId: String, index: Int): String? {
+        val row = pendingUploadDao.findById(uploadId) ?: return null
+        val dir = row.temporaryCipherFilePath.substringBeforeLast('/')
+        return "$dir/${scratchName(uploadId, index)}.bin"
     }
 
     private suspend fun lockFor(uploadId: String): Mutex = locksGuard.withLock { locks.getOrPut(uploadId) { Mutex() } }

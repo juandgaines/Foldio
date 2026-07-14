@@ -275,6 +275,27 @@ class IosUploadEngineTest {
     }
 
     @Test
+    fun `cold-relaunch delegate continuation reserves the chain so a concurrent resume is a no-op`() = runTest(dispatcher) {
+        val dao = InMemoryPendingUploadDao(); val temp = FakeTempCipherStore()
+        val transfer = RecordingUploadTransfer()
+        val id = seed(dao, temp, chunkCount = 3) // lastSuccessfulChunk = -1, IN_FLIGHT
+        // FRESH engine, as if Koin just rebuilt it after a jetsam kill: activeChains starts EMPTY and NO
+        // enqueueUpload/resumeInterrupted has reserved a chain. The URLSession delegate delivers chunk 0's
+        // completion straight to this fresh instance (the ADR-035 cold-background-relaunch path).
+        val engine = engine(dao, temp, transfer = transfer)
+
+        engine.onChunkCompleted(id, 0, httpStatus = 200) // delegate-driven: advance cursor, enqueue chunk 1
+        // A foreground return (scenePhase=.active) fires resumeInterrupted while chunk 1's task is in flight.
+        // Pre-fix: onChunkCompleted never reserved, so activeChains was empty -> this started a SECOND chain
+        // and re-enqueued chunk 1 (the exact double-chain / duplicate-PUT the single-flight guard prevents).
+        // Post-fix: onChunkCompleted reserved the chain, so this is a NO-OP.
+        engine.resumeInterrupted()
+
+        assertEquals(listOf(1), transfer.created.map { it.chunkIndex }) // chunk 1 enqueued EXACTLY once
+        assertEquals(0, dao.rows[id]!!.lastSuccessfulChunk)             // cursor advanced once, no second chain
+    }
+
+    @Test
     fun `a duplicate 409 reconciles the cursor forward instead of stalling IN_FLIGHT`() = runTest(dispatcher) {
         val dao = InMemoryPendingUploadDao(); val temp = FakeTempCipherStore()
         val transfer = RecordingUploadTransfer()
