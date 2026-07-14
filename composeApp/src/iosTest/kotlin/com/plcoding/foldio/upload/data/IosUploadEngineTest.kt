@@ -1,5 +1,6 @@
 package com.plcoding.foldio.upload.data
 
+import com.plcoding.foldio.core.data.transfer.NoOpTransferNotifier
 import com.plcoding.foldio.core.database.PendingUploadEntity
 import com.plcoding.foldio.core.domain.crypto.MasterKey
 import com.plcoding.foldio.core.domain.util.Result
@@ -8,10 +9,13 @@ import com.plcoding.foldio.core.test.TestDispatcherProvider
 import com.plcoding.foldio.upload.domain.UploadError
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -33,6 +37,9 @@ class IosUploadEngineTest {
         transfer: RecordingUploadTransfer = RecordingUploadTransfer(),
         repo: FakeUploadRepository = FakeUploadRepository(),
         factory: StubChunkRequestFactory = StubChunkRequestFactory(),
+        coordinator: RecordingHandoffCoordinator = RecordingHandoffCoordinator(),
+        scope: CoroutineScope = CoroutineScope(dispatcher),
+        dispatchers: TestDispatcherProvider = TestDispatcherProvider(dispatcher),
         wifiAllowed: Boolean = true,
     ) = IosUploadEngine(
         pendingUploadDao = dao,
@@ -41,9 +48,11 @@ class IosUploadEngineTest {
         unwrapWorkerKey = { MasterKey(ByteArray(32)) },
         uploadTransfer = transfer,
         chunkRequestFactory = factory,
+        handoffCoordinator = coordinator,
+        notifier = NoOpTransferNotifier,
         isSyncAllowed = { wifiAllowed },
-        applicationScope = CoroutineScope(dispatcher),
-        dispatchers = TestDispatcherProvider(dispatcher),
+        applicationScope = scope,
+        dispatchers = dispatchers,
         logger = NoOpFoldioLogger,
     )
 
@@ -172,5 +181,41 @@ class IosUploadEngineTest {
 
         assertTrue(transfer.created.isEmpty())
         assertNull(dao.rows[id]!!.lastErrorCode) // nothing lost — row untouched
+    }
+
+    @Test
+    fun `next chunk is handed off before background events finish - no re-suspend race`() = runTest {
+        // StandardTestDispatcher shares the runTest scheduler so the onChunkCompleted enqueue coroutine is
+        // QUEUED (not run) until we advance — modelling a suspended app that hasn't yet handed N+1 off.
+        val standard = StandardTestDispatcher(testScheduler)
+        val dao = InMemoryPendingUploadDao(); val temp = FakeTempCipherStore()
+        val transfer = RecordingUploadTransfer(); val coordinator = RecordingHandoffCoordinator()
+        val id = seed(dao, temp, chunkCount = 3)
+        val engine = engine(
+            dao, temp,
+            transfer = transfer,
+            coordinator = coordinator,
+            scope = CoroutineScope(standard),
+            dispatchers = TestDispatcherProvider(standard),
+        )
+
+        // Deliver chunk 0's completion. The background-execution assertion is taken SYNCHRONOUSLY on the
+        // delegate thread; the actual next-chunk enqueue is still queued.
+        engine.onChunkCompleted(id, 0, httpStatus = 200)
+        assertEquals(1, coordinator.beginCount)
+        assertTrue(transfer.created.isEmpty()) // N+1 not handed to nsurlsessiond yet
+
+        // iOS: "all queued events delivered" (app about to re-suspend). This MUST be deferred — releasing
+        // the completion handler now is exactly the bug that stalled the upload until the next foreground.
+        var finished = false
+        engine.onBackgroundEventsFinished { finished = true }
+        assertFalse(finished)
+
+        // Let the enqueue run: chunk 1 is created + resumed, the handoff ends, and ONLY THEN is the
+        // completion handler released — so finishEvents can never precede the N+1 handoff.
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf(1), transfer.created.map { it.chunkIndex })
+        assertTrue(finished)
+        assertEquals(1, coordinator.endCount)
     }
 }
