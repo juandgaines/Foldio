@@ -2,6 +2,7 @@ package com.plcoding.foldio.downloads.data
 
 import com.plcoding.foldio.core.data.transfer.IosTransferSession
 import com.plcoding.foldio.core.logging.FoldioLogger
+import com.plcoding.foldio.core.logging.bgLog
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.coroutines.suspendCancellableCoroutine
 import org.koin.mp.KoinPlatformTools
@@ -121,6 +122,7 @@ internal class IosDownloadUrlSession(
             didFinishDownloadingToURL: NSURL,
         ) {
             val key = downloadTask.taskDescription ?: return
+            bgLog("didFinishDownloadingToURL FIRED key=$key")
             val (fileId, versionId) = splitKey(key) ?: return
             // WARN-007: a 200 delegate call can still carry a non-2xx BODY (e.g. an expired-presigned
             // 403 XML error) — promoting it would mark COMPLETED over corrupt bytes (delayed AEAD
@@ -137,6 +139,7 @@ internal class IosDownloadUrlSession(
                 engine?.onTransferError(fileId, recoverable = false, reason = "MOVE_FAILED")
                 return
             }
+            bgLog("didFinishDownloadingToURL temp moved -> engine.onBytesLanded (engine=${if (engine != null) "present" else "NULL"}) key=$key")
             engine?.onBytesLanded(fileId, versionId)
         }
 

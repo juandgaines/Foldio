@@ -218,4 +218,74 @@ class IosUploadEngineTest {
         assertTrue(finished)
         assertEquals(1, coordinator.endCount)
     }
+    @Test
+    fun `a foreground resume during a live chain is a no-op - single-flight - no duplicate chunk enqueue`() = runTest(dispatcher) {
+        val dao = InMemoryPendingUploadDao(); val temp = FakeTempCipherStore()
+        val transfer = RecordingUploadTransfer()
+        val id = seed(dao, temp, chunkCount = 4)
+        val engine = engine(dao, temp, transfer = transfer)
+
+        // First foreground: reserves the chain + enqueues chunk 0 (task in flight, slot held).
+        engine.resumeInterrupted()
+        // A second foreground (rapid background/foreground toggle) while chunk 0's task is still in
+        // flight — this is the bug reproduction: pre-fix it started a 2nd chain at chunk 0. It must be
+        // a NO-OP now (single-flight slot still reserved, no onChunkCompleted delivered yet).
+        engine.resumeInterrupted()
+        engine.resumeInterrupted()
+
+        assertEquals(listOf(0), transfer.created.map { it.chunkIndex }) // exactly ONE chunk-0 task
+    }
+
+    @Test
+    fun `interleaved foreground resumes never duplicate a chunk - each index enqueued exactly once`() = runTest(dispatcher) {
+        val dao = InMemoryPendingUploadDao(); val temp = FakeTempCipherStore()
+        val transfer = RecordingUploadTransfer(); val repo = FakeUploadRepository()
+        val id = seed(dao, temp, chunkCount = 4)
+        val engine = engine(dao, temp, transfer = transfer, repo = repo)
+
+        // Mirrors the device log: user taps upload, then repeatedly backgrounds/foregrounds (each
+        // scenePhase=.active fires resumeInterrupted) while the delegate-driven chain marches.
+        engine.enqueueUpload(id)                          // chain: chunk 0
+        engine.resumeInterrupted()                        // SKIPPED (chain active)
+        engine.onChunkCompleted(id, 0, httpStatus = 200)  // -> chunk 1
+        engine.resumeInterrupted()                        // SKIPPED
+        engine.onChunkCompleted(id, 1, httpStatus = 200)  // -> chunk 2
+        engine.resumeInterrupted()                        // SKIPPED
+        engine.onChunkCompleted(id, 2, httpStatus = 200)  // -> chunk 3
+        engine.onChunkCompleted(id, 3, httpStatus = 201)  // last -> finalize (releases the slot)
+
+        // No index enqueued twice despite the interleaved resumes.
+        assertEquals(listOf(0, 1, 2, 3), transfer.created.map { it.chunkIndex })
+        assertEquals(listOf(id), repo.resumeUploadCalls)  // finalized exactly once
+    }
+
+    @Test
+    fun `a fresh resume restarts one chain after the previous chain stalled on a transport failure`() = runTest(dispatcher) {
+        val dao = InMemoryPendingUploadDao(); val temp = FakeTempCipherStore()
+        val transfer = RecordingUploadTransfer()
+        val id = seed(dao, temp, chunkCount = 3)
+        val engine = engine(dao, temp, transfer = transfer)
+
+        engine.enqueueUpload(id)                                              // chunk 0
+        engine.onChunkFailed(id, 0, httpStatus = null, recoverable = true)    // transport error -> slot released
+        // Cold-relaunch / next foreground: no in-memory chain remains, so exactly one chain restarts.
+        engine.resumeInterrupted()
+
+        assertEquals(listOf(0, 0), transfer.created.map { it.chunkIndex })    // re-sent chunk 0, single chain
+    }
+
+    @Test
+    fun `a duplicate 409 reconciles the cursor forward instead of stalling IN_FLIGHT`() = runTest(dispatcher) {
+        val dao = InMemoryPendingUploadDao(); val temp = FakeTempCipherStore()
+        val transfer = RecordingUploadTransfer()
+        val id = seed(dao, temp, chunkCount = 3)
+        val engine = engine(dao, temp, transfer = transfer)
+
+        engine.enqueueUpload(id)                          // chunk 0
+        engine.onChunkCompleted(id, 0, httpStatus = 409)  // server already has chunk 0 -> advance, enqueue 1
+
+        assertEquals(listOf(0, 1), transfer.created.map { it.chunkIndex }) // did NOT stall at chunk 0
+        assertEquals(0, dao.rows[id]!!.lastSuccessfulChunk)                // cursor reconciled forward
+    }
+
 }

@@ -8,6 +8,7 @@ import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
 import com.plcoding.foldio.core.domain.crypto.ChunkCipher
 import com.plcoding.foldio.core.domain.util.Result
 import com.plcoding.foldio.core.logging.FoldioLogger
+import com.plcoding.foldio.core.logging.bgLog
 import com.plcoding.foldio.downloads.domain.DownloadCacheStore
 import com.plcoding.foldio.downloads.domain.DownloadState
 import kotlinx.cinterop.ExperimentalForeignApi
@@ -157,6 +158,7 @@ internal class IosDownloadEngine(
                 IosDownloadRunningProgressBus.clear(fileId) // settle the pill's active signal
 
                 logger.info(tag = TAG, message = "download COMPLETED for $fileId ($envelopeSize bytes)")
+                bgLog("download PROMOTED + COMPLETED fileId=$fileId ($envelopeSize bytes) -> notifying")
                 // Terminal OS banner for a suspended-then-completed download; suppressed when foreground.
                 notifier.notifyDownloadComplete(row.displayName)
             }
