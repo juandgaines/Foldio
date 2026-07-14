@@ -157,12 +157,15 @@ struct iOSApp: App {
                     _ = IOSDeepLinkBridgeKt.handleAuthDeepLink(urlString: url.absoluteString)
                 }
         }
-        // #298 — on returning to the foreground, finish any export the background relaunch
-        // couldn't (decrypt-resume + re-enqueue interrupted transfers). Cheap no-op when there are
-        // no pending export_jobs rows. (Download foreground/force-quit resume is the follow-up PR.)
+        // On returning to the foreground, finish transfers the background relaunch couldn't:
+        //  - #298 export — decrypt-resume + re-enqueue interrupted transfers.
+        //  - download — resume-from-offset (persisted URLSession resume-data) any transfer a USER
+        //    force-quit killed + start QUEUED orphans; OS suspend/terminate is carried by
+        //    nsurlsessiond + handleEventsForBackgroundURLSession. Cheap no-op when nothing is pending.
         .onChange(of: scenePhase) { newPhase in
             if newPhase == .active {
                 IosBackgroundExportBridgeKt.resumeExports()
+                IosBackgroundDownloadBridgeKt.resumeDownloads()
             }
         }
     }

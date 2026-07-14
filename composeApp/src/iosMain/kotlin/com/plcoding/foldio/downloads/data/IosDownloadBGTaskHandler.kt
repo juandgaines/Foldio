@@ -43,13 +43,13 @@ import platform.darwin.dispatch_get_main_queue
  *
  * 1. Resolve the Koin graph; if it's not ready (pre-login / process just
  *    spawned) complete the task with `success = false` and return.
- * 2. Snapshot the durable `downloads` table and, if any pending row exists, start QUEUED rows via
- *    [IosDownloadEngine.startQueued] — a background `URLSession` download task per QUEUED row. This
- *    is the BACKGROUND wake for downloads enqueued while backgrounded or deferred by the Wi-Fi-only
- *    gate; foreground taps start their task immediately in [IosBackgroundDownloadScheduler].
- *    startQueued returns once tasks are STARTED — `nsurlsessiond` runs them out of process, so the
- *    BGTask completes without waiting for the bytes. Restarting force-quit-killed DOWNLOADING rows
- *    is the interruption-recovery follow-up PR. NO master key (ciphertext at rest, ADR-019/ADR-023).
+ * 2. Snapshot the durable `downloads` table and, if any pending row exists, drive them via
+ *    [IosDownloadEngine.resumeInterrupted] — resume-from-offset (persisted resume-data) where
+ *    possible, else a fresh start, skipping rows a live task already carries. The BACKGROUND wake
+ *    for backgrounded / Wi-Fi-deferred / force-quit-interrupted rows; foreground taps start
+ *    immediately in [IosBackgroundDownloadScheduler]. Returns once tasks are STARTED —
+ *    `nsurlsessiond` runs them out of process, so the BGTask needn't wait for the bytes. NO master
+ *    key (ciphertext at rest, ADR-019/ADR-023).
  * 3. Install [BGProcessingTask.setExpirationHandler] up-front so the OS
  *    watchdog can cancel the in-flight coroutine if the wall-clock budget
  *    runs out; the durable `.part` + QUEUED/DOWNLOADING row survive so the
@@ -135,18 +135,17 @@ object IosDownloadBGTaskHandler {
                 return@launch
             }
 
-            logger.info(tag = TAG, message = "Starting ${pending.size} QUEUED download(s) on URLSession")
-            // Start a background URLSession task for each QUEUED row (enqueued while backgrounded).
-            // Returns once tasks are STARTED — nsurlsessiond runs them out of process, so the BGTask
-            // needn't stay alive for the bytes. Restarting force-quit-killed DOWNLOADING rows is the
-            // interruption-recovery layer (follow-up PR); this core wake only starts QUEUED rows.
+            logger.info(tag = TAG, message = "Resuming ${pending.size} pending download(s) on URLSession")
+            // Drive pending rows: resume-from-offset (persisted resume-data) where possible, else a
+            // fresh start; skips rows a live task already carries. Returns once tasks are STARTED —
+            // nsurlsessiond runs them out of process, so the BGTask needn't stay alive for the bytes.
             val ok = try {
-                engine.startQueued()
+                engine.resumeInterrupted()
                 true
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
-                logger.warn(tag = TAG, message = "startQueued threw — rows stay for next launch", throwable = e)
+                logger.warn(tag = TAG, message = "resumeInterrupted threw — rows stay for next launch", throwable = e)
                 false
             }
             completed.complete(ok)
