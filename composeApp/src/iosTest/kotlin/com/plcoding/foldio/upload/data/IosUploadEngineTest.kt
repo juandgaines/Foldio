@@ -2,7 +2,6 @@ package com.plcoding.foldio.upload.data
 
 import com.plcoding.foldio.core.data.transfer.NoOpTransferNotifier
 import com.plcoding.foldio.core.database.PendingUploadEntity
-import com.plcoding.foldio.core.domain.crypto.MasterKey
 import com.plcoding.foldio.core.domain.util.Result
 import com.plcoding.foldio.core.logging.NoOpFoldioLogger
 import com.plcoding.foldio.core.test.TestDispatcherProvider
@@ -41,16 +40,19 @@ class IosUploadEngineTest {
         scope: CoroutineScope = CoroutineScope(dispatcher),
         dispatchers: TestDispatcherProvider = TestDispatcherProvider(dispatcher),
         wifiAllowed: Boolean = true,
+        workerMasterKeyProvider: WorkerMasterKeyProvider = fakeWorkerMasterKeyProvider(),
     ) = IosUploadEngine(
         pendingUploadDao = dao,
         tempCipherStore = temp,
         uploadRepository = repo,
-        unwrapWorkerKey = { MasterKey(ByteArray(32)) },
+        // Real WorkerMasterKeyProvider over fake store/vault (ADR-011), not a suspend lambda.
+        workerMasterKeyProvider = workerMasterKeyProvider,
         uploadTransfer = transfer,
         chunkRequestFactory = factory,
         handoffCoordinator = coordinator,
         notifier = NoOpTransferNotifier,
-        isSyncAllowed = { wifiAllowed },
+        // Real WifiOnlySyncGate over a fake SyncPreferences, driven by [wifiAllowed] (#145).
+        wifiOnlySyncGate = fakeWifiOnlySyncGate(wifiAllowed),
         applicationScope = scope,
         dispatchers = dispatchers,
         logger = NoOpFoldioLogger,
@@ -272,6 +274,27 @@ class IosUploadEngineTest {
         engine.resumeInterrupted()
 
         assertEquals(listOf(0, 0), transfer.created.map { it.chunkIndex })    // re-sent chunk 0, single chain
+    }
+
+    @Test
+    fun `cold-relaunch delegate continuation reserves the chain so a concurrent resume is a no-op`() = runTest(dispatcher) {
+        val dao = InMemoryPendingUploadDao(); val temp = FakeTempCipherStore()
+        val transfer = RecordingUploadTransfer()
+        val id = seed(dao, temp, chunkCount = 3) // lastSuccessfulChunk = -1, IN_FLIGHT
+        // FRESH engine, as if Koin just rebuilt it after a jetsam kill: activeChains starts EMPTY and NO
+        // enqueueUpload/resumeInterrupted has reserved a chain. The URLSession delegate delivers chunk 0's
+        // completion straight to this fresh instance (the ADR-035 cold-background-relaunch path).
+        val engine = engine(dao, temp, transfer = transfer)
+
+        engine.onChunkCompleted(id, 0, httpStatus = 200) // delegate-driven: advance cursor, enqueue chunk 1
+        // A foreground return (scenePhase=.active) fires resumeInterrupted while chunk 1's task is in flight.
+        // Pre-fix: onChunkCompleted never reserved, so activeChains was empty -> this started a SECOND chain
+        // and re-enqueued chunk 1 (the exact double-chain / duplicate-PUT the single-flight guard prevents).
+        // Post-fix: onChunkCompleted reserved the chain, so this is a NO-OP.
+        engine.resumeInterrupted()
+
+        assertEquals(listOf(1), transfer.created.map { it.chunkIndex }) // chunk 1 enqueued EXACTLY once
+        assertEquals(0, dao.rows[id]!!.lastSuccessfulChunk)             // cursor advanced once, no second chain
     }
 
     @Test

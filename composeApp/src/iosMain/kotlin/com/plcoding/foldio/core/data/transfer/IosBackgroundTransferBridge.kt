@@ -5,17 +5,9 @@ import com.plcoding.foldio.core.logging.bgLog
 import org.koin.mp.KoinPlatformTools
 
 /**
- * Swift → Kotlin entry point for `application(_:handleEventsForBackgroundURLSession:)` (from the
- * AppDelegate). ONE method routes a relaunch's background-session events to the owning
- * [IosTransferSession] by identifier, so adding the download / upload sessions is zero bridge
- * change — each feature just registers its session in the DI graph.
- *
- * ARCH-001 (PR1 reviewer): the bridge used to hold a compile-time map keyed on the concrete
- * `externaledit...IosExportUrlSession` — a `core.data.transfer` → feature edge. Now it resolves the
- * owning session GENERICALLY via `koin.getAll<IosTransferSession>()` filtered on `sessionIdentifier`,
- * so core names no concrete feature type. Each feature binds its session `bind IosTransferSession::class`.
- * Eagerly recreates the same-identifier session (delegate wired) BEFORE iOS delivers the queued
- * callbacks, then stashes the completion handler.
+ * Swift → Kotlin entry point for `application(_:handleEventsForBackgroundURLSession:)`: routes a
+ * relaunch's background-session events to the owning session, resolved generically by identifier via
+ * `koin.getAll<IosTransferSession>()` (ARCH-001 — core names no concrete feature session type).
  */
 
 private const val BRIDGE_TAG = "TransferBridge"

@@ -1,5 +1,8 @@
 package com.plcoding.foldio.upload.data
 
+import com.plcoding.foldio.auth.test.FakeMasterKeyStore
+import com.plcoding.foldio.auth.test.FakeMasterKeyVault
+import com.plcoding.foldio.core.data.network.NetworkObserver
 import com.plcoding.foldio.core.database.PendingUploadDao
 import com.plcoding.foldio.core.database.PendingUploadEntity
 import com.plcoding.foldio.core.domain.crypto.ChunkCipher
@@ -13,6 +16,8 @@ import com.plcoding.foldio.upload.domain.SourceFile
 import com.plcoding.foldio.upload.domain.UploadError
 import com.plcoding.foldio.upload.domain.UploadProgress
 import com.plcoding.foldio.upload.domain.UploadRepository
+import com.plcoding.foldio.sync.data.WifiOnlySyncGate
+import com.plcoding.foldio.sync.domain.SyncPreferences
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -248,4 +253,40 @@ internal fun pendingRow(
 internal fun envelopeFor(chunkCount: Int, chunkSize: Int = 8): ByteArray {
     val perChunk = chunkSize + ChunkCipher.OVERHEAD_BYTES
     return ByteArray(perChunk * chunkCount) { (it % 251).toByte() }
+}
+
+/**
+ * Real [WorkerMasterKeyProvider] over public [FakeMasterKeyStore] / [FakeMasterKeyVault] — the same
+ * ADR-011 dependency the engine holds in production, seeded with a slot [key] so finalize proceeds.
+ * Pass `key = null` to model the true-background-after-death case (both slot + vault empty).
+ */
+internal fun fakeWorkerMasterKeyProvider(
+    key: MasterKey? = MasterKey(ByteArray(32)),
+): WorkerMasterKeyProvider = WorkerMasterKeyProvider(
+    masterKeyStore = FakeMasterKeyStore(initialWorkerSlot = key),
+    masterKeyVault = FakeMasterKeyVault(),
+)
+
+/**
+ * Real [WifiOnlySyncGate] over trivial [SyncPreferences] / [NetworkObserver] doubles. [allowed]=true
+ * lets every enqueue proceed; false models Wi-Fi-only ON + a metered link (the #145 defer).
+ */
+internal fun fakeWifiOnlySyncGate(allowed: Boolean): WifiOnlySyncGate = WifiOnlySyncGate(
+    syncPreferences = FakeGateSyncPreferences(wifiOnly = !allowed),
+    networkObserver = FakeGateNetworkObserver(onWifi = allowed),
+)
+
+private class FakeGateSyncPreferences(wifiOnly: Boolean) : SyncPreferences {
+    override val lastEventId = flowOf<String?>(null)
+    override val syncWifiOnly = flowOf(wifiOnly)
+    override val autoRefreshOffline = flowOf(true)
+    override suspend fun setLastEventId(eventId: String) = Unit
+    override suspend fun clearLastEventId() = Unit
+    override suspend fun setSyncWifiOnly(enabled: Boolean) = Unit
+    override suspend fun setAutoRefreshOffline(enabled: Boolean) = Unit
+}
+
+private class FakeGateNetworkObserver(onWifi: Boolean) : NetworkObserver {
+    override val isConnected = MutableStateFlow(true)
+    override val isOnWifi = MutableStateFlow(onWifi)
 }

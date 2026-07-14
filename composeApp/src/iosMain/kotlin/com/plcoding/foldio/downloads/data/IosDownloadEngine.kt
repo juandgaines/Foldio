@@ -92,6 +92,9 @@ internal class IosDownloadEngine(
             return@withContext
         }
         urlSession.resume(taskId)
+        // Ongoing OS banner for a download started while backgrounded (e.g. from the BGTask wake);
+        // foreground-suppressed inside the notifier. No live % — iOS gives no callbacks while suspended.
+        notifier.postDownloadOngoing(fileId, row.displayName, 0f)
         logger.info(tag = TAG, message = "started background download task=$taskId for $fileId")
     }
 
@@ -113,7 +116,11 @@ internal class IosDownloadEngine(
             // Reflect live progress into the BGContinuedProcessingTask pill's cold-readable signal
             // (observer-only — the bytes are carried by nsurlsessiond, not by the pill).
             if (row.state == DownloadState.DOWNLOADING.name) {
-                IosDownloadRunningProgressBus.emit(fileId, row.displayName, written.toFloat() / total.toFloat())
+                val fraction = written.toFloat() / total.toFloat()
+                IosDownloadRunningProgressBus.emit(fileId, row.displayName, fraction)
+                // Best-effort: if nsurlsessiond wakes the app in the background to deliver progress, refresh
+                // the ongoing banner (with the now-known %). Foreground-suppressed inside the notifier.
+                notifier.postDownloadOngoing(fileId, row.displayName, fraction)
             }
             if (row.state != DownloadState.DOWNLOADING.name || written <= row.bytesDownloaded) return@launch
             downloadDao.upsert(row.copy(bytesDownloaded = written.coerceAtMost(total), totalBytes = total))
@@ -156,6 +163,7 @@ internal class IosDownloadEngine(
                 urlSession.clearResumeData(fileId) // done — drop any stale resume-data blob (CRIT-001)
                 lastReportedBytes.remove(fileId)
                 IosDownloadRunningProgressBus.clear(fileId) // settle the pill's active signal
+                notifier.clearDownloadOngoing(fileId) // drop the ongoing banner; the "complete" banner supersedes it
 
                 logger.info(tag = TAG, message = "download COMPLETED for $fileId ($envelopeSize bytes)")
                 bgLog("download PROMOTED + COMPLETED fileId=$fileId ($envelopeSize bytes) -> notifying")
@@ -215,6 +223,48 @@ internal class IosDownloadEngine(
         }
     }
 
+    /**
+     * Foreground return: clear the ongoing OS banner for every active download — the in-app Sync bar now
+     * covers them. Called from the [resumeDownloads] scenePhase-active bridge. Cheap no-op when idle.
+     */
+    suspend fun clearOngoingNotifications() = withContext(dispatchers.io) {
+        try {
+            downloadDao.observeAll().first()
+                .filter { it.state == DownloadState.DOWNLOADING.name || it.state == DownloadState.QUEUED.name }
+                .forEach { notifier.clearDownloadOngoing(it.fileId) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            logger.warn(tag = TAG, message = "clearOngoingNotifications scan threw", throwable = e)
+        }
+    }
+
+    /**
+     * Foreground -> background transition (the INVERSE edge of [clearOngoingNotifications]): force ONE
+     * ongoing OS banner post for every active (DOWNLOADING/QUEUED) download at the moment the app
+     * backgrounds. This is the fix for "the ongoing notification never appears" on downloads: iOS gives
+     * NO progress callbacks while the single background task runs suspended, and the only prior post
+     * (in [enqueueDownload]) happened while foregrounded and was suppressed — so the banner would never
+     * make its FIRST (alerting) lock-screen delivery. Cheap no-op when idle. Called from the
+     * [postDownloadOngoingForBackground] scenePhase-background bridge.
+     */
+    suspend fun postOngoingForBackground() = withContext(dispatchers.io) {
+        try {
+            downloadDao.observeAll().first()
+                .filter { it.state == DownloadState.DOWNLOADING.name || it.state == DownloadState.QUEUED.name }
+                .forEach { row ->
+                    val total = row.totalBytes ?: 0L
+                    val fraction = if (total > 0L) (row.bytesDownloaded.toFloat() / total.toFloat()) else 0f
+                    bgLog("notif ONGOING on-background post id=${row.fileId}")
+                    notifier.postDownloadOngoing(row.fileId, row.displayName, fraction)
+                }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            logger.warn(tag = TAG, message = "postOngoingForBackground scan threw", throwable = e)
+        }
+    }
+
     suspend fun cancelTransfer(fileId: String) = urlSession.cancel(fileId)
 
     suspend fun cancelAllTransfers() = urlSession.cancelAll()
@@ -224,6 +274,7 @@ internal class IosDownloadEngine(
         urlSession.clearResumeData(row.fileId) // CRIT-001 — no stale blob survives a terminal failure
         lastReportedBytes.remove(row.fileId)
         IosDownloadRunningProgressBus.clear(row.fileId) // settle the pill's active signal
+        notifier.clearDownloadOngoing(row.fileId) // drop the ongoing banner; the "failed" banner supersedes it
         downloadDao.upsert(
             row.copy(
                 state = DownloadState.FAILED.name,

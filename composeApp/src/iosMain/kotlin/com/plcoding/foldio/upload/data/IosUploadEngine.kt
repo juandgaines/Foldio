@@ -5,11 +5,11 @@ import com.plcoding.foldio.core.database.PendingUploadDao
 import com.plcoding.foldio.core.database.PendingUploadEntity
 import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
 import com.plcoding.foldio.core.domain.crypto.ChunkCipher
-import com.plcoding.foldio.core.domain.crypto.MasterKey
 import com.plcoding.foldio.core.domain.crypto.sha256Hex
 import com.plcoding.foldio.core.domain.util.Result
 import com.plcoding.foldio.core.logging.FoldioLogger
 import com.plcoding.foldio.core.logging.bgLog
+import com.plcoding.foldio.sync.data.WifiOnlySyncGate
 import com.plcoding.foldio.upload.domain.UploadRunningProgress
 import com.plcoding.foldio.upload.domain.UploadRepository
 import com.plcoding.foldio.upload.domain.UploadTerminalEvent
@@ -60,16 +60,17 @@ internal class IosUploadEngine(
     private val pendingUploadDao: PendingUploadDao,
     private val tempCipherStore: TempCipherStore,
     private val uploadRepository: UploadRepository,
-    // ADR-011 Worker-slot key (`WorkerMasterKeyProvider.unwrapWorkerKey`), lambda-seamed for testability.
-    private val unwrapWorkerKey: suspend () -> MasterKey?,
+    // ADR-011 Worker-slot key source (prefers the hardware slot, falls back to the unlocked vault).
+    private val workerMasterKeyProvider: WorkerMasterKeyProvider,
     private val uploadTransfer: UploadTransfer,
     private val chunkRequestFactory: ChunkRequestFactory,
     // Guards the delegate -> chunk-N+1 handoff so the app can't re-suspend before N+1 reaches nsurlsessiond.
     private val handoffCoordinator: UploadHandoffCoordinator,
     // Terminal OS notification for a suspended-then-completed upload (foreground-suppressed).
     private val notifier: TransferNotifier,
-    // #145 Wi-Fi-only gate, evaluated at enqueue time (a background task freezes its config).
-    private val isSyncAllowed: suspend () -> Boolean,
+    // #145 Wi-Fi-only gate; reads the DataStore-backed preference reactively at enqueue time
+    // (a background task freezes its config, so the current value must be read per enqueue).
+    private val wifiOnlySyncGate: WifiOnlySyncGate,
     private val applicationScope: CoroutineScope,
     private val dispatchers: DispatcherProvider,
     private val logger: FoldioLogger,
@@ -98,7 +99,7 @@ internal class IosUploadEngine(
     suspend fun enqueueUpload(uploadId: String) = withContext(dispatchers.io) {
         val row = pendingUploadDao.findById(uploadId) ?: return@withContext
         if (row.status != PendingUploadEntity.STATUS_IN_FLIGHT) return@withContext
-        if (!isSyncAllowed()) {
+        if (!wifiOnlySyncGate.isSyncAllowed()) {
             logger.info(tag = TAG, message = "Wi-Fi-only ON + metered — deferring upload $uploadId")
             return@withContext
         }
@@ -128,7 +129,7 @@ internal class IosUploadEngine(
             return@withContext
         }
         if (rows.isEmpty()) return@withContext
-        if (!isSyncAllowed()) {
+        if (!wifiOnlySyncGate.isSyncAllowed()) {
             logger.info(tag = TAG, message = "Wi-Fi-only ON + metered — deferring resume of ${rows.size} upload(s)")
             return@withContext
         }
@@ -148,6 +149,47 @@ internal class IosUploadEngine(
         toStart.forEach { row -> driveChainStart(row.uploadId, row) }
     }
 
+    /**
+     * Foreground return: clear the ongoing OS banner for every still-IN_FLIGHT upload — the in-app
+     * progress bar now covers them, so a lingering "Uploading… 45%" banner would be stale. Called from
+     * the [resumeUploads] scenePhase-active bridge. Cheap no-op when nothing is in flight.
+     */
+    suspend fun clearOngoingNotifications() = withContext(dispatchers.io) {
+        val rows = try {
+            pendingUploadDao.findAllByStatus(PendingUploadEntity.STATUS_IN_FLIGHT)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            logger.warn(tag = TAG, message = "clearOngoingNotifications scan threw", throwable = e)
+            return@withContext
+        }
+        rows.forEach { notifier.clearUploadOngoing(it.uploadId) }
+    }
+
+    /**
+     * Foreground -> background transition (the INVERSE edge of [clearOngoingNotifications]): force ONE
+     * ongoing OS banner post for every still-IN_FLIGHT upload at the moment the app backgrounds. This is
+     * the fix for "the ongoing notification never appears": per-chunk `didSendBodyData` callbacks don't
+     * fire while the app is suspended, so without this the banner would never make its FIRST (alerting)
+     * lock-screen delivery. Uses the last sampled fraction so the body reads a real percent. Cheap no-op
+     * when nothing is in flight. Called from the [postUploadOngoingForBackground] scenePhase-background bridge.
+     */
+    suspend fun postOngoingForBackground() = withContext(dispatchers.io) {
+        val rows = try {
+            pendingUploadDao.findAllByStatus(PendingUploadEntity.STATUS_IN_FLIGHT)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            logger.warn(tag = TAG, message = "postOngoingForBackground scan threw", throwable = e)
+            return@withContext
+        }
+        rows.forEach { row ->
+            val fraction = lastFraction[row.uploadId]?.coerceIn(0f, 1f) ?: 0f
+            bgLog("notif ONGOING on-background post id=${row.uploadId}")
+            notifier.postUploadProgress(row.uploadId, row.displayName, fraction)
+        }
+    }
+
     /** Chunk task finished with NO transport error; [httpStatus] is the backend's HTTP status. */
     fun onChunkCompleted(uploadId: String, chunkIndex: Int, httpStatus: Int?) {
         // Take the background-execution assertion + register the pending handoff SYNCHRONOUSLY here, on
@@ -157,6 +199,11 @@ internal class IosUploadEngine(
         applicationScope.launch(dispatchers.io) {
             var chainAlive = false
             try {
+                // Cold-relaunch guard: a jetsam kill mid-upload → iOS relaunches into background → Koin
+                // rebuilds a FRESH engine (empty [activeChains]) → the daemon delivers this completion here.
+                // Reserve the slot BEFORE driving N+1 so a concurrent foreground [resumeInterrupted] for the
+                // same id becomes a NO-OP instead of spawning a second producer from the stale cursor.
+                reserveChain(uploadId)
                 deleteScratch(uploadId, chunkIndex)
                 chainAlive = lockFor(uploadId).withLock {
                     val row = pendingUploadDao.findById(uploadId) ?: return@withLock false
@@ -201,6 +248,10 @@ internal class IosUploadEngine(
      *  single-flight slot so the next foreground [resumeInterrupted] restarts exactly one chain. */
     fun onChunkFailed(uploadId: String, chunkIndex: Int, httpStatus: Int?, recoverable: Boolean) {
         applicationScope.launch(dispatchers.io) {
+            // Same cold-relaunch guard as [onChunkCompleted]: reserve idempotently before releasing so a
+            // concurrent [resumeInterrupted] can't slip a second chain in during this window; the endChain
+            // below then frees the slot as before, leaving the row IN_FLIGHT for the next foreground restart.
+            reserveChain(uploadId)
             deleteScratch(uploadId, chunkIndex)
             endChain(uploadId) // chain stalled on a transport error — let a later resume restart it
             logger.info(tag = TAG, message = "chunk $chunkIndex transport-failed for $uploadId (recoverable=$recoverable)")
@@ -220,11 +271,15 @@ internal class IosUploadEngine(
             IosUploadRunningProgressBus.emit(
                 UploadRunningProgress(uploadId, row.displayName, overall, row.plaintextSize, row.parentId),
             )
+            // Ongoing OS banner (in-place, per-chunk %) — compensates for the weak pill on non-Dynamic-
+            // Island hardware. Foreground-suppressed + %-throttled inside the notifier.
+            notifier.postUploadProgress(uploadId, row.displayName, overall)
         }
     }
 
     suspend fun cancelTransfer(uploadId: String) {
         endChain(uploadId) // a cancelled chain must free its slot so it isn't wrongly re-skipped
+        notifier.clearUploadOngoing(uploadId) // no stale "Uploading…" banner for a cancelled transfer
         uploadTransfer.cancel(uploadId)
     }
 
@@ -273,7 +328,7 @@ internal class IosUploadEngine(
         val checksum = sha256Hex(bytes)
         // Write the slice to its own backup-excluded file under NSDocumentDirectory (reuses
         // IosFileTempCipherStore's persistence) so the daemon can point a fromFile task at it.
-        val scratchHandle = tempCipherStore.allocate("$uploadId.chunk$index")
+        val scratchHandle = tempCipherStore.allocate(scratchName(uploadId, index))
         tempCipherStore.append(scratchHandle, bytes)
         rememberScratch(uploadId, index, scratchHandle)
 
@@ -296,7 +351,7 @@ internal class IosUploadEngine(
     /** All chunks server-side — reuse [UploadRepository.resumeUpload] for `/complete` + Phase-E
      *  promotion + terminal mapping, then bridge the terminal onto the buses. Must run under [lockFor]. */
     private suspend fun finalize(uploadId: String, displayName: String) {
-        val masterKey = unwrapWorkerKey()
+        val masterKey = workerMasterKeyProvider.unwrapWorkerKey()
         if (masterKey == null) {
             logger.info(tag = TAG, message = "worker key absent — deferring finalize of $uploadId")
             return
@@ -311,6 +366,8 @@ internal class IosUploadEngine(
         }
         lastFraction.remove(uploadId)
         IosUploadRunningProgressBus.clearActive()
+        // Drop the ongoing progress banner; the terminal complete/failed banner (below) supersedes it.
+        notifier.clearUploadOngoing(uploadId)
         when (outcome) {
             is Result.Success -> {
                 IosUploadTerminalEventBus.emit(UploadTerminalEvent.Completed(uploadId, displayName))
@@ -332,6 +389,14 @@ internal class IosUploadEngine(
                 notifier.notifyUploadFailed(displayName)
             }
         }
+    }
+
+    /** Idempotently reserve the single-flight slot on a DELEGATE-DRIVEN continuation ([onChunkCompleted] /
+     *  [onChunkFailed]). After a cold background relaunch iOS delivers the delegate callback to a fresh
+     *  engine whose [activeChains] is empty; reserving here makes a concurrent [resumeInterrupted] for the
+     *  same id a NO-OP. A Set add is naturally idempotent, so [endChain] still releases the slot exactly once. */
+    private suspend fun reserveChain(uploadId: String) = chainsGuard.withLock {
+        if (activeChains.add(uploadId)) bgLog("chain RESERVED slot (delegate relaunch) uploadId=$uploadId")
     }
 
     /** Reserve the single-flight slot for [uploadId]. Returns `false` if a chain is already running. */
@@ -361,8 +426,30 @@ internal class IosUploadEngine(
         scratchGuard.withLock { scratchHandles[UploadTransfer.key(uploadId, index)] = handle }
 
     private suspend fun deleteScratch(uploadId: String, index: Int) {
-        val handle = scratchGuard.withLock { scratchHandles.remove(UploadTransfer.key(uploadId, index)) } ?: return
-        runCatching { tempCipherStore.delete(handle) }
+        // On a fresh-process relaunch the in-memory map is empty, so reconstruct the deterministic scratch
+        // handle from the durable row and delete NOW — otherwise the encrypted slice lingers until the
+        // UploadTempCipherSweeper reclaims it (>1h). Best-effort: skip if the row itself is already gone.
+        val handle = scratchGuard.withLock { scratchHandles.remove(UploadTransfer.key(uploadId, index)) }
+            ?: reconstructScratchHandle(uploadId, index)
+            ?: return
+        try {
+            tempCipherStore.delete(handle)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            logger.warn(tag = TAG, message = "scratch delete failed for ${UploadTransfer.key(uploadId, index)}", throwable = e)
+        }
+    }
+
+    /** Deterministic scratch name (mirrors [enqueueChunk]'s `allocate` call). */
+    private fun scratchName(uploadId: String, index: Int) = "$uploadId.chunk$index"
+
+    /** Rebuild a scratch handle without the in-memory map: same directory as the durable temp-cipher blob +
+     *  the [scratchName] the store allocated under, with its `.bin` extension. Null if the row is gone. */
+    private suspend fun reconstructScratchHandle(uploadId: String, index: Int): String? {
+        val row = pendingUploadDao.findById(uploadId) ?: return null
+        val dir = row.temporaryCipherFilePath.substringBeforeLast('/')
+        return "$dir/${scratchName(uploadId, index)}.bin"
     }
 
     private suspend fun lockFor(uploadId: String): Mutex = locksGuard.withLock { locks.getOrPut(uploadId) { Mutex() } }
