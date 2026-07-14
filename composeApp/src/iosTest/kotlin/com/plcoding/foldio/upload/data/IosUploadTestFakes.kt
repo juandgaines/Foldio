@@ -1,10 +1,7 @@
 package com.plcoding.foldio.upload.data
 
-import com.plcoding.foldio.core.data.network.ApiKeyProvider
-import com.plcoding.foldio.core.data.network.DeviceIdProvider
 import com.plcoding.foldio.core.database.PendingUploadDao
 import com.plcoding.foldio.core.database.PendingUploadEntity
-import com.plcoding.foldio.core.domain.DevicePlatform
 import com.plcoding.foldio.core.domain.crypto.ChunkCipher
 import com.plcoding.foldio.core.domain.crypto.MasterKey
 import com.plcoding.foldio.core.domain.util.DataError
@@ -50,13 +47,23 @@ internal class RecordingUploadTransfer(
     data class Created(val fromFilePath: String, val uploadId: String, val chunkIndex: Int)
 }
 
-internal class FakeApiKeyProvider : ApiKeyProvider {
-    override fun apiKey(): String = "test-api-key"
-}
+@OptIn(ExperimentalForeignApi::class)
+internal class StubChunkRequestFactory(
+    var token: String? = "live-token",
+) : ChunkRequestFactory {
+    var refreshCount = 0
+        private set
 
-internal class FakeDeviceIdProvider : DeviceIdProvider {
-    override val platform: DevicePlatform = DevicePlatform.IOS
-    override fun deviceId(): String = "device-1"
+    override suspend fun requestFor(uploadId: String, chunkIndex: Int, checksumHex: String): platform.Foundation.NSURLRequest? {
+        if (token == null) return null
+        val url = platform.Foundation.NSURL.URLWithString("https://example.com/uploads/$uploadId/chunks/$chunkIndex")!!
+        return platform.Foundation.NSURLRequest.requestWithURL(url)
+    }
+
+    override suspend fun refreshCredentials() {
+        refreshCount++
+        token = "refreshed-token"
+    }
 }
 
 /**

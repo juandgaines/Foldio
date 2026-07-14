@@ -53,10 +53,13 @@ import com.plcoding.foldio.externaledit.data.IosExportNotifier
 import com.plcoding.foldio.externaledit.data.IosExportUrlSession
 import com.plcoding.foldio.externaledit.domain.ExternalEditor
 import com.plcoding.foldio.externaledit.domain.IosExternalEditor
+import com.plcoding.foldio.auth.data.token.TokenRefresher
 import com.plcoding.foldio.auth.domain.SessionManager
 import com.plcoding.foldio.core.data.network.ApiKeyProvider
 import com.plcoding.foldio.upload.domain.BackgroundUploadScheduler
 import com.plcoding.foldio.upload.domain.UploadRepository
+import com.plcoding.foldio.upload.data.AuthedChunkRequestFactory
+import com.plcoding.foldio.upload.data.ChunkRequestFactory
 import com.plcoding.foldio.upload.data.IosBackgroundUploadScheduler
 import com.plcoding.foldio.upload.data.IosFileTempCipherStore
 import com.plcoding.foldio.upload.data.IosUploadEngine
@@ -359,10 +362,22 @@ actual val platformModule: Module = module {
     // handleEvents bridge (ARCH-001) resolves it via getAll on background relaunch.
     single { IosUploadUrlSession(logger = get()) } bind IosTransferSession::class
 
+    // HYBRID auth seam (PR4b): builds the authed chunk PUT request from the SAME token/api-key/device
+    // sources Ktor uses, refreshable via TokenRefresher. Swappable for a future
+    // PresignedChunkRequestFactory with zero engine change.
+    single<ChunkRequestFactory> {
+        AuthedChunkRequestFactory(
+            sessionManager = get<SessionManager>(),
+            apiKeyProvider = get<ApiKeyProvider>(),
+            deviceIdProvider = get<DeviceIdProvider>(),
+            tokenRefresher = get<TokenRefresher>(),
+            logger = get(),
+        )
+    }
+
     // Durable ordered-chunk state machine for the URLSession path. createdAtStart so it eagerly
     // recreates the same-identifier session BEFORE iOS delivers a finished chunk's events. Reuses
-    // UploadRepository.resumeUpload for /complete + Phase-E promotion + terminal mapping. Auth headers
-    // read the SAME token/api-key/device sources Ktor uses (PR4b extracts them behind a swappable seam).
+    // UploadRepository.resumeUpload for /complete + Phase-E promotion + terminal mapping.
     single(createdAtStart = true) {
         IosUploadEngine(
             pendingUploadDao = get(),
@@ -370,9 +385,7 @@ actual val platformModule: Module = module {
             uploadRepository = get<UploadRepository>(),
             unwrapWorkerKey = { get<WorkerMasterKeyProvider>().unwrapWorkerKey() },
             uploadTransfer = get<IosUploadUrlSession>().also { it.ensureSession() },
-            getAccessToken = { get<SessionManager>().getAccessToken() },
-            apiKeyProvider = get<ApiKeyProvider>(),
-            deviceIdProvider = get<DeviceIdProvider>(),
+            chunkRequestFactory = get(),
             isSyncAllowed = { get<WifiOnlySyncGate>().isSyncAllowed() },
             applicationScope = get(qualifier = ApplicationScopeQualifier),
             dispatchers = get(),

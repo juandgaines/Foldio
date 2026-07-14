@@ -45,8 +45,11 @@ internal class IosBackgroundUploadScheduler(
         engine.cancelAllTransfers()
     }
 
-    /** No-op in PR4a — PR4b makes this cancel + re-enqueue with the new Wi-Fi-only gate. */
-    override suspend fun rescheduleActiveWork() = Unit
+    /** #145 — a URLSession task freezes its Wi-Fi-only choice at enqueue; re-driving the IN_FLIGHT
+     *  rows re-evaluates the gate so a preference flip applies on the next pass. */
+    override suspend fun rescheduleActiveWork() = withContext(dispatchers.io) {
+        engine.resumeInterrupted()
+    }
 
     /** No-op — External Edit is Android-only (ADR-020); iOS never reaches the save-back path. */
     override suspend fun enqueueExternalEditUpload(

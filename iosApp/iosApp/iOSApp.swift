@@ -166,6 +166,10 @@ struct iOSApp: App {
             if newPhase == .active {
                 IosBackgroundExportBridgeKt.resumeExports()
                 IosBackgroundDownloadBridgeKt.resumeDownloads()
+                // PR4b — re-enqueue any IN_FLIGHT upload chunk from its durable lastSuccessfulChunk
+                // (refreshes the token first for the background-401 recovery). Cheap no-op when there
+                // are no pending_uploads rows.
+                IosUploadResumeBridgeKt.resumeUploads()
             }
         }
     }
