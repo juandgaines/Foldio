@@ -12,22 +12,11 @@ import platform.darwin.dispatch_async
 import platform.darwin.dispatch_get_main_queue
 
 /**
- * Reusable spine for Foldio's OUT-OF-PROCESS background transfers (#298 export today;
- * download / upload to follow). Owns one `background(withIdentifier:)` NSURLSession with
- * `sessionSendsLaunchEvents = true` + `discretionary = false`, so transfers survive
- * suspension / termination and relaunch the app on completion. Apple requires the
- * same-identifier session be recreated eagerly at launch before any completion is delivered
- * — hence [ensureSession] (called from the `createdAtStart` owner + the
- * [IosBackgroundTransferBridge]).
- *
- * The base holds the concern-agnostic mechanics: session creation, the pending-task stash
- * (create → persist id → resume, so a fast finish can't race a NO_TASK row), and the
- * stashed-Swift-completion-handler discipline ([CompletionHandlerStash]). Concrete
- * subclasses ([IosExportUrlSession] and future download/upload sessions) supply their
- * task-type delegate via [delegate] — a FINAL `NSObject` (Kotlin/Native forbids non-final
- * subclasses of Obj-C classes, so the delegate can't be inherited). The delegate's
- * `URLSessionDidFinishEventsForBackgroundURLSession` forwards one line to
- * [CompletionHandlerStash.finishEvents], keeping the invoke-once-on-main discipline shared.
+ * Reusable spine for out-of-process background transfers (#298 export, download, upload): one
+ * same-identifier background NSURLSession (recreated eagerly at launch via [ensureSession], per
+ * Apple's launch-before-completion rule), the create→persist-id→resume pending-task stash, and the
+ * shared completion-handler discipline. Subclasses supply the final-`NSObject` task-type [delegate]
+ * (Kotlin/Native forbids non-final Obj-C subclasses).
  */
 @OptIn(ExperimentalForeignApi::class)
 internal abstract class IosTransferSession(
@@ -85,12 +74,8 @@ internal abstract class IosTransferSession(
         completionStash.handler = handler
     }
 
-    /**
-     * Holds the Swift `handleEvents` completion handler and invokes it exactly once — on the
-     * main queue — from a delegate's `URLSessionDidFinishEventsForBackgroundURLSession`,
-     * then nils it. A plain class (not an `NSObject`) so it can be composed into any final
-     * delegate rather than inherited.
-     */
+    /** Holds the Swift `handleEvents` completion handler and invokes it exactly once on the main queue,
+     *  then nils it. A plain class (not `NSObject`) so any final delegate can compose it. */
     internal class CompletionHandlerStash {
         var handler: (() -> Unit)? = null
 
