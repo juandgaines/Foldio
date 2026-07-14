@@ -11,27 +11,12 @@ import platform.UserNotifications.UNNotificationSound
 import platform.UserNotifications.UNUserNotificationCenter
 
 /**
- * Local `UNUserNotificationCenter` notifications for the background download / upload transfers.
- *
- * Two kinds, both foreground-suppressed via [isForeground] (the in-app snackbar / progress bar already
- * covers the on-screen case), both best-effort (a denied authorisation just drops the banner; never
- * throws, never blocks the transfer), both NEVER include bytes — only the file name:
- *
- * 1. TERMINAL (a8243c67) — the "complete" / "failed" banner a suspended-then-finished transfer would
- *    otherwise miss (no foreground snackbar surface). Per-file stacking identifier.
- * 2. ONGOING / PROGRESS — an in-place-updating "in progress" banner (STABLE per-transfer identifier so
- *    re-posts REPLACE rather than stack). Compensates for the weak `BGContinuedProcessingTask` pill on
- *    non-Dynamic-Island hardware (e.g. iPhone 13). iOS only ALERTS on the FIRST delivery of an identifier
- *    (same-id re-posts refresh the centre silently), and while suspended NO progress callbacks fire — so
- *    the first genuine delivery is forced at the foreground->background transition (`postOngoingForBackground`
- *    on each engine, wired to `scenePhase == .background`). After that, upload refreshes the same id per
- *    chunk with a live percent; download has no live % (one static banner). The per-upload percent throttle
- *    advances its cursor ONLY on an actual delivery (see [OngoingNotificationPolicy.nextCursor]) so a
- *    foreground-suppressed sample can't skip the first backgrounded post. Cleared on terminal and on
- *    foreground return (so a stale "45%" can't linger behind the in-app bar).
- *
- * Copy matches the Android `UploadWorker` / `DownloadWorker` ongoing notifications verbatim (see
- * [OngoingNotificationPolicy]) so the two platforms read identically.
+ * Local `UNUserNotificationCenter` banners for background download / upload transfers. Two kinds —
+ * TERMINAL (complete/failed) and ONGOING/PROGRESS — both foreground-suppressed via [isForeground],
+ * best-effort (never throw / block the transfer), byte-free (file name only). iOS alerts only on an
+ * identifier's FIRST delivery, so the ongoing banner is forced once at the foreground→background
+ * transition; its percent throttle advances ONLY on an actual delivery (see [OngoingNotificationPolicy.nextCursor]).
+ * Copy matches the Android `UploadWorker` / `DownloadWorker` banners so both platforms read identically.
  */
 internal interface TransferNotifier {
     suspend fun notifyDownloadComplete(displayName: String)
@@ -100,17 +85,10 @@ internal object OngoingNotificationPolicy {
     }
 
     /**
-     * Next value of the per-upload last-posted percent cursor. The single load-bearing rule behind the
-     * "ongoing never appears" bug: the cursor advances **only on an ACTUAL delivery**, so a
-     * foreground-suppressed or throttled sample can never silently spend the [MIN_PERCENT_STEP] budget
-     * the first REAL (backgrounded) delivery still needs.
-     *
-     *  - [foregroundSuppressed] -> reset to null. The in-app bar covers the foreground case; resetting
-     *    means a later background resume re-posts from scratch (a genuine first delivery that alerts on
-     *    the lock screen) instead of being throttled against a stale percent.
-     *  - [delivered] (backgrounded + add() succeeded) -> advance to [postedPercent].
-     *  - throttled / not-delivered -> leave the cursor UNCHANGED so the next sample re-evaluates against
-     *    the last percent that actually reached the notification centre.
+     * Next per-upload last-posted percent cursor. Load-bearing invariant (the "ongoing never appears"
+     * fix): advance ONLY on an actual delivery, so a foreground-suppressed / throttled sample can't
+     * silently spend the [MIN_PERCENT_STEP] budget the first real backgrounded delivery still needs.
+     * [foregroundSuppressed] → null (re-post from scratch later); [delivered] → [postedPercent]; else unchanged.
      */
     fun nextCursor(current: Int?, foregroundSuppressed: Boolean, delivered: Boolean, postedPercent: Int): Int? =
         when {
@@ -238,11 +216,9 @@ internal class IosTransferNotifier(
         }
     }
 
-    /** Post/replace an ongoing banner and SUSPEND until iOS confirms the add(). NO sound — an in-place
-     *  progress update must not ding on every percent step (Android parity: PRIORITY_LOW +
-     *  setOnlyAlertOnce). The stable [identifier] makes iOS REPLACE the previously delivered request
-     *  rather than stacking a new one. Returns true only on an ACTUAL delivery (no error) so the caller
-     *  advances its throttle cursor solely when the notification really reached the centre. */
+    /** Post/replace an ongoing banner, suspending until iOS confirms the add(). Silent (no per-percent
+     *  ding — Android PRIORITY_LOW + setOnlyAlertOnce parity); the stable [identifier] makes iOS REPLACE
+     *  rather than stack. Returns true only on an ACTUAL delivery so the caller advances its throttle cursor. */
     private suspend fun postOngoing(identifier: String, title: String, body: String): Boolean =
         suspendCancellableCoroutine { cont ->
             val content = UNMutableNotificationContent().apply {

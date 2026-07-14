@@ -5,11 +5,11 @@ import com.plcoding.foldio.core.database.PendingUploadDao
 import com.plcoding.foldio.core.database.PendingUploadEntity
 import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
 import com.plcoding.foldio.core.domain.crypto.ChunkCipher
-import com.plcoding.foldio.core.domain.crypto.MasterKey
 import com.plcoding.foldio.core.domain.crypto.sha256Hex
 import com.plcoding.foldio.core.domain.util.Result
 import com.plcoding.foldio.core.logging.FoldioLogger
 import com.plcoding.foldio.core.logging.bgLog
+import com.plcoding.foldio.sync.data.WifiOnlySyncGate
 import com.plcoding.foldio.upload.domain.UploadRunningProgress
 import com.plcoding.foldio.upload.domain.UploadRepository
 import com.plcoding.foldio.upload.domain.UploadTerminalEvent
@@ -60,16 +60,17 @@ internal class IosUploadEngine(
     private val pendingUploadDao: PendingUploadDao,
     private val tempCipherStore: TempCipherStore,
     private val uploadRepository: UploadRepository,
-    // ADR-011 Worker-slot key (`WorkerMasterKeyProvider.unwrapWorkerKey`), lambda-seamed for testability.
-    private val unwrapWorkerKey: suspend () -> MasterKey?,
+    // ADR-011 Worker-slot key source (prefers the hardware slot, falls back to the unlocked vault).
+    private val workerMasterKeyProvider: WorkerMasterKeyProvider,
     private val uploadTransfer: UploadTransfer,
     private val chunkRequestFactory: ChunkRequestFactory,
     // Guards the delegate -> chunk-N+1 handoff so the app can't re-suspend before N+1 reaches nsurlsessiond.
     private val handoffCoordinator: UploadHandoffCoordinator,
     // Terminal OS notification for a suspended-then-completed upload (foreground-suppressed).
     private val notifier: TransferNotifier,
-    // #145 Wi-Fi-only gate, evaluated at enqueue time (a background task freezes its config).
-    private val isSyncAllowed: suspend () -> Boolean,
+    // #145 Wi-Fi-only gate; reads the DataStore-backed preference reactively at enqueue time
+    // (a background task freezes its config, so the current value must be read per enqueue).
+    private val wifiOnlySyncGate: WifiOnlySyncGate,
     private val applicationScope: CoroutineScope,
     private val dispatchers: DispatcherProvider,
     private val logger: FoldioLogger,
@@ -98,7 +99,7 @@ internal class IosUploadEngine(
     suspend fun enqueueUpload(uploadId: String) = withContext(dispatchers.io) {
         val row = pendingUploadDao.findById(uploadId) ?: return@withContext
         if (row.status != PendingUploadEntity.STATUS_IN_FLIGHT) return@withContext
-        if (!isSyncAllowed()) {
+        if (!wifiOnlySyncGate.isSyncAllowed()) {
             logger.info(tag = TAG, message = "Wi-Fi-only ON + metered — deferring upload $uploadId")
             return@withContext
         }
@@ -128,7 +129,7 @@ internal class IosUploadEngine(
             return@withContext
         }
         if (rows.isEmpty()) return@withContext
-        if (!isSyncAllowed()) {
+        if (!wifiOnlySyncGate.isSyncAllowed()) {
             logger.info(tag = TAG, message = "Wi-Fi-only ON + metered — deferring resume of ${rows.size} upload(s)")
             return@withContext
         }
@@ -350,7 +351,7 @@ internal class IosUploadEngine(
     /** All chunks server-side — reuse [UploadRepository.resumeUpload] for `/complete` + Phase-E
      *  promotion + terminal mapping, then bridge the terminal onto the buses. Must run under [lockFor]. */
     private suspend fun finalize(uploadId: String, displayName: String) {
-        val masterKey = unwrapWorkerKey()
+        val masterKey = workerMasterKeyProvider.unwrapWorkerKey()
         if (masterKey == null) {
             logger.info(tag = TAG, message = "worker key absent — deferring finalize of $uploadId")
             return

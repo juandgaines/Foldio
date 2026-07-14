@@ -7,6 +7,7 @@ When implementation intentionally differs from spec documents, track it here.
 | # | Spec | Deviation | Severity |
 |---|---|---|---|
 | DEV-security-001 | 015-security §15.2/§15.3 | API key stored in client binary and sent on every request | Major |
+| DEV-ios-transfer-001 | 014-reliability "survive app kill and device restart" | iOS background transfers do not survive user force-quit or device reboot (ADR-035); Android unaffected | Moderate |
 
 ## Deviation Template
 

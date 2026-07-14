@@ -2,7 +2,6 @@ package com.plcoding.foldio.upload.data
 
 import com.plcoding.foldio.core.data.transfer.NoOpTransferNotifier
 import com.plcoding.foldio.core.database.PendingUploadEntity
-import com.plcoding.foldio.core.domain.crypto.MasterKey
 import com.plcoding.foldio.core.domain.util.Result
 import com.plcoding.foldio.core.logging.NoOpFoldioLogger
 import com.plcoding.foldio.core.test.TestDispatcherProvider
@@ -41,16 +40,19 @@ class IosUploadEngineTest {
         scope: CoroutineScope = CoroutineScope(dispatcher),
         dispatchers: TestDispatcherProvider = TestDispatcherProvider(dispatcher),
         wifiAllowed: Boolean = true,
+        workerMasterKeyProvider: WorkerMasterKeyProvider = fakeWorkerMasterKeyProvider(),
     ) = IosUploadEngine(
         pendingUploadDao = dao,
         tempCipherStore = temp,
         uploadRepository = repo,
-        unwrapWorkerKey = { MasterKey(ByteArray(32)) },
+        // Real WorkerMasterKeyProvider over fake store/vault (ADR-011), not a suspend lambda.
+        workerMasterKeyProvider = workerMasterKeyProvider,
         uploadTransfer = transfer,
         chunkRequestFactory = factory,
         handoffCoordinator = coordinator,
         notifier = NoOpTransferNotifier,
-        isSyncAllowed = { wifiAllowed },
+        // Real WifiOnlySyncGate over a fake SyncPreferences, driven by [wifiAllowed] (#145).
+        wifiOnlySyncGate = fakeWifiOnlySyncGate(wifiAllowed),
         applicationScope = scope,
         dispatchers = dispatchers,
         logger = NoOpFoldioLogger,
