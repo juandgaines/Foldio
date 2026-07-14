@@ -226,7 +226,8 @@ actual val platformModule: Module = module {
             dispatchers = get(),
             logger = get(),
             appLifecycleObserver = get(),
-            isSyncAllowed = { get<WifiOnlySyncGate>().isSyncAllowed() },
+            wifiOnlySyncGate = get<WifiOnlySyncGate>(),
+            applicationScope = get(qualifier = ApplicationScopeQualifier),
         )
     }
 

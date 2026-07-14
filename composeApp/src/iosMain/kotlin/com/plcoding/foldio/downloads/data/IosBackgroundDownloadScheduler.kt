@@ -4,6 +4,7 @@ import com.plcoding.foldio.core.data.lifecycle.AppLifecycleObserver
 import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
 import com.plcoding.foldio.core.logging.FoldioLogger
 import com.plcoding.foldio.downloads.domain.BackgroundDownloadScheduler
+import com.plcoding.foldio.sync.data.WifiOnlySyncGate
 import kotlinx.cinterop.BetaInteropApi
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.ObjCObjectVar
@@ -13,7 +14,6 @@ import kotlinx.cinterop.ptr
 import kotlinx.cinterop.value
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -33,7 +33,7 @@ import platform.Foundation.NSError
  * [IosDownloadEngine.startQueued]. Force-quit DOWNLOADING recovery is the follow-up PR.
  *
  * Gating: FOREGROUND / submit-rejected → start now; BACKGROUND + submitted → rely on the wake;
- * Wi-Fi-only ON + metered ([isSyncAllowed]) → skip, row stays QUEUED (#145). [cancelDownload] /
+ * Wi-Fi-only ON + metered ([wifiOnlySyncGate]) → skip, row stays QUEUED (#145). [cancelDownload] /
  * [cancelAllDownloads] cancel the URLSession task(s) + the shared BGTask request.
  */
 @OptIn(ExperimentalForeignApi::class, BetaInteropApi::class)
@@ -42,14 +42,13 @@ internal class IosBackgroundDownloadScheduler(
     private val dispatchers: DispatcherProvider,
     private val logger: FoldioLogger,
     private val appLifecycleObserver: AppLifecycleObserver,
-    // #145 — runtime Wi-Fi-only gate seam (production: WifiOnlySyncGate.isSyncAllowed).
-    private val isSyncAllowed: suspend () -> Boolean,
+    // #145 — runtime Wi-Fi-only gate; reads the DataStore-backed preference reactively at enqueue time.
+    private val wifiOnlySyncGate: WifiOnlySyncGate,
+    // Application-lifetime scope for the foreground start (survives ViewModel clears; SupervisorJob isolates).
+    private val applicationScope: CoroutineScope,
     // BGTask submission seam (production: real BGTaskScheduler). Returns true when scheduled.
     private val submitBgTask: () -> Boolean = { submitBgProcessingTask(logger) },
 ) : BackgroundDownloadScheduler {
-
-    // Process-wide scope for the foreground start (survives ViewModel clears; SupervisorJob isolates).
-    private val startScope = CoroutineScope(SupervisorJob() + dispatchers.io)
 
     override suspend fun enqueueDownload(fileId: String, versionId: String) =
         withContext(dispatchers.io) {
@@ -83,9 +82,9 @@ internal class IosBackgroundDownloadScheduler(
     override suspend fun rescheduleActiveWork() = Unit
 
     private fun launchStart(fileId: String, versionId: String) {
-        startScope.launch {
+        applicationScope.launch(dispatchers.io) {
             try {
-                if (!isSyncAllowed()) {
+                if (!wifiOnlySyncGate.isSyncAllowed()) {
                     logger.info(tag = TAG, message = "Wi-Fi-only ON + metered — deferring download start for $fileId")
                     return@launch
                 }

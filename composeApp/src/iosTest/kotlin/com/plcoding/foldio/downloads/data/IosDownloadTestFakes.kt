@@ -1,6 +1,7 @@
 package com.plcoding.foldio.downloads.data
 
 import com.plcoding.foldio.core.data.lifecycle.AppLifecycleObserver
+import com.plcoding.foldio.core.data.network.NetworkObserver
 import com.plcoding.foldio.core.database.DownloadDao
 import com.plcoding.foldio.core.database.DownloadEntity
 import com.plcoding.foldio.core.domain.DiskSpaceProbe
@@ -9,11 +10,14 @@ import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.Result
 import com.plcoding.foldio.downloads.domain.DownloadCacheStore
 import com.plcoding.foldio.downloads.domain.DownloadState
+import com.plcoding.foldio.sync.data.WifiOnlySyncGate
+import com.plcoding.foldio.sync.domain.SyncPreferences
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flowOf
 import kotlin.time.Clock
 
 /** Shared fakes for the PR2 download-URLSession engine + scheduler tests. */
@@ -112,3 +116,28 @@ internal fun urlQueuedRow(fileId: String, versionId: String) = DownloadEntity(
     errorReason = null,
     wrappedDek = "",
 )
+
+/**
+ * Real [WifiOnlySyncGate] over trivial [SyncPreferences] / [NetworkObserver] doubles — the same
+ * dependency the engine/scheduler use in production, driven by fakes instead of a suspend lambda.
+ * [allowed]=true lets every enqueue proceed; false models Wi-Fi-only ON + a metered link (#145 defer).
+ */
+internal fun fakeWifiOnlySyncGate(allowed: Boolean): WifiOnlySyncGate = WifiOnlySyncGate(
+    syncPreferences = FakeGateSyncPreferences(wifiOnly = !allowed),
+    networkObserver = FakeGateNetworkObserver(onWifi = allowed),
+)
+
+private class FakeGateSyncPreferences(wifiOnly: Boolean) : SyncPreferences {
+    override val lastEventId = flowOf<String?>(null)
+    override val syncWifiOnly = flowOf(wifiOnly)
+    override val autoRefreshOffline = flowOf(true)
+    override suspend fun setLastEventId(eventId: String) = Unit
+    override suspend fun clearLastEventId() = Unit
+    override suspend fun setSyncWifiOnly(enabled: Boolean) = Unit
+    override suspend fun setAutoRefreshOffline(enabled: Boolean) = Unit
+}
+
+private class FakeGateNetworkObserver(onWifi: Boolean) : NetworkObserver {
+    override val isConnected = MutableStateFlow(true)
+    override val isOnWifi = MutableStateFlow(onWifi)
+}

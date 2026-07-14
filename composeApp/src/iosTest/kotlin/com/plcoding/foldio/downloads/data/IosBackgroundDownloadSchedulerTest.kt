@@ -46,7 +46,9 @@ class IosBackgroundDownloadSchedulerTest {
             dispatchers = dispatchers,
             logger = NoOpFoldioLogger,
             appLifecycleObserver = FakeAppLifecycleObserver(foreground),
-            isSyncAllowed = { true },
+            // Real WifiOnlySyncGate over a fake SyncPreferences (Wi-Fi-only OFF ⇒ always allowed).
+            wifiOnlySyncGate = fakeWifiOnlySyncGate(allowed = true),
+            applicationScope = CoroutineScope(dispatcher),
             submitBgTask = { submitted },
         )
         return scheduler to transfer
