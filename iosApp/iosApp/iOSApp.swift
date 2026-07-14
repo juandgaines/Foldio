@@ -120,6 +120,25 @@ struct iOSApp: App {
             IosDownloadBGTaskHandlerKt.handleDownloadBackgroundTask(task: processingTask)
         }
 
+        // Download progress PILL — BGContinuedProcessingTask (iOS 26+). Unlike the
+        // silent downloadFetch wake above, this one surfaces a Control Center /
+        // Dynamic Island pill while an "Available offline" transfer runs. It is a
+        // progress OBSERVER: the bytes are carried by the background URLSession
+        // (nsurlsessiond); the Kotlin handler only reflects that transfer's live
+        // progress into task.progress + updateTitle. Submitted from the foreground
+        // enqueue path in IosBackgroundDownloadScheduler. Identifier MUST match
+        // Info.plist and IosBackgroundDownloadScheduler.PILL_TASK_IDENTIFIER.
+        BGTaskScheduler.shared.register(
+            forTaskWithIdentifier: "com.plcoding.foldio.downloadPill",
+            using: nil
+        ) { task in
+            guard let continuedTask = task as? BGContinuedProcessingTask else {
+                task.setTaskCompleted(success: false)
+                return
+            }
+            IosDownloadPillBGTaskHandlerKt.handleDownloadPillBackgroundTask(task: continuedTask)
+        }
+
         // Phase J (issue #199) — silent proactive offline-refresh drain
         // BGProcessingTask. Like the downloadFetch drain above, this is a
         // silent BGProcessingTask (no Control Center surface) because
