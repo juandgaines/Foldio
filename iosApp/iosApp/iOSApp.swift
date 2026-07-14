@@ -157,9 +157,9 @@ struct iOSApp: App {
                     _ = IOSDeepLinkBridgeKt.handleAuthDeepLink(urlString: url.absoluteString)
                 }
         }
-        // #298 — on returning to the foreground, finish any export the
-        // background relaunch couldn't (decrypt-resume + re-enqueue interrupted
-        // transfers). Cheap no-op when there are no pending export_jobs rows.
+        // #298 — on returning to the foreground, finish any export the background relaunch
+        // couldn't (decrypt-resume + re-enqueue interrupted transfers). Cheap no-op when there are
+        // no pending export_jobs rows. (Download foreground/force-quit resume is the follow-up PR.)
         .onChange(of: scenePhase) { newPhase in
             if newPhase == .active {
                 IosBackgroundExportBridgeKt.resumeExports()
