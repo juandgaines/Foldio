@@ -1,6 +1,7 @@
 package com.plcoding.foldio.core.data.transfer
 
 import com.plcoding.foldio.core.logging.FoldioLogger
+import com.plcoding.foldio.core.logging.bgLog
 import org.koin.mp.KoinPlatformTools
 
 /**
@@ -26,13 +27,18 @@ private const val BRIDGE_TAG = "TransferBridge"
  * invoke the handler itself so iOS never hangs.
  */
 fun handleEvents(identifier: String, completionHandler: () -> Unit): Boolean {
-    // Graph not ready (cold relaunch before initKoin) — we can't route generically, so
-    // satisfy iOS directly. The row stays DOWNLOADING; the foreground resume scan restarts
-    // it once the graph exists (same recovery as the resume-data-deferred restart path).
+    bgLog("handleEvents ENTER identifier=$identifier")
+    // Graph not ready — we can't route generically, so satisfy iOS directly. Since the AppDelegate
+    // now starts Koin in `didFinishLaunchingWithOptions` (which precedes this callback on EVERY
+    // launch, including a background relaunch), this branch should no longer be hit on device; it
+    // stays as a defensive fallback. When hit, the row stays DOWNLOADING and the foreground resume
+    // scan restarts it once the graph exists.
     val koin = KoinPlatformTools.defaultContext().getOrNull() ?: run {
+        bgLog("handleEvents KOIN-NOT-READY identifier=$identifier -> invoke handler + defer to foreground scan")
         completionHandler()
         return true
     }
+    bgLog("handleEvents KOIN-READY identifier=$identifier")
     val sessions = koin.getAll<IosTransferSession>().filter { it.sessionIdentifier == identifier }
     val session = sessions.firstOrNull() ?: return false
     val logger = koin.get<FoldioLogger>()
@@ -49,5 +55,6 @@ fun handleEvents(identifier: String, completionHandler: () -> Unit): Boolean {
     // delivers the queued completion callbacks.
     session.ensureSession()
     session.setPendingCompletionHandler(completionHandler)
+    bgLog("handleEvents SESSION-REBUILT identifier=$identifier delegate wired, awaiting callbacks")
     return true
 }

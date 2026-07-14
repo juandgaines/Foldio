@@ -1,6 +1,7 @@
 package com.plcoding.foldio.core.data.transfer
 
 import com.plcoding.foldio.core.logging.FoldioLogger
+import com.plcoding.foldio.core.logging.bgLog
 import platform.UserNotifications.UNMutableNotificationContent
 import platform.UserNotifications.UNNotificationRequest
 import platform.UserNotifications.UNNotificationSound
@@ -51,7 +52,10 @@ internal class IosTransferNotifier(
         postIfBackgrounded("ul.failed", "Upload failed", "Couldn't upload $displayName")
 
     private suspend fun postIfBackgrounded(kind: String, title: String, body: String) {
-        if (isForeground()) return // the in-app snackbar already surfaces this — no redundant banner
+        if (isForeground()) {
+            bgLog("notifier SUPPRESSED (foreground) kind=$kind")
+            return // the in-app snackbar already surfaces this — no redundant banner
+        }
         val content = UNMutableNotificationContent().apply {
             setTitle(title)
             setBody(body)
@@ -63,6 +67,7 @@ internal class IosTransferNotifier(
             content = content,
             trigger = null, // deliver immediately
         )
+        bgLog("notifier POSTING kind=$kind title=$title")
         UNUserNotificationCenter.currentNotificationCenter().addNotificationRequest(request) { error ->
             if (error != null) {
                 logger.warn(tag = TAG, message = "transfer notification add failed ($kind): ${error.localizedDescription}")

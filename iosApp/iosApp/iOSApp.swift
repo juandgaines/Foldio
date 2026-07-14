@@ -22,6 +22,16 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
         _ application: UIApplication,
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
     ) -> Bool {
+        // Start the Koin DI graph on EVERY launch — including a BACKGROUND relaunch, where iOS
+        // wakes the app to deliver background-URLSession completion events and NO SwiftUI scene (hence
+        // no MainViewController) is ever created. Without this, the graph existed only after the user
+        // foregrounded, so handleEventsForBackgroundURLSession below early-returned and the finished
+        // transfer was never promoted/COMPLETED/notified until the next foreground resume scan.
+        // `startKoinIfNeeded` is idempotent (guarded by GlobalContext.getOrNull), so the scene's
+        // configure {} call remains a safe no-op.
+        NSLog("[FoldioBG] AppDelegate didFinishLaunching -> startKoinIfNeeded (state=\(application.applicationState.rawValue))")
+        IosKoinBootstrapKt.startKoinIfNeeded()
+
         // Must be set before launch finishes so foreground banners present.
         UNUserNotificationCenter.current().delegate = self
         return true
@@ -35,10 +45,15 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
         // Hand the relaunch's background-session events to Kotlin's identifier-routed
         // bridge. If the identifier matches no registered session, Kotlin returns false
         // and we must still satisfy iOS by calling the handler ourselves.
+        NSLog("[FoldioBG] AppDelegate handleEventsForBackgroundURLSession identifier=\(identifier)")
+        // Defensive: guarantee the graph exists before routing (didFinishLaunching normally runs
+        // first, but the ordering guarantee is worth belt-and-suspenders here — it's idempotent).
+        IosKoinBootstrapKt.startKoinIfNeeded()
         let adopted = IosBackgroundTransferBridgeKt.handleEvents(
             identifier: identifier,
             completionHandler: completionHandler
         )
+        NSLog("[FoldioBG] AppDelegate handleEvents adopted=\(adopted) identifier=\(identifier)")
         if !adopted {
             completionHandler()
         }
