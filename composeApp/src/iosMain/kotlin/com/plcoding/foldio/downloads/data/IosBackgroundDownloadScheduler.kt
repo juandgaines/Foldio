@@ -1,6 +1,10 @@
 package com.plcoding.foldio.downloads.data
 
 import com.plcoding.foldio.core.data.lifecycle.AppLifecycleObserver
+import com.plcoding.foldio.core.data.transfer.TransferPillGuard
+import com.plcoding.foldio.core.data.transfer.TransferPillPolicy
+import com.plcoding.foldio.core.data.transfer.osSupportsContinuedProcessingPill
+import com.plcoding.foldio.core.data.transfer.submitTransferPill
 import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
 import com.plcoding.foldio.core.logging.FoldioLogger
 import com.plcoding.foldio.downloads.domain.BackgroundDownloadScheduler
@@ -58,6 +62,7 @@ internal class IosBackgroundDownloadScheduler(
             when {
                 foreground -> {
                     logger.info(tag = TAG, message = "enqueue: foreground -> URLSession start + bg-net(submitted=$submitted)")
+                    maybeSubmitPill()
                     launchStart(fileId, versionId)
                 }
                 !submitted -> {
@@ -77,6 +82,27 @@ internal class IosBackgroundDownloadScheduler(
     override suspend fun cancelAllDownloads() = withContext(dispatchers.io) {
         cancelRequest()
         engine.cancelAllTransfers()
+    }
+
+    /**
+     * Submit the download progress pill IFF foreground + iOS 26 (BGContinuedProcessingTask is user-
+     * initiated + iOS-26-only). One aggregate pill for the in-flight downloads ([TransferPillGuard]
+     * dedups repeated taps). OBSERVER only — [IosDownloadPillBGTaskHandler] reflects the URLSession
+     * transfer's progress; it never carries bytes. Distinct from the silent [TASK_IDENTIFIER] wake.
+     */
+    private suspend fun maybeSubmitPill() {
+        if (!TransferPillPolicy.shouldSubmitPill(isForeground = true, osSupportsPill = osSupportsContinuedProcessingPill())) return
+        // Guard + submit on main so the plain guard set stays serialized (release also runs on main).
+        withContext(dispatchers.main) {
+            if (!TransferPillGuard.tryAcquire(PILL_TASK_IDENTIFIER)) return@withContext
+            val ok = submitTransferPill(
+                identifier = PILL_TASK_IDENTIFIER,
+                title = "Downloading",
+                subtitle = "Preparing…",
+                logger = logger,
+            )
+            if (!ok) TransferPillGuard.release(PILL_TASK_IDENTIFIER) // let a later tap retry
+        }
     }
 
     /** No-op on iOS (#145) — the metered gate is enforced at [launchStart] / the BGTask handler. */
@@ -113,6 +139,14 @@ internal class IosBackgroundDownloadScheduler(
          * (`com.plcoding.foldio.download`) — this is the BGTask wake, that is the transfer.
          */
         const val TASK_IDENTIFIER: String = "com.plcoding.foldio.downloadFetch"
+
+        /**
+         * The download PROGRESS-PILL BGContinuedProcessingTask id (iOS 26+). Must match `iOSApp.swift`
+         * + `Info.plist`'s `BGTaskSchedulerPermittedIdentifiers`, and the Kotlin-side
+         * [IosDownloadPillBGTaskHandler]. Distinct from [TASK_IDENTIFIER] (the silent background wake)
+         * and from the URLSession transfer id (`com.plcoding.foldio.download`).
+         */
+        const val PILL_TASK_IDENTIFIER: String = "com.plcoding.foldio.downloadPill"
 
         private const val TAG = "IosBGDownload"
 

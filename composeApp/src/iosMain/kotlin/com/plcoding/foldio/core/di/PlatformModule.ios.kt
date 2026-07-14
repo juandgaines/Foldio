@@ -166,6 +166,7 @@ actual val platformModule: Module = module {
     // `UploadBGTaskHandlerKt.handleUploadBackgroundTask`.
     single<BackgroundUploadScheduler> {
         IosBackgroundUploadScheduler(
+            appLifecycleObserver = get(),
             dispatchers = get(),
             logger = get(),
         )
