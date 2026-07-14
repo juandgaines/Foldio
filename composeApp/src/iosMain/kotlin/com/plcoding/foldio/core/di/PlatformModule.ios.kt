@@ -28,7 +28,10 @@ import com.plcoding.foldio.core.data.IosDeviceStorageProvider
 import com.plcoding.foldio.core.data.IosDiskSpaceProbe
 import com.plcoding.foldio.core.domain.DiskSpaceProbe
 import com.plcoding.foldio.core.domain.storage.DeviceStorageProvider
+import com.plcoding.foldio.core.data.transfer.IosTransferSession
 import com.plcoding.foldio.downloads.data.IosBackgroundDownloadScheduler
+import com.plcoding.foldio.downloads.data.IosDownloadEngine
+import com.plcoding.foldio.downloads.data.IosDownloadUrlSession
 import com.plcoding.foldio.auth.di.ApplicationScopeQualifier
 import com.plcoding.foldio.downloads.data.IosBackgroundRefreshScheduler
 import com.plcoding.foldio.downloads.data.DownloadRefreshReconciler
@@ -38,7 +41,6 @@ import com.plcoding.foldio.downloads.domain.BackgroundDownloadScheduler
 import com.plcoding.foldio.downloads.domain.BackgroundRefreshScheduler
 import com.plcoding.foldio.downloads.domain.OpenEditGuard
 import com.plcoding.foldio.downloads.domain.DownloadCacheStore
-import com.plcoding.foldio.downloads.domain.DownloadRepository
 import com.plcoding.foldio.sync.data.WifiOnlySyncGate
 import com.plcoding.foldio.externaledit.data.IosEditEnvelopeBGTaskScheduler
 import com.plcoding.foldio.externaledit.data.IosEditEnvelopeCacheStore
@@ -199,21 +201,33 @@ actual val platformModule: Module = module {
     // appCacheBytes sums the SAME NSCachesDirectory dirs IosCacheManager clears.
     single<DeviceStorageProvider> { IosDeviceStorageProvider(get()) }
 
-    // W5b PR4 — silent BGProcessingTask-backed download scheduler. The launch
-    // handler is registered on the Swift side in `iosApp/iosApp/iOSApp.swift`
-    // against `IosBackgroundDownloadScheduler.TASK_IDENTIFIER` and calls back
-    // into Kotlin via `IosDownloadBGTaskHandlerKt.handleDownloadBackgroundTask`.
-    // Platform-only binding (no commonMain default — same convention as
-    // BackgroundUploadScheduler).
+    // PR2 — offline-download background URLSession (com.plcoding.foldio.download), replacing the
+    // in-process Ktor drain. Bound ALSO as IosTransferSession so the generic handleEvents bridge
+    // (ARCH-001) resolves it via getAll. The engine is createdAtStart so it eagerly recreates the
+    // same-identifier session BEFORE iOS delivers a finished download's events.
+    single { IosDownloadUrlSession(logger = get()) } bind IosTransferSession::class
+    single(createdAtStart = true) {
+        IosDownloadEngine(
+            downloadDao = get(),
+            cacheStore = get(),
+            apiService = get(),
+            diskSpaceProbe = get(),
+            urlSession = get<IosDownloadUrlSession>().also { it.ensureSession() },
+            applicationScope = get(qualifier = ApplicationScopeQualifier),
+            dispatchers = get(),
+            logger = get(),
+        )
+    }
+
+    // Starts the URLSession task (foreground/reject) + submits the silent BGProcessingTask wake.
     single<BackgroundDownloadScheduler> {
         IosBackgroundDownloadScheduler(
+            engine = get(),
             dispatchers = get(),
             logger = get(),
             appLifecycleObserver = get(),
-            // Lazy provider breaks the Scheduler <-> Repository construction cycle
-            // (DownloadRepositoryImpl depends on BackgroundDownloadScheduler).
-            downloadRepositoryProvider = { get<DownloadRepository>() },
-            isSyncAllowed = { get<WifiOnlySyncGate>().isSyncAllowed() },
+            wifiOnlySyncGate = get<WifiOnlySyncGate>(),
+            applicationScope = get(qualifier = ApplicationScopeQualifier),
         )
     }
 
@@ -298,8 +312,9 @@ actual val platformModule: Module = module {
     // SAME-identifier session is eagerly recreated before iOS can deliver a
     // finished background transfer's events (the canonical background-session
     // bug). The Swift AppDelegate routes relaunch events through the identifier-keyed
-    // IosBackgroundTransferBridge.handleEvents.
-    single { IosExportUrlSession(logger = get()) }
+    // IosBackgroundTransferBridge.handleEvents, which resolves the owning session
+    // generically via getAll<IosTransferSession> — hence the IosTransferSession bind (ARCH-001).
+    single { IosExportUrlSession(logger = get()) } bind IosTransferSession::class
 
     // Completion / progress / failure local notifications (UNUserNotificationCenter).
     single { IosExportNotifier(logger = get()) }
