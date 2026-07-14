@@ -53,9 +53,15 @@ import com.plcoding.foldio.externaledit.data.IosExportNotifier
 import com.plcoding.foldio.externaledit.data.IosExportUrlSession
 import com.plcoding.foldio.externaledit.domain.ExternalEditor
 import com.plcoding.foldio.externaledit.domain.IosExternalEditor
+import com.plcoding.foldio.auth.domain.SessionManager
+import com.plcoding.foldio.core.data.network.ApiKeyProvider
 import com.plcoding.foldio.upload.domain.BackgroundUploadScheduler
+import com.plcoding.foldio.upload.domain.UploadRepository
 import com.plcoding.foldio.upload.data.IosBackgroundUploadScheduler
 import com.plcoding.foldio.upload.data.IosFileTempCipherStore
+import com.plcoding.foldio.upload.data.IosUploadEngine
+import com.plcoding.foldio.upload.data.IosUploadUrlSession
+import com.plcoding.foldio.upload.data.WorkerMasterKeyProvider
 import com.plcoding.foldio.upload.data.IosSourceFileFactory
 import com.plcoding.foldio.upload.data.IosUploadProgressSource
 import com.plcoding.foldio.upload.data.TempCipherStore
@@ -347,4 +353,30 @@ actual val platformModule: Module = module {
     // #298 — real BackgroundExportScheduler (replaces the prior no-op). Thin
     // adapter over the engine.
     single<BackgroundExportScheduler> { IosBackgroundExportScheduler(engine = get()) }
+
+    // ─── PR4a — upload chunk transfer background URLSession (com.plcoding.foldio.upload.transfer) ──
+    // Replaces the in-process Ktor chunk PUT loop. Bound ALSO as IosTransferSession so the generic
+    // handleEvents bridge (ARCH-001) resolves it via getAll on background relaunch.
+    single { IosUploadUrlSession(logger = get()) } bind IosTransferSession::class
+
+    // Durable ordered-chunk state machine for the URLSession path. createdAtStart so it eagerly
+    // recreates the same-identifier session BEFORE iOS delivers a finished chunk's events. Reuses
+    // UploadRepository.resumeUpload for /complete + Phase-E promotion + terminal mapping. Auth headers
+    // read the SAME token/api-key/device sources Ktor uses (PR4b extracts them behind a swappable seam).
+    single(createdAtStart = true) {
+        IosUploadEngine(
+            pendingUploadDao = get(),
+            tempCipherStore = get(),
+            uploadRepository = get<UploadRepository>(),
+            unwrapWorkerKey = { get<WorkerMasterKeyProvider>().unwrapWorkerKey() },
+            uploadTransfer = get<IosUploadUrlSession>().also { it.ensureSession() },
+            getAccessToken = { get<SessionManager>().getAccessToken() },
+            apiKeyProvider = get<ApiKeyProvider>(),
+            deviceIdProvider = get<DeviceIdProvider>(),
+            isSyncAllowed = { get<WifiOnlySyncGate>().isSyncAllowed() },
+            applicationScope = get(qualifier = ApplicationScopeQualifier),
+            dispatchers = get(),
+            logger = get(),
+        )
+    }
 }
