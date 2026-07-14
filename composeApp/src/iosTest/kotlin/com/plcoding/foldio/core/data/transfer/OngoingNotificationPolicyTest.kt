@@ -3,6 +3,7 @@ package com.plcoding.foldio.core.data.transfer
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
@@ -68,6 +69,59 @@ class OngoingNotificationPolicyTest {
     fun shouldUpdate_always_posts_the_final_100() {
         // Even a tiny step to 100 must post so the banner reads 100% before the terminal replaces it.
         assertTrue(OngoingNotificationPolicy.shouldUpdate(lastPercent = 98, newPercent = 100))
+    }
+
+    // ---- last-posted cursor: advances ONLY on actual delivery (the "ongoing never appears" fix) ----
+
+    @Test
+    fun suppressed_foreground_sample_does_NOT_advance_cursor() {
+        // A foreground sample resets the cursor to null; it must NOT leave a stale percent that would
+        // then throttle away the first backgrounded post.
+        assertNull(
+            OngoingNotificationPolicy.nextCursor(
+                current = 40, foregroundSuppressed = true, delivered = false, postedPercent = 42,
+            ),
+        )
+    }
+
+    @Test
+    fun throttled_sample_leaves_cursor_unchanged() {
+        // Backgrounded but not delivered (throttled / add() failed) => cursor stays put so the next
+        // sample re-evaluates against the last percent that ACTUALLY reached the centre.
+        assertEquals(
+            40,
+            OngoingNotificationPolicy.nextCursor(
+                current = 40, foregroundSuppressed = false, delivered = false, postedPercent = 43,
+            ),
+        )
+    }
+
+    @Test
+    fun cursor_advances_only_on_actual_delivery() {
+        assertEquals(
+            45,
+            OngoingNotificationPolicy.nextCursor(
+                current = 40, foregroundSuppressed = false, delivered = true, postedPercent = 45,
+            ),
+        )
+    }
+
+    @Test
+    fun first_backgrounded_sample_after_foreground_delivers() {
+        // Foreground suppression resets the cursor to null...
+        val afterForeground = OngoingNotificationPolicy.nextCursor(
+            current = 40, foregroundSuppressed = true, delivered = false, postedPercent = 42,
+        )
+        assertNull(afterForeground)
+        // ...so the very next backgrounded sample is a FIRST delivery (shouldUpdate(null, _) == true)
+        // and, once delivered, advances the cursor. Net: the notification actually appears.
+        assertTrue(OngoingNotificationPolicy.shouldUpdate(afterForeground, newPercent = 0))
+        assertEquals(
+            0,
+            OngoingNotificationPolicy.nextCursor(
+                current = afterForeground, foregroundSuppressed = false, delivered = true, postedPercent = 0,
+            ),
+        )
     }
 
     // ---- Android-parity text ----

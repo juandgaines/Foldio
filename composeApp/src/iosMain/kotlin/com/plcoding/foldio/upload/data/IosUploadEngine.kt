@@ -165,6 +165,30 @@ internal class IosUploadEngine(
         rows.forEach { notifier.clearUploadOngoing(it.uploadId) }
     }
 
+    /**
+     * Foreground -> background transition (the INVERSE edge of [clearOngoingNotifications]): force ONE
+     * ongoing OS banner post for every still-IN_FLIGHT upload at the moment the app backgrounds. This is
+     * the fix for "the ongoing notification never appears": per-chunk `didSendBodyData` callbacks don't
+     * fire while the app is suspended, so without this the banner would never make its FIRST (alerting)
+     * lock-screen delivery. Uses the last sampled fraction so the body reads a real percent. Cheap no-op
+     * when nothing is in flight. Called from the [postUploadOngoingForBackground] scenePhase-background bridge.
+     */
+    suspend fun postOngoingForBackground() = withContext(dispatchers.io) {
+        val rows = try {
+            pendingUploadDao.findAllByStatus(PendingUploadEntity.STATUS_IN_FLIGHT)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            logger.warn(tag = TAG, message = "postOngoingForBackground scan threw", throwable = e)
+            return@withContext
+        }
+        rows.forEach { row ->
+            val fraction = lastFraction[row.uploadId]?.coerceIn(0f, 1f) ?: 0f
+            bgLog("notif ONGOING on-background post id=${row.uploadId}")
+            notifier.postUploadProgress(row.uploadId, row.displayName, fraction)
+        }
+    }
+
     /** Chunk task finished with NO transport error; [httpStatus] is the backend's HTTP status. */
     fun onChunkCompleted(uploadId: String, chunkIndex: Int, httpStatus: Int?) {
         // Take the background-execution assertion + register the pending handoff SYNCHRONOUSLY here, on
