@@ -148,6 +148,23 @@ internal class IosUploadEngine(
         toStart.forEach { row -> driveChainStart(row.uploadId, row) }
     }
 
+    /**
+     * Foreground return: clear the ongoing OS banner for every still-IN_FLIGHT upload — the in-app
+     * progress bar now covers them, so a lingering "Uploading… 45%" banner would be stale. Called from
+     * the [resumeUploads] scenePhase-active bridge. Cheap no-op when nothing is in flight.
+     */
+    suspend fun clearOngoingNotifications() = withContext(dispatchers.io) {
+        val rows = try {
+            pendingUploadDao.findAllByStatus(PendingUploadEntity.STATUS_IN_FLIGHT)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            logger.warn(tag = TAG, message = "clearOngoingNotifications scan threw", throwable = e)
+            return@withContext
+        }
+        rows.forEach { notifier.clearUploadOngoing(it.uploadId) }
+    }
+
     /** Chunk task finished with NO transport error; [httpStatus] is the backend's HTTP status. */
     fun onChunkCompleted(uploadId: String, chunkIndex: Int, httpStatus: Int?) {
         // Take the background-execution assertion + register the pending handoff SYNCHRONOUSLY here, on
@@ -220,11 +237,15 @@ internal class IosUploadEngine(
             IosUploadRunningProgressBus.emit(
                 UploadRunningProgress(uploadId, row.displayName, overall, row.plaintextSize, row.parentId),
             )
+            // Ongoing OS banner (in-place, per-chunk %) — compensates for the weak pill on non-Dynamic-
+            // Island hardware. Foreground-suppressed + %-throttled inside the notifier.
+            notifier.postUploadProgress(uploadId, row.displayName, overall)
         }
     }
 
     suspend fun cancelTransfer(uploadId: String) {
         endChain(uploadId) // a cancelled chain must free its slot so it isn't wrongly re-skipped
+        notifier.clearUploadOngoing(uploadId) // no stale "Uploading…" banner for a cancelled transfer
         uploadTransfer.cancel(uploadId)
     }
 
@@ -311,6 +332,8 @@ internal class IosUploadEngine(
         }
         lastFraction.remove(uploadId)
         IosUploadRunningProgressBus.clearActive()
+        // Drop the ongoing progress banner; the terminal complete/failed banner (below) supersedes it.
+        notifier.clearUploadOngoing(uploadId)
         when (outcome) {
             is Result.Success -> {
                 IosUploadTerminalEventBus.emit(UploadTerminalEvent.Completed(uploadId, displayName))

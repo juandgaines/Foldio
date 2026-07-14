@@ -19,5 +19,9 @@ fun resumeDownloads() {
     val dispatchers = koin.get<DispatcherProvider>()
     // Owned, cancellable application scope from Koin — never a floating GlobalScope.
     val scope = koin.get<CoroutineScope>(qualifier = ApplicationScopeQualifier)
-    scope.launch(dispatchers.io) { engine.resumeInterrupted() }
+    scope.launch(dispatchers.io) {
+        // In-app Sync bar now covers active downloads — clear any lingering ongoing OS banners first.
+        engine.clearOngoingNotifications()
+        engine.resumeInterrupted()
+    }
 }

@@ -18,5 +18,9 @@ fun resumeUploads() {
     val engine = koin.get<IosUploadEngine>()
     val dispatchers = koin.get<DispatcherProvider>()
     val scope = koin.get<CoroutineScope>(qualifier = ApplicationScopeQualifier)
-    scope.launch(dispatchers.io) { engine.resumeInterrupted() }
+    scope.launch(dispatchers.io) {
+        // In-app progress bar now covers active uploads — clear any lingering ongoing OS banners first.
+        engine.clearOngoingNotifications()
+        engine.resumeInterrupted()
+    }
 }
