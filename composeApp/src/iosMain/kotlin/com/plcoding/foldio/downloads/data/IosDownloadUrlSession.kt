@@ -5,8 +5,10 @@ import com.plcoding.foldio.core.logging.FoldioLogger
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.coroutines.suspendCancellableCoroutine
 import org.koin.mp.KoinPlatformTools
+import platform.Foundation.NSData
 import platform.Foundation.NSError
 import platform.Foundation.NSFileManager
+import platform.Foundation.NSHTTPURLResponse
 import platform.Foundation.NSURL
 import platform.Foundation.NSURLErrorBackgroundTaskCancelledReasonKey
 import platform.Foundation.NSURLErrorCancelled
@@ -16,7 +18,12 @@ import platform.Foundation.NSURLSession
 import platform.Foundation.NSURLSessionDelegateProtocol
 import platform.Foundation.NSURLSessionDownloadDelegateProtocol
 import platform.Foundation.NSURLSessionDownloadTask
+import platform.Foundation.NSURLSessionDownloadTaskResumeData
 import platform.Foundation.NSURLSessionTask
+import platform.Foundation.NSURLSessionTaskStateCanceling
+import platform.Foundation.NSURLSessionTaskStateCompleted
+import platform.Foundation.dataWithContentsOfFile
+import platform.Foundation.writeToFile
 import platform.darwin.NSObject
 import kotlin.coroutines.resume
 
@@ -33,6 +40,9 @@ private const val DELEGATE_TAG = "DownloadUrlSession"
  * composition, like `IosExportUrlSession`); the delegate forwards to [IosDownloadEngine] (lazy Koin).
  * Reassociation without a schema change: the task carries `fileId|versionId` in its `taskDescription`,
  * which `nsurlsessiond` persists out of process — survives app death, `byFileId` finds the row.
+ *
+ * Interruption recovery: an interrupted `didCompleteWithError` persists the URLSession resume-data
+ * blob so [resumeWithData] can continue at the byte offset instead of restarting from zero.
  */
 @OptIn(ExperimentalForeignApi::class)
 internal class IosDownloadUrlSession(
@@ -49,6 +59,25 @@ internal class IosDownloadUrlSession(
         stashPendingTask(id, task)
         return id
     }
+
+    override suspend fun resumeWithData(fileId: String, versionId: String): Long {
+        val blob = NSData.dataWithContentsOfFile(IosFileDownloadCacheStore.resumeDataPathFor(fileId))
+            ?: return DownloadTransfer.NO_TASK
+        val task: NSURLSessionDownloadTask = session.downloadTaskWithResumeData(blob)
+        task.taskDescription = DownloadTransfer.key(fileId, versionId)
+        val id = task.taskIdentifier.toLong()
+        stashPendingTask(id, task)
+        return id
+    }
+
+    override suspend fun clearResumeData(fileId: String) {
+        NSFileManager.defaultManager.removeItemAtPath(IosFileDownloadCacheStore.resumeDataPathFor(fileId), null)
+    }
+
+    override suspend fun activeKeys(): Set<String> = allTasks()
+        .filter { it.state != NSURLSessionTaskStateCompleted && it.state != NSURLSessionTaskStateCanceling }
+        .mapNotNull { it.taskDescription }
+        .toSet()
 
     override suspend fun cancel(fileId: String) {
         val prefix = "$fileId|"
@@ -78,10 +107,30 @@ internal class IosDownloadUrlSession(
         override fun URLSession(
             session: NSURLSession,
             downloadTask: NSURLSessionDownloadTask,
+            didWriteData: Long,
+            totalBytesWritten: Long,
+            totalBytesExpectedToWrite: Long,
+        ) {
+            val key = downloadTask.taskDescription ?: return
+            engine?.onProgress(key, written = totalBytesWritten, total = totalBytesExpectedToWrite)
+        }
+
+        override fun URLSession(
+            session: NSURLSession,
+            downloadTask: NSURLSessionDownloadTask,
             didFinishDownloadingToURL: NSURL,
         ) {
             val key = downloadTask.taskDescription ?: return
             val (fileId, versionId) = splitKey(key) ?: return
+            // WARN-007: a 200 delegate call can still carry a non-2xx BODY (e.g. an expired-presigned
+            // 403 XML error) — promoting it would mark COMPLETED over corrupt bytes (delayed AEAD
+            // failure). Reject any non-2xx status BEFORE the move.
+            val status = (downloadTask.response as? NSHTTPURLResponse)?.statusCode ?: 0L
+            if (status !in 200..299) {
+                logger.warn(tag = DELEGATE_TAG, message = "non-2xx ($status) finished body for $key — not promoting")
+                engine?.onTransferError(fileId, recoverable = false, reason = "HTTP_$status")
+                return
+            }
             // MUST move synchronously — iOS deletes the temp when this returns.
             if (!moveTempToPartial(didFinishDownloadingToURL, fileId, versionId)) {
                 logger.warn(tag = DELEGATE_TAG, message = "could not move finished temp for $key")
@@ -98,6 +147,10 @@ internal class IosDownloadUrlSession(
         ) {
             val error = didCompleteWithError ?: return // success handled in didFinishDownloading
             val fileId = task.taskDescription?.let { splitKey(it)?.first } ?: return
+            // Persist the resume-data blob synchronously (if the interruption produced one) so the
+            // resume scan can continue at the byte offset instead of restarting from zero.
+            (error.userInfo[NSURLSessionDownloadTaskResumeData] as? NSData)
+                ?.writeToFile(IosFileDownloadCacheStore.resumeDataPathFor(fileId), atomically = true)
             // Force-quit / connection-loss interruptions are recoverable — the resume scan restarts.
             val recoverable = error.domain == NSURLErrorDomain &&
                 (

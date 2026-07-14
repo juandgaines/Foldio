@@ -158,6 +158,10 @@ internal class IosFileDownloadCacheStore(
         // Matches AndroidFileDownloadCacheStore.delete.
         withContext(dispatchers.io + NonCancellable) {
             remove(binPathFor(fileId, versionId))
+            // PR2b CRIT-001: cancel/evict (commonMain cancelDownload / evictDownload both call this)
+            // must also drop any orphaned URLSession resume-data blob, else a later download of the
+            // same fileId could resume stale/corrupt bytes and mark COMPLETED — silent corruption.
+            remove(resumeDataPathFor(fileId))
             Unit
         }
 
@@ -268,6 +272,10 @@ internal class IosFileDownloadCacheStore(
         fun binPathFor(fileId: String, versionId: String): String = "${ensureDir()}/${fileId}_$versionId.bin"
 
         fun partPathFor(fileId: String, versionId: String): String = "${binPathFor(fileId, versionId)}.part"
+
+        /** Persisted URLSession resume-data blob path (keyed by fileId, versionId-independent — a pin
+         *  refresh reuses the fileId). Same durable cache dir; [delete] clears it on cancel/evict. */
+        fun resumeDataPathFor(fileId: String): String = "${ensureDir()}/$fileId.resume"
 
         private fun ensureDir(): String {
             val docs = NSFileManager.defaultManager.URLForDirectory(
