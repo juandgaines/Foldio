@@ -9,6 +9,7 @@ import com.plcoding.foldio.core.domain.crypto.MasterKey
 import com.plcoding.foldio.core.domain.crypto.sha256Hex
 import com.plcoding.foldio.core.domain.util.Result
 import com.plcoding.foldio.core.logging.FoldioLogger
+import com.plcoding.foldio.core.logging.bgLog
 import com.plcoding.foldio.upload.domain.UploadRunningProgress
 import com.plcoding.foldio.upload.domain.UploadRepository
 import com.plcoding.foldio.upload.domain.UploadTerminalEvent
@@ -29,8 +30,19 @@ import kotlinx.coroutines.withContext
  * 2xx, then enqueue N+1 — DELEGATE-DRIVEN, not an in-process loop. `lastSuccessfulChunk` is the
  * canonical cursor, durable across death; on a background relaunch the daemon delivers chunk N's
  * completion (via the ARCH-001 `handleEvents` bridge) → [onChunkCompleted] → N+1, so the chain
- * continues without the app being foregrounded. Per-`uploadId` [lockFor] stops a delegate relaunch
- * double-enqueuing.
+ * continues without the app being foregrounded.
+ *
+ * SINGLE-FLIGHT (double-chain fix): a foreground return fires [resumeInterrupted], and the initial
+ * user tap fires [enqueueUpload]; both re-enqueue from the durable cursor. Without a guard, a
+ * foreground event DURING a live delegate-driven chain spawned a SECOND concurrent producer for the
+ * same `uploadId` — two chains marching 0,1,2… in lockstep, each chunk PUT twice (server 409
+ * WRONG_CHUNK_INDEX on the duplicate). The per-`uploadId` [lockFor] only serialises a single enqueue;
+ * it does NOT stop two whole chains coexisting (between chunk N's completion and N+1's enqueue the
+ * lock is free, so a resume slips in and starts its own chain). [activeChains] is the fix: exactly ONE
+ * chain per `uploadId` may be reserved at a time. A chain is reserved when it STARTS ([enqueueUpload]
+ * / [resumeInterrupted]) and released only when it TERMINATES (finalize) or STALLS (non-2xx left
+ * IN_FLIGHT / transport error / no bearer). A foreground event while a chain is reserved is a NO-OP; a
+ * cold relaunch has no in-memory chain, so [resumeInterrupted] starts exactly one from the cursor.
  *
  * Once the LAST chunk is confirmed, finalize hands off to [UploadRepository.resumeUpload] — with
  * `lastSuccessfulChunk == chunkCount-1` its `streamResume` skips the loop and runs `finalize`
@@ -66,6 +78,11 @@ internal class IosUploadEngine(
     private val locks = mutableMapOf<String, Mutex>()
     private val locksGuard = Mutex()
 
+    // Single-flight: uploadIds with a chain currently running in THIS process. Reserved at chain
+    // start, released at chain terminate/stall. A resume for a reserved id is skipped (no 2nd chain).
+    private val activeChains = mutableSetOf<String>()
+    private val chainsGuard = Mutex()
+
     // Scratch chunk files (handles) awaiting deletion once their task settles, keyed by "uploadId|index".
     private val scratchHandles = mutableMapOf<String, String>()
     private val scratchGuard = Mutex()
@@ -76,7 +93,7 @@ internal class IosUploadEngine(
     /**
      * Foreground-start [uploadId]'s transfer by enqueuing the next needed chunk NOW (rate-limiter
      * delay 0) — never relying on a BGTask to *start* it. Also the resume-from-cursor entry (starts
-     * at `lastSuccessfulChunk + 1`).
+     * at `lastSuccessfulChunk + 1`). Single-flight: NO-OP if a chain is already reserved for [uploadId].
      */
     suspend fun enqueueUpload(uploadId: String) = withContext(dispatchers.io) {
         val row = pendingUploadDao.findById(uploadId) ?: return@withContext
@@ -85,13 +102,21 @@ internal class IosUploadEngine(
             logger.info(tag = TAG, message = "Wi-Fi-only ON + metered — deferring upload $uploadId")
             return@withContext
         }
-        lockFor(uploadId).withLock { enqueueChunk(row, row.lastSuccessfulChunk + 1) }
+        if (!tryStartChain(uploadId)) {
+            bgLog("enqueueUpload: uploadId=$uploadId SKIPPED (chain active)")
+            return@withContext
+        }
+        bgLog("enqueueUpload: uploadId=$uploadId STARTING (no active chain)")
+        driveChainStart(uploadId, row)
     }
 
     /**
-     * Foreground / cold-start resume scan (§2.3). Refreshes the token ONCE up-front (the §2.5
-     * foreground 401-recovery), then re-enqueues each IN_FLIGHT row from its durable
-     * `lastSuccessfulChunk + 1`. Fire-and-forget; idempotent per [lockFor].
+     * Foreground / cold-start resume scan (§2.3). Single-flight: reserves a chain for each IN_FLIGHT
+     * row that has NO chain running in this process, SKIPS any row whose chain is already live (the
+     * double-chain fix — a foreground return during a live chain must NOT spawn a second producer).
+     * Refreshes the token ONCE up-front (the §2.5 foreground 401-recovery) only when there is at least
+     * one row to (re)start — so a foreground where everything is already running triggers no refresh.
+     * Fire-and-forget; idempotent.
      */
     suspend fun resumeInterrupted() = withContext(dispatchers.io) {
         val rows = try {
@@ -107,8 +132,20 @@ internal class IosUploadEngine(
             logger.info(tag = TAG, message = "Wi-Fi-only ON + metered — deferring resume of ${rows.size} upload(s)")
             return@withContext
         }
+        val toStart = mutableListOf<PendingUploadEntity>()
+        for (row in rows) {
+            if (tryStartChain(row.uploadId)) {
+                bgLog("resumeUploads: uploadId=${row.uploadId} STARTING (no active chain)")
+                toStart += row
+            } else {
+                bgLog("resumeUploads: uploadId=${row.uploadId} SKIPPED (chain active)")
+            }
+        }
+        // No refresh when every row already has a live chain — avoids the auth/refresh storm on every
+        // foreground while an upload is running (refresh is only needed for a chain we're about to start).
+        if (toStart.isEmpty()) return@withContext
         chunkRequestFactory.refreshCredentials() // §2.5 — re-send background-401'd chunks with a fresh bearer
-        rows.forEach { row -> lockFor(row.uploadId).withLock { enqueueChunk(row, row.lastSuccessfulChunk + 1) } }
+        toStart.forEach { row -> driveChainStart(row.uploadId, row) }
     }
 
     /** Chunk task finished with NO transport error; [httpStatus] is the backend's HTTP status. */
@@ -118,25 +155,36 @@ internal class IosUploadEngine(
         // can't release the URLSession completion handler) until chunk N+1's resume() has reached nsurlsessiond.
         val handoffToken = handoffCoordinator.begin("upload-chunk-handoff-$uploadId")
         applicationScope.launch(dispatchers.io) {
+            var chainAlive = false
             try {
                 deleteScratch(uploadId, chunkIndex)
-                lockFor(uploadId).withLock {
-                    val row = pendingUploadDao.findById(uploadId) ?: return@withLock
-                    if (httpStatus != null && httpStatus in 200..299) {
-                        pendingUploadDao.setLastSuccessfulChunk(uploadId, chunkIndex)
-                        val next = chunkIndex + 1
+                chainAlive = lockFor(uploadId).withLock {
+                    val row = pendingUploadDao.findById(uploadId) ?: return@withLock false
+                    // 2xx = normal accept. 409 = server already has this chunk (a pre-fix duplicate task, or a
+                    // retried-after-timeout chunk the server already stored) — reconcile the cursor forward and
+                    // keep marching instead of stalling IN_FLIGHT (which used to strand the upload on a dup 409).
+                    val accepted = httpStatus != null && (httpStatus in 200..299 || httpStatus == 409)
+                    if (accepted) {
+                        // maxOf guards against a 409 for an already-passed index regressing the durable cursor.
+                        val cursor = maxOf(chunkIndex, row.lastSuccessfulChunk)
+                        if (cursor != row.lastSuccessfulChunk) pendingUploadDao.setLastSuccessfulChunk(uploadId, cursor)
+                        val next = cursor + 1
                         if (next < row.chunkCount) {
-                            enqueueChunk(row.copy(lastSuccessfulChunk = chunkIndex), next)
+                            enqueueChunk(row.copy(lastSuccessfulChunk = cursor), next) // Boolean: task outstanding?
                         } else {
                             finalize(uploadId, row.displayName)
+                            false // terminal — chain done, release the single-flight slot
                         }
                     } else {
                         // Non-2xx (incl. 401 = token expired at daemon-send time). Leave IN_FLIGHT, do NOT
-                        // advance; the next foreground [resumeInterrupted] refreshes the token + re-enqueues.
+                        // advance; releasing the slot lets the next foreground [resumeInterrupted] refresh the
+                        // token + restart exactly one chain from the durable cursor.
                         logger.warn(tag = TAG, message = "chunk $chunkIndex http=$httpStatus for $uploadId — leaving IN_FLIGHT")
+                        false
                     }
                 }
             } finally {
+                if (!chainAlive) endChain(uploadId) // chain terminated or stalled — free the slot
                 // Handoff settled (N+1 resumed, finalized, or deferred) — release the assertion; when the
                 // last handoff drains this flushes any deferred completion handler and lets iOS re-suspend.
                 handoffCoordinator.end(handoffToken)
@@ -149,10 +197,12 @@ internal class IosUploadEngine(
      *  before N+1 reaches nsurlsessiond, stalling the upload until the next foreground resume. */
     fun onBackgroundEventsFinished(finish: () -> Unit) = handoffCoordinator.onFinishEvents(finish)
 
-    /** Chunk task ended with a TRANSPORT error (no HTTP response). Leaves the row IN_FLIGHT. */
+    /** Chunk task ended with a TRANSPORT error (no HTTP response). Leaves the row IN_FLIGHT + frees the
+     *  single-flight slot so the next foreground [resumeInterrupted] restarts exactly one chain. */
     fun onChunkFailed(uploadId: String, chunkIndex: Int, httpStatus: Int?, recoverable: Boolean) {
         applicationScope.launch(dispatchers.io) {
             deleteScratch(uploadId, chunkIndex)
+            endChain(uploadId) // chain stalled on a transport error — let a later resume restart it
             logger.info(tag = TAG, message = "chunk $chunkIndex transport-failed for $uploadId (recoverable=$recoverable)")
         }
     }
@@ -173,18 +223,36 @@ internal class IosUploadEngine(
         }
     }
 
-    suspend fun cancelTransfer(uploadId: String) = uploadTransfer.cancel(uploadId)
+    suspend fun cancelTransfer(uploadId: String) {
+        endChain(uploadId) // a cancelled chain must free its slot so it isn't wrongly re-skipped
+        uploadTransfer.cancel(uploadId)
+    }
 
-    suspend fun cancelAllTransfers() = uploadTransfer.cancelAll()
+    suspend fun cancelAllTransfers() {
+        clearAllChains()
+        uploadTransfer.cancelAll()
+    }
 
     // ---------- internals ----------
 
+    /** Start the reserved chain for [uploadId] at its durable cursor, releasing the single-flight slot
+     *  again if the first enqueue can't put a task in flight (stall) or immediately finalises. */
+    private suspend fun driveChainStart(uploadId: String, row: PendingUploadEntity) {
+        var alive = false
+        try {
+            alive = lockFor(uploadId).withLock { enqueueChunk(row, row.lastSuccessfulChunk + 1) }
+        } finally {
+            if (!alive) endChain(uploadId)
+        }
+    }
+
     /** Materialize chunk [index] as its own file (mandatory `uploadTask(fromFile:)`), build the authed
-     *  request, then create + resume the background task. Must run under [lockFor]. */
-    private suspend fun enqueueChunk(row: PendingUploadEntity, index: Int) {
+     *  request, then create + resume the background task. Must run under [lockFor]. Returns `true` when a
+     *  task is now outstanding (chain alive → keep the slot), `false` on finalize or any stall (release). */
+    private suspend fun enqueueChunk(row: PendingUploadEntity, index: Int): Boolean {
         if (index >= row.chunkCount) {
             finalize(row.uploadId, row.displayName)
-            return
+            return false
         }
         val uploadId = row.uploadId
         val chunkSize = row.chunkSize.toLong()
@@ -200,7 +268,7 @@ internal class IosUploadEngine(
             throw e
         } catch (e: Throwable) {
             logger.warn(tag = TAG, message = "read chunk $index failed for $uploadId — leaving IN_FLIGHT", throwable = e)
-            return
+            return false
         }
         val checksum = sha256Hex(bytes)
         // Write the slice to its own backup-excluded file under NSDocumentDirectory (reuses
@@ -212,16 +280,17 @@ internal class IosUploadEngine(
         val request = chunkRequestFactory.requestFor(uploadId, index, checksum)
         if (request == null) {
             deleteScratch(uploadId, index) // no bearer (logged out) — leave IN_FLIGHT
-            return
+            return false
         }
         val taskId = uploadTransfer.createUpload(request, scratchHandle.removePrefix("file://"), uploadId, index)
         if (taskId == UploadTransfer.NO_TASK) {
             deleteScratch(uploadId, index)
             logger.warn(tag = TAG, message = "URLSession rejected chunk $index for $uploadId")
-            return
+            return false
         }
         uploadTransfer.resume(taskId)
         logger.info(tag = TAG, message = "enqueued chunk $index/${row.chunkCount} for $uploadId (task=$taskId)")
+        return true
     }
 
     /** All chunks server-side — reuse [UploadRepository.resumeUpload] for `/complete` + Phase-E
@@ -262,6 +331,29 @@ internal class IosUploadEngine(
                 IosUploadTerminalEventBus.emit(UploadTerminalEvent.Failed(uploadId, displayName, outcome.error))
                 notifier.notifyUploadFailed(displayName)
             }
+        }
+    }
+
+    /** Reserve the single-flight slot for [uploadId]. Returns `false` if a chain is already running. */
+    private suspend fun tryStartChain(uploadId: String): Boolean = chainsGuard.withLock {
+        if (uploadId in activeChains) {
+            false
+        } else {
+            activeChains += uploadId
+            bgLog("chain RESERVED slot uploadId=$uploadId")
+            true
+        }
+    }
+
+    /** Release the single-flight slot for [uploadId] (idempotent). */
+    private suspend fun endChain(uploadId: String) = chainsGuard.withLock {
+        if (activeChains.remove(uploadId)) bgLog("chain RELEASED slot uploadId=$uploadId")
+    }
+
+    private suspend fun clearAllChains() = chainsGuard.withLock {
+        if (activeChains.isNotEmpty()) {
+            activeChains.clear()
+            bgLog("chain RELEASED all slots")
         }
     }
 
