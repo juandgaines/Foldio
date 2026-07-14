@@ -150,29 +150,113 @@ class IosDownloadEngineTest {
     }
 
     @Test
-    fun `startQueued starts a QUEUED row`() = runTest(dispatcher) {
-        val dao = InMemoryDownloadDao().apply { upsert(urlQueuedRow(FILE, VERSION)) }
-        val transfer = RecordingDownloadTransfer(nextTaskId = 5L)
-        val engine = engine(dao, transfer = transfer)
-
-        engine.startQueued()
-
-        assertEquals(1, transfer.created.size)
-    }
-
-    @Test
-    fun `startQueued does not touch a DOWNLOADING row so no double-start of a live task`() =
+    fun `resumeInterrupted restarts a DOWNLOADING row with no resume-data and no live task`() =
         runTest(dispatcher) {
             val dao = InMemoryDownloadDao().apply {
                 upsert(urlQueuedRow(FILE, VERSION).copy(state = DownloadState.DOWNLOADING.name))
             }
-            val transfer = RecordingDownloadTransfer()
+            val transfer = RecordingDownloadTransfer(nextTaskId = 5L) // no resumeDataFor
             val engine = engine(dao, transfer = transfer)
 
-            engine.startQueued()
+            engine.resumeInterrupted()
 
-            assertTrue(transfer.created.isEmpty()) // DOWNLOADING is not re-driven in core
+            assertTrue(transfer.resumedWithData.isEmpty())
+            assertEquals(1, transfer.created.size) // fresh restart
         }
+
+    @Test
+    fun `resumeInterrupted resumes at offset when a resume-data blob exists`() = runTest(dispatcher) {
+        val dao = InMemoryDownloadDao().apply {
+            upsert(urlQueuedRow(FILE, VERSION).copy(state = DownloadState.DOWNLOADING.name))
+        }
+        val transfer = RecordingDownloadTransfer(nextTaskId = 9L, resumeDataFor = setOf(FILE))
+        val engine = engine(dao, transfer = transfer)
+
+        engine.resumeInterrupted()
+
+        assertEquals(listOf(FILE), transfer.resumedWithData) // resumed at offset
+        assertEquals(listOf(9L), transfer.resumed)
+        assertTrue(transfer.created.isEmpty()) // NOT a fresh restart
+    }
+
+    @Test
+    fun `resumeInterrupted skips a row a live task still carries`() = runTest(dispatcher) {
+        val dao = InMemoryDownloadDao().apply {
+            upsert(urlQueuedRow(FILE, VERSION).copy(state = DownloadState.DOWNLOADING.name))
+        }
+        val transfer = RecordingDownloadTransfer(active = setOf("$FILE|$VERSION"))
+        val engine = engine(dao, transfer = transfer)
+
+        engine.resumeInterrupted()
+
+        assertTrue(transfer.created.isEmpty())
+        assertTrue(transfer.resumedWithData.isEmpty()) // live task carries it — no double-start
+    }
+
+    @Test
+    fun `onBytesLanded clears the resume-data blob on COMPLETED`() = runTest(dispatcher) {
+        val dao = InMemoryDownloadDao().apply {
+            upsert(urlQueuedRow(FILE, VERSION).copy(state = DownloadState.DOWNLOADING.name, wrappedDek = "dek"))
+        }
+        val transfer = RecordingDownloadTransfer()
+        val engine = engine(dao, transfer = transfer, cache = UrlDownloadCacheStore(partial = 100L))
+
+        engine.onBytesLanded(FILE, VERSION)
+        advanceUntilIdle()
+
+        assertEquals(listOf(FILE), transfer.clearedResumeData) // CRIT-001 — no stale blob left behind
+    }
+
+    @Test
+    fun `non-recoverable error clears the resume-data blob`() = runTest(dispatcher) {
+        val dao = InMemoryDownloadDao().apply {
+            upsert(urlQueuedRow(FILE, VERSION).copy(state = DownloadState.DOWNLOADING.name))
+        }
+        val transfer = RecordingDownloadTransfer()
+        val engine = engine(dao, transfer = transfer)
+
+        engine.onTransferError(FILE, recoverable = false, reason = "HTTP_403")
+        advanceUntilIdle()
+
+        assertEquals(listOf(FILE), transfer.clearedResumeData)
+    }
+
+    @Test
+    fun `concurrent resumeInterrupted calls do not double-start the same row`() = runTest(dispatcher) {
+        val dao = InMemoryDownloadDao().apply {
+            upsert(urlQueuedRow(FILE, VERSION).copy(state = DownloadState.DOWNLOADING.name))
+        }
+        // First scan resets DOWNLOADING->QUEUED then fresh-starts; the serialising resumeScanMutex
+        // (CRIT-002) means the second scan runs AFTER and sees the row already re-driven (now started).
+        val transfer = RecordingDownloadTransfer()
+        val engine = engine(dao, transfer = transfer)
+
+        engine.resumeInterrupted()
+        engine.resumeInterrupted()
+
+        assertEquals(1, transfer.created.size) // exactly one restart, not two
+    }
+
+    @Test
+    fun `onProgress persists a first update then throttles a tiny delta`() = runTest(dispatcher) {
+        val dao = InMemoryDownloadDao().apply {
+            upsert(urlQueuedRow(FILE, VERSION).copy(state = DownloadState.DOWNLOADING.name, totalBytes = 100_000_000L))
+        }
+        val engine = engine(dao)
+        val key = "$FILE|$VERSION"
+
+        engine.onProgress(key, written = 8_000_000L, total = 100_000_000L) // > 4 MiB delta from 0 → persists
+        advanceUntilIdle()
+        assertEquals(8_000_000L, dao.byFileId(FILE)!!.bytesDownloaded)
+
+        engine.onProgress(key, written = 8_100_000L, total = 100_000_000L) // < 4 MiB delta → throttled
+        advanceUntilIdle()
+        assertEquals(8_000_000L, dao.byFileId(FILE)!!.bytesDownloaded) // unchanged
+
+        engine.onProgress(key, written = 5_000_000L, total = 100_000_000L) // backward → ignored
+        advanceUntilIdle()
+        assertEquals(8_000_000L, dao.byFileId(FILE)!!.bytesDownloaded) // never backward
+    }
 
     private companion object {
         const val FILE = "11111111-1111-1111-1111-111111111111"

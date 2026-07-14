@@ -42,6 +42,12 @@ internal class IosDownloadEngine(
     private val locks = mutableMapOf<String, Mutex>()
     private val locksGuard = Mutex()
 
+    // Serialises the resume scan so two concurrent invocations can't double-start a row (CRIT-002).
+    private val resumeScanMutex = Mutex()
+
+    // In-memory last-reported byte cursor per fileId for the progress throttle (WARN-006).
+    private val lastReportedBytes = mutableMapOf<String, Long>()
+
     /**
      * Start the background download of [fileId]'s [versionId]. Resolves the presigned S3 URL in the
      * FOREGROUND (bearer live), persists a DOWNLOADING row with wrappedDek + total (so a relaunch
@@ -85,6 +91,26 @@ internal class IosDownloadEngine(
         logger.info(tag = TAG, message = "started background download task=$taskId for $fileId")
     }
 
+    /**
+     * Live progress → durable `bytesDownloaded` for the Sync feed bar. Throttled to a
+     * [PROGRESS_UPDATE_BYTES] delta (mirrors Android/ADR-029) via an in-memory last-reported cursor,
+     * so most `didWriteData` callbacks don't launch a DB write; and monotonic — an out-of-order
+     * smaller `written` never overwrites a larger persisted value (WARN-006, no backward jump).
+     */
+    fun onProgress(key: String, written: Long, total: Long) {
+        if (total <= 0L) return
+        val fileId = key.substringBefore('|')
+        val last = lastReportedBytes[fileId] ?: 0L
+        if (written <= last) return // never backward
+        if (written - last < PROGRESS_UPDATE_BYTES && written < total) return // throttle (always take the final)
+        lastReportedBytes[fileId] = written
+        applicationScope.launch(dispatchers.io) {
+            val row = downloadDao.byFileId(fileId) ?: return@launch
+            if (row.state != DownloadState.DOWNLOADING.name || written <= row.bytesDownloaded) return@launch
+            downloadDao.upsert(row.copy(bytesDownloaded = written.coerceAtMost(total), totalBytes = total))
+        }
+    }
+
     /** Download finished — the delegate already moved the temp into `.part`; promote → `.bin` and
      *  settle COMPLETED (dek persisted at enqueue; plaintext is produced lazily on access). */
     fun onBytesLanded(fileId: String, versionId: String) {
@@ -118,6 +144,8 @@ internal class IosDownloadEngine(
                         partialPath = null,
                     ),
                 )
+                urlSession.clearResumeData(fileId) // done — drop any stale resume-data blob (CRIT-001)
+                lastReportedBytes.remove(fileId)
                 logger.info(tag = TAG, message = "download COMPLETED for $fileId ($envelopeSize bytes)")
             }
         }
@@ -136,17 +164,40 @@ internal class IosDownloadEngine(
         }
     }
 
-    /** Start QUEUED rows a background wake found un-started (enqueued while backgrounded). QUEUED
-     *  only — a QUEUED row has no live task, so no double-start. DOWNLOADING recovery = follow-up PR. */
-    suspend fun startQueued() = withContext(dispatchers.io) {
-        try {
-            downloadDao.observeAll().first()
-                .filter { it.state == DownloadState.QUEUED.name }
-                .forEach { enqueueDownload(it.fileId, it.versionId) }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Throwable) {
-            logger.warn(tag = TAG, message = "startQueued scan threw", throwable = e)
+    /**
+     * Drive pending rows a background wake or a force-quit left un-finished (app-active + the
+     * download BGTask). Skips rows a live task still carries (activeKeys), then RESUMES-FROM-OFFSET
+     * via the persisted resume-data blob where one exists, else a fresh restart. A force-quit-
+     * orphaned DOWNLOADING row is reset to QUEUED first so the [enqueueDownload] in-flight guard
+     * (CRIT-001) lets the restart through.
+     *
+     * CRIT-002: the whole scan runs under [resumeScanMutex] so two concurrent invocations (rapid
+     * scenePhase flips, or scene + BGTask) can't both snapshot activeKeys before either creates its
+     * task and double-start the same row — the second waits, then sees the now-live tasks and skips.
+     */
+    suspend fun resumeInterrupted() = withContext(dispatchers.io) {
+        resumeScanMutex.withLock {
+            try {
+                val active = urlSession.activeKeys()
+                downloadDao.observeAll().first()
+                    .filter { it.state == DownloadState.DOWNLOADING.name || it.state == DownloadState.QUEUED.name }
+                    .filter { DownloadTransfer.key(it.fileId, it.versionId) !in active }
+                    .forEach { row ->
+                        val resumedId = urlSession.resumeWithData(row.fileId, row.versionId)
+                        if (resumedId != DownloadTransfer.NO_TASK) {
+                            urlSession.resume(resumedId) // continue at the byte offset
+                        } else {
+                            if (row.state == DownloadState.DOWNLOADING.name) {
+                                downloadDao.upsert(row.copy(state = DownloadState.QUEUED.name)) // let the guard re-drive
+                            }
+                            enqueueDownload(row.fileId, row.versionId) // no blob → fresh restart
+                        }
+                    }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                logger.warn(tag = TAG, message = "resume scan threw", throwable = e)
+            }
         }
     }
 
@@ -156,6 +207,8 @@ internal class IosDownloadEngine(
 
     private suspend fun markFailed(row: DownloadEntity, reason: String) {
         cacheStore.deletePartial(row.fileId, row.versionId)
+        urlSession.clearResumeData(row.fileId) // CRIT-001 — no stale blob survives a terminal failure
+        lastReportedBytes.remove(row.fileId)
         downloadDao.upsert(
             row.copy(
                 state = DownloadState.FAILED.name,
@@ -176,6 +229,9 @@ internal class IosDownloadEngine(
 
         /** Free-space headroom beyond the download's own size (matches DownloadRepositoryImpl). */
         const val DISK_HEADROOM_BYTES = 50L * 1024 * 1024
+
+        /** Progress DB-write throttle — one row update per ~4 MiB (matches DownloadRepositoryImpl / ADR-029). */
+        const val PROGRESS_UPDATE_BYTES = 4L * 1024 * 1024
 
         /** Plaintext byte count from the envelope size — same formula as DownloadRepositoryImpl. */
         fun plaintextSizeFromEnvelope(envelopeSize: Long): Long {

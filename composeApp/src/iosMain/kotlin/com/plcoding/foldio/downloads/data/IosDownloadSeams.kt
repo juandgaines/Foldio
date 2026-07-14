@@ -12,8 +12,23 @@ internal interface DownloadTransfer {
      *  (or [NO_TASK]). The task carries `fileId|versionId` in its `taskDescription`. */
     suspend fun createDownload(url: String, fileId: String, versionId: String): Long
 
-    /** Start a task previously created by [createDownload]. */
+    /** Start a task previously created by [createDownload] (or [resumeWithData]). */
     suspend fun resume(taskId: Long)
+
+    /**
+     * Recreate a task from the persisted URLSession resume-data blob for [fileId] (captured on an
+     * interrupted `didCompleteWithError`) so it continues at the byte offset instead of restarting.
+     * Returns the new task id (carrying `fileId|versionId`) WITHOUT starting it, or [NO_TASK] if no
+     * usable blob exists — the caller then falls back to [createDownload].
+     */
+    suspend fun resumeWithData(fileId: String, versionId: String): Long
+
+    /** Delete the persisted resume-data blob for [fileId] (on COMPLETED / FAILED / cancel / evict). */
+    suspend fun clearResumeData(fileId: String)
+
+    /** `fileId|versionId` keys of every in-flight task (from `getAllTasksWithCompletionHandler`), so
+     *  the resume scan skips rows a live task still carries (no double-start). */
+    suspend fun activeKeys(): Set<String>
 
     /** Cancel any in-flight task carrying [fileId], or all of them (logout). Best-effort. */
     suspend fun cancel(fileId: String)

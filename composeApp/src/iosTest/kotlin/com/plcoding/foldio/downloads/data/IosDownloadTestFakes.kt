@@ -20,19 +20,41 @@ import kotlin.time.Clock
 
 internal class RecordingDownloadTransfer(
     private val nextTaskId: Long = 7L,
+    var active: Set<String> = emptySet(),
+    // fileIds that have a persisted resume-data blob → resumeWithData returns a task id for them.
+    var resumeDataFor: Set<String> = emptySet(),
 ) : DownloadTransfer {
     val created = mutableListOf<CreatedTask>()
     val resumed = mutableListOf<Long>()
+    val resumedWithData = mutableListOf<String>()
+    val clearedResumeData = mutableListOf<String>()
     val cancelled = mutableListOf<String>()
     var cancelAllCount = 0
         private set
 
+    // Keys of tasks this fake has created/resumed — real getAllTasks would report them as in-flight,
+    // so activeKeys unions them with any injected [active] (models the CRIT-002 concurrent guard).
+    private val started = mutableSetOf<String>()
+
     override suspend fun createDownload(url: String, fileId: String, versionId: String): Long {
         created += CreatedTask(url, fileId, versionId)
+        started += DownloadTransfer.key(fileId, versionId)
         return nextTaskId
     }
 
     override suspend fun resume(taskId: Long) { resumed += taskId }
+
+    override suspend fun resumeWithData(fileId: String, versionId: String): Long =
+        if (fileId in resumeDataFor) {
+            resumedWithData += fileId
+            started += DownloadTransfer.key(fileId, versionId)
+            nextTaskId
+        } else {
+            DownloadTransfer.NO_TASK
+        }
+
+    override suspend fun clearResumeData(fileId: String) { clearedResumeData += fileId }
+    override suspend fun activeKeys(): Set<String> = active + started
     override suspend fun cancel(fileId: String) { cancelled += fileId }
     override suspend fun cancelAll() { cancelAllCount++ }
 
