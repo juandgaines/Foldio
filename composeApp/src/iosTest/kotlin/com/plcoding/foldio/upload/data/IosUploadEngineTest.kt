@@ -32,7 +32,7 @@ class IosUploadEngineTest {
         temp: FakeTempCipherStore,
         transfer: RecordingUploadTransfer = RecordingUploadTransfer(),
         repo: FakeUploadRepository = FakeUploadRepository(),
-        token: String? = "live-token",
+        factory: StubChunkRequestFactory = StubChunkRequestFactory(),
         wifiAllowed: Boolean = true,
     ) = IosUploadEngine(
         pendingUploadDao = dao,
@@ -40,9 +40,7 @@ class IosUploadEngineTest {
         uploadRepository = repo,
         unwrapWorkerKey = { MasterKey(ByteArray(32)) },
         uploadTransfer = transfer,
-        getAccessToken = { token },
-        apiKeyProvider = FakeApiKeyProvider(),
-        deviceIdProvider = FakeDeviceIdProvider(),
+        chunkRequestFactory = factory,
         isSyncAllowed = { wifiAllowed },
         applicationScope = CoroutineScope(dispatcher),
         dispatchers = TestDispatcherProvider(dispatcher),
@@ -119,10 +117,36 @@ class IosUploadEngineTest {
         val dao = InMemoryPendingUploadDao(); val temp = FakeTempCipherStore()
         val transfer = RecordingUploadTransfer()
         val id = seed(dao, temp, chunkCount = 2)
-        engine(dao, temp, transfer = transfer, token = null).enqueueUpload(id)
+        engine(dao, temp, transfer = transfer, factory = StubChunkRequestFactory(token = null)).enqueueUpload(id)
 
         assertTrue(transfer.created.isEmpty())
         assertEquals(-1, dao.rows[id]!!.lastSuccessfulChunk)
+    }
+
+    @Test
+    fun `resume re-enqueues from lastSuccessfulChunk plus one after refreshing the token`() = runTest(dispatcher) {
+        val dao = InMemoryPendingUploadDao(); val temp = FakeTempCipherStore()
+        val transfer = RecordingUploadTransfer(); val factory = StubChunkRequestFactory()
+        val id = seed(dao, temp, chunkCount = 5, lastOk = 1) // server accepted 0,1 → resume at 2
+        engine(dao, temp, transfer = transfer, factory = factory).resumeInterrupted()
+
+        assertEquals(1, factory.refreshCount) // §2.5 foreground token refresh first
+        assertEquals(listOf(2), transfer.created.map { it.chunkIndex })
+    }
+
+    @Test
+    fun `foreground resume after a 401 refreshes the token and re-sends the same chunk`() = runTest(dispatcher) {
+        val dao = InMemoryPendingUploadDao(); val temp = FakeTempCipherStore()
+        val transfer = RecordingUploadTransfer(); val factory = StubChunkRequestFactory()
+        val id = seed(dao, temp, chunkCount = 3)
+        val engine = engine(dao, temp, transfer = transfer, factory = factory)
+
+        engine.enqueueUpload(id)
+        engine.onChunkCompleted(id, 0, httpStatus = 401)
+        engine.resumeInterrupted() // next foreground pass
+
+        assertEquals(1, factory.refreshCount)
+        assertEquals(listOf(0, 0), transfer.created.map { it.chunkIndex }) // re-sent chunk 0
     }
 
     @Test
