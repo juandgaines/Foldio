@@ -1,5 +1,6 @@
 package com.plcoding.foldio.downloads.data
 
+import com.plcoding.foldio.core.data.transfer.TransferNotifier
 import com.plcoding.foldio.core.database.DownloadDao
 import com.plcoding.foldio.core.database.DownloadEntity
 import com.plcoding.foldio.core.domain.DiskSpaceProbe
@@ -32,6 +33,8 @@ internal class IosDownloadEngine(
     private val apiService: DownloadApiService,
     private val diskSpaceProbe: DiskSpaceProbe,
     private val urlSession: DownloadTransfer,
+    // Terminal OS notification for a suspended-then-completed download (foreground-suppressed).
+    private val notifier: TransferNotifier,
     private val applicationScope: CoroutineScope,
     private val dispatchers: DispatcherProvider,
     private val logger: FoldioLogger,
@@ -106,6 +109,11 @@ internal class IosDownloadEngine(
         lastReportedBytes[fileId] = written
         applicationScope.launch(dispatchers.io) {
             val row = downloadDao.byFileId(fileId) ?: return@launch
+            // Reflect live progress into the BGContinuedProcessingTask pill's cold-readable signal
+            // (observer-only — the bytes are carried by nsurlsessiond, not by the pill).
+            if (row.state == DownloadState.DOWNLOADING.name) {
+                IosDownloadRunningProgressBus.emit(fileId, row.displayName, written.toFloat() / total.toFloat())
+            }
             if (row.state != DownloadState.DOWNLOADING.name || written <= row.bytesDownloaded) return@launch
             downloadDao.upsert(row.copy(bytesDownloaded = written.coerceAtMost(total), totalBytes = total))
         }
@@ -146,7 +154,11 @@ internal class IosDownloadEngine(
                 )
                 urlSession.clearResumeData(fileId) // done — drop any stale resume-data blob (CRIT-001)
                 lastReportedBytes.remove(fileId)
+                IosDownloadRunningProgressBus.clear(fileId) // settle the pill's active signal
+
                 logger.info(tag = TAG, message = "download COMPLETED for $fileId ($envelopeSize bytes)")
+                // Terminal OS banner for a suspended-then-completed download; suppressed when foreground.
+                notifier.notifyDownloadComplete(row.displayName)
             }
         }
     }
@@ -209,6 +221,7 @@ internal class IosDownloadEngine(
         cacheStore.deletePartial(row.fileId, row.versionId)
         urlSession.clearResumeData(row.fileId) // CRIT-001 — no stale blob survives a terminal failure
         lastReportedBytes.remove(row.fileId)
+        IosDownloadRunningProgressBus.clear(row.fileId) // settle the pill's active signal
         downloadDao.upsert(
             row.copy(
                 state = DownloadState.FAILED.name,
@@ -218,6 +231,7 @@ internal class IosDownloadEngine(
             ),
         )
         logger.warn(tag = TAG, message = "download FAILED ($reason) for ${row.fileId}")
+        notifier.notifyDownloadFailed(row.displayName)
     }
 
     private suspend fun lockFor(fileId: String): Mutex = locksGuard.withLock {

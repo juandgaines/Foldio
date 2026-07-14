@@ -1,5 +1,6 @@
 package com.plcoding.foldio.downloads.data
 
+import com.plcoding.foldio.core.data.transfer.NoOpTransferNotifier
 import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.Result
 import com.plcoding.foldio.core.logging.NoOpFoldioLogger
@@ -37,6 +38,7 @@ class IosDownloadEngineTest {
         apiService = api,
         diskSpaceProbe = disk,
         urlSession = transfer,
+        notifier = NoOpTransferNotifier,
         applicationScope = CoroutineScope(dispatcher),
         dispatchers = TestDispatcherProvider(dispatcher),
         logger = NoOpFoldioLogger,

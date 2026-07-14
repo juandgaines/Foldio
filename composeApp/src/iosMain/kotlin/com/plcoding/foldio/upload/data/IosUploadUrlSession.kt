@@ -107,7 +107,11 @@ internal class IosUploadUrlSession(
         }
 
         override fun URLSessionDidFinishEventsForBackgroundURLSession(session: NSURLSession) {
-            completionStash.finishEvents()
+            // Route through the engine so the completion handler (which lets iOS re-suspend) is released
+            // ONLY once any in-flight chunk-N+1 handoff has resumed; falls back to immediate release if the
+            // graph isn't up (cold relaunch — nothing pending anyway).
+            val e = engine
+            if (e != null) e.onBackgroundEventsFinished { completionStash.finishEvents() } else completionStash.finishEvents()
         }
 
         private fun splitKey(key: String): Pair<String, Int>? {

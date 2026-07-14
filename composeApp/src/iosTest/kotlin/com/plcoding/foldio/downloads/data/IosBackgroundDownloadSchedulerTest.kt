@@ -1,5 +1,6 @@
 package com.plcoding.foldio.downloads.data
 
+import com.plcoding.foldio.core.data.transfer.NoOpTransferNotifier
 import com.plcoding.foldio.core.logging.NoOpFoldioLogger
 import com.plcoding.foldio.core.test.TestDispatcherProvider
 import kotlinx.coroutines.CoroutineScope
@@ -37,6 +38,7 @@ class IosBackgroundDownloadSchedulerTest {
             apiService = StubDownloadApi(),
             diskSpaceProbe = UrlDiskSpaceProbe(),
             urlSession = transfer,
+            notifier = NoOpTransferNotifier,
             applicationScope = CoroutineScope(dispatcher),
             dispatchers = dispatchers,
             logger = NoOpFoldioLogger,
