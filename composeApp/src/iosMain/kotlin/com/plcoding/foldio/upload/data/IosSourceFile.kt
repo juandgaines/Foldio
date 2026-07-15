@@ -101,7 +101,7 @@ internal fun interface CoordinatedRead {
     operator fun invoke(url: NSURL, options: ULong, accessor: (NSURL?) -> Unit): String?
 }
 
-@OptIn(ExperimentalForeignApi::class)
+@OptIn(ExperimentalForeignApi::class, BetaInteropApi::class)
 private fun coordinateReadWithFileCoordinator(
     url: NSURL,
     options: ULong,
@@ -142,10 +142,12 @@ private fun coordinateReadWithFileCoordinator(
  * after the block returns." We open the handle inside the block; the open
  * descriptor keeps the snapshot's bytes alive until [IosSourceFile.close].
  *
- * Consequently the security-scoped lease lives only for the duration of this
- * call — the sandbox is checked at open time, not per read — so no lease is
- * held across the encryption pass and a 50-file batch cannot exhaust the
- * system's limited scoped-URL slots.
+ * The lease therefore only has to span this call: the sandbox gates
+ * path-resolution (`open`), not reads against an fd already held — the same
+ * property Apple's own unlink-after-the-block guarantee depends on, and
+ * `.forUploading` hands back a local snapshot, so the fd is never a
+ * provider-backed handle. No lease spans the encryption pass, so a 50-file
+ * batch cannot exhaust the system's limited scoped-URL slots.
  */
 @OptIn(ExperimentalForeignApi::class, BetaInteropApi::class)
 internal class IosSourceFileFactory(

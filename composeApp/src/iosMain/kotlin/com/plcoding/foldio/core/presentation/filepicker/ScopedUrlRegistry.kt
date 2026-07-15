@@ -15,26 +15,36 @@ import platform.Foundation.NSURL
  * a `content://` URI there), so iOS stores an opaque token and keeps the
  * scope-carrying object here.
  *
- * Entries are deliberately NOT consumed on [resolve]: the name-collision
- * dialog re-runs `performUpload` with the same `PickedFile` for Keep both /
- * Replace, and quota-recovery retries do the same, so one pick can be opened
- * several times. The map is bounded to [MAX_ENTRIES] and evicts oldest-first
- * instead, which caps memory without breaking those retry paths.
+ * ### Lifetime: every entry lives until the session is cleared
  *
- * This registry holds objects, never leases — `startAccessingSecurityScopedResource`
- * is taken and released inside `IosSourceFileFactory.create`, so a stale entry
- * costs one retained `NSURL`, not one of the system's limited scoped-URL slots.
+ * Entries are dropped only by [clear], wired to logout via
+ * [PickedUrlSessionCleanup]. Two things this deliberately does NOT do:
  *
- * Not durable: a token is meaningless after a process restart. Persisting the
+ * - **No consume-on-[resolve].** The name-collision dialog re-runs
+ *   `performUpload` with the same `PickedFile` for Keep both / Replace, and
+ *   quota recovery retries the same attempt, so one pick can be opened
+ *   several times.
+ * - **No count-based eviction.** A cap cannot distinguish a token the
+ *   ViewModel still holds (`pendingCollision`, `lastUploadAttempt`) from a
+ *   dead one, so evicting oldest-first silently discards a live pick and the
+ *   user's Keep-both/Replace choice fails as a generic upload error. Only the
+ *   ViewModel knows that liveness, so retaining for the session is the safe
+ *   approximation available to iosMain.
+ *
+ * Retention costs one `NSURL` per pick — the registry holds objects, never
+ * leases nor file data — and every pick is a trip through the system picker,
+ * so a long session costs single-digit KB. Cheaper than a wrong answer.
+ *
+ * Not durable: a token is meaningless after a process restart. Persisting a
  * pick across process death needs a security-scoped bookmark (tracked for the
- * resume-interrupted-encryption work).
+ * resume-interrupted-encryption work, which also owns the actionable
+ * "pick it again" error for an unresolvable reference).
  */
 @OptIn(ExperimentalForeignApi::class)
 internal class ScopedUrlRegistry {
 
     private val lock = NSLock()
-    // Insertion-ordered so eviction is oldest-first; LinkedHashMap by default.
-    private val entries = LinkedHashMap<String, NSURL>()
+    private val entries = mutableMapOf<String, NSURL>()
     private var counter: Long = 0
 
     /** Registers [url] and returns the opaque token to put in `PickedFile.reference`. */
@@ -43,17 +53,13 @@ internal class ScopedUrlRegistry {
         try {
             val token = "$TOKEN_PREFIX${counter++}"
             entries[token] = url
-            while (entries.size > MAX_ENTRIES) {
-                val oldest = entries.keys.first()
-                entries.remove(oldest)
-            }
             return token
         } finally {
             lock.unlock()
         }
     }
 
-    /** Returns the scope-carrying [NSURL] for [token], or null if unknown/evicted. */
+    /** Returns the scope-carrying [NSURL] for [token], or null if unknown. */
     fun resolve(token: String): NSURL? {
         lock.lock()
         try {
@@ -63,7 +69,7 @@ internal class ScopedUrlRegistry {
         }
     }
 
-    /** Test seam / logout hygiene: drops every registered URL. */
+    /** Drops every registered URL. Wired to logout via [PickedUrlSessionCleanup]. */
     fun clear() {
         lock.lock()
         try {
@@ -86,13 +92,14 @@ internal class ScopedUrlRegistry {
         private const val TOKEN_PREFIX = "foldio-picked-url:"
 
         /**
-         * Two full [MAX_BATCH_FILES] batches. Generous enough that a pending
-         * collision dialog can never lose its URL to eviction in practice,
-         * small enough to bound an abandoned-pick leak.
+         * The picker delegates are ObjC callbacks constructed outside any Koin
+         * scope, and must reach the same registry the Koin-wired
+         * `IosSourceFileFactory` reads — hence a process-wide singleton, which
+         * `PlatformModule.ios.kt` hands back rather than building its own.
+         * (`koinInject` in the picker composable, passing the instance down to
+         * the delegate, would work too; left as a follow-up rather than DI
+         * churn inside a bug fix.)
          */
-        internal const val MAX_ENTRIES = MAX_BATCH_FILES * 2
-
-        /** Shared instance used by the picker composables and the Koin binding. */
         val shared = ScopedUrlRegistry()
     }
 }

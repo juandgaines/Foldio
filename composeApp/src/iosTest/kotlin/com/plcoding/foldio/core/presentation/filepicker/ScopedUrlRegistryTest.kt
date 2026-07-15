@@ -1,10 +1,12 @@
 package com.plcoding.foldio.core.presentation.filepicker
 
 import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.coroutines.test.runTest
 import platform.Foundation.NSURL
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
@@ -75,23 +77,29 @@ class ScopedUrlRegistryTest {
     }
 
     @Test
-    fun registry_is_bounded_and_evicts_oldest_first() {
+    fun a_token_survives_an_unbounded_number_of_later_registrations() {
+        // The registry must NOT evict by count. Eviction is oldest-first, so a
+        // cap of N is defeated by N+1 further picks — and the evicted token is
+        // typically the one whose collision dialog is still open, turning the
+        // user's Keep-both/Replace choice into a generic upload failure. There
+        // is no count at which that stops being reachable, so there is no count.
         val registry = ScopedUrlRegistry()
-        val tokens = (0 until ScopedUrlRegistry.MAX_ENTRIES + 5).map { i ->
-            registry.register(NSURL.fileURLWithPath("/tmp/foldio-bound-$i.bin"))
+        val first = registry.register(NSURL.fileURLWithPath("/tmp/foldio-first.bin"))
+
+        // Far more than any plausible cap, incl. several full 50-file batches.
+        repeat(MAX_BATCH_FILES * 20) { i ->
+            registry.register(NSURL.fileURLWithPath("/tmp/foldio-later-$i.bin"))
         }
 
-        assertEquals(ScopedUrlRegistry.MAX_ENTRIES, registry.size())
-        // The 5 oldest are gone...
-        repeat(5) { i -> assertNull(registry.resolve(tokens[i])) }
-        // ...and everything newer survived.
-        assertTrue(tokens.drop(5).all { registry.resolve(it) != null })
+        assertNotNull(
+            registry.resolve(first),
+            "the oldest pick must still resolve — its collision dialog may still be open",
+        )
+        assertEquals(MAX_BATCH_FILES * 20 + 1, registry.size())
     }
 
     @Test
-    fun a_full_max_batch_pick_never_evicts_itself() {
-        // MAX_ENTRIES is sized so a full 50-file batch stays resolvable while
-        // the user works through per-file collision dialogs.
+    fun a_full_max_batch_pick_stays_wholly_resolvable() {
         val registry = ScopedUrlRegistry()
         val tokens = (0 until MAX_BATCH_FILES).map { i ->
             registry.register(NSURL.fileURLWithPath("/tmp/foldio-batch-$i.bin"))
@@ -106,6 +114,19 @@ class ScopedUrlRegistryTest {
         val token = registry.register(NSURL.fileURLWithPath("/tmp/foldio-clear.bin"))
 
         registry.clear()
+
+        assertNull(registry.resolve(token))
+        assertEquals(0, registry.size())
+    }
+
+    @Test
+    fun session_cleanup_drops_picks_so_they_do_not_outlive_logout() = runTest {
+        // Registered URLs point into other apps' sandboxes; on a shared device
+        // the next account must not inherit the previous user's picks.
+        val registry = ScopedUrlRegistry()
+        val token = registry.register(NSURL.fileURLWithPath("/tmp/foldio-logout.bin"))
+
+        PickedUrlSessionCleanup(registry).onSessionCleared()
 
         assertNull(registry.resolve(token))
         assertEquals(0, registry.size())
