@@ -87,6 +87,10 @@ internal class IosExportEngine(
     private val decryptLocks = mutableMapOf<String, Mutex>()
     private val locksGuard = Mutex()
 
+    // Serialises the whole resume scan so two concurrent foreground scans (rapid scenePhase
+    // flips) can't both snapshot activeTaskIds before either restarts a row and double-start it.
+    private val resumeScanMutex = Mutex()
+
     // ─────────────────────── enqueue (foreground) ───────────────────────────
 
     /**
@@ -320,27 +324,43 @@ internal class IosExportEngine(
      * Called on app-active (foreground) to finish exports the background
      * relaunch couldn't:
      *  - AWAITING_DECRYPT → finish the decrypt + write now (full CPU budget).
-     *  - AWAITING_BYTES   → the transfer was interrupted by a force-quit/restart
-     *    (background URLSession does NOT survive a user kill); re-start the
-     *    download task with a fresh presigned URL.
-     * Also prunes terminal rows so the table stays small.
+     *  - AWAITING_BYTES   → only re-enqueue if the background task is GONE
+     *    (force-quit/restart kills nsurlsessiond). A normally-backgrounded
+     *    export is also AWAITING_BYTES but its task is still live (in
+     *    [activeTaskIds]) and finishing on its own — restarting it (#298 bug)
+     *    would download from scratch on every foreground return, so SKIP it.
+     * The whole scan runs under [resumeScanMutex] so overlapping foreground
+     * scans can't both snapshot the active set and double-start a row. Also
+     * prunes terminal rows so the table stays small.
      */
     suspend fun resumeInterrupted() = withContext(dispatchers.io) {
-        try {
-            exportJobDao.deleteTerminal()
-            val pending = exportJobDao.pending()
-            if (pending.isEmpty()) return@withContext
-            logger.info(tag = TAG, message = "export resume: ${pending.size} pending row(s)")
-            for (row in pending) {
-                when (row.state) {
-                    ExportJobState.AWAITING_DECRYPT.name -> decryptAndFinish(row.jobId)
-                    ExportJobState.AWAITING_BYTES.name -> reEnqueueBytes(row)
+        resumeScanMutex.withLock {
+            try {
+                exportJobDao.deleteTerminal()
+                val pending = exportJobDao.pending()
+                if (pending.isEmpty()) return@withLock
+                val active = urlSession.activeTaskIds()
+                logger.info(tag = TAG, message = "export resume: ${pending.size} pending row(s)")
+                for (row in pending) {
+                    when (row.state) {
+                        ExportJobState.AWAITING_DECRYPT.name -> decryptAndFinish(row.jobId)
+                        ExportJobState.AWAITING_BYTES.name ->
+                            if (row.urlSessionTaskId in active) {
+                                logger.info(
+                                    tag = TAG,
+                                    message = "export resume ${row.jobId}: task=${row.urlSessionTaskId} " +
+                                        "still live — leaving it to finish (no restart)",
+                                )
+                            } else {
+                                reEnqueueBytes(row)
+                            }
+                    }
                 }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                logger.warn(tag = TAG, message = "export resume scan threw", throwable = e)
             }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Throwable) {
-            logger.warn(tag = TAG, message = "export resume scan threw", throwable = e)
         }
     }
 

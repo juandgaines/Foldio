@@ -155,6 +155,60 @@ class IosExportEngineTest {
         assertEquals(1, transfer.startedUrls.size)
     }
 
+    @Test
+    fun resume_skips_AWAITING_BYTES_row_whose_task_is_still_live() = runTest {
+        // A normally-backgrounded export: AWAITING_BYTES with a task nsurlsessiond is still
+        // running. Foreground return must NOT restart it (the #298 regression).
+        val dao = FakeExportJobDao()
+        dao.upsert(
+            ExportJobEntity(
+                jobId = "live", fileId = "f", versionId = "v", displayName = "d.txt",
+                mimeType = "text/plain", wrappedDek = "dek", urlSessionTaskId = 77L,
+                cipherPath = null, state = ExportJobState.AWAITING_BYTES.name,
+                createdAt = 1L, errorReason = null,
+            ),
+        )
+        val transfer = RecordingTransfer(nextTaskId = 88L, active = setOf(77L))
+        val engine = engine(
+            exportJobDao = dao,
+            apiService = StubApi(urlResult = Result.Success(urlInfo("fresh-dek"))),
+            transfer = transfer,
+        )
+
+        engine.resumeInterrupted()
+
+        // No new download started; the row is left untouched to finish on its own.
+        assertTrue(transfer.startedUrls.isEmpty())
+        val row = dao.byJobId("live")!!
+        assertEquals(77L, row.urlSessionTaskId)
+        assertEquals("dek", row.wrappedDek)
+    }
+
+    @Test
+    fun resume_reEnqueues_AWAITING_BYTES_row_whose_task_is_gone() = runTest {
+        // Force-quit killed nsurlsessiond → the task is NOT in the active set → restart it.
+        val dao = FakeExportJobDao()
+        dao.upsert(
+            ExportJobEntity(
+                jobId = "dead", fileId = "f", versionId = "v", displayName = "d.txt",
+                mimeType = "text/plain", wrappedDek = "old-dek", urlSessionTaskId = 77L,
+                cipherPath = null, state = ExportJobState.AWAITING_BYTES.name,
+                createdAt = 1L, errorReason = null,
+            ),
+        )
+        val transfer = RecordingTransfer(nextTaskId = 88L, active = emptySet())
+        val engine = engine(
+            exportJobDao = dao,
+            apiService = StubApi(urlResult = Result.Success(urlInfo("fresh-dek"))),
+            transfer = transfer,
+        )
+
+        engine.resumeInterrupted()
+
+        assertEquals(1, transfer.startedUrls.size)
+        assertEquals(88L, dao.byJobId("dead")!!.urlSessionTaskId)
+    }
+
     // ─── fakes + helpers ─────────────────────────────────────────────────────
 
     private fun engine(
@@ -222,13 +276,17 @@ class IosExportEngineTest {
             Result.Failure(DataError.Remote.UNKNOWN)
     }
 
-    private class RecordingTransfer(private val nextTaskId: Long = 1L) : ExportTransfer {
+    private class RecordingTransfer(
+        private val nextTaskId: Long = 1L,
+        private val active: Set<Long> = emptySet(),
+    ) : ExportTransfer {
         val startedUrls = mutableListOf<String>()
         override suspend fun createDownload(url: String): Long {
             startedUrls += url
             return nextTaskId
         }
         override suspend fun resume(taskId: Long) {}
+        override suspend fun activeTaskIds(): Set<Long> = active
     }
 
     private class RecordingSink(private val nextResult: String? = "/Documents/Downloads/doc.txt") : ExportPlaintextSink {

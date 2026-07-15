@@ -15,9 +15,13 @@ import platform.Foundation.NSURLSessionDelegateProtocol
 import platform.Foundation.NSURLSessionDownloadDelegateProtocol
 import platform.Foundation.NSURLSessionDownloadTask
 import platform.Foundation.NSURLSessionTask
+import platform.Foundation.NSURLSessionTaskStateCanceling
+import platform.Foundation.NSURLSessionTaskStateCompleted
 import platform.Foundation.NSUUID
 import platform.darwin.NSObject
 import org.koin.mp.KoinPlatformTools
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlin.coroutines.resume
 
 private const val DELEGATE_TAG = "ExportUrlSession"
 
@@ -42,6 +46,21 @@ internal class IosExportUrlSession(
         val id = task.taskIdentifier.toLong()
         stashPendingTask(id, task)
         return id
+    }
+
+    // Task ids of transfers still running out of process — a normally-backgrounded export keeps its
+    // nsurlsessiond task alive, so the foreground resume scan must NOT restart it (that's the #298 bug).
+    override suspend fun activeTaskIds(): Set<Long> = allTasks()
+        .filter { it.state != NSURLSessionTaskStateCompleted && it.state != NSURLSessionTaskStateCanceling }
+        .map { it.taskIdentifier.toLong() }
+        .toSet()
+
+    /** Bridges the callback-based `getAllTasksWithCompletionHandler` to a suspend result. */
+    private suspend fun allTasks(): List<NSURLSessionTask> = suspendCancellableCoroutine { cont ->
+        session.getAllTasksWithCompletionHandler { tasks ->
+            @Suppress("UNCHECKED_CAST")
+            cont.resume((tasks as? List<NSURLSessionTask>) ?: emptyList())
+        }
     }
 
     /**
