@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Nothing Foldio writes may leave the device. This makes that policy explicit
+  rather than relying on `android:allowBackup="false"` alone, which on API 31+
+  disables Google Drive backup but NOT device-to-device transfer.
+
+  That gap is not theoretical for this app. Everything under the internal root is
+  either ciphertext or the key material that unwraps it: the SQLCipher DB and its
+  passphrase, the Keystore-wrapped master key (ADR-011), staged upload/export
+  ciphertext, and the session DataStore. Transferring those bytes to another
+  device without their AndroidKeyStore aliases — which are hardware-bound and
+  never leave the original device — yields a payload that is at best
+  unrecoverable and at worst an offline attack surface for the copied ciphertext.
+  Re-login re-derives all of it from the server in seconds.
+
+  Both blocks list every domain rather than `root` alone, so a future store
+  landing in external or device-encrypted storage is excluded by default instead
+  of silently opting in. Keep them identical: any divergence means a byte that
+  can't be backed up can still be transferred.
+-->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="root" />
+        <exclude domain="file" />
+        <exclude domain="database" />
+        <exclude domain="sharedpref" />
+        <exclude domain="external" />
+        <exclude domain="device_root" />
+        <exclude domain="device_file" />
+        <exclude domain="device_database" />
+        <exclude domain="device_sharedpref" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="root" />
+        <exclude domain="file" />
+        <exclude domain="database" />
+        <exclude domain="sharedpref" />
+        <exclude domain="external" />
+        <exclude domain="device_root" />
+        <exclude domain="device_file" />
+        <exclude domain="device_database" />
+        <exclude domain="device_sharedpref" />
+    </device-transfer>
+</data-extraction-rules>

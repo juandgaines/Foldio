@@ -6,6 +6,8 @@ import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.EmptyResult
 import com.plcoding.foldio.core.domain.util.Result
 import com.plcoding.foldio.core.database.EditEnvelopeDao
+import com.plcoding.foldio.downloads.data.AndroidExportCipherStore
+import com.plcoding.foldio.externaledit.data.ExportCipherSweeper
 import com.plcoding.foldio.externaledit.domain.EditEnvelopeCacheStore
 import com.plcoding.foldio.externaledit.domain.EditTempCleaner
 import com.plcoding.foldio.settings.domain.CacheManager
@@ -21,8 +23,9 @@ import java.io.File
  * Android [CacheManager]. Clears the full transient-cache set that
  * [com.plcoding.foldio.core.data.AndroidDeviceStorageProvider] counts as the
  * "Foldio cache" bar (U5-FUNC-007): the ADR-026 warm edit-envelope cache + rows,
- * and the ADR-020 transient decrypted plaintext temp
- * (`noBackupFilesDir/edit_temp`, via [EditTempCleaner]).
+ * the ADR-020 transient decrypted plaintext temp (`noBackupFilesDir/edit_temp`,
+ * via [EditTempCleaner]), and orphaned export staging ciphertext (via
+ * [ExportCipherSweeper]).
  *
  * `cacheDir` (NOT `filesDir`) is deliberate and the inverse of
  * [com.plcoding.foldio.upload.data.AndroidFileTempCipherStore]: this content is
@@ -43,6 +46,7 @@ internal class AndroidCacheManager(
     private val editEnvelopeCacheStore: EditEnvelopeCacheStore,
     private val editEnvelopeDao: EditEnvelopeDao,
     private val editTempCleaner: EditTempCleaner,
+    private val exportCipherSweeper: ExportCipherSweeper,
     private val dispatchers: DispatcherProvider,
 ) : CacheManager {
 
@@ -80,29 +84,44 @@ internal class AndroidCacheManager(
             } catch (_: Exception) {
                 anyFailure = true
             }
-            sizeState.value = if (anyFailure) {
-                runCatching { readSize() }.getOrDefault(0L)
-            } else {
-                0L
+            // 3. Orphaned export staging ciphertext (filesDir/export_cipher).
+            //    Delegated to the sweeper so Clear cache uses the SAME live-export
+            //    guards as the boot sweep — a running export's staged bytes must
+            //    survive a Clear cache, or the export dies mid-flight.
+            try {
+                exportCipherSweeper.sweep()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                anyFailure = true
             }
+            // Re-measure rather than assume 0: export_cipher legitimately retains a
+            // live export's staged bytes, so a post-clear read is the only honest
+            // number. Reads 0 in the common case (nothing in flight).
+            sizeState.value = runCatching { readSize() }.getOrDefault(0L)
             if (anyFailure) Result.Failure(DataError.Local.UNKNOWN) else Result.Success(Unit)
         }
 
     /**
-     * Size of the FULL clearable set — the exact dirs [clearCache] removes and
+     * Size of the measured set — the dirs [clearCache] reaps and
      * [com.plcoding.foldio.core.data.AndroidDeviceStorageProvider] counts as
      * "Foldio cache". Each dir is best-effort.
+     *
+     * `export_cipher` is measured whole while a clear spares blobs owned by a
+     * live export, so the two agree except while an export is actually in flight
+     * — where reporting the bytes that really are on disk is the honest read.
      */
     private suspend fun readSize(): Long = withContext(dispatchers.io) {
-        clearableDirs().sumOf { dir ->
+        measuredDirs().sumOf { dir ->
             runCatching { dir.takeIf { it.exists() }?.sizeRecursively() ?: 0L }
                 .getOrDefault(0L)
         }
     }
 
-    private fun clearableDirs(): List<File> = listOf(
+    private fun measuredDirs(): List<File> = listOf(
         File(context.cacheDir, EDIT_ENVELOPE_CACHE_DIR),
         File(context.noBackupFilesDir, EDIT_TEMP_DIR),
+        File(context.filesDir, AndroidExportCipherStore.DIR_NAME),
     )
 
     private fun File.sizeRecursively(): Long =
@@ -110,7 +129,7 @@ internal class AndroidCacheManager(
 
     private companion object {
         // Kept in sync with AndroidEditEnvelopeCacheStore.DIR_NAME and
-        // EditTempStore.EDIT_TEMP_DIR — the same set clearCache() removes and
+        // EditTempStore.EDIT_TEMP_DIR — the same set clearCache() reaps and
         // AndroidDeviceStorageProvider sums (the figures must stay in lockstep).
         const val EDIT_ENVELOPE_CACHE_DIR = "edit_envelope_cache"
         const val EDIT_TEMP_DIR = "edit_temp"

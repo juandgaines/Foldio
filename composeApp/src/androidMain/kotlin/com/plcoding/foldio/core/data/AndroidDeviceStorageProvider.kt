@@ -9,6 +9,7 @@ import android.os.storage.StorageManager
 import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
 import com.plcoding.foldio.core.domain.storage.DeviceRawUsage
 import com.plcoding.foldio.core.domain.storage.DeviceStorageProvider
+import com.plcoding.foldio.downloads.data.AndroidExportCipherStore
 import kotlinx.coroutines.withContext
 import java.io.File
 
@@ -24,13 +25,16 @@ import java.io.File
  *   `Environment.getDataDirectory()` (internal storage) — same blocking
  *   `statvfs(2)` pattern as [AndroidDiskSpaceProbe]. `availableBytes` already
  *   discounts the reserved root quota.
- * - `appCacheBytes`: the EXACT set [com.plcoding.foldio.settings.data.AndroidCacheManager]
- *   clears — summed by directory walk, NOT `StorageStatsManager.cacheBytes`
+ * - `appCacheBytes`: the set [com.plcoding.foldio.settings.data.AndroidCacheManager]
+ *   reaps — summed by directory walk, NOT `StorageStatsManager.cacheBytes`
  *   (whose whole-app accounting includes `code_cache` and other OS cache that a
  *   "Clear cache" tap does not remove). Keeping these equal is the hard
  *   constraint (AC U2-FUNC-004 / U5-FUNC-007): after a clear, the bar segment
- *   must drop to ~0. Note `edit_temp` lives under `noBackupFilesDir`, a
- *   `filesDir` sibling, NOT under `cacheDir`.
+ *   must drop to ~0. Note `edit_temp` (`noBackupFilesDir`) and `export_cipher`
+ *   (`filesDir`) are `cacheDir` siblings, NOT under `cacheDir` — both are
+ *   deliberately durable but user-reclaimable, so they count as cache here.
+ *   `export_cipher` is measured whole while a clear spares blobs owned by a live
+ *   export; the two differ only while an export is in flight.
  * - `appDataBytes`: the OS's whole-app `dataBytes` (which already counts
  *   `filesDir`, the Room DB, and `noBackupFilesDir`) MINUS [appCacheBytes], so
  *   the foldio (non-cache) segment and the cache segment never double-count.
@@ -91,6 +95,7 @@ internal class AndroidDeviceStorageProvider(
         val dirs = listOf(
             File(context.cacheDir, EDIT_ENVELOPE_CACHE_DIR),
             File(context.noBackupFilesDir, EDIT_TEMP_DIR),
+            File(context.filesDir, AndroidExportCipherStore.DIR_NAME),
         )
         return dirs.sumOf { dir ->
             runCatching { dir.sizeRecursively() }.getOrDefault(0L)
