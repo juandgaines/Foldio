@@ -491,20 +491,8 @@ internal class IosExportEngine(
         }
     }
 
-    private fun ensureCipherDir(): String {
-        // ApplicationSupport, NOT Documents — Documents is surfaced to the Files
-        // app by this app's UIFileSharingEnabled, and durable (unlike Caches) so
-        // the ciphertext survives a force-quit between bytes-land and decrypt.
-        val dir = "${IosAppDirectories.appSupport()}/$CIPHER_DIR"
-        val manager = NSFileManager.defaultManager
-        if (!manager.fileExistsAtPath(dir)) {
-            manager.createDirectoryAtPath(dir, withIntermediateDirectories = true, attributes = null, error = null)
-        }
-        // Encrypted temp must not sync to iCloud (it's transient ciphertext).
-        NSURL.fileURLWithPath(dir)
-            .setResourceValue(true, forKey = "NSURLIsExcludedFromBackupKey", error = null)
-        return dir
-    }
+    /** Shared with [IosExportUrlSession] via the single definition — see [IosAppDirectories.exportCipher]. */
+    private fun ensureCipherDir(): String = IosAppDirectories.exportCipher()
 
     /** Delegates to the store's SHARED builder — a hand-rolled copy of the layout silently
      *  missed every cache hit when ADR-036 moved the dir out of Documents. */
@@ -555,12 +543,6 @@ internal class IosExportEngine(
 
     private companion object {
         const val TAG = "ExportEngine"
-
-        // Encrypted-temp dir under ApplicationSupport: not surfaced by the app's
-        // file sharing (unlike Documents) and durable (unlike Caches) so a
-        // force-quit between bytes-land and decrypt can't lose the ciphertext
-        // (feedback_persistent_temp_store_for_workers).
-        const val CIPHER_DIR = "export_cipher"
 
         // Cache-stage file-copy window. Bounds the cache-hit staging to one
         // window in RAM (the decrypt loop has its own per-wire-chunk bound).

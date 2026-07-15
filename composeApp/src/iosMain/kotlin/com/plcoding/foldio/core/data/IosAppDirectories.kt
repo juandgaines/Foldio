@@ -48,6 +48,18 @@ internal object IosAppDirectories {
     fun documents(): String = directoryPath(NSDocumentDirectory)
 
     /**
+     * `AppSupport/<bundle-id>/export_cipher/` — the #298 export's ciphertext temp, durable so it
+     * survives a force-quit between bytes-land and decrypt.
+     *
+     * Lives here rather than on `IosExportEngine` because it has TWO writers — the engine's
+     * cache-hit staging and `IosExportUrlSession`'s background-transfer landing — and the engine's
+     * companion is private, so the session hand-rolled its own copy of the path. That copy silently
+     * became a *sibling* directory the moment this root gained the bundle-id scope. One definition,
+     * both callers: divergence is now structurally impossible rather than comment-enforced.
+     */
+    fun exportCipher(): String = ensureBackupExcludedDir("${appSupport()}/$EXPORT_CIPHER_DIR")
+
+    /**
      * `Documents/Downloads/` — the ONE user-visible root, surfaced as "On My iPhone →
      * Foldio → Downloads". Exports are copies of cloud objects, so the directory is
      * backup-excluded even though it stays in `Documents`.
@@ -150,6 +162,7 @@ internal object IosAppDirectories {
     }
 
     const val DOWNLOADS_DIR = "Downloads"
+    const val EXPORT_CIPHER_DIR = "export_cipher"
 
     private const val PLAINTEXT_DIR = "external_edit_plaintext"
     private const val FALLBACK_BUNDLE_ID = "com.plcoding.foldio"
