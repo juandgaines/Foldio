@@ -20,8 +20,7 @@ import java.io.File
 /**
  * Android [CacheManager]. Clears the full transient-cache set that
  * [com.plcoding.foldio.core.data.AndroidDeviceStorageProvider] counts as the
- * "Foldio cache" bar (U5-FUNC-007): the evictable decrypt-on-access cache
- * (`context.cacheDir/$DIR_NAME`), the ADR-026 warm edit-envelope cache + rows,
+ * "Foldio cache" bar (U5-FUNC-007): the ADR-026 warm edit-envelope cache + rows,
  * and the ADR-020 transient decrypted plaintext temp
  * (`noBackupFilesDir/edit_temp`, via [EditTempCleaner]).
  *
@@ -36,13 +35,8 @@ import java.io.File
  *
  * [cacheSizeBytes] is backed by a [MutableStateFlow] that lazily snapshots the
  * on-disk size on first collection ([onStart]) and is re-snapshotted after each
- * [clearCache]. No filesystem watcher — decrypt writes aren't observed, so a
+ * [clearCache]. No filesystem watcher — cache writes aren't observed, so a
  * passive size row doesn't justify one.
- *
- * Note (R5.4): decrypt-on-access currently decrypts in memory. The cache
- * directory may therefore not exist yet — an absent directory reads as an empty
- * cache (size `0`, clear no-op). When a decrypt-to-disk cache lands, it must
- * write under this same directory for Clear Cache to reach it.
  */
 internal class AndroidCacheManager(
     private val context: Context,
@@ -65,15 +59,7 @@ internal class AndroidCacheManager(
     override suspend fun clearCache(): EmptyResult<DataError> =
         withContext(dispatchers.io + NonCancellable) {
             var anyFailure = false
-            // 1. Decrypt-on-access plaintext cache (existing; R5.4 / ADR-019).
-            try {
-                cacheDir().takeIf { it.exists() }?.deleteRecursively()
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                anyFailure = true
-            }
-            // 2. ADR-026 warm-cache (edit-envelope ciphertext + Room rows).
+            // 1. ADR-026 warm-cache (edit-envelope ciphertext + Room rows).
             //    The two sides commit together: file deletion is best-effort
             //    inside the store (NonCancellable); Row deleteAll mirrors.
             try {
@@ -84,7 +70,7 @@ internal class AndroidCacheManager(
             } catch (_: Exception) {
                 anyFailure = true
             }
-            // 3. ADR-020 transient decrypted plaintext temp (noBackupFilesDir/
+            // 2. ADR-020 transient decrypted plaintext temp (noBackupFilesDir/
             //    edit_temp). Counted by AndroidDeviceStorageProvider.appCacheBytes,
             //    so a clear must reach it too (U5-FUNC-007). Best-effort, never throws.
             try {
@@ -105,9 +91,7 @@ internal class AndroidCacheManager(
     /**
      * Size of the FULL clearable set — the exact dirs [clearCache] removes and
      * [com.plcoding.foldio.core.data.AndroidDeviceStorageProvider] counts as
-     * "Foldio cache". Previously this read only [DIR_NAME] (decrypt_cache), so
-     * the "Clear cache (X)" row stayed ~0 even after opening/editing files
-     * populated the warm envelope cache + edit_temp. Each dir is best-effort.
+     * "Foldio cache". Each dir is best-effort.
      */
     private suspend fun readSize(): Long = withContext(dispatchers.io) {
         clearableDirs().sumOf { dir ->
@@ -117,18 +101,14 @@ internal class AndroidCacheManager(
     }
 
     private fun clearableDirs(): List<File> = listOf(
-        cacheDir(),
         File(context.cacheDir, EDIT_ENVELOPE_CACHE_DIR),
         File(context.noBackupFilesDir, EDIT_TEMP_DIR),
     )
-
-    private fun cacheDir(): File = File(context.cacheDir, DIR_NAME)
 
     private fun File.sizeRecursively(): Long =
         walkBottomUp().filter { it.isFile }.sumOf { it.length() }
 
     private companion object {
-        const val DIR_NAME = "decrypt_cache"
         // Kept in sync with AndroidEditEnvelopeCacheStore.DIR_NAME and
         // EditTempStore.EDIT_TEMP_DIR — the same set clearCache() removes and
         // AndroidDeviceStorageProvider sums (the figures must stay in lockstep).

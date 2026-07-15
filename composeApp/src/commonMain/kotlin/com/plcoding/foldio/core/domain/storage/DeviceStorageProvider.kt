@@ -26,10 +26,9 @@ package com.plcoding.foldio.core.domain.storage
  * @property appCacheBytes Foldio's *evictable* cache footprint — the exact same
  *   bytes [com.plcoding.foldio.settings.domain.CacheManager.clearCache] removes,
  *   so the "Foldio cache" segment drops to ~0 after a clear (AC U2-FUNC-004,
- *   U5-FUNC-007). This is the sum of the three clear-cache dirs:
- *     1. `cacheDir/decrypt_cache`            (decrypt-on-access plaintext cache)
- *     2. `cacheDir/edit_envelope_cache`      (warm edit-envelope ciphertext)
- *     3. `noBackupFilesDir/edit_temp`        (edit temp — wired into clearCache by Unit 5)
+ *   U5-FUNC-007). This is the sum of the clear-cache dirs:
+ *     1. `cacheDir/edit_envelope_cache`      (warm edit-envelope ciphertext)
+ *     2. `noBackupFilesDir/edit_temp`        (edit temp — Android only)
  *   This becomes `DeviceStorageReport.foldioCacheBytes`.
  */
 data class DeviceRawUsage(

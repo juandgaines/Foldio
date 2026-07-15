@@ -82,14 +82,13 @@ internal class AndroidDeviceStorageProvider(
     }.getOrDefault(0L)
 
     /**
-     * Sum of the three clear-cache directories. Mirrors
+     * Sum of the clear-cache directories. Mirrors
      * [com.plcoding.foldio.settings.data.AndroidCacheManager]'s clearable set so
      * the figures stay in lockstep. Each dir is summed independently and
      * best-effort — an unreadable dir contributes 0, never an exception.
      */
     private fun readCacheBytes(): Long {
         val dirs = listOf(
-            File(context.cacheDir, DECRYPT_CACHE_DIR),
             File(context.cacheDir, EDIT_ENVELOPE_CACHE_DIR),
             File(context.noBackupFilesDir, EDIT_TEMP_DIR),
         )
@@ -103,9 +102,8 @@ internal class AndroidDeviceStorageProvider(
 
     private companion object {
         // Kept in sync with the dirs AndroidCacheManager.clearCache() removes
-        // (AndroidCacheManager.DIR_NAME, AndroidEditEnvelopeCacheStore.DIR_NAME,
-        // EditTempStore.EDIT_TEMP_DIR) — see the class KDoc for why these must match.
-        const val DECRYPT_CACHE_DIR = "decrypt_cache"
+        // (AndroidEditEnvelopeCacheStore.DIR_NAME, EditTempStore.EDIT_TEMP_DIR)
+        // — see the class KDoc for why these must match.
         const val EDIT_ENVELOPE_CACHE_DIR = "edit_envelope_cache"
         const val EDIT_TEMP_DIR = "edit_temp"
     }

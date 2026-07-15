@@ -32,7 +32,6 @@ import platform.Foundation.NSUserDomainMask
  * ## appCacheBytes — MUST match [com.plcoding.foldio.settings.data.IosCacheManager]
  * The clear-cache affordance drops exactly these dirs, so this figure must sum
  * the SAME set or the "Foldio cache" bar segment won't fall to ~0 after a clear:
- *   - `NSCachesDirectory/decrypt_cache`        (decrypt-on-access plaintext cache)
  *   - `NSCachesDirectory/edit_envelope_cache`  (ADR-026 warm edit-envelope cache)
  * iOS has no `edit_temp` store today (Android-only; Unit 5 may add an iOS
  * counterpart later) — when it lands under `NSCachesDirectory`, add it here AND
@@ -118,7 +117,7 @@ internal class IosDeviceStorageProvider(
 
     private companion object {
         // Must stay in lockstep with IosCacheManager.clearCache() + the iOS
-        // EditEnvelopeCacheStore DIR_NAME, both under NSCachesDirectory.
-        val CACHE_DIR_NAMES = listOf("decrypt_cache", "edit_envelope_cache")
+        // EditEnvelopeCacheStore DIR_NAME, under NSCachesDirectory.
+        val CACHE_DIR_NAMES = listOf("edit_envelope_cache")
     }
 }
