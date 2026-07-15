@@ -155,6 +155,99 @@ class IosExportEngineTest {
         assertEquals(1, transfer.startedUrls.size)
     }
 
+    @Test
+    fun resume_skips_AWAITING_BYTES_row_whose_task_is_still_live() = runTest {
+        // A normally-backgrounded export: AWAITING_BYTES with a task nsurlsessiond is still
+        // running. Foreground return must NOT restart it (the #298 regression).
+        val dao = FakeExportJobDao()
+        dao.upsert(
+            ExportJobEntity(
+                jobId = "live", fileId = "f", versionId = "v", displayName = "d.txt",
+                mimeType = "text/plain", wrappedDek = "dek", urlSessionTaskId = 77L,
+                cipherPath = null, state = ExportJobState.AWAITING_BYTES.name,
+                createdAt = 1L, errorReason = null,
+            ),
+        )
+        val transfer = RecordingTransfer(nextTaskId = 88L, active = setOf(77L))
+        val engine = engine(
+            exportJobDao = dao,
+            apiService = StubApi(urlResult = Result.Success(urlInfo("fresh-dek"))),
+            transfer = transfer,
+        )
+
+        engine.resumeInterrupted()
+
+        // No new download started; the row is left untouched to finish on its own.
+        assertTrue(transfer.startedUrls.isEmpty())
+        val row = dao.byJobId("live")!!
+        assertEquals(77L, row.urlSessionTaskId)
+        assertEquals("dek", row.wrappedDek)
+    }
+
+    @Test
+    fun resume_reEnqueues_AWAITING_BYTES_row_whose_task_is_gone() = runTest {
+        // Force-quit killed nsurlsessiond → the task is NOT in the active set → restart it.
+        val dao = FakeExportJobDao()
+        dao.upsert(
+            ExportJobEntity(
+                jobId = "dead", fileId = "f", versionId = "v", displayName = "d.txt",
+                mimeType = "text/plain", wrappedDek = "old-dek", urlSessionTaskId = 77L,
+                cipherPath = null, state = ExportJobState.AWAITING_BYTES.name,
+                createdAt = 1L, errorReason = null,
+            ),
+        )
+        val transfer = RecordingTransfer(nextTaskId = 88L, active = emptySet())
+        val engine = engine(
+            exportJobDao = dao,
+            apiService = StubApi(urlResult = Result.Success(urlInfo("fresh-dek"))),
+            transfer = transfer,
+        )
+
+        engine.resumeInterrupted()
+
+        assertEquals(1, transfer.startedUrls.size)
+        assertEquals(88L, dao.byJobId("dead")!!.urlSessionTaskId)
+    }
+
+    @Test
+    fun onProgress_emits_fraction_to_running_progress_bus_and_posts_percent() = runTest {
+        // The BGContinuedProcessingTask pill reads IosExportRunningProgressBus.active; onProgress must
+        // publish the transfer's live fraction there (observer signal) AND post the notification %.
+        val dao = FakeExportJobDao()
+        dao.upsert(
+            ExportJobEntity(
+                jobId = "prog", fileId = "f", versionId = "v", displayName = "big.pdf",
+                mimeType = "application/pdf", wrappedDek = "dek", urlSessionTaskId = 55L,
+                cipherPath = null, state = ExportJobState.AWAITING_BYTES.name,
+                createdAt = 1L, errorReason = null,
+            ),
+        )
+        val notifier = RecordingNotifier()
+        val engine = engine(exportJobDao = dao, notifier = notifier)
+
+        engine.onProgress(taskId = 55L, written = 50L, total = 100L)
+
+        val snapshot = IosExportRunningProgressBus.active.value
+        assertEquals("big.pdf", snapshot?.title)
+        assertEquals(0.5f, snapshot?.fraction)
+        assertEquals(listOf(50), notifier.progressPercents)
+
+        // A terminal (bytes landed / failure) settles the pill's active signal for THIS job.
+        IosExportRunningProgressBus.clear("prog")
+        assertNull(IosExportRunningProgressBus.active.value)
+    }
+
+    @Test
+    fun cancelAllTransfers_forwards_to_the_url_session() = runTest {
+        // The pill's Cancel affordance routes here → cancel the underlying export URLSession transfer(s).
+        val transfer = RecordingTransfer()
+        val engine = engine(exportJobDao = FakeExportJobDao(), transfer = transfer)
+
+        engine.cancelAllTransfers()
+
+        assertEquals(1, transfer.cancelAllCount)
+    }
+
     // ─── fakes + helpers ─────────────────────────────────────────────────────
 
     private fun engine(
@@ -222,13 +315,20 @@ class IosExportEngineTest {
             Result.Failure(DataError.Remote.UNKNOWN)
     }
 
-    private class RecordingTransfer(private val nextTaskId: Long = 1L) : ExportTransfer {
+    private class RecordingTransfer(
+        private val nextTaskId: Long = 1L,
+        private val active: Set<Long> = emptySet(),
+    ) : ExportTransfer {
         val startedUrls = mutableListOf<String>()
+        var cancelAllCount = 0
+            private set
         override suspend fun createDownload(url: String): Long {
             startedUrls += url
             return nextTaskId
         }
         override suspend fun resume(taskId: Long) {}
+        override suspend fun activeTaskIds(): Set<Long> = active
+        override suspend fun cancelAll() { cancelAllCount++ }
     }
 
     private class RecordingSink(private val nextResult: String? = "/Documents/Downloads/doc.txt") : ExportPlaintextSink {
@@ -248,7 +348,8 @@ class IosExportEngineTest {
     private class RecordingNotifier : ExportNotifications {
         val completions = mutableListOf<String>()
         val failures = mutableListOf<String>()
-        override fun postProgress(jobId: String, displayName: String, percent: Int) = Unit
+        val progressPercents = mutableListOf<Int>()
+        override fun postProgress(jobId: String, displayName: String, percent: Int) { progressPercents += percent }
         override fun postCompletion(jobId: String, displayName: String) { completions += jobId }
         override fun postFailure(jobId: String, displayName: String) { failures += jobId }
     }
