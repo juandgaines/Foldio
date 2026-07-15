@@ -177,8 +177,8 @@ internal class IosSourceFileFactory(
             ?: return@withContext Result.Failure(
                 UploadError.SourceUnreadable(
                     cause = null,
-                    // Only reachable if the pick was evicted or the process
-                    // restarted; a durable bookmark is the fix, not a path.
+                    // Reachable only across a process restart — the registry
+                    // never evicts. A durable bookmark is the fix, not a path.
                     detail = "picked URL is no longer registered",
                 ),
             )
