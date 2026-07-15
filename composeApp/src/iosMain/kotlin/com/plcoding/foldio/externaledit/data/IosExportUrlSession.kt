@@ -55,6 +55,9 @@ internal class IosExportUrlSession(
         .map { it.taskIdentifier.toLong() }
         .toSet()
 
+    // Cancel every in-flight export transfer — invoked when the user cancels the progress pill.
+    override suspend fun cancelAll() = allTasks().forEach { it.cancel() }
+
     /** Bridges the callback-based `getAllTasksWithCompletionHandler` to a suspend result. */
     private suspend fun allTasks(): List<NSURLSessionTask> = suspendCancellableCoroutine { cont ->
         session.getAllTasksWithCompletionHandler { tasks ->

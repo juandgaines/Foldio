@@ -154,6 +154,25 @@ struct iOSApp: App {
             IosDownloadPillBGTaskHandlerKt.handleDownloadPillBackgroundTask(task: continuedTask)
         }
 
+        // #298 export progress PILL — BGContinuedProcessingTask (iOS 26+). Parity with
+        // the downloadPill above: a Control Center / Dynamic Island pill while a
+        // "Download" (save-to-Files) export transfer runs. Progress OBSERVER only —
+        // the ciphertext bytes are carried by the export background URLSession
+        // (nsurlsessiond); the Kotlin handler only reflects that transfer's live
+        // progress into task.progress + updateTitle. Submitted from the foreground
+        // enqueue path in IosBackgroundExportScheduler. Identifier MUST match
+        // Info.plist and IosBackgroundExportScheduler.PILL_TASK_IDENTIFIER.
+        BGTaskScheduler.shared.register(
+            forTaskWithIdentifier: "com.plcoding.foldio.exportPill",
+            using: nil
+        ) { task in
+            guard let continuedTask = task as? BGContinuedProcessingTask else {
+                task.setTaskCompleted(success: false)
+                return
+            }
+            IosExportPillBGTaskHandlerKt.handleExportPillBackgroundTask(task: continuedTask)
+        }
+
         // Phase J (issue #199) — silent proactive offline-refresh drain
         // BGProcessingTask. Like the downloadFetch drain above, this is a
         // silent BGProcessingTask (no Control Center surface) because

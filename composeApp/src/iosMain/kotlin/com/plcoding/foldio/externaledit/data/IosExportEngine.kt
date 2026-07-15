@@ -172,12 +172,19 @@ internal class IosExportEngine(
 
     // ─────────────────────── URLSession delegate callbacks ──────────────────
 
-    /** Throttled progress → in-progress notification %. Best-effort, fire-and-forget. */
+    /**
+     * Live transfer progress → (a) the iOS-26 `BGContinuedProcessingTask` pill's cold-readable signal
+     * ([IosExportRunningProgressBus]) and (b) the in-progress OS notification %. Observer-only — the
+     * bytes are carried out-of-process by nsurlsessiond, not here. Best-effort, fire-and-forget.
+     */
     fun onProgress(taskId: Long, written: Long, total: Long) {
         if (total <= 0L) return
-        val percent = ((written.toFloat() / total.toFloat()) * 100f).toInt().coerceIn(0, 100)
+        val fraction = (written.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+        val percent = (fraction * 100f).toInt()
         scope.launch(dispatchers.io) {
             val row = exportJobDao.byTaskId(taskId) ?: return@launch
+            // Reflect live progress into the pill's active signal (observer-only — never moves bytes).
+            IosExportRunningProgressBus.emit(row.jobId, row.displayName, fraction)
             notifier.postProgress(row.jobId, row.displayName, percent)
         }
     }
@@ -198,6 +205,8 @@ internal class IosExportEngine(
             exportJobDao.upsert(
                 row.copy(cipherPath = cipherPath, state = ExportJobState.AWAITING_DECRYPT.name),
             )
+            // Network transfer done → settle the pill's active signal; the decrypt runs in-process next.
+            IosExportRunningProgressBus.clear(row.jobId)
             decryptAndFinish(row.jobId)
         }
     }
@@ -388,6 +397,12 @@ internal class IosExportEngine(
         logger.info(tag = TAG, message = "export resume ${row.jobId}: re-enqueued task=$taskId")
     }
 
+    // ─────────────────────── cancel (pill) ──────────────────────────────────
+
+    /** Cancel every in-flight export transfer — wired to the progress pill's Cancel affordance
+     *  ([IosExportPillBGTaskHandler]). The interrupted rows stay AWAITING_BYTES for the resume scan. */
+    suspend fun cancelAllTransfers() = urlSession.cancelAll()
+
     // ─────────────────────── helpers ────────────────────────────────────────
 
     /** The cached cipher `.bin` path + its wrappedDek for a COMPLETED pin of this
@@ -413,6 +428,7 @@ internal class IosExportEngine(
     private suspend fun markFailed(jobId: String, displayName: String, reason: String) {
         val row = exportJobDao.byJobId(jobId) ?: return
         row.cipherPath?.let { removeFile(it) }
+        IosExportRunningProgressBus.clear(jobId) // settle the pill's active signal
         exportJobDao.upsert(row.copy(state = ExportJobState.FAILED.name, errorReason = reason, cipherPath = null))
         notifier.postFailure(jobId, displayName)
         logger.warn(tag = TAG, message = "export $jobId: FAILED ($reason)")

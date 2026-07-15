@@ -381,8 +381,20 @@ actual val platformModule: Module = module {
     }
 
     // #298 — real BackgroundExportScheduler (replaces the prior no-op). Thin
-    // adapter over the engine.
-    single<BackgroundExportScheduler> { IosBackgroundExportScheduler(engine = get()) }
+    // adapter over the engine; also submits the iOS-26 BGContinuedProcessingTask
+    // progress pill (id com.plcoding.foldio.exportPill) on the foreground enqueue
+    // path (parity with the available-offline download pill). The pill's Swift-side
+    // launch handler is registered in iOSApp.swift against
+    // IosBackgroundExportScheduler.PILL_TASK_IDENTIFIER →
+    // IosExportPillBGTaskHandlerKt.handleExportPillBackgroundTask.
+    single<BackgroundExportScheduler> {
+        IosBackgroundExportScheduler(
+            engine = get(),
+            appLifecycleObserver = get(),
+            dispatchers = get(),
+            logger = get(),
+        )
+    }
 
     // ─── PR4a — upload chunk transfer background URLSession (com.plcoding.foldio.upload.transfer) ──
     // Replaces the in-process Ktor chunk PUT loop. Bound ALSO as IosTransferSession so the generic
