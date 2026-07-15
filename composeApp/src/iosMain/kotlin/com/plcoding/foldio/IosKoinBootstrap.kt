@@ -1,5 +1,6 @@
 package com.plcoding.foldio
 
+import com.plcoding.foldio.core.data.IosAppDirectories
 import com.plcoding.foldio.core.di.initKoin
 import com.plcoding.foldio.core.logging.bgLog
 import kotlin.experimental.ExperimentalNativeApi
@@ -30,6 +31,12 @@ import platform.Foundation.NSBundle
 fun startKoinIfNeeded() {
     val alreadyStarted = KoinPlatformTools.defaultContext().getOrNull() != null
     bgLog("startKoinIfNeeded: alreadyStarted=$alreadyStarted")
+    // BEFORE initKoin: the graph's DB / passphrase / DataStore singletons create files under
+    // these roots, and `setResourceValue` throws if the node doesn't exist — so the dirs must
+    // exist and be marked first (ADR-036). Idempotent + re-marks every launch, which is the
+    // point: the backup xattr lives on the directory inode and vanishes silently if the dir
+    // is ever deleted and recreated.
+    IosAppDirectories.prepare()
     initKoin(
         isDebug = Platform.isDebugBinary,
         // TODO: wire an xcconfig / CI secret pipeline so prod iOS builds ship with a populated

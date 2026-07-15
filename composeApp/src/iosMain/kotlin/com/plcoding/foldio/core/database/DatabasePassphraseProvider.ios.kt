@@ -2,17 +2,13 @@
 
 package com.plcoding.foldio.core.database
 
+import com.plcoding.foldio.core.data.IosAppDirectories
 import com.plcoding.foldio.core.data.encryption.CryptoProvider
 import kotlinx.cinterop.BetaInteropApi
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.usePinned
 import platform.Foundation.NSData
-import platform.Foundation.NSDocumentDirectory
-import platform.Foundation.NSFileManager
-import platform.Foundation.NSURL
-import platform.Foundation.NSURLIsExcludedFromBackupKey
-import platform.Foundation.NSUserDomainMask
 import platform.Foundation.create
 import platform.Foundation.dataWithContentsOfFile
 import platform.Foundation.writeToFile
@@ -21,8 +17,9 @@ import platform.Security.kSecRandomDefault
 
 /**
  * iOS implementation: 32-byte random passphrase, wrapped with the iOS
- * Keychain-backed `CryptoProvider`, ciphertext persisted to the app's
- * document directory (private to the app container).
+ * Keychain-backed `CryptoProvider`, ciphertext persisted under
+ * [IosAppDirectories.appSupport] — private to the container and, unlike
+ * Documents, never surfaced to the Files app (ADR-036).
  *
  * Used only in the Desquared SQLCipher primary path (Step 2.6e). In the
  * Data Protection fallback path, this class is registered in Koin but
@@ -34,7 +31,7 @@ actual class DatabasePassphraseProvider(
 
     @OptIn(BetaInteropApi::class)
     actual fun getPassphrase(): ByteArray {
-        val path = documentDirectory() + "/" + PASSPHRASE_FILENAME
+        val path = IosAppDirectories.appSupport() + "/" + PASSPHRASE_FILENAME
         val existing = NSData.dataWithContentsOfFile(path)
         if (existing != null) {
             val bytes = ByteArray(existing.length.toInt())
@@ -56,34 +53,11 @@ actual class DatabasePassphraseProvider(
         val wrote = ciphertextData.writeToFile(path, atomically = true)
         check(wrote) { "Failed to persist database passphrase ciphertext to $path" }
 
-        // Exclude the wrapped-passphrase file from iCloud / iTunes backups.
-        // Keychain entries (where the unwrap key lives) don't sync by default
-        // (kSecAttrSynchronizable = false), so restoring to new hardware
-        // would hand the ciphertext over without the key → silent decrypt
-        // failure at launch. Excluding the ciphertext keeps the DB + key
+        // Backup exclusion comes from the marked parent directory (ADR-036). Keychain
+        // entries (where the unwrap key lives) don't sync by default, so a restored
+        // ciphertext would be undecryptable anyway — excluding keeps the DB + key
         // lifecycle local to the device (PR #14 review).
-        excludeFromBackup(path)
-
         return passphrase
-    }
-
-    private fun excludeFromBackup(path: String) {
-        val url = NSURL.fileURLWithPath(path)
-        // The setResourceValue variant takes NSError**; passing null for the
-        // error pointer is allowed by the API and we don't surface failures
-        // here (the file is already written — this is best-effort metadata).
-        url.setResourceValue(true, forKey = NSURLIsExcludedFromBackupKey, error = null)
-    }
-
-    private fun documentDirectory(): String {
-        val url: NSURL? = NSFileManager.defaultManager.URLForDirectory(
-            directory = NSDocumentDirectory,
-            inDomain = NSUserDomainMask,
-            appropriateForURL = null,
-            create = false,
-            error = null,
-        )
-        return requireNotNull(url?.path)
     }
 
     private fun generateRandomBytes(size: Int): ByteArray {

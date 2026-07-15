@@ -24,13 +24,14 @@ import platform.Foundation.NSUserDomainMask
  * iOS [CacheManager]. Operates on the evictable decrypt-on-access / preview
  * cache directory under `NSCachesDirectory/$DIR_NAME`.
  *
- * `NSCachesDirectory` (NOT `NSDocumentDirectory`) is deliberate and the inverse
+ * `NSCachesDirectory` (NOT Application Support) is deliberate and the inverse
  * of [com.plcoding.foldio.upload.data.IosFileTempCipherStore]: caches content is
  * evictable by definition — iOS may reclaim it under storage pressure or
  * between launches, and a user "Clear cache" does the same on demand.
  *
  * Offline downloads and in-flight upload temp ciphertext live under
- * `NSDocumentDirectory` and are untouched here (see [CacheManager] KDoc).
+ * `IosAppDirectories.appSupport()` (ADR-036) and are untouched here (see
+ * [CacheManager] KDoc).
  *
  * [cacheSizeBytes] is backed by a [MutableStateFlow] snapshotted lazily on first
  * collection ([onStart]) and re-snapshotted after each [clearCache]. No

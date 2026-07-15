@@ -24,6 +24,7 @@ import com.plcoding.foldio.core.preferences.OnboardingPreferences
 import com.plcoding.foldio.core.preferences.OnboardingPreferencesImpl
 import com.plcoding.foldio.settings.data.IosCacheManager
 import com.plcoding.foldio.settings.domain.CacheManager
+import com.plcoding.foldio.core.data.IosAppDirectories
 import com.plcoding.foldio.core.data.IosDeviceStorageProvider
 import com.plcoding.foldio.core.data.IosDiskSpaceProbe
 import com.plcoding.foldio.core.domain.DiskSpaceProbe
@@ -80,37 +81,23 @@ import org.koin.core.module.Module
 import org.koin.dsl.bind
 import org.koin.dsl.module
 import kotlinx.coroutines.withContext
-import platform.Foundation.NSDocumentDirectory
-import platform.Foundation.NSFileManager
-import platform.Foundation.NSUserDomainMask
 import platform.UIKit.UIApplication
 import platform.UIKit.UIApplicationState
 
 private const val SESSION_DATASTORE_FILE = "session.preferences_pb"
 
-@OptIn(kotlinx.cinterop.ExperimentalForeignApi::class)
-private fun documentDirectory(): String {
-    val url = NSFileManager.defaultManager.URLForDirectory(
-        directory = NSDocumentDirectory,
-        inDomain = NSUserDomainMask,
-        appropriateForURL = null,
-        create = false,
-        error = null,
-    )?.path
-    return requireNotNull(url) { "iOS NSDocumentDirectory unavailable" }
-}
-
 /**
  * iOS counterpart to Android's `provideSessionDataStore`. Creates the same
  * `DataStore<Preferences>` instance the rest of the KMP code expects (used by
  * `DataStoreSyncPreferences` + the new `DataStoreKdfParamsCache`). Backed by an
- * okio file in the app's `NSDocumentDirectory` — sandboxed to Foldio, wiped on
- * uninstall like every other auth-relevant artifact.
+ * okio file under [IosAppDirectories.appSupport] — sandboxed to Foldio and, unlike
+ * Documents, not browsable in Files (ADR-036), wiped on uninstall like every other
+ * auth-relevant artifact.
  */
 private fun provideSessionDataStore(): DataStore<Preferences> {
     return PreferenceDataStoreFactory.createWithPath(
         produceFile = {
-            "${documentDirectory()}/$SESSION_DATASTORE_FILE".toPath()
+            "${IosAppDirectories.appSupport()}/$SESSION_DATASTORE_FILE".toPath()
         },
     )
 }
@@ -181,7 +168,7 @@ actual val platformModule: Module = module {
     single { UploadProgressObserver(get()) }
 
     // R5.2c — TempCipherStore iOS binding. File-backed under
-    // NSDocumentDirectory/upload_temp_cipher/<uploadId>.bin so the BGTask
+    // AppSupport/<bundle-id>/upload_temp_cipher/<uploadId>.bin so the BGTask
     // handler can read previously-written chunks after the app process
     // exits. Matches AndroidFileTempCipherStore's contract — same handle
     // shape (`file://<absolute path>`) keeps UploadRepositoryImpl
@@ -204,7 +191,7 @@ actual val platformModule: Module = module {
     }
 
     // R5.4 (ADR-019) — DownloadCacheStore iOS binding. File-backed under
-    // NSDocumentDirectory/download_cipher_cache (NOT caches/temp — an offline
+    // AppSupport/<bundle-id>/download_cipher_cache (NOT caches/temp — an offline
     // file must survive storage-pressure reclamation). Same file:// handle
     // shape as Android so DownloadRepositoryImpl stays platform-agnostic.
     single<DownloadCacheStore> { IosFileDownloadCacheStore(get()) }
@@ -305,7 +292,7 @@ actual val platformModule: Module = module {
     single<OpenEditGuard> { NoOpOpenEditGuard() }
 
     // ADR-026 — EditEnvelopeCacheStore iOS binding. File-backed under
-    // NSCachesDirectory/edit_envelope_cache (NOT NSDocumentDirectory —
+    // NSCachesDirectory/edit_envelope_cache (NOT AppSupport —
     // warm-cache bytes are re-derivable and SHOULD be OS-reclaimable).
     single<EditEnvelopeCacheStore> { IosEditEnvelopeCacheStore(get()) }
 

@@ -20,6 +20,7 @@ Numbered records of significant technical decisions. Read when you need to under
 | [033](033-name-collision-resolution-model.md) | Name-collision resolution (upload/move/rename): Replace / Keep both / Skip off the typed 409 | Accepted | 002, 003, 005, 016 |
 | [034](034-offline-edit-and-conflict-online-vs-offline.md) | Offline vs online edit save-back & conflict resolution: WorkManager as the offline-pending signal, local-edit-wins, durable temp, idempotent completion | Accepted | 005, 006, 007, 008, 016 |
 | [035](035-ios-background-transfer-urlsession.md) | iOS upload/download on a background `URLSession` (not BGTaskScheduler+Ktor); Koin-bg-init + single-flight fixes; force-quit/reboot/live-progress iOS limits | Accepted | 003, 008, 014 |
+| [036](036-ios-storage-layout.md) | iOS storage layout: `Documents` reserved for user-visible artifacts (`Downloads/` only); App Support = `filesDir`, tmp = plaintext staging; directory-level backup exclusion re-applied every launch | Accepted | 003, 008, 009, 015, 016 |
 
 > Note: this table is not exhaustive — ADRs 008–015 exist as files but predate a maintained index. See the `docs/decisions/` directory listing for the full set.
 

@@ -39,11 +39,15 @@ import platform.Foundation.NSUserDomainMask
  * to `IosCacheManager.clearCache()` together.
  *
  * ## appDataBytes — Foldio's persistent (non-cache) footprint
- * Directory enumeration of `NSDocumentDirectory`, which holds every persistent
- * Foldio artifact: the SQLCipher DB (`foldio.db`), the session DataStore,
- * `download_cipher_cache` (offline pins), and in-flight `upload_temp_cipher`.
- * The evictable caches live in the sibling `Library/Caches` tree, NOT under
- * Documents, so the two figures are disjoint — no subtraction needed.
+ * Directory enumeration of BOTH persistent roots (ADR-036):
+ *   - [IosAppDirectories.appSupport] — the SQLCipher DB (`foldio.db` + `-wal`/`-shm`),
+ *     the wrapped passphrase, the session DataStore, `download_cipher_cache` (offline
+ *     pins), in-flight `upload_temp_cipher`, and `export_cipher`.
+ *   - `NSDocumentDirectory` — now holds only `Downloads/` (user-visible exports).
+ * Summing both keeps this figure whole after ADR-036 moved the private artifacts out
+ * of Documents; enumerating Documents alone would silently under-report to ~exports.
+ * The evictable caches live in the sibling `Library/Caches` tree, so the two figures
+ * are disjoint — no subtraction needed.
  *
  * Best-effort: every step is wrapped so a transient FS error yields 0 for that
  * component rather than crashing the Settings screen (U2-ERR-001). All work runs
@@ -67,7 +71,7 @@ internal class IosDeviceStorageProvider(
         val freeBytes = (volumeAttributes?.get(NSFileSystemFreeSize) as? NSNumber)?.longLongValue ?: 0L
 
         val appCacheBytes = CACHE_DIR_NAMES.sumOf { name -> dirSize("$caches/$name") }
-        val appDataBytes = dirSize(documents)
+        val appDataBytes = dirSize(IosAppDirectories.appSupport()) + dirSize(documents)
 
         DeviceRawUsage(
             totalBytes = totalBytes,

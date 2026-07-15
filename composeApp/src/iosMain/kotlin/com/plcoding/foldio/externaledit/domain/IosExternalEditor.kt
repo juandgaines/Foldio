@@ -1,5 +1,6 @@
 package com.plcoding.foldio.externaledit.domain
 
+import com.plcoding.foldio.core.data.IosAppDirectories
 import com.plcoding.foldio.core.domain.BackgroundExportScheduler
 import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
 import com.plcoding.foldio.core.domain.util.Result
@@ -14,11 +15,8 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import platform.Foundation.NSDocumentDirectory
 import platform.Foundation.NSFileManager
-import platform.Foundation.NSSearchPathDirectory
 import platform.Foundation.NSURL
-import platform.Foundation.NSUserDomainMask
 import platform.QuickLook.QLPreviewController
 import platform.QuickLook.QLPreviewControllerDataSourceProtocol
 import platform.QuickLook.QLPreviewControllerDelegateProtocol
@@ -42,7 +40,7 @@ import platform.posix.size_t
  * points map onto the iOS document-handoff primitives:
  *
  *  - [view] — decrypts the requested version to a plaintext temp file under
- *    `NSDocumentDirectory` and presents it **read-only** via
+ *    `tmp/` and presents it **read-only** via
  *    `QLPreviewController` (QuickLook). Closing the preview never writes a new
  *    version. This is the full, faithful iOS equivalent of Android's
  *    `ACTION_VIEW`.
@@ -72,11 +70,20 @@ import platform.posix.size_t
  * ## Encrypted-at-rest discipline (spec-015)
  *
  * The plaintext temp is the unavoidable cleartext the OS viewer/editor reads.
- * It is written under `NSDocumentDirectory/external_edit_plaintext/` (protected
- * by iOS Data Protection — `NSFileProtectionComplete` by default while the
- * device is unlocked) with a per-launch random-ish name, and is **wiped** as
- * soon as the QuickLook / share presentation is dismissed (and on any launch
- * failure). No plaintext bytes are ever logged.
+ * It is written under `tmp/external_edit_plaintext/`
+ * ([IosAppDirectories.plaintextStaging]) with a per-call random name, and is
+ * **wiped** as soon as the QuickLook / share presentation is dismissed (and on
+ * any launch failure). No plaintext bytes are ever logged.
+ *
+ * ADR-036 moved this off `Documents`, where #298's `UIFileSharingEnabled` made
+ * decrypted bytes browsable in Files and left them iCloud-backup eligible —
+ * squarely against "all locally cached files encrypted at rest" (spec-015).
+ * `tmp` is UNCONDITIONALLY excluded from backup: there is no xattr to lose if
+ * the directory is ever deleted and recreated. Purge-after-hand-off is harmless
+ * because iOS has no save-back path — all three entry points are one-way (the
+ * share sheet takes a COPY), so nothing re-reads these bytes. A launch sweep
+ * backstops the dismiss-wipe, since `completionWithItemsHandler` doesn't fire on
+ * every cancellation path and "Save to Files" may copy after dismiss.
  *
  * Presentation hops to the main thread (UIKit contract); the decrypt + temp
  * write run off-main via [DispatcherProvider]. The ObjC `QLPreviewController`
@@ -203,7 +210,7 @@ internal class IosExternalEditor(
     /**
      * Decrypts `(fileId, versionId)` via the shared [FileContentResolver] and
      * writes the plaintext to a temp file under
-     * `NSDocumentDirectory/external_edit_plaintext/`. Returns the file path, or
+     * `tmp/external_edit_plaintext/`. Returns the file path, or
      * `null` on any decrypt / write failure (caller maps to FAILED). The
      * filename preserves [displayName]'s extension so QuickLook / the share
      * sheet pick the right viewer / UTType.
@@ -327,40 +334,14 @@ internal class IosExternalEditor(
         }
     }
 
-    /** Path under `NSDocumentDirectory/external_edit_plaintext/<name>`. */
+    /** Path under `tmp/external_edit_plaintext/<token>_<name>`. */
     private fun tempPathFor(displayName: String): String {
-        val dir = ensureDir()
+        val dir = IosAppDirectories.plaintextStaging()
         // Prefix with a per-call token so concurrent previews of the same file
         // don't collide, while preserving the extension for UTType resolution.
         val safeName = displayName.substringAfterLast('/').ifEmpty { "file" }
         val token = platform.Foundation.NSUUID().UUIDString()
         return "$dir/${token}_$safeName"
-    }
-
-    private fun ensureDir(): String {
-        val docs = directoryPath(NSDocumentDirectory)
-        val dir = "$docs/$DIR_NAME"
-        val manager = NSFileManager.defaultManager
-        if (!manager.fileExistsAtPath(dir)) {
-            manager.createDirectoryAtPath(
-                dir,
-                withIntermediateDirectories = true,
-                attributes = null,
-                error = null,
-            )
-        }
-        return dir
-    }
-
-    private fun directoryPath(directory: NSSearchPathDirectory): String {
-        val url = NSFileManager.defaultManager.URLForDirectory(
-            directory = directory,
-            inDomain = NSUserDomainMask,
-            appropriateForURL = null,
-            create = false,
-            error = null,
-        )?.path
-        return requireNotNull(url) { "iOS directory path unavailable for $directory" }
     }
 
     /** POSIX byte write. Mirrors the pattern in [IosEditEnvelopeCacheStore]. */
@@ -389,7 +370,6 @@ internal class IosExternalEditor(
 
     private companion object {
         const val TAG = "ExternalEditor"
-        const val DIR_NAME = "external_edit_plaintext"
 
         /**
          * Strong references to in-flight QuickLook presentations so ARC doesn't
