@@ -23,12 +23,16 @@ package com.plcoding.foldio.core.domain.storage
  *   this is `StorageStatsManager.queryStatsForUid(...).dataBytes - appCacheBytes`
  *   (own uid via `Process.myUid()`); on iOS it is the summed size of the app
  *   container minus the cache dirs.
- * @property appCacheBytes Foldio's *evictable* cache footprint — the exact same
- *   bytes [com.plcoding.foldio.settings.domain.CacheManager.clearCache] removes,
- *   so the "Foldio cache" segment drops to ~0 after a clear (AC U2-FUNC-004,
+ * @property appCacheBytes Foldio's *evictable* cache footprint — the same bytes
+ *   [com.plcoding.foldio.settings.domain.CacheManager.clearCache] reaps, so the
+ *   "Foldio cache" segment drops to ~0 after a clear (AC U2-FUNC-004,
  *   U5-FUNC-007). This is the sum of the clear-cache dirs:
  *     1. `cacheDir/edit_envelope_cache`      (warm edit-envelope ciphertext)
  *     2. `noBackupFilesDir/edit_temp`        (edit temp — Android only)
+ *     3. `filesDir/export_cipher` (Android) / `ApplicationSupport/export_cipher`
+ *        (iOS)                               (export staging ciphertext)
+ *   (3) is measured whole while a clear spares blobs owned by a live export, so
+ *   the two agree except while an export is in flight.
  *   This becomes `DeviceStorageReport.foldioCacheBytes`.
  */
 data class DeviceRawUsage(
