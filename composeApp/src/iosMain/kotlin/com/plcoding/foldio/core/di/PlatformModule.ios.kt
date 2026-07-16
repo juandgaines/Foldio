@@ -276,9 +276,21 @@ actual val platformModule: Module = module {
     // `IosBackgroundRefreshScheduler.TASK_IDENTIFIER` and calls back via
     // `IosDownloadRefreshBGTaskHandlerKt.handleDownloadRefreshBackgroundTask`.
     single<BackgroundRefreshScheduler> {
+        val dispatchers = get<DispatcherProvider>()
         IosBackgroundRefreshScheduler(
-            dispatchers = get(),
+            dispatchers = dispatchers,
             logger = get(),
+            // Route by foreground state: an SSE update to a pinned file while the app
+            // is OPEN refreshes immediately over URLSession (no wait for a BGTask
+            // window). Same UIApplication.applicationState seam the IosTransferNotifier
+            // binding uses — read on the main dispatcher.
+            isForeground = {
+                withContext(dispatchers.main) {
+                    val s = UIApplication.sharedApplication.applicationState
+                    s == UIApplicationState.UIApplicationStateActive ||
+                        s == UIApplicationState.UIApplicationStateInactive
+                }
+            },
         )
     }
 

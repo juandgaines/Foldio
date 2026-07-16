@@ -17,8 +17,11 @@ import kotlinx.cinterop.ptr
 import kotlinx.cinterop.value
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
@@ -67,11 +70,34 @@ import kotlin.time.Clock
  * the canonical per-file queue and the BGTask is just a "wake me when there's
  * work" signal. [enqueueRefresh]'s `fileId` is meaningful only in the foreground
  * fallback drain — the granted-BG handler reads the table itself.
+ *
+ * ## Foreground refresh routes immediately (issue #199 follow-up)
+ *
+ * When an SSE `ITEM_UPDATED` for a pinned file arrives while the app is OPEN, we
+ * refresh NOW over the same URLSession transport the foreground Download uses —
+ * we do NOT defer to a background window. [enqueueRefresh] routes by [isForeground]:
+ *
+ *  - foreground → [launchForegroundDrain] only (immediate URLSession refresh);
+ *  - background → submit the silent [BGProcessingTaskRequest], with the existing
+ *    reject-fallback drain if the OS refuses the submission.
+ *
+ * The two paths are MUTUALLY EXCLUSIVE by construction: a foreground call never
+ * submits a BGTask, so a single enqueue can never both drain AND run a BGTask for
+ * the same row — which would double-count [RefreshBandwidthStore.add] against the
+ * 500 MB/day cap. This matches Android, where the WorkManager `OneTimeWorkRequest`
+ * runs promptly whether foreground or background.
+ *
+ * [isForeground] is an injected `suspend () -> Boolean` (reads
+ * `UIApplication.applicationState` on the main dispatcher — same seam the
+ * `IosTransferNotifier` binding uses) rather than a direct `UIApplication` call,
+ * so the routing stays unit-testable.
  */
 @OptIn(ExperimentalForeignApi::class, BetaInteropApi::class)
 internal class IosBackgroundRefreshScheduler(
     private val dispatchers: DispatcherProvider,
     private val logger: FoldioLogger,
+    private val isForeground: suspend () -> Boolean,
+    submitTaskRequest: ((Double?) -> Boolean)? = null,
 ) : BackgroundRefreshScheduler, KoinComponent {
 
     // Lazy-injected to avoid any Scheduler ⇄ Repository/aligner constructor cycle.
@@ -80,19 +106,38 @@ internal class IosBackgroundRefreshScheduler(
     private val downloadDao: DownloadDao by inject()
     private val bandwidthStore: RefreshBandwidthStore by inject()
 
-    // Process-wide scope for the foreground-fallback drain. Survives ViewModel
-    // clears. SupervisorJob so one failed refresh doesn't tear down siblings.
+    // BGTask-submission seam. Production leaves it null → the real [submitRequest]
+    // (hits BGTaskScheduler). Tests pass a recording fake so the test host — where
+    // BGTaskScheduler is unavailable — is never touched.
+    private val submitTaskRequest: (Double?) -> Boolean =
+        submitTaskRequest ?: { earliest -> submitRequest(earliest) }
+
+    // Process-wide scope for the foreground drain. Survives ViewModel clears.
+    // SupervisorJob so one failed refresh doesn't tear down siblings.
     private val fallbackScope = CoroutineScope(SupervisorJob() + dispatchers.io)
 
+    // Single-flight coalescing for the foreground drain (see [launchForegroundDrain]).
+    // Guards [draining] / [rescanRequested]; both are only ever touched inside withLock.
+    private val drainStateGuard = Mutex()
+    private var draining = false
+    private var rescanRequested = false
+
     override suspend fun enqueueRefresh(fileId: String) = withContext(dispatchers.io) {
-        val submitted = submitRequest()
-        if (!submitted) {
-            // BGTaskScheduler rejected the submission (typical on the iOS
-            // simulator where BGProcessingTask is unsupported, or on a device
-            // with Background App Refresh disabled). Without this fallback the
-            // PENDING refresh_budget row never drains. Mirrors the download
-            // scheduler's foreground fallback.
+        if (isForeground()) {
+            // App is OPEN → refresh immediately over URLSession, the same as a
+            // foreground Download. No BGTask (a BGTask that also drains would
+            // double-count bandwidth against the daily cap).
             launchForegroundDrain()
+        } else {
+            val submitted = submitTaskRequest(null)
+            if (!submitted) {
+                // BGTaskScheduler rejected the submission (typical on the iOS
+                // simulator where BGProcessingTask is unsupported, or on a device
+                // with Background App Refresh disabled). Without this fallback the
+                // PENDING refresh_budget row never drains. Mirrors the download
+                // scheduler's foreground fallback.
+                launchForegroundDrain()
+            }
         }
     }
 
@@ -107,7 +152,7 @@ internal class IosBackgroundRefreshScheduler(
         // Idempotent: iOS dedups by identifier, so a re-submit just updates
         // earliestBeginDate. No foreground fallback here — schedulePeriodic only
         // registers the cadence; the foreground fallback belongs to enqueueRefresh.
-        submitRequest(earliestBeginInSeconds = PERIODIC_INTERVAL_SECONDS)
+        submitTaskRequest(PERIODIC_INTERVAL_SECONDS)
         Unit
     }
 
@@ -147,43 +192,95 @@ internal class IosBackgroundRefreshScheduler(
     }
 
     /**
-     * Foreground fallback when BGTask is unavailable. Drains EVERY PENDING
-     * `refresh_budget` row in-process via the shared [drainRefreshRow] (which
-     * delegates to the EXISTING [DownloadRepository.refreshDownload] — no master
-     * key, ciphertext at rest, ADR-019/ADR-026 §5). Best-effort, silent — a
-     * transient row stays PENDING for the next pass, a terminal row is marked
-     * DONE so it can't wedge the queue.
+     * Immediate foreground refresh (and the BGTask-unavailable fallback). Drains
+     * EVERY PENDING `refresh_budget` row in-process via the shared [drainRefreshRow]
+     * (which delegates to the EXISTING [DownloadRepository.refreshDownload] — no
+     * master key, ciphertext at rest, ADR-019/ADR-026 §5). Best-effort, silent — a
+     * transient row stays PENDING for the next pass, a terminal row is marked DONE
+     * so it can't wedge the queue.
+     *
+     * ## Single-flight coalescing
+     *
+     * Now that a foreground SSE event drives this drain directly, two rapid
+     * `ITEM_UPDATED` events would spawn two concurrent drains, each iterating the
+     * SAME PENDING rows → the same row processed twice (double download + double
+     * [RefreshBandwidthStore.add]). [draining] admits only ONE drain loop at a time.
+     *
+     * A second trigger while a loop runs does NOT queue a parallel loop — it sets
+     * [rescanRequested], and the running loop re-snapshots `pending()` after its
+     * current pass. This is required, not just an optimisation: `DownloadsAligner`
+     * upserts the PENDING row BEFORE calling `enqueueRefresh`, but the running loop
+     * may have ALREADY snapshotted `pending()` before that upsert landed — so
+     * without the re-scan the second file would sit PENDING until the next
+     * BGTask / reconcile. The re-scan drains it promptly while still never running
+     * two loops over the same row (a row marked DONE in pass N drops out of pass
+     * N+1's `pending()` snapshot, so it is never re-processed).
      */
     private fun launchForegroundDrain() {
         fallbackScope.launch {
-            val pending = try {
-                refreshBudgetDao.pending()
+            val started = drainStateGuard.withLock {
+                if (draining) {
+                    // A loop is already running; fold this trigger into it.
+                    rescanRequested = true
+                    false
+                } else {
+                    draining = true
+                    true
+                }
+            }
+            if (!started) return@launch
+
+            try {
+                do {
+                    drainPendingOnce()
+                    // Loop again iff a concurrent trigger arrived mid-pass. Reads-and-
+                    // clears under the lock while still holding [draining], so no
+                    // parallel loop can start between passes.
+                } while (drainStateGuard.withLock { rescanRequested.also { rescanRequested = false } })
+            } finally {
+                // Reset even on cancellation (process-scope teardown) so a later
+                // trigger can restart cleanly; a mid-download row stays PENDING.
+                withContext(NonCancellable) {
+                    drainStateGuard.withLock {
+                        draining = false
+                        rescanRequested = false
+                    }
+                }
+            }
+        }
+    }
+
+    /** One PENDING-table snapshot + per-row drain pass. Snapshot/row failures are
+     * swallowed (row stays PENDING for the next pass); [CancellationException] is
+     * rethrown so structured cancellation still propagates. */
+    private suspend fun drainPendingOnce() {
+        val pending = try {
+            refreshBudgetDao.pending()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            logger.warn(tag = TAG, message = "foreground drain snapshot failed", throwable = e)
+            return
+        }
+        for (row in pending) {
+            try {
+                drainRefreshRow(
+                    fileId = row.fileId,
+                    targetVersionId = row.targetVersionId,
+                    downloadRepository = downloadRepository,
+                    refreshBudgetDao = refreshBudgetDao,
+                    downloadDao = downloadDao,
+                    bandwidthStore = bandwidthStore,
+                    logger = logger,
+                )
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
-                logger.warn(tag = TAG, message = "foreground fallback snapshot failed", throwable = e)
-                return@launch
-            }
-            for (row in pending) {
-                try {
-                    drainRefreshRow(
-                        fileId = row.fileId,
-                        targetVersionId = row.targetVersionId,
-                        downloadRepository = downloadRepository,
-                        refreshBudgetDao = refreshBudgetDao,
-                        downloadDao = downloadDao,
-                        bandwidthStore = bandwidthStore,
-                        logger = logger,
-                    )
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Throwable) {
-                    logger.warn(
-                        tag = TAG,
-                        message = "foreground fallback drain threw — row stays PENDING for next launch",
-                        throwable = e,
-                    )
-                }
+                logger.warn(
+                    tag = TAG,
+                    message = "foreground drain threw — row stays PENDING for next launch",
+                    throwable = e,
+                )
             }
         }
     }
