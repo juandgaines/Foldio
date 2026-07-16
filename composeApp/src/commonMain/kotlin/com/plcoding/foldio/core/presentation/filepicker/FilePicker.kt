@@ -23,7 +23,8 @@ const val MAX_BATCH_FILES: Int = 50
  * Platform-agnostic representation of a file the user selected via the OS picker.
  *
  *  - [reference]: opaque string the platform actual can re-open later.
- *    Android = `content://` URI string; iOS = absolute file path string.
+ *    Android = `content://` URI string; iOS = a pick token (a path cannot
+ *    carry the security scope the actual needs to re-open the file).
  *    Common code must not parse or interpret this value.
  *  - [mimeType]: best-effort MIME (defaults to `application/octet-stream`
  *    when the platform cannot resolve one).

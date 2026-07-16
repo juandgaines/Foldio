@@ -11,6 +11,9 @@ import com.plcoding.foldio.core.data.network.DeviceIdProvider
 import com.plcoding.foldio.core.data.network.IosDeviceIdProvider
 import com.plcoding.foldio.core.data.lifecycle.AppLifecycleObserver
 import com.plcoding.foldio.core.data.lifecycle.AppLifecycleObserverImpl
+import com.plcoding.foldio.core.domain.session.SessionCleanupParticipant
+import com.plcoding.foldio.core.presentation.filepicker.PickedUrlSessionCleanup
+import com.plcoding.foldio.core.presentation.filepicker.ScopedUrlRegistry
 import com.plcoding.foldio.core.data.network.NetworkObserver
 import com.plcoding.foldio.core.data.network.NetworkObserverImpl
 import com.plcoding.foldio.core.database.DatabaseFactory
@@ -158,7 +161,13 @@ actual val platformModule: Module = module {
     // owns the OS-level prompt inside NotificationsRationaleScreen; no
     // platform binding needed here.
 
-    single<SourceFileFactory> { IosSourceFileFactory(get()) }
+    // Hands back ScopedUrlRegistry.shared rather than constructing one: the
+    // picker delegates reach it statically (see its KDoc), so a fresh instance
+    // here would resolve none of their tokens.
+    single { ScopedUrlRegistry.shared }
+    single<SourceFileFactory> { IosSourceFileFactory(dispatchers = get(), registry = get()) }
+    // Picked URLs point into other apps' sandboxes — drop them on logout.
+    single { PickedUrlSessionCleanup(registry = get()) } bind SessionCleanupParticipant::class
 
     // R5.2c — BGTaskScheduler-backed background upload scheduler. The
     // launch handler is registered on the Swift side in `iosApp/iosApp/
