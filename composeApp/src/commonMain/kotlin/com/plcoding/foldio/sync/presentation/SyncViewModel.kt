@@ -33,6 +33,7 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import foldio.composeapp.generated.resources.Res
+import foldio.composeapp.generated.resources.sync_discard_conflict_failed
 import foldio.composeapp.generated.resources.sync_retry_enqueue_failed
 
 /**
@@ -169,6 +170,7 @@ class SyncViewModel(
                 observeAggregate()
                 observeConflicts()
                 observeDownloads()
+                observeRefreshing()
                 hasLoadedInitialData = true
             }
         }
@@ -206,6 +208,30 @@ class SyncViewModel(
             is SyncAction.OnCancelDownload -> cancelDownload(action.fileId)
             is SyncAction.OnRetryDownload ->
                 retryDownload(action.fileId, action.versionId, action.displayName)
+            is SyncAction.OnDiscardConflict -> discardConflict(action.fileId)
+        }
+    }
+
+    /** Local-only discard — accept server version, drop local edit; failure is surfaced so the user can retry (ADR-017). */
+    private fun discardConflict(fileId: String) {
+        viewModelScope.launch {
+            try {
+                val result = conflictRepository.discardLocal(fileId)
+                if (result is Result.Failure) {
+                    eventChannel.send(
+                        SyncEvent.ShowError(
+                            UiText.Resource(Res.string.sync_discard_conflict_failed),
+                        ),
+                    )
+                }
+            } catch (e: Throwable) {
+                coroutineContext.ensureActive()
+                eventChannel.send(
+                    SyncEvent.ShowError(
+                        UiText.Resource(Res.string.sync_discard_conflict_failed),
+                    ),
+                )
+            }
         }
     }
 
@@ -621,6 +647,26 @@ class SyncViewModel(
                 val rows = statuses
                     .mapNotNull { it.toSyncDownloadRowOrNull() }
                 _state.update { it.copy(downloads = rows) }
+            }
+            .launchIn(viewModelScope)
+
+    /**
+     * Projects refreshing pinned files into [SyncState.refreshing] (#282). Separate
+     * from [observeDownloads] because their `downloads` row stays COMPLETED during
+     * the refresh, so they'd otherwise be invisible to the feed.
+     */
+    private fun observeRefreshing(): Job =
+        downloadRepository.observeRefreshing()
+            .catch { /* REL — feed failure must not blank the screen. */ }
+            .onEach { refreshing ->
+                val rows = refreshing.map { r ->
+                    SyncRefreshRow(
+                        fileId = r.fileId,
+                        displayName = r.displayName,
+                        versionNumber = r.versionNumber,
+                    )
+                }
+                _state.update { it.copy(refreshing = rows) }
             }
             .launchIn(viewModelScope)
 

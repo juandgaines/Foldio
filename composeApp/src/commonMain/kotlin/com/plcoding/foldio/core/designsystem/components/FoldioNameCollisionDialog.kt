@@ -70,12 +70,16 @@ fun FoldioNameCollisionDialog(
                     text = stringResource(Res.string.ds_name_collision_dialog_title),
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onSurface,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth(),
                 )
                 VerticalSpacer(height = 8.dp)
                 Text(
                     text = stringResource(Res.string.ds_name_collision_dialog_body),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth(),
                 )
 
                 VerticalSpacer(height = 16.dp)

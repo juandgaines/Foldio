@@ -139,9 +139,10 @@ internal class AndroidFileDownloadCacheStore(
         return File(bin.parentFile, "${bin.name}.part")
     }
 
-    private companion object {
-        const val DIR_NAME = "download_cipher_cache"
-        const val SCHEME = "file://"
+    companion object {
+        // Shared with DownloadExportWorker's cache-hit path (same package).
+        internal const val DIR_NAME = "download_cipher_cache"
+        private const val SCHEME = "file://"
     }
 }
 

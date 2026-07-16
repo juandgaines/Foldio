@@ -2,7 +2,9 @@
 
 A walk-through of foldio's authentication system **and** per-chunk file encryption, told as a story about a researcher who keeps sealed manuscripts at a library with a librarian, a special-collections drawer, and a private study room.
 
-> **About this version.** v5 (2026-05-07) supersedes v4 (which was lost). Sections 10 and 11 record the original architectural choice: a single `masterKey` + HKDF-derived per-chunk nonces, chosen over per-file DEKs. **As of 2026-06-01, that choice has been revised** — see [§14 "The per-version DEK pivot"](#14-the-per-version-dek-pivot). The shift is driven by the need to support **server-side restore** and **server-side copy** under zero-knowledge, which the §11 Option-B design cannot do safely. §11 is preserved as design-history (this guide is a trail, not just a snapshot); §14 is the current architecture and reflects spec 019 / ADR-023.
+> **About this version.** v5 supersedes v4 (which was lost). Same library metaphor.
+>
+> ⚠️ **v6 correction (2026-06, spec 019 — per-version DEK).** When v5 was written, the chosen design was a single `masterKey` that sealed every page directly, with per-chunk uniqueness from HKDF-derived nonces (Section 11, "Option B"). **The codebase has since reversed that decision.** foldio now uses a **per-version data-encryption key (DEK)**: each file version gets its own random DEK that encrypts that version's chunks; the DEK is wrapped under the `masterKey` and stored on the server as the opaque `content_versions.wrapped_dek`, supplied by the client as `wrappedDek` on `POST /uploads/initiate` and returned on every version/download read. The server still runs **zero crypto** and never unwraps it. Where Sections 10–11 and the field reference describe "the masterKey seals every page directly" or reject per-file/per-version DEKs, **the code is the source of truth** — read those passages through the per-version-DEK correction callouts added inline. The authentication flow (Sections 1–9) is unaffected and current.
 
 ---
 
@@ -336,6 +338,7 @@ Without this wrap layer, changing your password would mean re-sealing every manu
 | **KDF (Argon2id)** | slow function that turns a password into a strong key | the slow grinding step at the front desk — deliberate, takes effort, cannot be sped up |
 | **HKDF** | fast key-shaping step | shapes Argon2id's output into the two halves needed (KEK + authKey), AND derives a unique nonce per chunk during file encryption |
 | **AES-GCM** | symmetric encryption + tamper detection | a tamper-evident lockbox: if anyone tries to pry it, the seal visibly cracks and the lockbox refuses to open |
+| **DEK** (data-encryption key) | in general crypto, a key whose only job is to encrypt actual data (file content) — separate from any key-wrapping key above it | a "personal little key" for a single file **version**, wrapped under the masterKey and stored as `content_versions.wrapped_dek`. **This IS what foldio ships (spec 019):** each version's DEK seals that version's pages; the masterKey only wraps the DEK. The client sends it as `wrappedDek` on `POST /uploads/initiate` and gets it back on download. *(v5 originally rejected DEKs — see the v6 corrections in Sections 10–11.)* |
 | **nonce** | a one-time-use number that goes into AES-GCM alongside the key | the unique sealing pattern stamped on a page — must never repeat for the same key, or security collapses |
 | **AAD** (additional authenticated data) | extra bytes the GCM tag covers but doesn't encrypt | a small position-tag glued to each sealed page: "I am page 5 of 17 in manuscript ABC" |
 | **JWT** | a signed token the server can verify without a DB lookup | a day-pass with the librarian's official seal |
@@ -565,6 +568,15 @@ You decide to change your password. Behind the curtain:
 
 ## 10. Chunked encryption — how each manuscript is sealed page by page
 
+> ⚠️ **v6 correction (spec 019, per-version DEK).** This section describes the masterKey sealing each page
+> directly, with nonces derived from `HKDF(masterKey, fileId‖versionId‖chunkIndex)`. **The shipped code
+> instead uses a per-version DEK**: each version mints its own random data-encryption key, that DEK seals
+> the version's pages (nonces derived from the DEK + chunk index), and the DEK is wrapped under the masterKey
+> and sent on `POST /uploads/initiate` as `wrappedDek` (stored as `content_versions.wrapped_dek`, returned on
+> download). The page-splitting mechanics, `chunkSize + 28` envelope, ordering, and `X-Chunk-Checksum` below
+> are all unchanged — only "which key seals the page" changed (masterKey → per-version DEK). Read "manuscript
+> key seals the page" below as "the version's DEK seals the page."
+
 Up to this point we've talked about the manuscript key sealing pages, in the singular. In reality, manuscripts can be huge — gigabytes — and you can't seal a gigabyte as one block. AES-GCM has a hard ceiling of ~64 GB per single encryption call, and even before that ceiling, you'd be unable to start uploading until the whole file was encrypted (and undable to resume a failed upload in the middle).
 
 So the system splits each manuscript into **pages** of at most 5 MB. Each page is sealed individually with the manuscript key, and the librarian shelves them as a numbered set. To reassemble the manuscript on the phone, the reader downloads the pages and unseals each one.
@@ -758,10 +770,10 @@ For a 12 MB manuscript, split into three pages of ≤5 MB:
 
 1. **[Phone]** Open an upload session: `POST /uploads { fileId, versionId, totalSize, chunkCount }`. Server creates an `UploadSession` row and returns a session token.
 2. **[Phone] For each chunk i ∈ {0, 1, 2}:**
-   - Compute nonce: `nonce_i = HKDF(masterKey, fileId ‖ versionId ‖ i)[0..12]`.
-   - Compute AAD: `AAD_i = fileId ‖ versionId ‖ i ‖ 3 ‖ (i == 2)`.
-   - Encrypt: `(ct_i, tag_i) = AES-GCM(masterKey, nonce_i, AAD_i, plaintext_i)`.
-   - Upload envelope `nonce_i ‖ ct_i ‖ tag_i` to `PUT /uploads/{session}/chunks/{i}`. Include `X-Chunk-Checksum: SHA-256(envelope)` for integrity-on-the-wire.
+    - Compute nonce: `nonce_i = HKDF(masterKey, fileId ‖ versionId ‖ i)[0..12]`.
+    - Compute AAD: `AAD_i = fileId ‖ versionId ‖ i ‖ 3 ‖ (i == 2)`.
+    - Encrypt: `(ct_i, tag_i) = AES-GCM(masterKey, nonce_i, AAD_i, plaintext_i)`.
+    - Upload envelope `nonce_i ‖ ct_i ‖ tag_i` to `PUT /uploads/{session}/chunks/{i}`. Include `X-Chunk-Checksum: SHA-256(envelope)` for integrity-on-the-wire.
 3. **[Server]** For each chunk: validate envelope size and checksum, store the bytes in S3, record the `partETag` in the `UploadSession`. Server **never decrypts** — it sees opaque bytes, validates only the envelope size and the checksum.
 4. **[Phone]** Finalize: `POST /uploads/{session}/complete`. Server marks the `Content` row as the latest version, makes it visible.
 
@@ -774,10 +786,10 @@ The actual download is two short HTTP exchanges with the server, then the bytes 
 1. **[Phone]** `GET /api/v1/files/{id}` → server returns the manuscript's metadata, including `plaintextSize`, `chunkSize`, and `chunkCount`. The phone now has everything it needs to compute byte offsets for each page.
 2. **[Phone]** `GET /api/v1/files/{id}/download` → server returns a single short-lived **`DownloadDto { downloadUrl, expiresAt }`**. The `downloadUrl` is a signed URL pointing at the **assembled** S3 object at the canonical key `{ownerId}/{contentItemId}/{versionId}/{fileName}`. **One URL for the whole manuscript**, not N.
 3. **[Phone] For each page i ∈ {0..chunkCount−1}:**
-   - Compute the byte offset of page i inside the volume: `offset_i = i * (chunkSize + 28)` (28 B is the per-page envelope overhead — 12 B stamp + 16 B ribbon).
-   - Issue an HTTP `GET` against the signed URL with `Range: bytes={offset_i}-{offset_i + chunkSize + 27}`. S3 returns `206 Partial Content` with exactly this page's envelope bytes. **The server is not in the byte path** — the signed URL goes straight to S3, and `Range` isn't part of the SigV4-signed headers, so it passes through transparently.
-   - Recompute AAD locally (the phone knows `fileId`, `versionId`, `chunkIndex = i`, `chunkCount`).
-   - `plaintext_i = AES-GCM-decrypt(masterKey, nonce_i, AAD_i, ct_i, tag_i)`. If the ribbon fails verification → throw, refuse the manuscript.
+    - Compute the byte offset of page i inside the volume: `offset_i = i * (chunkSize + 28)` (28 B is the per-page envelope overhead — 12 B stamp + 16 B ribbon).
+    - Issue an HTTP `GET` against the signed URL with `Range: bytes={offset_i}-{offset_i + chunkSize + 27}`. S3 returns `206 Partial Content` with exactly this page's envelope bytes. **The server is not in the byte path** — the signed URL goes straight to S3, and `Range` isn't part of the SigV4-signed headers, so it passes through transparently.
+    - Recompute AAD locally (the phone knows `fileId`, `versionId`, `chunkIndex = i`, `chunkCount`).
+    - `plaintext_i = AES-GCM-decrypt(masterKey, nonce_i, AAD_i, ct_i, tag_i)`. If the ribbon fails verification → throw, refuse the manuscript.
 4. **[Phone]** Reassemble plaintext pages in order. Done.
 
 Random-access reads (e.g., video seeks) work the same way — the phone just issues Range fetches for the specific pages that cover the requested byte range, not the whole file. Resumability and parallelism work too: the phone can issue multiple Range fetches concurrently, retry any that fail in isolation, and never re-download bytes it already has.
@@ -833,9 +845,18 @@ For each sealed page on the shelves: 12 bytes of nonce, the ciphertext (plaintex
 
 ## 11. The decision — single manuscript key vs personal keys per file
 
+> ⚠️ **v6 correction (spec 019).** When v5 was written, **Option B was chosen**. That decision has since been
+> **reversed**: the codebase now ships the **DEK design** (Option A's family — a per-VERSION DEK rather than
+> strictly per-file). Each version's DEK is wrapped under the masterKey and persisted as
+> `content_versions.wrapped_dek`, supplied by the client as `wrappedDek` on `POST /uploads/initiate`. So where
+> this section says "Option B (CHOSEN)" and lists DEKs among "why we did not adopt it," **read it as historical
+> rationale that no longer matches the code.** The driver for the change was per-version key isolation and
+> cleaner version semantics; the server still runs zero crypto and never unwraps the DEK. The trade-offs below
+> are preserved for context.
+
 When designing the per-chunk encryption, two architectures were on the table. Both work; they differ in how `masterKey` rotation would behave if it were ever needed.
 
-### Option A — personal key per manuscript (per-file DEKs)
+### Option A — personal key per manuscript (per-file DEKs) — *the family the code now ships (per-version)*
 
 Give each manuscript its own **personal little key** (a "DEK" — *data-encryption key*), 32 fresh random bytes generated at the moment that manuscript is first sealed. Strap a **small attached lockbox** (`wrappedDEK`) to the manuscript's cover, holding that personal key. The manuscript key (`masterKey`) no longer seals manuscripts — its only job is to wrap and unwrap these small attached lockboxes. To read manuscript A: open A's small lockbox with the manuscript key → take out personal key A → unseal manuscript A's pages with it.
 
@@ -856,7 +877,7 @@ manuscript key (masterKey)
 - **DEK substitution.** Even without salts, the wrappedDEK is a server-stored value. An attacker with database access could, in principle, swap your wrappedDEK for one they control (or one from another user) — the server would happily serve it back, and the client would unwrap a key it didn't choose. AAD on the wrapping protects against accidents but not against an attacker who can also forge AAD.
 - **Cheap rotation isn't a current product requirement.** The design assumes the masterKey doesn't change; the only scenario that needs rotation is suspected compromise, and the operational answer in that case (delete-and-restart) is acceptable for the threat model.
 
-### Option B — single manuscript key + HKDF-derived per-chunk nonces (CHOSEN)
+### Option B — single manuscript key + HKDF-derived per-chunk nonces (originally chosen in v5; SUPERSEDED by spec 019)
 
 Keep the manuscript key as the **direct seal** for every page. Get per-chunk uniqueness not from per-file DEKs but from the **HKDF-derived nonce** described in Section 10:
 
@@ -887,9 +908,7 @@ We considered two designs:
 
 ### Summary
 
-> **Original implementation: single `masterKey` + HKDF-derived per-chunk nonces.** One secret, never rotated, derives both the lockbox combination (KEK) at sign-in time and a unique nonce per page at write time. Server never sees the masterKey or any derived key — only opaque envelopes. The architecture trades cheap rotation (which we don't need) for a smaller attack surface and a simpler implementation (which we do need).
-
-> ⚠️ **Superseded as of 2026-06-01.** The §11 design assumes envelope identity (`fileId`, `versionId`) lives **inside the chunk AAD**, which makes the ciphertext bytes refuse to decrypt under a different envelope. That property is what made server-side **restore** and a future **copy file** impossible under zero-knowledge — the server cannot move ciphertext from one (fileId, versionId) to another without breaking the AAD check on the client. Issue [#185](https://github.com/PL-Coding-GmbH/Foldio/issues/185) surfaced this concretely during the file-versioning device-test sweep. The successor design — **per-version DEK** — keeps the §11 attack-surface concerns front-of-mind while moving envelope identity out of the chunk AAD into a small wrapped-key blob that the server can carry alongside the ciphertext. See [§14 "The per-version DEK pivot"](#14-the-per-version-dek-pivot).
+> **Final implementation: single `masterKey` + HKDF-derived per-chunk nonces.** One secret, never rotated, derives both the lockbox combination (KEK) at sign-in time and a unique nonce per page at write time. Server never sees the masterKey or any derived key — only opaque envelopes. The architecture trades cheap rotation (which we don't need) for a smaller attack surface and a simpler implementation (which we do need).
 
 ---
 
@@ -908,127 +927,19 @@ We considered two designs:
 | `accessToken` (JWT) | phone disk + RAM | 2 h | yes (every request) | yes on phone (Keystore) |
 | `refreshToken` (JWT) | phone disk | 7 d (sliding) | yes (refresh requests) | yes on phone (Keystore) |
 | chunk envelope `[nonce ‖ ct ‖ tag]` | server S3 + briefly in phone RAM during read/write | content life | yes | no on server (already ciphertext) |
-| **per-version DEK (32 B)** *(spec 019 / §14)* | RAM only — fresh per upload, unwrapped only during decrypt of one version | upload window / file-open window | never | n/a |
-| **`wrappedDek` (~60 B base64)** *(spec 019 / §14)* | server `file_versions` row + briefly in phone RAM during read/write | content life | yes (as JSON field on initiate request + every version read) | no on server (already AES-GCM ciphertext) |
-| chunk AAD | post-§14: derived on both sides from `(chunkIndex, chunkCount, isLastChunk)` only — chunk position. Pre-§14 (§11 design, no longer used for new uploads): `(fileId, versionId, chunkIndex, chunkCount, isLastChunk)`. | content life | yes (as request fields, not as opaque bytes) | no — public metadata |
+| chunk AAD | derived on both sides from `(fileId, versionId, chunkIndex, chunkCount, isLastChunk)` | content life | yes (as request fields, not as opaque bytes) | no — public metadata |
 
 ---
 
 ## 13. Notes on storage and Android architecture
 
-**On the server:** the `users` table stores `(email, authKeyHash, salt, kdf*, wrappedMasterKey, ...)`. The `file_versions` table tracks each manuscript's `chunkCount`, `versionId`, and (per spec 019 / §14) a `wrapped_dek` column — base64 AES-GCM ciphertext of that version's per-version DEK under the user's masterKey. The actual chunk envelopes live in S3, addressed by `(fileId, versionId, chunkIndex)`. Server-side encryption-at-rest (S3 SSE) is layered on top of the client-side encryption — defense in depth.
-
-Because envelope identity now rides in `wrapped_dek` rather than in the chunk AAD, the server can **byte-copy `(ciphertext + wrapped_dek)` from one version row to another** — that is exactly what `POST /content-items/.../restore` and the new `POST /files/{id}/copy` endpoints do. The server never sees the unwrapped DEK or any plaintext. See [API reference §6 Versions](backend-api/06-versions.md) and [§3 Files & Folders](backend-api/03-items.md).
+**On the server:** the `users` table stores `(email, authKeyHash, salt, kdf*, wrappedMasterKey, ...)`. The `content_versions` table tracks each manuscript's `chunkCount` and `versionId`. The actual chunk envelopes live in S3, addressed by `(fileId, versionId, chunkIndex)`. Server-side encryption-at-rest (S3 SSE) is layered on top of the client-side encryption — defense in depth.
 
 **On the phone:** the masterKey lives in `CryptoSession` — an in-memory holder that is wiped on app exit, screen-off timeout (configurable), or explicit logout. It is never written to disk in plaintext. The `wrappedMasterKey`, `salt`, `accessToken`, and `refreshToken` are persisted to **DataStore as AES-GCM ciphertext, where the wrapping key is held inside the Android Keystore** — hardware-backed via StrongBox / TEE where the device supports it, and never returned as raw bytes (only as an opaque key reference that performs encrypt/decrypt). (`androidx.security.crypto.EncryptedSharedPreferences`, the older convenience API for this pattern, was deprecated in 2024; the recommended approach is to interact with the Keystore directly.)
 
 **Local DB:** the phone's local cache (file metadata, paths, listing) sits in a SQLCipher-encrypted SQLite database. The SQLCipher passphrase lives in the OS keystore. So device theft doesn't immediately expose the local cache.
 
 **What the threat model still leaves visible to the server:** filenames and folder structure are stored unencrypted on the server (in plaintext columns) so the server can support search, listing, and sort queries. Content is fully zero-knowledge; **metadata is not**. Whether to close that gap (encrypted filenames + client-side or blind-indexed search) is a separate scoping decision.
-
----
-
-## 14. The per-version DEK pivot
-
-*Added 2026-06-01. Spec 019 / [ADR-023](decisions/023-per-version-dek-envelope-encryption.md). Supersedes §11's "Option B is final" claim.*
-
-§11 chose **Option B — single `masterKey` + HKDF-derived per-chunk nonces** over **Option A — per-file DEKs**, on the grounds that Option A introduced more moving parts and two new server-side-substitution attack vectors. That choice was sound under the constraints of the time: the product had no need for server-side restore or server-side copy, and the "manuscript key seals every page directly" picture was simpler to implement and audit.
-
-The constraints changed during the file-versioning device-test sweep. Issue [#185](https://github.com/PL-Coding-GmbH/Foldio/issues/185) surfaced that the backend's `POST /restore` endpoint — which byte-copies ciphertext from a source version to a new version row — cannot work under Option B. The chunk AAD includes `(fileId, versionId, chunkIndex)`, so the ciphertext bytes are sealed against the source's `versionId`. When the client downloads the restored version and tries to decrypt with AAD derived from the new `versionId`, the AEAD tag check fails. Restore would corrupt every file it touched. The same blocker rules out a future server-side `POST /copy` endpoint.
-
-Two paths forward:
-
-1. **Make the client re-encrypt.** Restore becomes "client downloads source, decrypts, re-encrypts under the new envelope identity, uploads via the regular upload flow." Same for copy. Multi-second per restore on large files, megabytes of unnecessary network traffic, and a 1-week client implementation that has to thread the master key through new code paths.
-2. **Move envelope identity out of the chunk AAD.** Reduce the chunk AAD to chunk-position only and carry envelope identity in a **wrapped per-version key** that travels alongside the ciphertext on the wire. Server-side byte-copy of `(ciphertext + wrappedDek)` is then correct under zero-knowledge: the source's AEAD tags remain valid on the new row because the same DEK still decrypts them.
-
-We picked option 2. It's the standard envelope-encryption pattern — the same one Bitwarden's Cipher Keys, Tresorit's per-file DEK, and every cloud KMS-style system use. As a side effect it also resolves AES-GCM 2³² operations-per-key hygiene (each DEK protects one version only, vastly under the ceiling) and makes future masterKey rotation tractable (rotate the KEK, re-wrap the wrappedDeks; no chunks touched).
-
-### What changes in the picture
-
-| Aspect | §10/§11 design (pre-2026-06-01) | §14 design (current — spec 019 / ADR-023) |
-|---|---|---|
-| **Chunk encryption key** | masterKey directly | a fresh random 32-byte **per-version DEK** |
-| **Chunk nonce/AAD** | nonce via `HKDF-SHA-256(masterKey, fileId ‖ versionId ‖ chunkIndex)`; AAD `(fileId, versionId, chunkIndex, chunkCount, isLastChunk)` | nonce per chunk (random per chunk under the DEK); AAD `(chunkIndex, chunkCount, isLastChunk)` — chunk **position only** |
-| **masterKey's role** | direct content key + KEK at sign-in time | **KEK only** — wraps the DEK at upload, unwraps it at decrypt; never seals chunks |
-| **New wire field** | none | `wrappedDek` on `/uploads/initiate` (request) and on every version-read DTO (response) |
-| **Envelope identity** | baked into ciphertext bytes via the AAD | carried in `wrappedDek` (server-stored metadata) |
-| **Server-side ciphertext copy** | broken under ZK | **correct** — copy `(ciphertext + wrappedDek)` together |
-| **Restore semantics** | broken (#185) | one sync API call; server byte-copies bytes + wrappedDek |
-| **Copy file semantics** | impossible without client re-encrypt | one sync API call (file) / one async batch (folder) |
-
-### The library metaphor, updated
-
-Every manuscript still lives in its sealed envelopes on the shelves. What changes is **how the envelopes are sealed**.
-
-In the §10/§11 design, the librarian's recipe was: "Look up which manuscript and which version and which page this envelope belongs to. Weave a unique sealing pattern (the nonce) on the spot from the manuscript key + those coordinates. Seal the page." The sealing pattern was bound to the coordinates — move the envelope to a different position and the seal becomes invalid.
-
-In the §14 design, every **version** of every manuscript gets a **small attached key** (the DEK — 32 random bytes, brand new per version). The librarian still seals envelopes with AES-GCM, but the key in the seal is the **small attached key**, not the manuscript key. The small key itself is locked away in a **small attached lockbox** (`wrappedDek`) bolted to the version's metadata card, and that lockbox uses the manuscript key. Sealing pattern is now bound to **the page number only** — not to which manuscript or version it belongs to.
-
-Result: the librarian can lift an entire version's worth of sealed envelopes + its small attached lockbox and bolt them onto a new metadata card (a different fileId/versionId) without breaking any seal. You walk up later, dial the lockbox open with your manuscript key, take out the small attached key, and read the pages exactly as before. This is the **restore** and **copy** operation — server-side, single round trip, no plaintext involved.
-
-### Addressing §11's objections head-on
-
-§11 rejected per-file DEKs for three reasons. §14 is a per-**version** variant of that design and inherits the first concern but neutralizes the other two:
-
-- **"More moving parts."** Yes — one new column server-side (`wrapped_dek`), one new field on initiate + on read DTOs, two new crypto helpers client-side (`wrapDek` / `unwrapDek`), one router on the decrypt path. We accept this trade. The reward is correct restore + copy under ZK (which §11's design cannot deliver), plus AES-GCM ops-per-key hygiene, plus a tractable masterKey rotation path. The 2026-06-01 cost-benefit point sits on a different curve than the 2026-04-10 one.
-
-- **"Salt substitution."** Not applicable. The §14 DEK is **fresh random 32 bytes** generated client-side per upload — there is no per-key server-stored salt and no HKDF derivation on the chunk path. The server cannot tamper with key material it doesn't hold.
-
-- **"DEK substitution."** The wrap intentionally carries **no AAD binding** to `(fileId, versionId)` — that's what makes server-side byte-copy of `wrappedDek` valid on restore + copy. So the defense doesn't live on the wrap's AAD; it lives **downstream at the chunk decrypt step**.
-
-  ```
-  wrappedDek = AES-GCM(plaintext = dek, key = masterKey, iv = random12, aad = <empty>)
-  ```
-
-  Two substitution scenarios, both caught:
-
-  - **Cross-user swap** (a DB thief takes one user's `wrappedDek` and pastes it into a different user's row). Unwrap fails immediately: the wrap was made under a different masterKey; the AEAD tag check on the wrap rejects it.
-  - **Within-user swap** (the same user's `wrappedDek` from row A is pasted onto row B). Unwrap succeeds — the masterKey matches — and produces DEK<sub>A</sub>. The client then attempts to decrypt row B's chunks under DEK<sub>A</sub>; the per-chunk AEAD tag fails because the chunks were sealed under DEK<sub>B</sub>. The user sees a hard integrity failure on row B, not a silent corruption.
-
-  Either way the §11 attack vector is closed — just at a different layer than the original ADR-023 draft claimed. The wrap stays AAD-free so byte-copy works; chunk-level AEAD does the substitution-detection work.
-
-### Rollout shape
-
-Greenfield. The backend's `019-per-version-dek` branch ships against a pre-production server with disposable data, so:
-
-- `wrappedDek` is **required** on `/uploads/initiate` (`@NotBlank`, base64, ≤ 512 chars).
-- `wrappedDek` is **non-null** on every version-read DTO.
-- The client has a **single decrypt path** — there's no dual-path / legacy fallback against this backend. Every version it reads carries a `wrappedDek`.
-
-If we ever ship this against production data, the rollout grows a dual-path on the client (route by `wrappedDek != null`) and the backend's response shape becomes nullable. That migration is documented in the strategic plan but is not needed for the current rollout.
-
-### Tying back to existing infrastructure
-
-What §14 changes is the **chunk encryption path** and **one wire field**. Everything around it is preserved:
-
-- `wrappedMasterKey` lifecycle (Sections 5–7): unchanged. Login still unwraps the masterKey from `wrappedMasterKey` under the KEK derived from the password.
-- KEK derivation, biometric unlock, password change: unchanged.
-- Worker-accessible masterKey slot ([ADR-011](decisions/011-worker-accessible-master-key.md)): still needed — now used to **unwrap DEKs on Worker restart** rather than to seal chunks directly.
-- Persistent temp cipher store ([ADR-013](decisions/013-persistent-temp-cipher-store.md)): gains one column (`wrapped_dek` alongside the file handle) so a killed-and-resumed upload recovers the same DEK. **Never persists the unwrapped DEK** — only the wrap.
-- SAF DocumentsProvider, External Edit, Sync feed, Offline Files, batch upload aggregator, version history UI, navigation, design system: unchanged.
-
-The blast radius is one upload-pipeline change, one download-pipeline change, two new ~10-LOC crypto helpers, and one routing dispatcher.
-
-### Threat-model delta
-
-| Attack | §11 design | §14 design |
-|---|---|---|
-| Reordering / splicing chunks between versions | Caught — AAD binds chunk to its envelope identity | Caught — each DEK is unique to its version; chunks sealed under DEK A cannot decrypt under DEK B (the chunk AAD authenticates position within the DEK's domain) |
-| Reordering / splicing chunks within one version | Caught — AAD has `chunkIndex` + `chunkCount` + `isLastChunk` | Caught — same AAD shape for position |
-| Truncation (dropping the last chunk) | Caught — `chunkCount` in AAD | Caught — `chunkCount` in AAD |
-| Server tampering with ciphertext bytes | Caught — per-chunk GCM tag | Caught — per-chunk GCM tag |
-| Server swapping wrappedDek between rows (same user) | n/a (no DEK in this design) | Caught **downstream** — wrap succeeds at unwrap (no AAD on the wrap; masterKey matches), but the DEK doesn't match the row's ciphertext, so the per-chunk AEAD tag fails at chunk-decrypt time. Hard integrity error, not silent corruption. |
-| Server swapping wrappedDek between users | n/a | Caught at unwrap — the wrap was made under a different masterKey; AEAD tag rejects it before any DEK is produced. |
-| Server "rotating" wrappedDek to one it controls | n/a | Caught at unwrap — attacker doesn't have the user's masterKey; any wrap they construct fails the tag under the user's KEK. |
-| Server-side ciphertext byte-copy (restore + copy) | **Breaks decrypt** — the design's fatal flaw, surfaced by [#185](https://github.com/PL-Coding-GmbH/Foldio/issues/185) | **Permitted by design** — copies `(ciphertext + wrappedDek)` together; both AEAD tags (chunk + wrap) remain valid because nothing about the bytes changes |
-
-### What the librarian sees, post-§14
-
-For each sealed page on the shelves: 12 bytes of nonce, the ciphertext (plaintext-sized), 16 bytes of tag, and the position tag (AAD — `chunkIndex`, `chunkCount`, `isLastChunk`). For each version's metadata card: the small attached lockbox (`wrappedDek`, ~60 bytes of AES-GCM ciphertext sealed under your manuscript key). The librarian can sort, count, list, serve, **and now copy** these bytes. The librarian **still cannot** decrypt them and **still cannot** mutate them without you noticing.
-
-### Summary
-
-> **Current implementation: per-version DEK + masterKey-as-KEK.** Every upload generates a fresh random 32-byte DEK; chunks are encrypted under the DEK with AAD = chunk position only; the DEK is AES-GCM-wrapped under the masterKey and sent as `wrappedDek` (~60 B base64) on `/uploads/initiate`. Every version read returns `wrappedDek` so the client can unwrap and decrypt. Server-side restore and copy become single API calls under zero-knowledge. The masterKey never encrypts content directly anymore; its role is to wrap and unwrap DEKs. Server still sees only public values, one-way hashes, and opaque ciphertext.
 
 ---
 

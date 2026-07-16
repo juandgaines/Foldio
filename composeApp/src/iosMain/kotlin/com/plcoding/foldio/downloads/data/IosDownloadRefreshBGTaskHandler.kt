@@ -91,6 +91,8 @@ object IosDownloadRefreshBGTaskHandler {
         val downloadRepository = koin.get<DownloadRepository>()
         val aligner = koin.get<DownloadsAligner>()
         val scheduler = koin.get<BackgroundRefreshScheduler>()
+        // #145 — runtime Wi-Fi-only gate (BGProcessingTask has no metered flag).
+        val wifiOnlySyncGate = koin.get<com.plcoding.foldio.sync.data.WifiOnlySyncGate>()
 
         val scope = CoroutineScope(SupervisorJob() + dispatchers.io)
         val completed = CompletableDeferred<Boolean>()
@@ -130,6 +132,19 @@ object IosDownloadRefreshBGTaskHandler {
             if (pending.isEmpty()) {
                 logger.info(tag = TAG, message = "No pending refreshes — completing")
                 completed.complete(true)
+                return@launch
+            }
+
+            // #145 — Wi-Fi-only ON + metered link: skip the byte-spending refresh
+            // drain (proactive refresh is a background nicety, never worth
+            // cellular). PENDING budget rows persist; the next wake on Wi-Fi
+            // drains them. Complete false so the end-of-task reschedule re-submits.
+            if (!wifiOnlySyncGate.isSyncAllowed()) {
+                logger.info(
+                    tag = TAG,
+                    message = "Wi-Fi-only ON + metered link — deferring refresh drain (${pending.size} pending)",
+                )
+                completed.complete(false)
                 return@launch
             }
 

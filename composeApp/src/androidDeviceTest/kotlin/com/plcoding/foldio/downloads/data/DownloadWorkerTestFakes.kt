@@ -41,6 +41,7 @@ internal class FakeDownloadRepository : DownloadRepository {
         fileId: String,
         versionId: String,
         displayName: String,
+        versionNumber: Int?,
     ): DomainResult<Unit, DataError> = DomainResult.Success(Unit)
 
     override suspend fun refreshDownload(
@@ -128,6 +129,8 @@ internal class FakeDownloadDao : com.plcoding.foldio.core.database.DownloadDao {
 
     override suspend fun byFileId(fileId: String): com.plcoding.foldio.core.database.DownloadEntity? =
         rows[fileId]
+
+    override suspend fun completedSizeBytes(): Long = 0L
 
     override suspend fun touchLastAccessed(fileId: String, timestamp: Long) = Unit
 

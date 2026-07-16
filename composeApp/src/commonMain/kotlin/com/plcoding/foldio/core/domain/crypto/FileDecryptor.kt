@@ -78,6 +78,74 @@ interface FileDecryptor {
         wrappedDek: String,
         ciphertext: ByteArray,
     ): ByteArray
+
+    /**
+     * Keyed overload for **background** callers (Android `CoroutineWorker` /
+     * iOS `BGTask` handler) that run AFTER the foreground process has died, when
+     * the in-memory [MasterKeyVault] is empty (ADR-011). The caller supplies the
+     * master key it read from the Worker-accessible secure-storage slot via
+     * [com.plcoding.foldio.upload.data.WorkerMasterKeyProvider].
+     *
+     * Identical crypto to the no-key [decrypt]; the ONLY difference is where the
+     * master key comes from. Foreground / iOS in-process callers keep using the
+     * vault-reading overload above.
+     *
+     * @param masterKey the master key the caller already unwrapped from the
+     *   Worker slot. Never read from the vault on this path.
+     * @throws DecryptionException on any AEAD integrity failure or a degenerate
+     *   envelope — but NEVER [DecryptionException.Reason.VAULT_LOCKED], since the
+     *   key is supplied, not vault-read.
+     */
+    suspend fun decrypt(
+        fileId: String,
+        versionId: String,
+        wrappedDek: String,
+        ciphertext: ByteArray,
+        masterKey: MasterKey,
+    ): ByteArray
+
+    /**
+     * **Streaming** keyed decrypt for big files (#298). Identical crypto to the
+     * whole-buffer [decrypt] overloads — same nonce / AAD / tag / wire layout,
+     * byte-identical output — but holds **at most one wire chunk plus its
+     * plaintext** in RAM at any moment, so a multi-GB export never allocates a
+     * `ByteArray(cipherSize)` / `ByteArray(plaintextSize)` and never OOMs.
+     *
+     * The decryptor owns only the crypto; the caller owns the byte transport
+     * via two suspend callbacks, so commonMain stays free of any platform
+     * stream type (no `java.io`, no extra dependency):
+     *
+     *  - [readFully] pulls **exactly** `len` bytes of the ciphertext envelope —
+     *    starting where the previous call left off — into the front of the
+     *    supplied reusable `buf`. The implementation MUST fill all `len` bytes
+     *    (looping its underlying source if a single read returns short) or throw
+     *    if the source is exhausted early. The decryptor reuses one buffer
+     *    across chunks, so the callback must NOT retain `buf` past the call.
+     *  - [write] receives the decrypted plaintext for one chunk in the front
+     *    `len` bytes of `buf`. The callback MUST consume those bytes before
+     *    returning (the buffer is reused). Never log them.
+     *
+     * The envelope is read strictly front-to-back in chunk-index order, so a
+     * sequential file `InputStream` (cache file) or a sequential network stream
+     * satisfies [readFully] without seeking.
+     *
+     * @param cipherSize total size of the ciphertext envelope in bytes — the
+     *   length the on-disk temp / cached cipher file reports. `chunkCount` and
+     *   `plaintextSize` are derived from it exactly as the whole-buffer overload
+     *   derives them from `ciphertext.size`.
+     * @throws DecryptionException on any AEAD integrity failure or a degenerate
+     *   envelope (`cipherSize` too small for its chunks' overhead). Never
+     *   [DecryptionException.Reason.VAULT_LOCKED] — the key is supplied.
+     */
+    suspend fun decryptStream(
+        fileId: String,
+        versionId: String,
+        wrappedDek: String,
+        masterKey: MasterKey,
+        cipherSize: Long,
+        readFully: suspend (buf: ByteArray, len: Int) -> Unit,
+        write: suspend (buf: ByteArray, len: Int) -> Unit,
+    )
 }
 
 /**

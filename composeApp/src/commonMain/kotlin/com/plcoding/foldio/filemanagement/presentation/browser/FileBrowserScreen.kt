@@ -6,6 +6,7 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -23,17 +24,11 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudOff
-import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.OfflinePin
 import androidx.compose.material.icons.automirrored.filled.DriveFileMove
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.GridView
-import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.automirrored.filled.ViewList
 import androidx.compose.material.icons.filled.WifiOff
@@ -86,9 +81,6 @@ import foldio.composeapp.generated.resources.external_edit_large_body
 import foldio.composeapp.generated.resources.external_edit_large_cancel
 import foldio.composeapp.generated.resources.external_edit_large_download
 import foldio.composeapp.generated.resources.external_edit_large_title
-import foldio.composeapp.generated.resources.external_edit_preparing
-import foldio.composeapp.generated.resources.file_action_edit
-import foldio.composeapp.generated.resources.offline_files_remove_action
 import foldio.composeapp.generated.resources.delete_folder_body
 import foldio.composeapp.generated.resources.delete_folder_empty_body
 import foldio.composeapp.generated.resources.ds_filter_chip_all
@@ -126,12 +118,10 @@ import foldio.composeapp.generated.resources.files_batch_move
 import foldio.composeapp.generated.resources.files_batch_progress_delete
 import foldio.composeapp.generated.resources.files_batch_progress_move
 import foldio.composeapp.generated.resources.files_batch_selected_count
-import foldio.composeapp.generated.resources.versions_action_versions
 import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
 import androidx.paging.compose.collectAsLazyPagingItems
 import androidx.paging.compose.itemKey
-import com.plcoding.foldio.core.designsystem.components.BottomSheetAction
 import com.plcoding.foldio.core.designsystem.components.BreadcrumbItem
 import com.plcoding.foldio.core.designsystem.util.DeviceConfiguration
 import com.plcoding.foldio.core.designsystem.util.currentDeviceConfiguration
@@ -141,13 +131,14 @@ import com.plcoding.foldio.core.designsystem.components.FileItemRowSelection
 import com.plcoding.foldio.core.designsystem.components.FileTypeIcon
 import com.plcoding.foldio.core.designsystem.components.FoldioDragOverlay
 import com.plcoding.foldio.core.designsystem.components.FoldioDragOverlayContent
-import com.plcoding.foldio.core.designsystem.components.FoldioBottomSheet
 import com.plcoding.foldio.core.designsystem.components.FoldioBreadcrumb
 import com.plcoding.foldio.core.designsystem.components.FoldioDeleteConfirmationDialog
 import com.plcoding.foldio.core.designsystem.components.FoldioDialog
 import com.plcoding.foldio.core.designsystem.components.FoldioDialogCancelVariant
 import com.plcoding.foldio.core.designsystem.components.FoldioDialogKind
+import com.plcoding.foldio.core.designsystem.components.FoldioItemActionsSheet
 import com.plcoding.foldio.core.designsystem.components.FoldioItemRenameDialog
+import com.plcoding.foldio.core.designsystem.components.ItemActionsKind
 import com.plcoding.foldio.core.designsystem.components.FoldioNameCollisionDialog
 import com.plcoding.foldio.core.designsystem.components.FoldioEmptyState
 import com.plcoding.foldio.core.designsystem.components.FoldioErrorState
@@ -174,6 +165,7 @@ import com.plcoding.foldio.core.designsystem.components.FoldioSyncStatusPill
 import com.plcoding.foldio.core.designsystem.components.FoldioTextField
 import com.plcoding.foldio.core.designsystem.components.SortDirection
 import com.plcoding.foldio.sync.domain.SyncStatus
+import com.plcoding.foldio.core.designsystem.theme.ListBottomBarClearance
 import com.plcoding.foldio.core.designsystem.theme.extended
 import com.plcoding.foldio.filemanagement.domain.FileKind
 import com.plcoding.foldio.filemanagement.domain.FolderCrumb
@@ -383,8 +375,12 @@ fun FileBrowserScreen(
                     // layer has not yet flipped isOffline, the pill simply hides
                     // rather than rendering a conflicting chip.
                     SyncStatus.OFFLINE -> Unit
-                    SyncStatus.CONNECTING,
+                    // No banner on a healthy heartbeat: SYNCED means connected and
+                    // CONNECTING is transitional — both are conveyed by the top-bar
+                    // status dot, so a "Sync" pill here is noise (device feedback).
                     SyncStatus.SYNCED,
+                    SyncStatus.CONNECTING -> Unit
+                    // PAUSED stays — it's actionable ("waiting for Wi-Fi").
                     SyncStatus.PAUSED -> FoldioSyncStatusPill(
                         status = state.syncStatus,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
@@ -527,21 +523,13 @@ fun FileBrowserScreen(
         !state.showDeleteDialog &&
         !state.isSelectionMode
     ) {
-        FileContextMenu(
+        FilesItemActionsSheet(
             item = state.selectedItem,
             isOffline = state.isOffline,
             isDownloaded = state.selectedItem.id in state.downloadedFileIds,
+            isAvailableOffline = state.selectedItem.id in state.downloadedFileIds,
             isEditGating = state.editGatingItemId == state.selectedItem.id,
-            onDismiss = { onAction(FileBrowserAction.DismissDialog) },
-            onRename = { onAction(FileBrowserAction.ShowRenameDialog(state.selectedItem)) },
-            onMove = { onAction(FileBrowserAction.ShowMovePicker(state.selectedItem)) },
-            onCopy = { onAction(FileBrowserAction.OnCopyClick(state.selectedItem)) },
-            onDelete = { onAction(FileBrowserAction.ShowDeleteDialog(state.selectedItem)) },
-            onDownload = { onAction(FileBrowserAction.OnDownloadClick(state.selectedItem)) },
-            onAvailableOffline = { onAction(FileBrowserAction.OnAvailableOfflineClick(state.selectedItem)) },
-            onRemoveOffline = { onAction(FileBrowserAction.OnRemoveOfflineClick(state.selectedItem)) },
-            onEdit = { onAction(FileBrowserAction.OnEditClick(state.selectedItem)) },
-            onShowVersions = { onAction(FileBrowserAction.OnShowVersionsClick(state.selectedItem)) },
+            onAction = onAction,
         )
     }
 
@@ -630,6 +618,20 @@ fun FileBrowserScreen(
             onKeepBoth = { onAction(FileBrowserAction.OnKeepBothCollision) },
             onSkip = { onAction(FileBrowserAction.OnSkipCollision) },
             onCancel = { onAction(FileBrowserAction.OnDismissCollision) },
+        )
+    }
+
+    // Rename name-collision (PATCH 409 FILE_DUPLICATE_NAME): same Replace /
+    // Keep both / Skip dialog. Replace deletes the colliding item then renames.
+    state.renameCollision?.let { collision ->
+        FoldioNameCollisionDialog(
+            existingName = collision.existingName,
+            existingExtension = collision.existingExtension,
+            sizeLabel = collision.sizeLabel,
+            onReplace = { onAction(FileBrowserAction.OnReplaceRenameCollision) },
+            onKeepBoth = { onAction(FileBrowserAction.OnKeepBothRenameCollision) },
+            onSkip = { onAction(FileBrowserAction.OnSkipRenameCollision) },
+            onCancel = { onAction(FileBrowserAction.OnDismissRenameCollision) },
         )
     }
 }
@@ -1345,7 +1347,12 @@ private fun FileListContent(
         // primaryContainer selection-state background reads as discrete
         // chips instead of one continuous blob across selected items.
         verticalArrangement = Arrangement.spacedBy(4.dp),
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 4.dp),
+        // A little breathing room up top; a larger bottom clearance so the last
+        // row scrolls well clear of the bottom nav bar (device-confirmed clip).
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(
+            top = 12.dp,
+            bottom = ListBottomBarClearance,
+        ),
     ) {
         items(
             count = items.itemCount,
@@ -1631,6 +1638,9 @@ private fun FileItemRowWithDrag(
             isOffline = state.isOffline,
             isDownloaded = item.id in state.downloadedFileIds,
         ),
+        // Per user request: show the per-row sync badge in Files too (pinned /
+        // syncing / offline-unavailable / conflict), matching Home / Recents / Sync.
+        showSyncBadge = true,
         onClick = { onAction(FileBrowserAction.OnItemClick(item)) },
         onOverflowClick = { onAction(FileBrowserAction.OnItemOverflowClick(item)) },
         // UPG-010 BUG FIX: the unified gesture handler on the outer modifier
@@ -1730,7 +1740,9 @@ private fun FileGridContent(
 ) {
     LazyVerticalGrid(
         columns = GridCells.Fixed(fileBrowserGridColumns(currentDeviceConfiguration())),
-        modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
+        modifier = Modifier.fillMaxSize(),
+        // contentPadding (not Modifier.padding) lets the last row scroll clear of the bottom bar.
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = ListBottomBarClearance),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -1766,6 +1778,8 @@ private fun FileGridContent(
                     isOffline = state.isOffline,
                     isDownloaded = item.id in state.downloadedFileIds,
                 ),
+                // Per user request: show the sync badge on Files grid cards too.
+                showSyncBadge = true,
                 onOverflowClick = { onAction(FileBrowserAction.OnItemOverflowClick(item)) },
             )
         }
@@ -1856,163 +1870,43 @@ private fun paginationFooterStateFor(
     else -> null
 }
 
+/** Thin adapter — maps [Item] to [ItemActionsKind] and threads the ADR-020 edit-gating flag. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun FileContextMenu(
+private fun FilesItemActionsSheet(
     item: Item,
     isOffline: Boolean,
     isDownloaded: Boolean,
+    isAvailableOffline: Boolean,
     isEditGating: Boolean,
-    onDismiss: () -> Unit,
-    onRename: () -> Unit,
-    onMove: () -> Unit,
-    onCopy: () -> Unit,
-    onDelete: () -> Unit,
-    onDownload: () -> Unit,
-    onAvailableOffline: () -> Unit,
-    onRemoveOffline: () -> Unit,
-    onEdit: () -> Unit,
-    onShowVersions: () -> Unit,
+    onAction: (FileBrowserAction) -> Unit,
 ) {
-    // Track D (ADR-020): while the VM is download-gating this item the Edit row
-    // shows a "Preparing…/Downloading…" label and is non-tappable so the user
-    // can't fire a second edit. The full transfer progress shows in the Sync
-    // feed (ADR-018); this is just the in-sheet affordance.
-    val editLabel = if (isEditGating) {
-        stringResource(Res.string.external_edit_preparing, item.name)
+    val kind: ItemActionsKind = if (item.type == FileType.FOLDER) {
+        ItemActionsKind.Folder(name = item.name, subtitle = formatFileMetadata(item))
     } else {
-        stringResource(Res.string.file_action_edit)
+        ItemActionsKind.File(
+            name = item.name,
+            // Preserve the exact Files header subtitle ("1.8 MB · PDF · …").
+            subtitle = formatFileMetadata(item),
+            extension = item.name.substringAfterLast('.', "").ifBlank { null },
+        )
     }
-    // A file with a current version is editable; folders + version-less items
-    // are not (matches the Download enablement rule).
-    val canEdit = item.type != FileType.FOLDER && item.currentVersionId != null
-    FoldioBottomSheet(
-        onDismiss = onDismiss,
-        header = {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                FileTypeIcon(
-                    isFolder = item.type == FileType.FOLDER,
-                    extension = item.name.substringAfterLast('.', ""),
-                )
-                Column(modifier = Modifier.padding(start = 12.dp)) {
-                    Text(
-                        text = item.name,
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = formatFileMetadata(item),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-        },
-        actions = buildList {
-            add(
-                BottomSheetAction(
-                    icon = Icons.Default.Edit,
-                    label = "Rename",
-                    enabled = !isOffline,
-                    onClick = onRename,
-                ),
-            )
-            add(
-                BottomSheetAction(
-                    icon = Icons.AutoMirrored.Default.DriveFileMove,
-                    label = "Move",
-                    enabled = !isOffline,
-                    onClick = onMove,
-                ),
-            )
-            add(
-                BottomSheetAction(
-                    icon = Icons.Default.ContentCopy,
-                    label = "Copy",
-                    enabled = !isOffline,
-                    onClick = onCopy,
-                ),
-            )
-            // SAF export needs local plaintext — only available once pinned.
-            if (isDownloaded) {
-                add(
-                    BottomSheetAction(
-                        icon = Icons.Default.Download,
-                        label = "Download",
-                        onClick = onDownload,
-                    ),
-                )
-            }
-            // W5' preview pivot — "Available offline" pins to the internal
-            // download_cipher_cache/. Distinct from Download (SAF export).
-            // #288: a pinned (downloaded) file flips this to "Remove from
-            // offline" (evict) so one row toggles both directions.
-            if (isDownloaded) {
-                add(
-                    BottomSheetAction(
-                        icon = Icons.Default.CloudOff,
-                        label = stringResource(Res.string.offline_files_remove_action),
-                        onClick = onRemoveOffline,
-                    ),
-                )
-            } else {
-                add(
-                    BottomSheetAction(
-                        icon = Icons.Default.OfflinePin,
-                        label = "Available offline",
-                        enabled = item.type != FileType.FOLDER && item.currentVersionId != null,
-                        onClick = onAvailableOffline,
-                    ),
-                )
-            }
-            add(
-                BottomSheetAction(
-                    icon = Icons.Default.EditNote,
-                    label = editLabel,
-                    // ADR-020 + issue #190 follow-up: editable files only; disabled
-                    // while download-gating. Offline policy: a DOWNLOADED file can
-                    // still be edited offline — the cached envelope decrypts locally
-                    // (PR #191) and the save-back is queued through the existing
-                    // BackgroundUploadScheduler, which retries on network failure
-                    // (WorkManager backoff on Android, BGTask retry on iOS). A
-                    // NOT-downloaded file still requires network so the download-
-                    // gating fetch can run.
-                    enabled = canEdit && (isDownloaded || !isOffline) && !isEditGating,
-                    onClick = onEdit,
-                ),
-            )
-            // #262: the "Share" row was a `/* Future wave */` no-op stub — a
-            // tappable-but-inert row reads as broken. Removed until real
-            // ACTION_SEND / content-URI share support lands (then re-add
-            // intentionally).
-            // AC-005-003 / design-cache §7 — "Versions" inserted for FILE rows
-            // only. Folders have no version history.
-            if (item.type != FileType.FOLDER) {
-                add(
-                    BottomSheetAction(
-                        icon = Icons.Default.History,
-                        label = stringResource(Res.string.versions_action_versions),
-                        onClick = onShowVersions,
-                    ),
-                )
-            }
-            add(
-                BottomSheetAction(
-                    icon = Icons.Default.Delete,
-                    label = "Delete",
-                    isDestructive = true,
-                    enabled = !isOffline,
-                    onClick = onDelete,
-                ),
-            )
-        },
+    FoldioItemActionsSheet(
+        item = kind,
+        onRename = { onAction(FileBrowserAction.ShowRenameDialog(item)) },
+        onMove = { onAction(FileBrowserAction.ShowMovePicker(item)) },
+        onCopy = { onAction(FileBrowserAction.OnCopyClick(item)) },
+        onDownload = { onAction(FileBrowserAction.OnDownloadClick(item)) },
+        onAvailableOffline = { onAction(FileBrowserAction.OnAvailableOfflineClick(item)) },
+        onRemoveOffline = { onAction(FileBrowserAction.OnRemoveOfflineClick(item)) },
+        isAvailableOffline = isAvailableOffline,
+        onEdit = { onAction(FileBrowserAction.OnEditClick(item)) },
+        onShowVersions = { onAction(FileBrowserAction.OnShowVersionsClick(item)) },
+        onDelete = { onAction(FileBrowserAction.ShowDeleteDialog(item)) },
+        onDismiss = { onAction(FileBrowserAction.DismissDialog) },
+        isOffline = isOffline,
+        isDownloaded = isDownloaded,
+        isEditGating = isEditGating,
     )
 }
 

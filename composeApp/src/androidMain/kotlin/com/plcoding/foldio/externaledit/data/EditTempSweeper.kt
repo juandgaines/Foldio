@@ -28,6 +28,8 @@ internal class EditTempSweeper(
 ) {
     init {
         applicationScope.launch(dispatchers.io) {
+            // Issue 1 — sweepOrphans itself preserves temps whose offline save-back
+            // is still queued (a pending local edit, not an orphan).
             editTempStore.sweepOrphans()
         }
     }

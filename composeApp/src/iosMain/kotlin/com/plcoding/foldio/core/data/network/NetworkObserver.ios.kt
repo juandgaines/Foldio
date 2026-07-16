@@ -49,7 +49,10 @@ class NetworkObserverImpl(
         .debounceFallingEdge(FALLING_EDGE_WINDOW)
         .stateIn(scope, SharingStarted.Eagerly, _rawConnected.value)
 
-    private val _isOnWifi = MutableStateFlow(false)
+    // Seed true (same cold-start rationale as _rawConnected): NWPathMonitor's first
+    // callback is async, so a BGTask waking a fresh process must read fail-open or it
+    // would defer a Wi-Fi-only drain on a genuine Wi-Fi link (#336 review).
+    private val _isOnWifi = MutableStateFlow(true)
     override val isOnWifi: StateFlow<Boolean> = _isOnWifi.asStateFlow()
 
     private val monitor = nw_path_monitor_create()

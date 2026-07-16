@@ -44,6 +44,11 @@ import com.plcoding.foldio.downloads.domain.BackgroundDownloadScheduler
 import com.plcoding.foldio.downloads.domain.BackgroundRefreshScheduler
 import com.plcoding.foldio.downloads.domain.OpenEditGuard
 import com.plcoding.foldio.downloads.domain.DownloadCacheStore
+import com.plcoding.foldio.core.domain.BackgroundExportScheduler
+import com.plcoding.foldio.downloads.data.AndroidBackgroundExportScheduler
+import com.plcoding.foldio.downloads.data.AndroidExportCipherStore
+import com.plcoding.foldio.downloads.data.DownloadsFolderWriter
+import com.plcoding.foldio.externaledit.domain.ExportCipherStore
 import com.plcoding.foldio.externaledit.data.AndroidEditEnvelopeCacheStore
 import com.plcoding.foldio.externaledit.domain.EditEnvelopeCacheStore
 import com.plcoding.foldio.externaledit.data.EditEnvelopeSweeperScheduler
@@ -163,7 +168,14 @@ actual val platformModule: Module = module {
 
     // R5.2c — BackgroundUploadScheduler Android binding. Bound here (not in
     // uploadModule) because the actual takes the Android Context.
-    single<BackgroundUploadScheduler> { AndroidBackgroundUploadScheduler(androidContext(), get()) }
+    single<BackgroundUploadScheduler> {
+        AndroidBackgroundUploadScheduler(
+            context = androidContext(),
+            dispatchers = get(),
+            syncPreferences = get(),
+            pendingUploadDao = get(),
+        )
+    }
 
     // R5.2c — TempCipherStore Android binding. File-backed, replaces R5.1's
     // InMemoryTempCipherStore. Required for resume-after-process-death per
@@ -191,7 +203,14 @@ actual val platformModule: Module = module {
     // Replaced the PR2 NoOp placeholder. Bound here (not in downloadsModule)
     // because the actual takes the Android Context — same convention as
     // BackgroundUploadScheduler.
-    single<BackgroundDownloadScheduler> { AndroidBackgroundDownloadScheduler(androidContext(), get()) }
+    single<BackgroundDownloadScheduler> {
+        AndroidBackgroundDownloadScheduler(
+            context = androidContext(),
+            dispatchers = get(),
+            syncPreferences = get(),
+            downloadDao = get(),
+        )
+    }
 
     // Phase J (issue #199) — BackgroundRefreshScheduler Android binding
     // (WorkManager). Replaces the commonMain NoOpBackgroundRefreshScheduler
@@ -200,7 +219,13 @@ actual val platformModule: Module = module {
     // the Android Context — same convention as BackgroundDownloadScheduler. The
     // unique-work key is `refresh-$fileId` (versionless), which can NEVER collide
     // with the W5b `download-$fileId-$versionId` key.
-    single<BackgroundRefreshScheduler> { AndroidBackgroundRefreshScheduler(androidContext(), get()) }
+    single<BackgroundRefreshScheduler> {
+        AndroidBackgroundRefreshScheduler(
+            context = androidContext(),
+            logger = get(),
+            syncPreferences = get(),
+        )
+    }
 
     // Phase J (issue #199) — OpenEditGuard Android binding. Delegates to the
     // process-heap pin map in ExternalEditCoordinator so a proactive background
@@ -217,6 +242,13 @@ actual val platformModule: Module = module {
     // ExternalEditCoordinator.resolvePlaintext network leg.
     single<EditEnvelopeCacheStore> {
         AndroidEditEnvelopeCacheStore(androidContext(), get())
+    }
+
+    // Reap-side view of filesDir/export_cipher for ExportCipherSweeper. Bound
+    // platform-side because the staging dir is a platform concept; the writer
+    // (DownloadExportWorker) still owns allocation + happy-path deletion.
+    single<ExportCipherStore> {
+        AndroidExportCipherStore(context = androidContext(), dispatchers = get())
     }
 
     // R5.2c — Worker terminal-state observer. ViewModel collects this in
@@ -245,6 +277,9 @@ actual val platformModule: Module = module {
             // "Foldio cache" bar drops to ~0 after a clear. Injected via the
             // narrow EditTempCleaner seam (not the concrete sibling-feature class).
             editTempCleaner = get(),
+            // Reaps orphaned export staging ciphertext. Same sweeper the boot
+            // sweep uses, so Clear cache inherits its live-export guards.
+            exportCipherSweeper = get(),
             dispatchers = get(),
         )
     }
@@ -253,7 +288,7 @@ actual val platformModule: Module = module {
     // and pulls these from the global Koin context; the ExternalEditor impl
     // takes the Context + the shared BiometricActivityHolder to reach the
     // foreground Activity.
-    single { EditTempStore(androidContext(), get()) }
+    single { EditTempStore(androidContext(), get<BackgroundUploadScheduler>(), get()) }
     // Narrow seam for Settings "Clear cache" (constitution §II — no settings/data
     // → externaledit/data dependency); same singleton instance, interface key.
     single<EditTempCleaner> { get<EditTempStore>() }
@@ -274,6 +309,12 @@ actual val platformModule: Module = module {
             fileDecryptor = get(),
             fileContentResolver = get(),
             backgroundUploadScheduler = get(),
+            // Issue 1 — pending-local-edit priority on edit-open. Both bound in
+            // UploadModule (PendingUploadQuery / PreservedTempDecoder); MasterKeyVault
+            // is the same in-memory foreground key DefaultFileDecryptor reads.
+            pendingUploads = get(),
+            preservedTempDecoder = get(),
+            masterKeyVault = get(),
             editTempStore = get(),
             // ADR-026 Phase C — warm-cache leg between persistent cache
             // and network. Side-effect write on every successful network
@@ -287,31 +328,25 @@ actual val platformModule: Module = module {
             logger = get(),
         )
     }
-    // SAF save-as bridge for AndroidExternalEditor.download (W5' preview
-    // pivot, closes #172). Process-scoped because the picker launch is bound
-    // to a short-lived Activity, but the editor is a `single` — same
-    // indirection precedent as BiometricActivityHolder.
-    //
-    // Two domain contracts share the same concrete (Koin resolves to the same
-    // instance for both keys):
-    //  - `SaveAsPicker` (EXT-005) — the request surface AndroidExternalEditor
-    //    sees from `domain/`.
-    //  - `ActivitySaveAsBridge` (EXT-018) — the Activity-lifecycle surface
-    //    MainActivity binds onto. Split from `SaveAsPicker` by audience so
-    //    presentation depends on a domain contract, not the data-layer
-    //    concrete; the concrete itself is `internal` to data/.
-    single { com.plcoding.foldio.externaledit.data.SafSaveAsBridge(get()) } binds
-        arrayOf(
-            com.plcoding.foldio.externaledit.domain.SaveAsPicker::class,
-            com.plcoding.foldio.externaledit.domain.ActivitySaveAsBridge::class,
+    // #298: AndroidExternalEditor.download enqueues a foreground export Worker
+    // (DownloadExportWorker) that writes the decrypted plaintext directly into
+    // the public Download/Foldio/ folder via MediaStore. The Worker — not the
+    // editor — owns the DownloadsFolderWriter now (it does the MediaStore write
+    // on its own thread, surviving app-kill). The writer is process-scoped (no
+    // Activity reference).
+    single { DownloadsFolderWriter(androidContext()) }
+    single<BackgroundExportScheduler> {
+        AndroidBackgroundExportScheduler(
+            context = androidContext(),
+            dispatchers = get(),
+            syncPreferences = get(),
         )
+    }
     single<ExternalEditor> {
         AndroidExternalEditor(
             context = androidContext(),
             activityHolder = get<BiometricActivityHolder>(),
-            saveAsPicker = get<com.plcoding.foldio.externaledit.domain.SaveAsPicker>(),
-            applicationScope = get(qualifier = ApplicationScopeQualifier),
-            dispatchers = get<DispatcherProvider>(),
+            backgroundExportScheduler = get(),
             logger = get(),
         )
     }

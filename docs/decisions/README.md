@@ -16,6 +16,11 @@ Numbered records of significant technical decisions. Read when you need to under
 | [016](016-upload-progress-aggregators.md) | Two upload-progress aggregators (batch vs sync); in-flight progress is local-only | Accepted | 003, 006 |
 | [030](030-ios-external-edit.md) | iOS External-Edit: QuickLook view + share-sheet open-with now; File Provider extension for true write-back later | Accepted | 004, 005, 007, 015 |
 | [031](031-quota-exceeded-upload-recovery.md) | Quota-exceeded upload recovery: terminal 409, global overlay, full-`cancel()` teardown, optimistic-removal, fresh-VM, defensive SSE | Accepted | 003, 009, 014 |
+| [032](032-cross-feature-boundaries-and-edit-open-error.md) | Cross-feature boundaries + edit-open error surfacing | Accepted | 002, 004 |
+| [033](033-name-collision-resolution-model.md) | Name-collision resolution (upload/move/rename): Replace / Keep both / Skip off the typed 409 | Accepted | 002, 003, 005, 016 |
+| [034](034-offline-edit-and-conflict-online-vs-offline.md) | Offline vs online edit save-back & conflict resolution: WorkManager as the offline-pending signal, local-edit-wins, durable temp, idempotent completion | Accepted | 005, 006, 007, 008, 016 |
+| [035](035-ios-background-transfer-urlsession.md) | iOS upload/download on a background `URLSession` (not BGTaskScheduler+Ktor); Koin-bg-init + single-flight fixes; force-quit/reboot/live-progress iOS limits | Accepted | 003, 008, 014 |
+| [036](036-ios-storage-layout.md) | iOS storage layout: `Documents` reserved for user-visible artifacts (`Downloads/` only); App Support = `filesDir`, tmp = plaintext staging; directory-level backup exclusion re-applied every launch | Accepted | 003, 008, 009, 015, 016 |
 
 > Note: this table is not exhaustive — ADRs 008–015 exist as files but predate a maintained index. See the `docs/decisions/` directory listing for the full set.
 

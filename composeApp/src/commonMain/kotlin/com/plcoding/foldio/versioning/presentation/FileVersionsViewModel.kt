@@ -1,26 +1,33 @@
 package com.plcoding.foldio.versioning.presentation
 
+import com.plcoding.foldio.core.logging.FoldioLogger
+import com.plcoding.foldio.core.logging.NoOpFoldioLogger
+
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.plcoding.foldio.core.data.network.NetworkObserver
 import com.plcoding.foldio.core.designsystem.components.FoldioSnackbarKind
 import com.plcoding.foldio.core.designsystem.components.FoldioVersionState
 import com.plcoding.foldio.core.designsystem.components.VersionDeviceKind
+import com.plcoding.foldio.core.domain.policy.LargeFilePolicy
 import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.Result
 import com.plcoding.foldio.core.presentation.util.UiText
 import com.plcoding.foldio.core.presentation.util.formatFileSize
 import com.plcoding.foldio.core.presentation.util.formatRelativeTime
 import com.plcoding.foldio.core.presentation.util.toUiText
+import com.plcoding.foldio.downloads.domain.DownloadRepository
+import com.plcoding.foldio.downloads.domain.DownloadState
 import com.plcoding.foldio.externaledit.domain.DownloadLaunchResult
-import com.plcoding.foldio.externaledit.domain.EditLaunchResult
 import com.plcoding.foldio.externaledit.domain.ExternalEditor
+import com.plcoding.foldio.externaledit.domain.ViewLaunchResult
 import com.plcoding.foldio.filemanagement.domain.FileRepository
 import com.plcoding.foldio.versioning.domain.Version
 import com.plcoding.foldio.versioning.domain.VersionError
 import com.plcoding.foldio.versioning.domain.VersionRepository
 import foldio.composeapp.generated.resources.Res
 import foldio.composeapp.generated.resources.external_download_failed
+import foldio.composeapp.generated.resources.external_download_queued
 import foldio.composeapp.generated.resources.external_view_failed
 import foldio.composeapp.generated.resources.external_view_no_app
 import foldio.composeapp.generated.resources.external_view_offline_unavailable
@@ -68,13 +75,22 @@ internal class FileVersionsViewModel(
     private val networkObserver: NetworkObserver,
     private val externalEditor: ExternalEditor,
     private val fileRepository: FileRepository,
+    // Large-version "download first" guard + cached-version fast path: mirrors
+    // the Files large-edit guard so a huge version isn't silently pulled into
+    // the warm cache during the SAF open.
+    private val downloadRepository: DownloadRepository,
     /**
-     * Issue #275 — past-version View and SAF Download both hand off to another
-     * app / the SAF picker, backgrounding Foldio. Raising
-     * [com.plcoding.foldio.auth.domain.ChooserActivityCoordinator] before the
-     * launch makes [com.plcoding.foldio.auth.data.AutoLockController] suppress
-     * the auto-lock re-lock for that round-trip (one-shot clear on return).
+     * Issue #275 — past-version View hands off to another app, backgrounding
+     * Foldio. Raising [com.plcoding.foldio.auth.domain.ChooserActivityCoordinator]
+     * before the launch makes [com.plcoding.foldio.auth.data.AutoLockController]
+     * suppress the auto-lock re-lock for that round-trip (one-shot clear on
+     * return). (#298: Download no longer backgrounds the app — it writes
+     * directly into Downloads — so only View uses this now.)
      */
+    // Bug C — tap-path visibility: log swallowed download-queue failures so a
+    // stuck 'Available offline' pin is traceable. Defaults to no-op for tests;
+    // production DI supplies the real logger (viewModelOf resolves the bound one).
+    private val logger: FoldioLogger = NoOpFoldioLogger,
     private val chooserActivityCoordinator: com.plcoding.foldio.auth.domain.ChooserActivityCoordinator,
 ) : ViewModel() {
 
@@ -95,6 +111,7 @@ internal class FileVersionsViewModel(
             observersStarted = true
             observeVersions()
             observeNetwork()
+            observeDownloadedVersions()
             // Issue 1: the VM now owns the single initial GET (shared-dev-code
             // removed the repository's onStart fire-and-forget refresh). This is
             // how the skeleton knows when the first network fetch settles — on
@@ -125,6 +142,9 @@ internal class FileVersionsViewModel(
                 _state.update { it.copy(selectedVersion = null) }
             is FileVersionsAction.OnViewVersion -> onViewVersion(action.version)
             is FileVersionsAction.OnDownloadVersion -> onDownloadVersion(action.version)
+            FileVersionsAction.OnConfirmLargeViewDownload -> onConfirmLargeViewDownload()
+            FileVersionsAction.OnDismissLargeViewDialog ->
+                _state.update { it.copy(pendingLargeViewVersion = null) }
             is FileVersionsAction.OnRestoreVersion -> onRestoreVersion(action.version)
             FileVersionsAction.ConfirmRestore -> confirmRestore()
             FileVersionsAction.DismissRestoreConfirm -> dismissRestoreConfirm()
@@ -278,13 +298,15 @@ internal class FileVersionsViewModel(
     // ------------------------------------------------------------------------
 
     private fun onViewVersion(version: Version) {
-        // Issue 3: "View this version" opens the version in EDIT mode (R/W) like
-        // the file browser — works for the current version AND past versions
-        // (editing a past version mints a new version from it, baseVersionId =
-        // version.id; the existing OCC/conflict save-back path handles it).
+        // view() encodes versionId in the SAF doc URI; edit() was fileId-only and
+        // always opened the current version regardless of which row was tapped.
         _state.update { it.copy(selectedVersion = null) }
-        if (_state.value.isOffline) {
-            // OFF-003: editing requires the bytes + a network round-trip on save.
+        // A downloaded version is already in the persistent cache: it opens
+        // instantly, works offline, and skips the large-file guard.
+        val cached = version.id in _state.value.downloadedVersionIds
+        if (_state.value.isOffline && !cached) {
+            // OFF-003: an uncached version needs the bytes, i.e. a network
+            // round-trip, which is unavailable offline.
             dispatch(
                 FileVersionsEvent.ShowSnackbar(
                     UiText.Resource(Res.string.external_view_offline_unavailable),
@@ -293,9 +315,58 @@ internal class FileVersionsViewModel(
             )
             return
         }
-        viewModelScope.launch {
-            launchExternalEdit(version)
+        // Large, not-yet-downloaded version: viewing would pull the whole
+        // (potentially 200 MB) version into the warm cache during the SAF open,
+        // with no progress and no guard. Mirror the Files large-edit gate —
+        // prompt to download first; the user re-taps View once it's cached.
+        if (version.plaintextSize > LargeFilePolicy.LARGE_THRESHOLD_BYTES && !cached) {
+            _state.update { it.copy(pendingLargeViewVersion = version) }
+            return
         }
+        viewModelScope.launch {
+            launchExternalView(version)
+        }
+    }
+
+    /**
+     * Confirm "Download to view" on the large-version guard. Starts a persistent
+     * download of the SELECTED version (same path as the Files large-edit
+     * confirm — progress + failure surface in the Sync feed); does NOT auto-open.
+     * Once the download completes the version is cached and a subsequent View
+     * opens instantly.
+     */
+    private fun onConfirmLargeViewDownload() {
+        val version = _state.value.pendingLargeViewVersion ?: return
+        _state.update { it.copy(pendingLargeViewVersion = null) }
+        viewModelScope.launch {
+            try {
+                val displayName = fileRepository.getCachedItem(fileId)?.name ?: fileName
+                downloadRepository.queueDownload(
+                    fileId = fileId,
+                    versionId = version.id,
+                    displayName = displayName,
+                    versionNumber = version.versionNumber,
+                )
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                // Bug C — was swallowed silently; the Sync feed still surfaces the
+                // failed row, but log so a stuck tap-path download is traceable.
+                logger.warn(tag = "Downloads", message = "queueDownload threw for offline pin (fileId=$fileId)", throwable = e)
+            }
+        }
+    }
+
+    private fun observeDownloadedVersions() {
+        downloadRepository.observeDownloads()
+            .onEach { downloads ->
+                val ids = downloads.asSequence()
+                    .filter { it.fileId == fileId && it.state == DownloadState.COMPLETED }
+                    .map { it.versionId }
+                    .toSet()
+                _state.update { it.copy(downloadedVersionIds = ids) }
+            }
+            .launchIn(viewModelScope)
     }
 
     private fun onDownloadVersion(version: Version) {
@@ -317,34 +388,33 @@ internal class FileVersionsViewModel(
     }
 
     /**
-     * Launch the external EDITOR (R/W) for [version] — Issue 3. Resolves the
-     * mimeType from the cached `Item` (the same value the file-browser edit flow
-     * reads), defaulting to an opaque binary type when the metadata is missing.
-     * Calling [ExternalEditor.edit] means saving back mints a new version from
-     * this one (the file-browser Edit flow's behaviour; baseVersionId =
-     * version.id).
+     * Launch the external VIEWER (read-only) for the SELECTED [version].
+     * [ExternalEditor.view] encodes the explicit `versionId` in the SAF doc URI,
+     * so the provider decrypts exactly that version — unlike [ExternalEditor.edit]
+     * (fileId-only URI → always the current version). Resolves the mimeType from
+     * the cached `Item`, defaulting to an opaque binary type when missing.
      *
-     * Per AC-VHP-3: `LAUNCHED` surfaces NO snackbar (the editor takes
-     * foreground); `NO_APP` surfaces `external_view_no_app`; `FAILED` surfaces
-     * `external_view_failed` parameterised with the filename.
+     * `LAUNCHED` surfaces NO snackbar (the viewer takes foreground); `NO_APP`
+     * surfaces `external_view_no_app`; `FAILED` surfaces `external_view_failed`
+     * parameterised with the filename.
      */
-    private suspend fun launchExternalEdit(version: Version) {
+    private suspend fun launchExternalView(version: Version) {
         val item = fileRepository.getCachedItem(fileId)
         val mimeType = item?.mimeType ?: DEFAULT_VIEW_MIME_TYPE
         val displayName = item?.name ?: fileName
         try {
-            // Issue #275: editing hands off to another app and backgrounds
+            // Issue #275: viewing hands off to another app and backgrounds
             // Foldio. Suppress the auto-lock re-lock for this app-initiated
             // round-trip (one-shot clear on return).
             chooserActivityCoordinator.onChooserLaunched()
-            val result = externalEditor.edit(
+            val result = externalEditor.view(
                 fileId = fileId,
                 versionId = version.id,
                 displayName = displayName,
                 mimeType = mimeType,
                 plaintextSize = version.plaintextSize,
             )
-            if (result != EditLaunchResult.LAUNCHED) {
+            if (result != ViewLaunchResult.LAUNCHED) {
                 // No hand-off happened (NO_APP/FAILED) — the app never
                 // backgrounded, so the one-shot onForeground clear will never
                 // fire. Lower the flag now so a later real background still
@@ -352,14 +422,14 @@ internal class FileVersionsViewModel(
                 chooserActivityCoordinator.onChooserResultConsumed()
             }
             when (result) {
-                EditLaunchResult.LAUNCHED -> Unit
-                EditLaunchResult.NO_APP -> dispatch(
+                ViewLaunchResult.LAUNCHED -> Unit
+                ViewLaunchResult.NO_APP -> dispatch(
                     FileVersionsEvent.ShowSnackbar(
                         UiText.Resource(Res.string.external_view_no_app),
                         FoldioSnackbarKind.ERROR,
                     ),
                 )
-                EditLaunchResult.FAILED -> dispatch(
+                ViewLaunchResult.FAILED -> dispatch(
                     FileVersionsEvent.ShowSnackbar(
                         UiText.Resource(
                             Res.string.external_view_failed,
@@ -384,16 +454,17 @@ internal class FileVersionsViewModel(
     }
 
     /**
-     * Launch the SAF save-as flow for [version]. Same fallback pattern as
-     * [launchExternalEdit]; `LAUNCHED` and `CANCELLED` surface no snackbar
-     * (success and "user dismissed picker" are both non-failures), `FAILED`
-     * surfaces `external_download_failed` parameterised with the filename.
+     * #298: download [version] DIRECTLY into the device's `Download/Foldio/`
+     * folder (Drive-style, no SAF picker). LAUNCHED surfaces a SUCCESS snackbar
+     * confirming the file landed in Downloads; FAILED surfaces
+     * `external_download_failed`. CANCELLED is no longer produced (no picker to
+     * dismiss). Since the export is fully in-process and never backgrounds the
+     * app, the [chooserActivityCoordinator] auto-lock-suppression dance is gone.
      */
     private suspend fun launchExternalDownload(version: Version) {
         val item = fileRepository.getCachedItem(fileId)
         val mimeType = item?.mimeType ?: DEFAULT_VIEW_MIME_TYPE
         val originalName = item?.name ?: fileName
-        // Device-test 2.4: SAF save-as pre-fills the picker with this string.
         // Suffix with the version number ("v1 = oldest, vN = current" per
         // Version.versionNumber, monotonic per the spec) so users can keep
         // multiple historical versions distinct in their Downloads folder.
@@ -401,9 +472,6 @@ internal class FileVersionsViewModel(
         // the current version, for naming consistency across the list.
         val displayName = versionedDisplayName(originalName, version.versionNumber)
         try {
-            // Issue #275: past-version SAF save-as export backgrounds the app.
-            // Suppress the auto-lock re-lock for this app-initiated round-trip.
-            chooserActivityCoordinator.onChooserLaunched()
             val result = externalEditor.download(
                 fileId = fileId,
                 versionId = version.id,
@@ -411,15 +479,19 @@ internal class FileVersionsViewModel(
                 mimeType = mimeType,
                 plaintextSize = version.plaintextSize,
             )
-            if (result != DownloadLaunchResult.LAUNCHED) {
-                // No hand-off happened (CANCELLED/FAILED) — the app never
-                // backgrounded, so the one-shot onForeground clear will never
-                // fire. Lower the flag now so a later real background still
-                // re-locks the vault (#279 review).
-                chooserActivityCoordinator.onChooserResultConsumed()
-            }
             when (result) {
-                DownloadLaunchResult.LAUNCHED -> Unit
+                // #298: the export now runs in a background Worker — ack the tap
+                // with an immediate "queued" INFO snackbar; the completion
+                // notification owns the "Saved to Downloads" message.
+                DownloadLaunchResult.LAUNCHED -> dispatch(
+                    FileVersionsEvent.ShowSnackbar(
+                        UiText.Resource(
+                            Res.string.external_download_queued,
+                            arrayOf(displayName),
+                        ),
+                        FoldioSnackbarKind.INFO,
+                    ),
+                )
                 DownloadLaunchResult.CANCELLED -> Unit
                 DownloadLaunchResult.FAILED -> dispatch(
                     FileVersionsEvent.ShowSnackbar(

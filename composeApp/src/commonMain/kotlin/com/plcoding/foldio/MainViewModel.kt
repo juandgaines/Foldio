@@ -64,11 +64,11 @@ class MainViewModel(
     // it as a StateFlow so the combine waits for both async reads before
     // emitting Ready.
     //
-    // FIX-LOOP-2 #3: this used to be a Boolean ("has biometric or not"). It now
-    // tracks the [EnrolmentKind] explicitly because DEVICE_CREDENTIAL enrolments
-    // unlock silently — the cold-start gate routes such users straight to
-    // Home after we [autoUnwrapDeviceCredential] populates the vault. Only
-    // BIOMETRIC enrolments require the BiometricUnlockRoute hop.
+    // FIX-LOOP-2 #3: this tracks the [EnrolmentKind] explicitly (not a plain
+    // Boolean) so the unlock screen can show the right CTA. Issue 3 (lock on cold
+    // start): DEVICE_CREDENTIAL no longer unlocks silently — like BIOMETRIC, it now
+    // routes through BiometricUnlockRoute on every cold start; the kind only
+    // decides whether the biometric CTA is offered (vs password-only).
     private val _enrolledKind = MutableStateFlow<EnrolmentKindResolution>(
         EnrolmentKindResolution.Pending,
     )
@@ -109,21 +109,22 @@ class MainViewModel(
             _onboardingComplete.value = onboardingPreferences.isOnboardingComplete()
         }
         viewModelScope.launch {
-            resolveEnrolmentAndAutoUnwrap()
+            resolveEnrolment()
         }
     }
 
     /**
-     * Reads the persisted enrolment kind and, when it's [EnrolmentKind.DEVICE_CREDENTIAL],
-     * silently unwraps the master key into the vault so the user lands on Home
-     * directly — no biometric prompt, no re-login.
+     * Reads the persisted enrolment kind and publishes it to the gate. Issue 3
+     * (lock on cold start): this no longer auto-unwraps the master key for
+     * DEVICE_CREDENTIAL — a cold start with a persisted session always resolves
+     * to [MainUiState.LoggedInLocked] so the user must explicitly unlock (the
+     * in-memory vault dies with the process and is not silently repopulated).
      *
-     * Only runs when the session is hydrated AND the user has tokens persisted: a
-     * user who logged out (or was logged out by the server) shouldn't have their
-     * vault repopulated by a stray blob, so we wait for [SessionManager.isLoggedIn]
-     * to flip true before unwrapping.
+     * Still gates on hydration + logged-in for the DEVICE_CREDENTIAL stale-blob
+     * cleanup: a user who logged out (or was logged out by the server) must not
+     * keep an enrolment blob that would offer an unlock for a dead session.
      */
-    private suspend fun resolveEnrolmentAndAutoUnwrap() {
+    private suspend fun resolveEnrolment() {
         // hasEnrolledKey is suspend (platform-backed). Resolve once on init —
         // the value only changes when the user explicitly enrols / disables an
         // unlock kind, both of which happen via UI flows that already navigate
@@ -145,10 +146,10 @@ class MainViewModel(
             return
         }
 
-        // DEVICE_CREDENTIAL: gate the silent unwrap on session hydration AND
-        // logged-in. If the user isn't logged in (e.g. uninstall + reinstall left
-        // a stale blob, or logout failed to clear the blob), wipe the blob to
-        // restore the canonical "not enrolled" state.
+        // DEVICE_CREDENTIAL: gate on session hydration AND logged-in. If the user
+        // isn't logged in (e.g. uninstall + reinstall left a stale blob, or logout
+        // failed to clear it), wipe the blob to restore the canonical "not enrolled"
+        // state.
         sessionManager.isHydrated.first { it }
         if (!sessionManager.isLoggedIn.value) {
             // Defensive cleanup — keeps the gate consistent.
@@ -168,41 +169,34 @@ class MainViewModel(
             return
         }
 
+        // Issue 3 — lock on cold start, WITHOUT breaking background uploads.
+        //
+        // We do NOT populate the foreground [MasterKeyVault] here, so the gate
+        // resolves to `LoggedInLocked` and a cold start (incl. after the user
+        // kills the app) routes to the unlock screen — password (always offline)
+        // or biometric (BIOMETRIC only). The foreground stays locked.
+        //
+        // But we STILL refresh the background Worker-key slot (ADR-011) by
+        // silently unwrapping the device-credential blob (no prompt for this
+        // kind). That slot — not the foreground vault — is what UploadWorker and
+        // the external-edit save-back read after process death. The pre-Issue-3
+        // auto-unwrap path refreshed it on every launch; removing the WHOLE path
+        // (not just the vault write) regressed save-back to "master key slot
+        // empty" whenever the slot was absent/stale (login/unlock enrol it but
+        // non-fatally, so a transient hiccup left it missing with nothing to
+        // repair it). Re-enrolling here on every launch restores that resilience.
+        // Non-fatal: a failure just defers the slot to the next login/unlock.
         try {
             val masterKey = masterKeyStore.unwrap()
-            masterKeyVault.set(masterKey)
-            // R5.2b / ADR-011 — refresh the Worker slot on every silent
-            // cold-start DEVICE_CREDENTIAL resume so background uploads after
-            // process death continue to find the key. Non-fatal on failure;
-            // worst case is the next Worker run discovers an absent slot and
-            // defers until foreground re-enrols.
-            try {
-                masterKeyStore.enrollWorkerKey(masterKey)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (t: Throwable) {
-                logger.warn(TAG, "Failed to refresh Worker key slot on cold start", t)
-            }
-            _enrolledKind.value = EnrolmentKindResolution.Resolved(
-                EnrolmentKind.DEVICE_CREDENTIAL,
-            )
+            masterKeyStore.enrollWorkerKey(masterKey)
         } catch (e: CancellationException) {
             throw e
         } catch (t: Throwable) {
-            // Hardware error / blob corruption / KEY_INVALIDATED. Clear the bad
-            // blob and route the user back to Login so they re-derive the master
-            // key from password.
-            logger.warn(TAG, "Silent device-credential unwrap failed; clearing enrolment", t)
-            try {
-                masterKeyStore.clear()
-            } catch (_: Throwable) { /* best effort */ }
-            // R5.2b / ADR-011 — pair clearWorkerKey with clear so a broken
-            // foreground blob does not leave a stale Worker slot behind.
-            try {
-                masterKeyStore.clearWorkerKey()
-            } catch (_: Throwable) { /* best effort */ }
-            _enrolledKind.value = EnrolmentKindResolution.Resolved(null)
+            logger.warn(TAG, "cold-start Worker-key slot refresh failed (non-fatal)", t)
         }
+        _enrolledKind.value = EnrolmentKindResolution.Resolved(
+            EnrolmentKind.DEVICE_CREDENTIAL,
+        )
     }
 
     private sealed interface EnrolmentKindResolution {
@@ -225,9 +219,8 @@ class MainViewModel(
  * routing decisions. [App] maps each to the appropriate top-level graph + inner
  * start destination:
  *  - NotLoggedIn → AuthGraph (Onboarding or Login depending on flag)
- *  - LoggedInLocked + hasBiometricEnrolment → AuthGraph (BiometricUnlockRoute)
- *  - LoggedInLocked + !hasBiometricEnrolment → AuthGraph (LoginRoute) — user
- *    re-derives the master key from password
+ *  - LoggedInLocked → AuthGraph (BiometricUnlockRoute) — offline password unlock
+ *    always works there, so routing no longer branches on biometric enrolment
  *  - LoggedInUnlocked → HomeGraph
  */
 sealed interface MainUiState {
@@ -244,8 +237,8 @@ sealed interface MainUiState {
     /**
      * Tokens are present but the master key is not in memory. Happens on every
      * cold start since the master key never persists in plaintext (UPG-001-022).
-     * `hasBiometricEnrolment` chooses between the biometric and the password
-     * fallback paths.
+     * `hasBiometricEnrolment` only gates the biometric CTA on the unlock screen;
+     * routing always goes to BiometricUnlockRoute (offline password unlock there).
      */
     data class LoggedInLocked(
         val hasBiometricEnrolment: Boolean,

@@ -7,7 +7,7 @@ import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.Result
 import com.plcoding.foldio.downloads.domain.BackgroundDownloadScheduler
 import com.plcoding.foldio.downloads.domain.DownloadCacheStore
-import com.plcoding.foldio.downloads.domain.DownloadUrlInfo
+import com.plcoding.foldio.core.domain.download.DownloadUrlInfo
 import io.ktor.client.HttpClient
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -101,6 +101,7 @@ internal class FakeBackgroundDownloadScheduler : BackgroundDownloadScheduler {
     override suspend fun enqueueDownload(fileId: String, versionId: String) = Unit
     override suspend fun cancelDownload(fileId: String, versionId: String) = Unit
     override suspend fun cancelAllDownloads() = Unit
+    override suspend fun rescheduleActiveWork() = Unit
 }
 
 /** Always-ample free space — disk-full paths are covered in commonTest. */

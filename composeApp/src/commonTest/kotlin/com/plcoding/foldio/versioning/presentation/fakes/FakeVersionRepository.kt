@@ -2,7 +2,7 @@ package com.plcoding.foldio.versioning.presentation.fakes
 
 import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.Result
-import com.plcoding.foldio.downloads.domain.DownloadUrlInfo
+import com.plcoding.foldio.core.domain.download.DownloadUrlInfo
 import com.plcoding.foldio.versioning.domain.Version
 import com.plcoding.foldio.versioning.domain.VersionRepository
 import kotlinx.coroutines.flow.Flow

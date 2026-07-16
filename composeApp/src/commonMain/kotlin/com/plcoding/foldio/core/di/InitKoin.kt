@@ -2,7 +2,9 @@ package com.plcoding.foldio.core.di
 
 import com.plcoding.foldio.auth.di.authModule
 import com.plcoding.foldio.conflicts.di.conflictsModule
+import com.plcoding.foldio.core.data.network.ApiKeyProvider
 import com.plcoding.foldio.core.data.network.DeviceIdProvider
+import com.plcoding.foldio.core.data.network.StaticApiKeyProvider
 import com.plcoding.foldio.core.logging.FoldioLogger
 import com.plcoding.foldio.deviceinfo.di.deviceInfoModule
 import com.plcoding.foldio.downloads.di.downloadsModule
@@ -40,6 +42,7 @@ import org.koin.mp.KoinPlatformTools
  */
 fun initKoin(
     isDebug: Boolean = false,
+    apiKey: String = "",
     config: KoinAppDeclaration? = null,
 ) {
     // Defensive guard: never double-start Koin. iOS in particular can call this more
@@ -53,6 +56,7 @@ fun initKoin(
             // Platform-provided flags that are available to every other module via Koin.
             module {
                 single(IsDebugBuildQualifier) { isDebug }
+                single<ApiKeyProvider> { StaticApiKeyProvider(apiKey) }
             },
             coreModule,
             platformModule,

@@ -30,20 +30,32 @@ import platform.Foundation.NSUserDomainMask
  * same read [IosDiskSpaceProbe] already relies on.
  *
  * ## appCacheBytes — MUST match [com.plcoding.foldio.settings.data.IosCacheManager]
- * The clear-cache affordance drops exactly these dirs, so this figure must sum
- * the SAME set or the "Foldio cache" bar segment won't fall to ~0 after a clear:
- *   - `NSCachesDirectory/decrypt_cache`        (decrypt-on-access plaintext cache)
- *   - `NSCachesDirectory/edit_envelope_cache`  (ADR-026 warm edit-envelope cache)
+ * The clear-cache affordance reaps these dirs, so this figure must sum the SAME
+ * set or the "Foldio cache" bar segment won't fall to ~0 after a clear:
+ *   - `NSCachesDirectory/edit_envelope_cache`     (ADR-026 warm edit-envelope cache)
+ *   - `ApplicationSupport/export_cipher`          (export staging ciphertext)
+ * `export_cipher` is measured whole while a clear spares blobs owned by a live
+ * export; the two differ only while an export is actually in flight.
  * iOS has no `edit_temp` store today (Android-only; Unit 5 may add an iOS
  * counterpart later) — when it lands under `NSCachesDirectory`, add it here AND
  * to `IosCacheManager.clearCache()` together.
  *
  * ## appDataBytes — Foldio's persistent (non-cache) footprint
- * Directory enumeration of `NSDocumentDirectory`, which holds every persistent
- * Foldio artifact: the SQLCipher DB (`foldio.db`), the session DataStore,
- * `download_cipher_cache` (offline pins), and in-flight `upload_temp_cipher`.
- * The evictable caches live in the sibling `Library/Caches` tree, NOT under
- * Documents, so the two figures are disjoint — no subtraction needed.
+ * Directory enumeration of BOTH persistent roots (ADR-036):
+ *   - [IosAppDirectories.appSupport] — the SQLCipher DB (`foldio.db` + `-wal`/`-shm`),
+ *     the wrapped passphrase, the session DataStore, `download_cipher_cache` (offline
+ *     pins), and in-flight `upload_temp_cipher`.
+ *   - `NSDocumentDirectory` — now holds only `Downloads/` (user-visible exports).
+ * Summing both keeps this figure whole after ADR-036 moved the private artifacts out
+ * of Documents; enumerating Documents alone would silently under-report to ~exports.
+ *
+ * `export_cipher` is the one overlap and IS subtracted: ADR-036 nested it under
+ * [IosAppDirectories.appSupport], so enumerating that root counts it — while the
+ * clear-cache set above counts it too. The bar's segments are documented as mutually
+ * exclusive ([DeviceRawUsage] → `otherApps = total - free - data - cache`), so
+ * double-counting would inflate Foldio and deflate "Other apps". It is evictable
+ * (the sweeper reaps it, Clear cache reclaims it), so `appCacheBytes` is its home
+ * and `appDataBytes` nets it out.
  *
  * Best-effort: every step is wrapped so a transient FS error yields 0 for that
  * component rather than crashing the Settings screen (U2-ERR-001). All work runs
@@ -66,8 +78,15 @@ internal class IosDeviceStorageProvider(
         val totalBytes = (volumeAttributes?.get(NSFileSystemSize) as? NSNumber)?.longLongValue ?: 0L
         val freeBytes = (volumeAttributes?.get(NSFileSystemFreeSize) as? NSNumber)?.longLongValue ?: 0L
 
-        val appCacheBytes = CACHE_DIR_NAMES.sumOf { name -> dirSize("$caches/$name") }
-        val appDataBytes = dirSize(documents)
+        // Measured once and netted out of appDataBytes below — export_cipher sits INSIDE
+        // appSupport() (ADR-036), so counting it in both figures would break the bar's
+        // mutual-exclusivity invariant.
+        val exportCipherBytes = dirSize(IosAppDirectories.exportCipher())
+        val appCacheBytes = CACHE_DIR_NAMES.sumOf { name -> dirSize("$caches/$name") } +
+            exportCipherBytes
+        val appDataBytes = (
+            dirSize(IosAppDirectories.appSupport()) - exportCipherBytes + dirSize(documents)
+            ).coerceAtLeast(0L)
 
         DeviceRawUsage(
             totalBytes = totalBytes,
@@ -114,7 +133,7 @@ internal class IosDeviceStorageProvider(
 
     private companion object {
         // Must stay in lockstep with IosCacheManager.clearCache() + the iOS
-        // EditEnvelopeCacheStore DIR_NAME, both under NSCachesDirectory.
-        val CACHE_DIR_NAMES = listOf("decrypt_cache", "edit_envelope_cache")
+        // EditEnvelopeCacheStore DIR_NAME, under NSCachesDirectory.
+        val CACHE_DIR_NAMES = listOf("edit_envelope_cache")
     }
 }

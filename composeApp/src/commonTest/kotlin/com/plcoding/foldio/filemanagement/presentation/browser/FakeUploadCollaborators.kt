@@ -106,13 +106,25 @@ internal class FakeUploadRepository : UploadRepository {
         masterKey: MasterKey,
     ): Result<Item, UploadError> = Result.Failure(UploadError.SessionExpired)
 
+    data class ExternalEditCall(
+        val displayName: String,
+        val parentId: String?,
+        val baseVersionId: String,
+        val existingFileId: String,
+    )
+    val externalEditCalls = mutableListOf<ExternalEditCall>()
+    var nextExternalEditResult: Result<String, UploadError> = Result.Success("upload-external-edit-1")
+
     override suspend fun uploadExternalEdit(
         source: SourceFile,
         parentId: String?,
         baseVersionId: String,
         existingFileId: String,
         masterKey: MasterKey,
-    ): Result<String, UploadError> = Result.Success("upload-external-edit-1")
+    ): Result<String, UploadError> {
+        externalEditCalls += ExternalEditCall(source.displayName, parentId, baseVersionId, existingFileId)
+        return nextExternalEditResult
+    }
 
     override suspend fun reinitiate(uploadId: String): Result<String, UploadError> =
         Result.Success("reinitiated-upload-id")

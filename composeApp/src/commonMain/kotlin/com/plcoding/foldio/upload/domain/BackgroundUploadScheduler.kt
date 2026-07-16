@@ -97,4 +97,32 @@ interface BackgroundUploadScheduler {
         tempFilePath: String,
         baseVersionId: String,
     )
+
+    /**
+     * #145 — re-enqueue every active upload so a change to the Wi-Fi-only sync
+     * preference takes effect on work already in flight. Called by the app-scoped
+     * `WifiOnlyRequeueCoordinator` when `SyncPreferences.syncWifiOnly` flips.
+     *
+     * Android re-enqueues each IN_FLIGHT row with `ExistingWorkPolicy.REPLACE` so
+     * the freshly-chosen `NetworkType` constraint applies (WorkManager freezes
+     * constraints at enqueue time — a KEEP re-enqueue would not update them).
+     * Safe because uploads resume from the last persisted chunk. iOS is a no-op:
+     * the runtime metered gate inside the BGTask drain already re-reads the
+     * preference on every wake, so there is nothing to re-enqueue.
+     */
+    suspend fun rescheduleActiveWork()
+
+    /**
+     * Issue 1 — `true` when an external-edit save-back is still pending for
+     * [fileId] (its unique Worker is enqueued / running / retrying), i.e. a
+     * local edit that hasn't reached `/uploads/initiate` yet — the offline case,
+     * where there is NO `pending_uploads` row to detect it by. Lets the editor
+     * serve the unresolved edit on re-open and the sync layer avoid clobbering
+     * it. Android queries WorkManager by the unique work name; iOS returns false
+     * (External Edit is Android-only, ADR-020).
+     *
+     * Defaults to `false` so only the Android scheduler overrides it — iOS and
+     * test fakes inherit the no-pending-edit answer.
+     */
+    suspend fun hasPendingExternalEditUpload(fileId: String): Boolean = false
 }

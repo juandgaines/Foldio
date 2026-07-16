@@ -168,6 +168,21 @@ interface FileRepository {
         baseVersionId: String?,
     ): Result<Item, DataError>
 
+    /**
+     * Move + rename in a single PATCH — the "Keep both" resolution of a move
+     * name-collision (`409 FILE_DUPLICATE_NAME` from [moveItem]): the item lands
+     * in [targetParentId] under the non-colliding [newName]. Default impl
+     * delegates to [moveItem] (ignoring [newName]) so test fakes need no
+     * override; [com.plcoding.foldio.filemanagement.data.FileRepositoryImpl]
+     * sends `name` + `parentId` together.
+     */
+    suspend fun moveItemRenamed(
+        id: String,
+        targetParentId: String,
+        newName: String,
+        baseVersionId: String?,
+    ): Result<Item, DataError> = moveItem(id, targetParentId, baseVersionId)
+
     suspend fun deleteItem(id: String): EmptyResult<DataError>
 
     // --- Batch operations (UPG-002 R3) ---

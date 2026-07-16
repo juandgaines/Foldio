@@ -1,18 +1,8 @@
 package com.plcoding.foldio.versioning.data
 
-import androidx.paging.PagingData
-import com.plcoding.foldio.core.domain.storage.StorageUsage
+import com.plcoding.foldio.core.domain.FileRowRefresher
 import com.plcoding.foldio.core.domain.util.DataError
-import com.plcoding.foldio.core.domain.util.EmptyResult
 import com.plcoding.foldio.core.domain.util.Result
-import com.plcoding.foldio.filemanagement.domain.BatchOperationHandle
-import com.plcoding.foldio.filemanagement.domain.BatchOperationStatus
-import com.plcoding.foldio.filemanagement.domain.FileKind
-import com.plcoding.foldio.filemanagement.domain.FileRepository
-import com.plcoding.foldio.filemanagement.domain.Item
-import com.plcoding.foldio.filemanagement.domain.PaginatedItems
-import com.plcoding.foldio.filemanagement.domain.SortBy
-import com.plcoding.foldio.filemanagement.domain.SortOrder
 import com.plcoding.foldio.sync.data.fakes.NoOpLogger
 import com.plcoding.foldio.core.database.VersionDao
 import com.plcoding.foldio.core.database.VersionEntity
@@ -22,9 +12,12 @@ import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.MockRequestHandleScope
 import io.ktor.client.engine.mock.respond
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
+import io.ktor.client.plugins.defaultRequest
 import io.ktor.client.request.HttpResponseData
+import io.ktor.http.ContentType
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.contentType
 import io.ktor.http.headersOf
 import io.ktor.serialization.kotlinx.json.json
 import io.ktor.utils.io.ByteReadChannel
@@ -35,7 +28,6 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
@@ -57,9 +49,10 @@ import kotlin.test.assertIs
  *    emission, matching the Room contract the repo relies on.
  *  - Ktor [MockEngine] — routes calls by `(method, path)` to a per-route queue
  *    of responses; the test asserts call counts directly off the request log.
- *  - [RecordingFileRepository] — same shape as the one in
- *    `SyncEventDispatcherTest`, but only the `refreshItem` slice matters here
- *    (used by `restoreVersion` per AC-005-016 / Track-1 contract).
+ *  - [RecordingFileRowRefresher] — tiny fake of the core `FileRowRefresher`
+ *    port (the only `restoreVersion` collaborator that matters here, per
+ *    AC-005-016 / Track-1 contract; GitHub #173 decoupled it from
+ *    FileRepository).
  *
  * AC pin reference comments use the same identifiers as the production code's
  * KDoc so a future spec walk-through can grep both sides.
@@ -389,7 +382,7 @@ class VersionRepositoryImplTest {
     // region restoreVersion -----------------------------------------------------
 
     @Test
-    fun `restoreVersion on Success calls fileRepository refreshItem`() = runTest {
+    fun `restoreVersion on Success calls fileRowRefresher refreshItem`() = runTest {
         // AC-005-016 / Track-1 contract: the file row in the browser cache
         // must be refreshed in-place so it picks up the new currentVersionId
         // without waiting for SSE.
@@ -398,15 +391,13 @@ class VersionRepositoryImplTest {
         mock.queueRestoreSuccess(fileId, "v-7", newVersionId = "v-8")
         // The post-restore re-fetch of the version list also fires.
         mock.queueListVersionsSuccess(fileId, emptyList())
-        val fileRepo = RecordingFileRepository().apply {
-            refreshItemResult = stubItem(fileId, name = "report.pdf")
-        }
-        val repo = repository(dao = dao, mock = mock, fileRepository = fileRepo, scope = backgroundScope)
+        val refresher = RecordingFileRowRefresher()
+        val repo = repository(dao = dao, mock = mock, fileRowRefresher = refresher, scope = backgroundScope)
 
         val result = repo.restoreVersion(fileId, "v-7")
 
         assertIs<Result.Success<Unit>>(result)
-        assertEquals(listOf(fileId), fileRepo.refreshItemCalls)
+        assertEquals(listOf(fileId), refresher.refreshItemCalls)
     }
 
     @Test
@@ -414,14 +405,14 @@ class VersionRepositoryImplTest {
         val dao = FakeVersionDao().apply { upsert(entity(versionId = "v-1", versionNumber = 1)) }
         val mock = MockApiHarness()
         mock.queueRestoreFailure(fileId, "v-7", HttpStatusCode.InternalServerError)
-        val fileRepo = RecordingFileRepository()
-        val repo = repository(dao = dao, mock = mock, fileRepository = fileRepo, scope = backgroundScope)
+        val refresher = RecordingFileRowRefresher()
+        val repo = repository(dao = dao, mock = mock, fileRowRefresher = refresher, scope = backgroundScope)
 
         val result = repo.restoreVersion(fileId, "v-7")
 
         assertIs<Result.Failure<DataError>>(result)
         assertEquals(DataError.Remote.SERVER_ERROR, result.error)
-        assertEquals(0, fileRepo.refreshItemCalls.size, "no refresh on failure")
+        assertEquals(0, refresher.refreshItemCalls.size, "no refresh on failure")
         // No new list fetch should have fired either.
         assertEquals(0, mock.callCount(HttpMethod.Get, "/api/v1/content-items/$fileId/versions"))
         // Cache is untouched.
@@ -717,16 +708,20 @@ class VersionRepositoryImplTest {
     private fun TestScope.repository(
         dao: VersionDao,
         mock: MockApiHarness,
-        fileRepository: FileRepository = RecordingFileRepository(),
+        fileRowRefresher: FileRowRefresher = RecordingFileRowRefresher(),
         scope: CoroutineScope = backgroundScope,
     ): VersionRepositoryImpl {
         val client = HttpClient(mock.engine) {
             install(ContentNegotiation) { json(Json { ignoreUnknownKeys = true }) }
+            // Mirror production HttpClientFactory's defaultRequest so typed PATCH/POST
+            // bodies (e.g. PinPatchBody) get a Content-Type and serialize; without it
+            // setBody fails with "Fail to prepare request body for sending".
+            defaultRequest { contentType(ContentType.Application.Json) }
         }
         return VersionRepositoryImpl(
             apiService = VersionsApiService(client),
             versionDao = dao,
-            fileRepository = fileRepository,
+            fileRowRefresher = fileRowRefresher,
             // applicationScope + dispatchers are retained as constructor deps
             // for DI/test-construction stability; the initial revalidate that
             // used to launch on them now lives in the ViewModel (issue 1), so
@@ -916,7 +911,9 @@ private class MockApiHarness {
             "/api/v1/content-items/$fileId/versions/$versionId/download-url",
             HandlerEntry.Respond(
                 HttpStatusCode.OK,
-                """{"signedUrl":"$signedUrl","expiresAt":"$expiresAt"}""",
+                // ADR-023: the response carries the per-version DEK envelope +
+                // chunk geometry; all three are required by VersionDownloadUrlDto.
+                """{"signedUrl":"$signedUrl","expiresAt":"$expiresAt","wrappedDek":"QUJDRA==","chunkSize":65536,"chunkCount":1}""",
             ),
         )
     }
@@ -977,93 +974,16 @@ private open class FakeVersionDao : VersionDao {
 
 // region Test doubles -----------------------------------------------------------
 
-private fun stubItem(
-    id: String,
-    name: String,
-    parentId: String? = null,
-    currentVersionId: String? = "v-1",
-): Item = Item(
-    id = id,
-    name = name,
-    type = com.plcoding.foldio.filemanagement.domain.FileType.REGULAR,
-    parentId = parentId,
-    mimeType = "text/plain",
-    sizeBytes = 100L,
-    currentVersionId = currentVersionId,
-    createdAt = kotlin.time.Instant.fromEpochSeconds(1_700_000_000L),
-    updatedAt = kotlin.time.Instant.fromEpochSeconds(1_700_001_000L),
-)
-
-private class RecordingFileRepository : FileRepository {
-    val invalidateItemCalls = mutableListOf<String>()
+/** Tiny [FileRowRefresher] fake — the repo only needs the post-restore
+ *  refresh slice (AC-005-016), so we record the calls and stub the outcome. */
+private class RecordingFileRowRefresher : FileRowRefresher {
     val refreshItemCalls = mutableListOf<String>()
-    var refreshItemResult: Item? = null
+    var refreshSucceeds: Boolean = true
 
-    override fun pagedItems(
-        parentId: String?,
-        sortBy: SortBy,
-        sortOrder: SortOrder,
-        kindFilter: FileKind?,
-        filesOnly: Boolean,
-    ): Flow<PagingData<Item>> = flowOf(PagingData.empty())
-
-    override fun searchPaged(query: String, parentId: String?): Flow<PagingData<Item>> = flowOf(PagingData.empty())
-    override fun pagedRecents(): Flow<PagingData<Item>> = flowOf(PagingData.empty())
-    override fun observeFolderChildren(parentId: String?): Flow<List<Item>> = flowOf(emptyList())
-
-    override suspend fun getItems(parentId: String?, cursor: String?, limit: Int): Result<PaginatedItems, DataError> =
-        Result.Success(PaginatedItems(emptyList(), null, hasMore = false))
-
-    override suspend fun getItem(id: String): Result<Item, DataError> = Result.Failure(DataError.Remote.NOT_FOUND)
-    override suspend fun getCachedItem(id: String): Item? = null
-    override suspend fun getRecents(limit: Int): Result<List<Item>, DataError> = Result.Success(emptyList())
-    override suspend fun getStorageUsage(): Result<StorageUsage, DataError> =
-        Result.Success(StorageUsage(totalBytes = 0L, usedBytes = 0L, versionHistoryBytes = 0L))
-
-    override suspend fun createFolder(name: String, parentId: String?): Result<Item, DataError> =
-        Result.Failure(DataError.Remote.UNKNOWN)
-
-    override suspend fun renameItem(id: String, name: String, baseVersionId: String?): Result<Item, DataError> =
-        Result.Failure(DataError.Remote.UNKNOWN)
-
-    override suspend fun moveItem(id: String, targetParentId: String, baseVersionId: String?): Result<Item, DataError> =
-        Result.Failure(DataError.Remote.UNKNOWN)
-
-    override suspend fun deleteItem(id: String): EmptyResult<DataError> = Result.Success(Unit)
-
-    override suspend fun batchDeleteAsync(itemIds: List<String>): Result<BatchOperationHandle, DataError> =
-        Result.Success(BatchOperationHandle("op-0", 0))
-
-    override suspend fun batchMoveAsync(itemIds: List<String>, targetParentId: String?): Result<BatchOperationHandle, DataError> =
-        Result.Success(BatchOperationHandle("op-0", 0))
-
-    override suspend fun pollBatchDeleteStatus(operationId: String): Result<BatchOperationStatus, DataError> =
-        Result.Failure(DataError.Remote.UNKNOWN)
-
-    override suspend fun pollBatchMoveStatus(operationId: String): Result<BatchOperationStatus, DataError> =
-        Result.Failure(DataError.Remote.UNKNOWN)
-
-    override suspend fun copyFile(
-        sourceFileId: String,
-        sourceVersionId: String?,
-        parentId: String?,
-        name: String?,
-    ): Result<com.plcoding.foldio.filemanagement.domain.CopyOutcome, DataError> =
-        Result.Failure(DataError.Remote.UNKNOWN)
-
-    override suspend fun pollCopyAsyncStatus(
-        operationId: String,
-    ): Result<com.plcoding.foldio.filemanagement.domain.FolderCopyStatus, DataError> =
-        Result.Failure(DataError.Remote.UNKNOWN)
-
-    override suspend fun countChildren(parentId: String): Int = 0
-
-    override suspend fun invalidateItem(itemId: String) { invalidateItemCalls += itemId }
-    override suspend fun refreshItem(itemId: String): Result<Item, DataError> {
+    override suspend fun refreshItem(itemId: String): Result<Unit, DataError> {
         refreshItemCalls += itemId
-        return refreshItemResult?.let { Result.Success(it) } ?: Result.Failure(DataError.Remote.NOT_FOUND)
+        return if (refreshSucceeds) Result.Success(Unit) else Result.Failure(DataError.Remote.NOT_FOUND)
     }
-    override suspend fun invalidateAll() = Unit
 }
 
 // endregion

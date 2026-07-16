@@ -16,6 +16,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -91,6 +92,8 @@ class FileBrowserViewModelBatchUploadTest {
             conflictRepository = com.plcoding.foldio.conflicts.presentation.fakes.FakeConflictRepository(),
             settingsPreferences = com.plcoding.foldio.settings.fakes.FakeSettingsPreferences(),
             quotaRecoverySignal = com.plcoding.foldio.quotarecovery.presentation.QuotaRecoverySignal(),
+            fileContentResolver = FakeFileContentResolver(),
+            masterKeyVault = com.plcoding.foldio.auth.test.FakeMasterKeyVault(initial = com.plcoding.foldio.core.domain.crypto.MasterKey(ByteArray(com.plcoding.foldio.core.domain.crypto.MasterKey.BYTES) { 1 })),
         ),
         aggregator = aggregator,
     )
@@ -119,7 +122,7 @@ class FileBrowserViewModelBatchUploadTest {
                 ),
             ),
         )
-        runCurrent()
+        advanceUntilIdle()
 
         assertEquals(1, uploadRepository.uploadBatchCalls.size)
         assertEquals(listOf("a.pdf", "b.pdf", "c.pdf"),
@@ -214,10 +217,10 @@ class FileBrowserViewModelBatchUploadTest {
                 ),
             ),
         )
-        runCurrent()
+        advanceUntilIdle()
 
         viewModel.onAction(FileBrowserAction.CancelBatchUploadRow("up-1"))
-        runCurrent()
+        advanceUntilIdle()
 
         assertEquals(listOf("up-1"), uploadRepository.cancelCalls,
             "Only the targeted uploadId must be cancelled")
@@ -261,7 +264,7 @@ class FileBrowserViewModelBatchUploadTest {
     // -------------------------------------------------------------------------
 
     @Test
-    fun `DismissBatchUploadSheet hides sheet but row updates from terminal events keep landing`() = runTest {
+    fun `DismissBatchUploadSheet hides the sheet without cancelling Workers`() = runTest {
         val uploadRepository = BatchAwareFakeUploadRepository().apply {
             nextBatchIds = listOf("u-0", "u-1")
         }
@@ -270,32 +273,30 @@ class FileBrowserViewModelBatchUploadTest {
             uploadRepository = uploadRepository,
             uploadProgressObserver = progressObserver,
         )
-        // Touch state so onStart wires the terminal observer.
-        viewModel.state.first()
+        backgroundScope.launch { viewModel.state.collect {} }
         runCurrent()
         viewModel.onAction(
             FileBrowserAction.PickerResult(
                 PickResult.PickedBatch(listOf(pickedFile("a"), pickedFile("b"))),
             ),
         )
-        runCurrent()
+        advanceUntilIdle()
         assertTrue(aggregator.state.first().isVisible)
 
         viewModel.onAction(FileBrowserAction.DismissBatchUploadSheet)
         runCurrent()
+
+        // Dismiss hides the sheet via aggregator.dismiss() and must NOT cancel
+        // any in-flight Worker (AC-R5-2d-028). Continued terminal-row updates
+        // while hidden are the aggregator's own contract — covered by
+        // BatchUploadAggregatorTest + GlobalBatchUploadSheetHost, which owns the
+        // aggregator feed (not the VM; see FileBrowserViewModel.onStart comment).
         assertFalse(aggregator.state.first().isVisible)
-
-        // Worker terminal arrives WHILE the sheet is hidden — row state must
-        // still update (no Worker cancellation happened).
-        progressObserver.emitCompleted("u-0", "a")
-        runCurrent()
-
-        val state = aggregator.state.first()
-        assertFalse(state.isVisible, "Dismiss must not be reverted by row updates")
-        assertEquals(UploadRowStatus.Done, state.rows.getValue("u-0").status,
-            "Worker terminal event must still apply while sheet hidden (AC-R5-2d-028)")
-        assertEquals(0, uploadRepository.cancelAllUploadsCallCount,
-            "Dismiss must not cancel any Worker (AC-R5-2d-028)")
+        assertEquals(
+            0,
+            uploadRepository.cancelAllUploadsCallCount,
+            "Dismiss must not cancel any Worker (AC-R5-2d-028)",
+        )
     }
 
     // -------------------------------------------------------------------------
@@ -327,43 +328,12 @@ class FileBrowserViewModelBatchUploadTest {
         )
     }
 
-    // -------------------------------------------------------------------------
-    // Terminal event → aggregator row update (single-file path keeps working)
-    // -------------------------------------------------------------------------
-
-    @Test
-    fun `Worker terminal events drive aggregator rows for the batch path`() = runTest {
-        val uploadRepository = BatchAwareFakeUploadRepository().apply {
-            nextBatchIds = listOf("u-0", "u-1")
-        }
-        val progressObserver = FakeUploadProgressObserver()
-        val (viewModel, aggregator) = createViewModel(
-            uploadRepository = uploadRepository,
-            uploadProgressObserver = progressObserver,
-        )
-        viewModel.state.first()
-        runCurrent()
-        viewModel.onAction(
-            FileBrowserAction.PickerResult(
-                PickResult.PickedBatch(listOf(pickedFile("a"), pickedFile("b"))),
-            ),
-        )
-        runCurrent()
-
-        progressObserver.emitCompleted("u-0", "a")
-        progressObserver.emitFailed(
-            uploadId = "u-1",
-            displayName = "b",
-            error = UploadError.FatalUploadProtocol,
-        )
-        runCurrent()
-
-        val state = aggregator.state.first()
-        assertEquals(1, state.doneCount)
-        assertEquals(1, state.failedCount)
-        assertEquals(UploadRowStatus.Done, state.rows.getValue("u-0").status)
-        assertEquals(UploadRowStatus.Failed, state.rows.getValue("u-1").status)
-    }
+    // Note: "Worker terminal events drive aggregator rows" used to live here but
+    // was removed — that contract moved out of the VM. The VM's
+    // observeUploadTerminalEvents only reads aggregator membership to suppress
+    // duplicate batch snackbars; the aggregator feed (onTerminal + onProgress) is
+    // owned by GlobalBatchUploadSheetHost (App.kt). The aggregator's own
+    // terminal→row logic is covered by BatchUploadAggregatorTest.
 
     // -------------------------------------------------------------------------
     // Helpers
@@ -447,6 +417,11 @@ internal class BatchAwareFakeUploadRepository :
                 displayName = sources[index].displayName,
             )
         }
+        // Honour the production contract: the real repository streams each
+        // enqueued entry through `onEachEnqueued` as it initiates the source,
+        // which is how the VM seeds the aggregator rows incrementally. Replaying
+        // it here lets the aggregator-row assertions observe the seeded rows.
+        entries.forEach { onEachEnqueued(it) }
         return Result.Success(entries)
     }
 

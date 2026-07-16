@@ -12,6 +12,8 @@ import androidx.work.WorkManager
 import androidx.work.workDataOf
 import com.plcoding.foldio.core.logging.FoldioLogger
 import com.plcoding.foldio.downloads.domain.BackgroundRefreshScheduler
+import com.plcoding.foldio.sync.domain.SyncPreferences
+import kotlinx.coroutines.flow.first
 import java.util.concurrent.TimeUnit
 
 /**
@@ -40,6 +42,7 @@ import java.util.concurrent.TimeUnit
 internal class AndroidBackgroundRefreshScheduler(
     private val context: Context,
     private val logger: FoldioLogger,
+    private val syncPreferences: SyncPreferences,
 ) : BackgroundRefreshScheduler {
 
     private val workManager: WorkManager
@@ -47,7 +50,7 @@ internal class AndroidBackgroundRefreshScheduler(
 
     override suspend fun enqueueRefresh(fileId: String) {
         val constraints = Constraints.Builder()
-            .setRequiredNetworkType(NetworkType.CONNECTED)
+            .setRequiredNetworkType(resolveNetworkType())
             .setRequiresBatteryNotLow(true)
             .setRequiresStorageNotLow(true)
             .build()
@@ -75,7 +78,7 @@ internal class AndroidBackgroundRefreshScheduler(
 
     override suspend fun schedulePeriodic() {
         val constraints = Constraints.Builder()
-            .setRequiredNetworkType(NetworkType.CONNECTED)
+            .setRequiredNetworkType(resolveNetworkType())
             .setRequiresBatteryNotLow(true)
             .build()
 
@@ -112,6 +115,17 @@ internal class AndroidBackgroundRefreshScheduler(
      * W5b `download-$fileId-$versionId` key.
      */
     private fun uniqueName(fileId: String): String = "refresh-$fileId"
+
+    /**
+     * UNMETERED when the user opted into Wi-Fi-only sync (#145), else CONNECTED.
+     * Proactive refresh is background housekeeping; honouring the Wi-Fi-only pref
+     * means a metered-link user never spends cellular on a pre-fetch they didn't
+     * ask for. No requeue path: refresh enqueues are versionless + short-lived and
+     * the 15-min periodic worker re-evaluates on its own cadence with the
+     * then-current preference, so a toggle flip is picked up on the next cycle.
+     */
+    private suspend fun resolveNetworkType(): NetworkType =
+        if (syncPreferences.syncWifiOnly.first()) NetworkType.UNMETERED else NetworkType.CONNECTED
 
     private companion object {
         const val TAG = "BackgroundRefreshScheduler"

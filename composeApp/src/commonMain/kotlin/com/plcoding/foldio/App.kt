@@ -6,10 +6,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.SnackbarHostState
@@ -34,6 +36,7 @@ import com.plcoding.foldio.auth.domain.SessionEventBus
 import com.plcoding.foldio.auth.platform.AuthDeepLink
 import com.plcoding.foldio.auth.platform.AuthDeepLinkRouter
 import com.plcoding.foldio.auth.presentation.biometric.BiometricEnrolmentDialog
+import com.plcoding.foldio.conflicts.presentation.GlobalConflictHost
 import com.plcoding.foldio.core.designsystem.components.FoldioLoadingIndicator
 import com.plcoding.foldio.core.presentation.batch.GlobalBatchUploadSheetHost
 import com.plcoding.foldio.externaledit.presentation.GlobalExternalEditErrorHost
@@ -45,6 +48,7 @@ import com.plcoding.foldio.core.designsystem.util.navigationRailWidth
 import com.plcoding.foldio.notifications.NotificationsRationalePreferences
 import com.plcoding.foldio.navigation.AuthGraph
 import com.plcoding.foldio.navigation.BiometricUnlockRoute
+import com.plcoding.foldio.navigation.ConflictResolutionRoute
 import com.plcoding.foldio.navigation.FileBrowserRoute
 import com.plcoding.foldio.navigation.FoldioBottomBar
 import com.plcoding.foldio.navigation.FoldioNavigationRail
@@ -144,8 +148,8 @@ fun App() {
                 val authStartDestination: Any = when (state) {
                     is MainUiState.NotLoggedIn ->
                         if (!state.isOnboardingComplete) OnboardingRoute else LoginRoute
-                    is MainUiState.LoggedInLocked ->
-                        if (state.hasBiometricEnrolment) BiometricUnlockRoute else LoginRoute
+                    // Offline unlock always works via cached KDF + wrapped key; biometric CTA shows only when enrolled.
+                    is MainUiState.LoggedInLocked -> BiometricUnlockRoute
                     is MainUiState.LoggedInUnlocked -> LoginRoute // unused; root is Home
                     MainUiState.Loading -> LoginRoute // unreachable; guarded above
                 }
@@ -167,6 +171,12 @@ fun App() {
                         it.hasRoute(SyncRoute::class) ||
                         it.hasRoute(SettingsRoute::class) ||
                         it.hasRoute(PasswordChangeRoute::class)
+                } == true
+
+                // The sync pill hides on the Sync screen itself (that IS the transfers
+                // view — a "go to Sync" pill there is redundant); shows on the others.
+                val onSyncRoute = currentDestination?.hierarchy?.any {
+                    it.hasRoute(SyncRoute::class)
                 } == true
 
                 // UPG-001 — process-wide auth deep-link consumer.
@@ -390,7 +400,24 @@ fun App() {
                                     startDestination = rootStartDestination,
                                     modifier = Modifier
                                         .weight(1f)
-                                        .fillMaxWidth(),
+                                        .fillMaxWidth()
+                                        // When the sibling FoldioBottomBar is present it
+                                        // sits over the system navigation-bar inset, so the
+                                        // content above it must NOT also reserve that inset
+                                        // (each tab screen's FoldioScaffold uses safeDrawing,
+                                        // which would otherwise leave a phantom bottom gap).
+                                        // The bottom bar is outside this consume, so it still
+                                        // pads itself. Chromeless screens (auth) keep the
+                                        // inset so they don't underlap the system bar.
+                                        .then(
+                                            if (useBottomBar) {
+                                                Modifier.consumeWindowInsets(
+                                                    WindowInsets.navigationBars,
+                                                )
+                                            } else {
+                                                Modifier
+                                            },
+                                        ),
                                 ) {
                                     authNavGraph(
                                         navController = navController,
@@ -443,36 +470,40 @@ fun App() {
                         )
                     }
 
-                    // W5a-5 (ADR-015) — global mount for the ongoing
-                    // batch-upload ops pill. Sits above NavHost so the user
-                    // can see in-flight batch progress from Home / Files /
-                    // Recents / Settings — not just the Files screen where
-                    // the batch was kicked off. The [BatchUploadAggregator]
-                    // is a Koin singleton so state survives navigation. Renders
-                    // nothing when there is no live/failed work to summarise.
+                    // App-global sync pill ("all sync activity"). Sits above
+                    // NavHost so it stays visible on EVERY shell tab — Home /
+                    // Files / Recents / Sync / Settings — and summarises ALL
+                    // transfers (uploads single + batch, downloads, pinned
+                    // refreshes). It renders nothing when there is no live/failed
+                    // work to summarise.
                     //
-                    // Phase 6c device triage (issue #7): the global pill is
-                    // HIDDEN on SyncRoute. The Sync screen renders its own
-                    // SyncTransfersPill in the same bottom-end slot — pre-fix,
-                    // both pills stacked at the same location and the user saw
-                    // two overlapping sheets/pills. The Sync screen's
-                    // pill is the canonical surface on that route (it has the
-                    // full feed below); the global pill's "drill in" affordance
-                    // is redundant when the user is already there.
+                    // Gated on `showChrome` (the same flag that drives the bottom
+                    // bar / rail) so it never appears on chromeless auth /
+                    // onboarding / biometric screens — only on the authed shell.
+                    // Hidden on the Sync screen itself (that's the transfers detail
+                    // view — a "go to Sync" pill there is redundant); shows on the
+                    // other shell tabs only. The Sync screen renders no pill of its own.
                     //
-                    // The pill's only action elsewhere is "drill into transfers":
-                    // the host emits a one-shot NavigateToSync event which we
-                    // map to SyncRoute here, so the ViewModel never learns nav
-                    // types exist. launchSingleTop avoids stacking duplicate
-                    // Sync entries on repeated taps.
-                    val onSyncRoute = currentDestination?.hierarchy?.any {
-                        it.hasRoute(SyncRoute::class)
-                    } == true
-                    if (!onSyncRoute) {
+                    // The body tap is "drill into transfers": the host emits a
+                    // one-shot NavigateToSync event which we map to SyncRoute here,
+                    // so the ViewModel never learns nav types exist.
+                    //
+                    // Sync is a top-level bottom-nav destination, so navigating to
+                    // it MUST use the same tab-switch nav options as the bottom bar
+                    // / GlobalQuotaRecoveryHost (popUpTo start + saveState +
+                    // restoreState). A bare `launchSingleTop` pushed Sync without
+                    // saving the prior tab's state, which corrupted the saved-state
+                    // map and made the NEXT bottom-bar tap a no-op (only system
+                    // back worked) — same class of bug as #107-B.
+                    if (showChrome && !onSyncRoute) {
                         GlobalBatchUploadSheetHost(
                             onNavigateToSync = {
                                 navController.navigate(SyncRoute) {
+                                    popUpTo(navController.graph.findStartDestination().id) {
+                                        saveState = true
+                                    }
                                     launchSingleTop = true
+                                    restoreState = true
                                 }
                             },
                         )
@@ -500,6 +531,23 @@ fun App() {
                     // fetch on the SAF binder thread, while Foldio is backgrounded)
                     // via a global snackbar on the root host.
                     GlobalExternalEditErrorHost(snackbarHostState = rootSnackbarHostState)
+
+                    // Issue #1 — app-global conflict surfacing. Without this, an
+                    // offline-edit 409 conflict only ever surfaced on the Sync
+                    // screen, so a user on Home/Files never saw it ("no conflict
+                    // appears"). Raises a WARNING snackbar + "Resolve" action from
+                    // any unlocked shell screen and routes to the existing modal.
+                    // Gated on LoggedInUnlocked so it never fires over auth/locked
+                    // screens (where the dialog route isn't in the graph anyway).
+                    GlobalConflictHost(
+                        snackbarHostState = rootSnackbarHostState,
+                        isActive = state is MainUiState.LoggedInUnlocked,
+                        onResolveConflict = { fileId ->
+                            navController.navigate(ConflictResolutionRoute(fileId = fileId)) {
+                                launchSingleTop = true
+                            }
+                        },
+                    )
                 }
             }
         }
@@ -516,7 +564,7 @@ private enum class RoutingTarget { Home, AuthBiometric, AuthLogin }
 private fun MainUiState.toRoutingTarget(): RoutingTarget? = when (this) {
     MainUiState.Loading -> null
     MainUiState.LoggedInUnlocked -> RoutingTarget.Home
-    is MainUiState.LoggedInLocked ->
-        if (hasBiometricEnrolment) RoutingTarget.AuthBiometric else RoutingTarget.AuthLogin
+    // Offline unlock always works via cached KDF + wrapped key; biometric CTA shows only when enrolled.
+    is MainUiState.LoggedInLocked -> RoutingTarget.AuthBiometric
     is MainUiState.NotLoggedIn -> RoutingTarget.AuthLogin
 }

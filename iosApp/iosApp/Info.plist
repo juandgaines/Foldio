@@ -10,6 +10,12 @@
 	     iOS crashes any app that touches LocalAuthentication without this usage description. -->
 	<key>NSFaceIDUsageDescription</key>
 	<string>Foldio uses Face ID to unlock your encrypted files and keep your vault secure.</string>
+	<!-- #298: expose the app's Documents dir to the Files app so exported
+	     downloads appear under On My iPhone → Foldio → Downloads. -->
+	<key>UIFileSharingEnabled</key>
+	<true/>
+	<key>LSSupportsOpeningDocumentsInPlace</key>
+	<true/>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>
@@ -29,6 +35,8 @@
 		<string>com.plcoding.foldio.editEnvelopeSweep</string>
 		<string>com.plcoding.foldio.downloadFetch</string>
 		<string>com.plcoding.foldio.downloadRefresh</string>
+		<string>com.plcoding.foldio.downloadPill</string>
+		<string>com.plcoding.foldio.exportPill</string>
 		<string>com.plcoding.foldio.fileProviderCapture</string>
 	</array>
 	<key>UIBackgroundModes</key>

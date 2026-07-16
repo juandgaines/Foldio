@@ -12,11 +12,16 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 
 /**
- * iOS Keychain integration test for the Worker master-key slot
+ * Unit test for the Worker master-key slot logic
  * (AC-R5-2b-005, AC-R5-2b-021, AC-R5-2b-022).
  *
- * Hits the real Keychain on the iOS Simulator, so the slot is wiped before and
- * after each test to guarantee isolation against any prior simulator state.
+ * Drives [IosMasterKeyStore]'s enroll/unwrap/clear worker-slot logic against an
+ * [InMemoryKeychainAccess] double — the real `Security` framework can't be
+ * written from a bare Kotlin/Native simulator test binary (no
+ * keychain-access-group entitlement → `SecItemAdd` fails
+ * `errSecMissingEntitlement`). The real-Keychain round-trip is covered by the
+ * manual on-device test (AC-R5-2b-023/024). The slot is still wiped before/after
+ * each test to keep the in-memory double isolated.
  */
 class MasterKeyStoreWorkerSlotTest {
 
@@ -33,7 +38,7 @@ class MasterKeyStoreWorkerSlotTest {
         override fun error(tag: String, message: String, throwable: Throwable?) = Unit
     }
 
-    private val store = IosMasterKeyStore(dispatchers, logger)
+    private val store = IosMasterKeyStore(dispatchers, logger, InMemoryKeychainAccess())
 
     @BeforeTest
     fun resetSlot() = runTest { store.clearWorkerKey() }

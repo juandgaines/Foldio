@@ -1169,6 +1169,8 @@ internal class FakeBackgroundUploadScheduler : BackgroundUploadScheduler {
         tempFilePath: String,
         baseVersionId: String,
     ) = Unit
+
+    override suspend fun rescheduleActiveWork() = Unit
 }
 
 internal class FakeUploadApiService : UploadApiService(io.ktor.client.HttpClient { }) {

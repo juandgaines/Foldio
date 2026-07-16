@@ -1,5 +1,8 @@
 package com.plcoding.foldio.filemanagement.presentation.recents
 
+import com.plcoding.foldio.core.logging.FoldioLogger
+import com.plcoding.foldio.core.logging.NoOpFoldioLogger
+
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.paging.PagingData
@@ -106,6 +109,10 @@ class RecentsViewModel(
      */
     private val chooserActivityCoordinator: com.plcoding.foldio.auth.domain.ChooserActivityCoordinator,
     // #280: new-version uploads of existing files → Uploading / Failed badge on the row.
+    // Bug C — tap-path visibility: log swallowed download-queue failures so a
+    // stuck 'Available offline' pin is traceable. Defaults to no-op for tests;
+    // production DI supplies the real logger (viewModelOf resolves the bound one).
+    private val logger: FoldioLogger = NoOpFoldioLogger,
     private val uploadRepository: UploadRepository,
 ) : ViewModel() {
 
@@ -219,7 +226,7 @@ class RecentsViewModel(
             is RecentsAction.OnItemRenameClick -> showRenameDialog(action.item)
             is RecentsAction.ConfirmRename -> renameItem(action.newName)
             is RecentsAction.OnItemMoveClick -> showMovePicker(action.item)
-            is RecentsAction.OnMovePickerResult -> onMovePickerResult(action.moved)
+            is RecentsAction.OnMovePickerResult -> onMovePickerResult(action.moved, action.folderName)
             RecentsAction.DismissActionDialog -> dismissActionDialogs()
             is RecentsAction.OnItemEditClick -> onItemEditClick(action.item)
             RecentsAction.OnConfirmLargeEditDownload -> onConfirmLargeEditDownload()
@@ -330,8 +337,10 @@ class RecentsViewModel(
                 eventChannel.send(RecentsEvent.ShowAvailableOfflineStartedSnackbar(item.name))
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
-            } catch (_: Throwable) {
-                // Best-effort — the Sync feed surfaces a failed download row.
+            } catch (e: Throwable) {
+                // Bug C — was swallowed silently; the Sync feed still surfaces the
+                // failed row, but log so a stuck tap-path download is traceable.
+                logger.warn(tag = "Downloads", message = "queueDownload threw for offline pin (fileId=${item.id})", throwable = e)
             }
         }
     }
@@ -414,9 +423,15 @@ class RecentsViewModel(
         _state.update { it.copy(selectedItemForActions = item, showMovePicker = true) }
     }
 
-    private fun onMovePickerResult(moved: Boolean) {
+    private fun onMovePickerResult(moved: Boolean, folderName: String?) {
         _state.update { it.copy(showMovePicker = false, selectedItemForActions = null) }
-        if (moved) viewModelScope.launch { _refreshSignal.emit(Unit) }
+        if (moved) {
+            viewModelScope.launch {
+                // Unified "Moved to X" snackbar (destination not on screen).
+                folderName?.let { eventChannel.send(RecentsEvent.ShowMoveSuccessSnackbar(it)) }
+                _refreshSignal.emit(Unit)
+            }
+        }
     }
 
     private fun showDeleteDialog(item: Item) {
@@ -446,12 +461,14 @@ class RecentsViewModel(
         viewModelScope.launch {
             fileRepository.deleteItem(item.id)
                 .onSuccess {
-                    eventChannel.send(RecentsEvent.ShowDeleteSuccessSnackbar)
+                    // No success snackbar (policy): the row disappears on its
+                    // own when the list refreshes.
                     _refreshSignal.emit(Unit)
                 }
                 .onFailure { error ->
                     if (error == DataError.Remote.NOT_FOUND) {
-                        eventChannel.send(RecentsEvent.ShowDeleteSuccessSnackbar)
+                        // Already gone server-side — treat as success: refresh
+                        // only (no snackbar).
                         _refreshSignal.emit(Unit)
                     } else {
                         eventChannel.send(RecentsEvent.ShowError(error.toDispatchedUiText()))
@@ -538,8 +555,10 @@ class RecentsViewModel(
                 downloadRepository.queueDownload(item.id, versionId, item.name, versionNumber)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
-            } catch (_: Throwable) {
-                // Best-effort — the Sync feed surfaces a failed download row.
+            } catch (e: Throwable) {
+                // Bug C — was swallowed silently; the Sync feed still surfaces the
+                // failed row, but log so a stuck tap-path download is traceable.
+                logger.warn(tag = "Downloads", message = "queueDownload threw for offline pin (fileId=${item.id})", throwable = e)
             }
         }
     }

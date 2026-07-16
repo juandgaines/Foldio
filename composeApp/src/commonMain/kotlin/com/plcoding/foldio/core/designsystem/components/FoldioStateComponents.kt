@@ -197,6 +197,7 @@ fun FoldioEmptyState(
     actionText: String? = null,
     onAction: (() -> Unit)? = null,
     density: EmptyStateDensity = EmptyStateDensity.SCREEN,
+    iconTint: Color? = null,
 ) {
     val hasCta = actionText != null && onAction != null
     val containerModifier = when (density) {
@@ -236,7 +237,7 @@ fun FoldioEmptyState(
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    tint = iconTint ?: MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(iconSize),
                 )
             }

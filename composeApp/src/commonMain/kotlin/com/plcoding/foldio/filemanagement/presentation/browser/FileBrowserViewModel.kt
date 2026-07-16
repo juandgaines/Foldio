@@ -1,5 +1,8 @@
 package com.plcoding.foldio.filemanagement.presentation.browser
 
+import com.plcoding.foldio.core.logging.FoldioLogger
+import com.plcoding.foldio.core.logging.NoOpFoldioLogger
+
 import com.plcoding.foldio.upload.domain.UploadProgressSource
 
 import androidx.lifecycle.ViewModel
@@ -21,9 +24,14 @@ import com.plcoding.foldio.versioning.domain.VersionRepository
 import com.plcoding.foldio.auth.domain.ChooserActivityCoordinator
 import com.plcoding.foldio.downloads.domain.DownloadState
 import com.plcoding.foldio.externaledit.domain.EditLaunchResult
+import com.plcoding.foldio.externaledit.domain.ViewLaunchResult
 import com.plcoding.foldio.externaledit.domain.ExternalEditor
 import com.plcoding.foldio.filemanagement.domain.CopyOutcome
 import com.plcoding.foldio.filemanagement.domain.FileKind
+import com.plcoding.foldio.conflicts.data.ByteArraySourceFile
+import com.plcoding.foldio.core.domain.crypto.MasterKeyVault
+import com.plcoding.foldio.downloads.domain.FileContentResolver
+import com.plcoding.foldio.filemanagement.domain.FileManagementError
 import com.plcoding.foldio.filemanagement.domain.FileRepository
 import com.plcoding.foldio.filemanagement.domain.clipboard.CopyClipboard
 import com.plcoding.foldio.filemanagement.domain.Item
@@ -55,6 +63,9 @@ import foldio.composeapp.generated.resources.batch_upload_too_large_template
 import foldio.composeapp.generated.resources.external_download_failed
 import foldio.composeapp.generated.resources.external_edit_failed
 import foldio.composeapp.generated.resources.external_edit_no_app
+import foldio.composeapp.generated.resources.external_view_failed
+import foldio.composeapp.generated.resources.external_view_no_app
+import foldio.composeapp.generated.resources.external_view_offline_unavailable
 import foldio.composeapp.generated.resources.external_edit_offline_unavailable
 import foldio.composeapp.generated.resources.files_batch_failed
 import foldio.composeapp.generated.resources.files_batch_move_target_fallback
@@ -161,6 +172,19 @@ class FileBrowserViewModel(
      * while the user is on the Files screen.
      */
     private val quotaRecoverySignal: QuotaRecoverySignal,
+    /**
+     * Rename-collision "Replace" migrates the renamed file's content as a NEW
+     * VERSION of the colliding file (preserving its history) instead of deleting
+     * it: [fileContentResolver] decrypts the renamed file's plaintext and
+     * [masterKeyVault] supplies the key for the new-version upload
+     * ([UploadRepository.uploadExternalEdit]).
+     */
+    private val fileContentResolver: FileContentResolver,
+    // Bug C — tap-path visibility: log swallowed download-queue failures so a
+    // stuck 'Available offline' pin is traceable. Defaults to no-op for tests;
+    // production DI supplies the real logger (viewModelOf resolves the bound one).
+    private val logger: FoldioLogger = NoOpFoldioLogger,
+    private val masterKeyVault: MasterKeyVault,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(FileBrowserState())
@@ -278,6 +302,19 @@ class FileBrowserViewModel(
      * opaque platform handle, not display data. Cleared on every dialog exit.
      */
     private var pendingCollision: PendingCollision? = null
+
+    /**
+     * Held while the RENAME name-collision dialog is up: the item being renamed
+     * + the desired name + the colliding item's id (for Replace). VM-private.
+     */
+    private var pendingRenameCollision: PendingRenameCollision? = null
+
+    /**
+     * uploadId → renamed-file id, for the rename "Replace" migrate flow: the
+     * renamed file is deleted only once its content has landed as a new version
+     * of the existing file (terminal Completed). Failed migrations leave it.
+     */
+    private val pendingMigrationDeletes = mutableMapOf<String, String>()
 
     private val parentIdFlow = MutableStateFlow<String?>(null)
     private val sortByFlow = MutableStateFlow(SortBy.NAME)
@@ -441,6 +478,10 @@ class FileBrowserViewModel(
             FileBrowserAction.OnKeepBothCollision -> onKeepBothCollision()
             FileBrowserAction.OnSkipCollision -> clearNameCollision()
             FileBrowserAction.OnDismissCollision -> clearNameCollision()
+            FileBrowserAction.OnReplaceRenameCollision -> onReplaceRenameCollision()
+            FileBrowserAction.OnKeepBothRenameCollision -> onKeepBothRenameCollision()
+            FileBrowserAction.OnSkipRenameCollision -> clearRenameCollision()
+            FileBrowserAction.OnDismissRenameCollision -> clearRenameCollision()
             // W5b / ADR-018/019: queue the file for offline download. Progress
             // surfaces in the unified Sync feed (this VM does not track it).
             is FileBrowserAction.OnDownloadClick -> onDownloadClick(action.item)
@@ -488,10 +529,17 @@ class FileBrowserViewModel(
                 // Selection state intentionally preserved (R-013-003).
                 _state.update { it.copy(showBatchMovePickerForIds = null) }
             }
-            FileBrowserAction.OnMovePickerSucceeded -> {
+            is FileBrowserAction.OnMovePickerSucceeded -> {
                 // UPG-014: single-item picker performed the PATCH itself.
                 // Dismiss + trigger Refresh for storage usage / cursor sync.
+                // The unified "Moved to X" snackbar is the one kept success —
+                // the destination folder isn't on screen.
                 _state.update { it.copy(showMovePickerFor = null) }
+                viewModelScope.launch {
+                    eventChannel.send(
+                        FileBrowserEvent.ShowMoveSuccessSnackbar(folderName = action.folderName),
+                    )
+                }
                 refresh()
             }
             FileBrowserAction.OnSearchClick -> {
@@ -1219,15 +1267,16 @@ class FileBrowserViewModel(
         }
         when (item.type) {
             FileType.FOLDER -> navigateToFolder(item)
-            // #179/#200: single-tap on a FILE opens it directly in the external
-            // editor with a WRITABLE (R+W) grant via the same path as the kebab
-            // "Edit" action (download-gating + offline guard + save-back
-            // listener). The prior read-only `view()` path let editors like
-            // QuickEdit type into a non-writable SAF URI and then throw
-            // SecurityException on save (#200) — opening writable from the start
-            // removes that failure mode. Per the 2026-06-11 triage decision:
-            // tap == edit, always.
-            FileType.REGULAR -> onEditClick(item)
+            // Issue 4: a single tap opens the file in the mode matching its kind
+            // (FileKind.editsByDefaultOnTap) — documents/text open WRITABLE in an
+            // editor (the #179/#200 reason tap==edit: QuickEdit needs an R/W SAF
+            // grant to save), while images/video/audio/archives open read-only in
+            // a viewer. Firing ACTION_EDIT at an image only yielded "Editing is
+            // not supported" from the gallery. The kebab "Edit" action still
+            // forces the editor for any kind (onEditClick).
+            FileType.REGULAR ->
+                if (FileKind.editsByDefaultOnTap(item.mimeType)) onEditClick(item)
+                else onViewClick(item)
         }
     }
 
@@ -1287,33 +1336,179 @@ class FileBrowserViewModel(
     private fun renameItem(newName: String) {
         val item = _state.value.selectedItem ?: return
         if (newName.isBlank()) return
-
         viewModelScope.launch {
-            _state.update { it.copy(isDialogLoading = true, dialogError = null) }
+            performRename(
+                itemId = item.id,
+                currentVersionId = item.currentVersionId,
+                parentId = item.parentId,
+                newName = newName.trim(),
+            )
+        }
+    }
 
-            fileRepository.renameItem(
-                id = item.id,
-                name = newName.trim(),
-                baseVersionId = item.currentVersionId,
-            ).onSuccess {
+    /**
+     * Shared rename path for the text dialog, Keep both, and Replace. On
+     * `409 FILE_DUPLICATE_NAME` it surfaces the Replace / Keep both / Skip
+     * dialog instead of an inline error.
+     */
+    private suspend fun performRename(
+        itemId: String,
+        currentVersionId: String?,
+        parentId: String?,
+        newName: String,
+    ) {
+        _state.update { it.copy(isDialogLoading = true, dialogError = null) }
+        fileRepository.renameItem(id = itemId, name = newName, baseVersionId = currentVersionId)
+            .onSuccess {
+                pendingRenameCollision = null
+                _state.update {
+                    it.copy(
+                        showRenameDialog = false,
+                        selectedItem = null,
+                        isDialogLoading = false,
+                        dialogError = null,
+                        renameCollision = null,
+                    )
+                }
+                _refreshSignal.emit(Unit)
+            }
+            .onFailure { error ->
+                if (error is FileManagementError.DuplicateName) {
+                    showRenameCollisionDialog(itemId, currentVersionId, parentId, newName, error)
+                } else {
                     _state.update {
-                        it.copy(
-                            showRenameDialog = false,
-                            selectedItem = null,
-                            isDialogLoading = false,
-                            dialogError = null,
+                        it.copy(isDialogLoading = false, dialogError = error.toDispatchedUiText())
+                    }
+                }
+            }
+    }
+
+    private fun showRenameCollisionDialog(
+        itemId: String,
+        currentVersionId: String?,
+        parentId: String?,
+        desiredName: String,
+        error: FileManagementError.DuplicateName,
+    ) {
+        pendingRenameCollision = PendingRenameCollision(
+            itemId = itemId,
+            parentId = parentId,
+            currentVersionId = currentVersionId,
+            desiredName = desiredName,
+            existingFileId = error.existingFileId,
+            existingCurrentVersionId = error.currentVersionId,
+        )
+        val name = error.existingName ?: desiredName
+        _state.update {
+            it.copy(
+                isDialogLoading = false,
+                // Hide the text dialog while the Replace / Keep both / Skip dialog is up.
+                showRenameDialog = false,
+                renameCollision = NameCollisionUi(
+                    existingName = name,
+                    existingExtension = name.substringAfterLast('.', "").ifBlank { null },
+                    sizeLabel = error.sizeBytes?.let { bytes -> formatFileSize(bytes) },
+                ),
+            )
+        }
+    }
+
+    private fun clearRenameCollision() {
+        pendingRenameCollision = null
+        _state.update {
+            it.copy(renameCollision = null, showRenameDialog = false, selectedItem = null)
+        }
+    }
+
+    /**
+     * Replace on a rename collision — same outcome as upload Replace: MIGRATE the
+     * renamed file's content as a NEW VERSION of the colliding file (preserving
+     * its version history), then remove the now-redundant renamed file. Decrypt
+     * the renamed file's plaintext → upload it as a new version of the existing
+     * file (`uploadExternalEdit`, sealed under the existing fileId) → delete the
+     * renamed file ONLY after that upload reports terminal success (so a failed
+     * migration never loses data; worst case is an orphan renamed file).
+     *
+     * In-memory plaintext (ByteArraySourceFile) — large files (well beyond the
+     * edit threshold) could pressure memory; matches the existing Keep Mine /
+     * Keep Both v1 constraint.
+     */
+    private fun onReplaceRenameCollision() {
+        val pending = pendingRenameCollision ?: return
+        pendingRenameCollision = null
+        _state.update {
+            it.copy(renameCollision = null, showRenameDialog = false, selectedItem = null, isDialogLoading = false)
+        }
+        viewModelScope.launch {
+            val existingId = pending.existingFileId
+            val existingBaseVersionId = pending.existingCurrentVersionId
+            val sourceVersionId = pending.currentVersionId
+            if (existingId == null || existingBaseVersionId == null || sourceVersionId == null) {
+                eventChannel.send(
+                    FileBrowserEvent.ShowError(FileManagementError.DuplicateName().toDispatchedUiText()),
+                )
+                return@launch
+            }
+            val masterKey = masterKeyVault.get()
+            if (masterKey == null) {
+                UploadError.VaultLocked.toUploadUiText()?.let {
+                    eventChannel.send(FileBrowserEvent.ShowError(it))
+                }
+                return@launch
+            }
+            // Decrypt the renamed file's current content.
+            val plaintext = when (val r = fileContentResolver.loadPlaintext(pending.itemId, sourceVersionId)) {
+                is Result.Success -> r.data
+                is Result.Failure -> {
+                    eventChannel.send(FileBrowserEvent.ShowError(r.error.toDispatchedUiText()))
+                    return@launch
+                }
+            }
+            val mimeType = fileRepository.getCachedItem(pending.itemId)?.mimeType
+                ?: DEFAULT_EDIT_MIME_TYPE
+            val source = ByteArraySourceFile(
+                bytes = plaintext,
+                displayName = pending.desiredName,
+                mimeType = mimeType,
+            )
+            // Upload as a NEW VERSION of the existing colliding file.
+            uploadEventChannel.send(FileBrowserUploadEvent.UploadStarted(pending.desiredName))
+            uploadRepository.uploadExternalEdit(
+                source = source,
+                parentId = pending.parentId,
+                baseVersionId = existingBaseVersionId,
+                existingFileId = existingId,
+                masterKey = masterKey,
+            ).onSuccess { uploadId ->
+                // Delete the renamed file only when this migration upload completes
+                // (handled in observeUploadTerminalEvents).
+                pendingMigrationDeletes[uploadId] = pending.itemId
+            }.onFailure { error ->
+                if (!maybeShowQuotaRecovery(error)) {
+                    error.toUploadUiText()?.let { reason ->
+                        uploadEventChannel.send(
+                            FileBrowserUploadEvent.UploadFailed(pending.desiredName, reason),
                         )
                     }
-                    _refreshSignal.emit(Unit)
                 }
-                .onFailure { error ->
-                    _state.update {
-                        it.copy(
-                            isDialogLoading = false,
-                            dialogError = error.toDispatchedUiText(),
-                        )
-                    }
-                }
+            }
+        }
+    }
+
+    /**
+     * Keep both on a rename collision: rename ours to the next free `name (n)`
+     * (seeded with the desired name, so it always differs; the server stays the
+     * authoritative guard).
+     */
+    private fun onKeepBothRenameCollision() {
+        val pending = pendingRenameCollision ?: return
+        _state.update { it.copy(renameCollision = null) }
+        viewModelScope.launch {
+            val existingNames = fileRepository.getCachedChildren(pending.parentId)
+                .map { it.name }
+                .toSet() + pending.desiredName
+            val newName = nextAvailableName(pending.desiredName, existingNames)
+            performRename(pending.itemId, pending.currentVersionId, pending.parentId, newName)
         }
     }
 
@@ -1390,15 +1585,17 @@ class FileBrowserViewModel(
     }
 
     /**
-     * W5' preview pivot — kebab Download is now an SAF export via
-     * [ExternalEditor.download], NOT a pin to the internal cache. The
-     * plaintext lands at the user-chosen OS location. Mirrors the past-version
-     * `launchExternalDownload` path in `FileVersionsViewModel:359` —
-     * LAUNCHED / CANCELLED are silent (picker cancellation is a non-failure),
-     * FAILED surfaces an `external_download_failed` error snackbar.
-     * `CancellationException` propagates so VM teardown cancels cleanly. The
-     * internal-cache pin (the OLD body of this method) is now triggered by
-     * [FileBrowserAction.OnAvailableOfflineClick] → [onAvailableOfflineClick].
+     * #298 — kebab Download exports the decrypted plaintext DIRECTLY into the
+     * device's `Download/Foldio/` folder via [ExternalEditor.download], NOT a
+     * pin to the internal cache. Drive-style: no "Save as" picker, so the app
+     * never backgrounds and there is no chooser round-trip to suppress
+     * auto-lock for (the [chooserActivityCoordinator] dance is gone). On
+     * LAUNCHED a success snackbar confirms where the file landed; FAILED
+     * surfaces `external_download_failed`. CANCELLED is no longer produced by
+     * this path (no picker to dismiss). `CancellationException` propagates so
+     * VM teardown cancels cleanly. The internal-cache pin (the OLD body of this
+     * method) is triggered by [FileBrowserAction.OnAvailableOfflineClick] →
+     * [onAvailableOfflineClick].
      */
     private fun onDownloadClick(item: Item) {
         dismissDialogs()
@@ -1408,11 +1605,6 @@ class FileBrowserViewModel(
         val plaintextSize = item.sizeBytes ?: 0L
         viewModelScope.launch {
             try {
-                // Issue #275: SAF "Save as" export backgrounds the app for an
-                // app-initiated operation. Raise the chooser-in-flight flag so
-                // AutoLockController suppresses the re-lock; the one-shot clear
-                // in onForeground lowers it on return (no result callback here).
-                chooserActivityCoordinator.onChooserLaunched()
                 val result = externalEditor.download(
                     fileId = item.id,
                     versionId = versionId,
@@ -1420,15 +1612,11 @@ class FileBrowserViewModel(
                     mimeType = mimeType,
                     plaintextSize = plaintextSize,
                 )
-                if (result != com.plcoding.foldio.externaledit.domain.DownloadLaunchResult.LAUNCHED) {
-                    // No hand-off happened (CANCELLED/FAILED) — the app never
-                    // backgrounded, so the one-shot onForeground clear will never
-                    // fire. Lower the flag now so a later real background still
-                    // re-locks the vault (#279 review).
-                    chooserActivityCoordinator.onChooserResultConsumed()
-                }
                 when (result) {
-                    com.plcoding.foldio.externaledit.domain.DownloadLaunchResult.LAUNCHED -> Unit
+                    com.plcoding.foldio.externaledit.domain.DownloadLaunchResult.LAUNCHED ->
+                        eventChannel.send(
+                            FileBrowserEvent.ShowDownloadSavedSnackbar(item.name),
+                        )
                     com.plcoding.foldio.externaledit.domain.DownloadLaunchResult.CANCELLED -> Unit
                     com.plcoding.foldio.externaledit.domain.DownloadLaunchResult.FAILED ->
                         eventChannel.send(
@@ -1477,10 +1665,17 @@ class FileBrowserViewModel(
                 // number — the VM coordinates the versioning lookup (Unit 4).
                 val versionNumber = resolveVersionNumber(item.id, versionId)
                 downloadRepository.queueDownload(item.id, versionId, item.name, versionNumber)
+                // Parity with Home / Recents: immediate "Downloading … for
+                // offline" acknowledgement (Sync feed owns progress + failures).
+                eventChannel.send(
+                    FileBrowserEvent.ShowAvailableOfflineStartedSnackbar(item.name),
+                )
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
-            } catch (_: Throwable) {
-                // Best-effort — the Sync feed surfaces a failed download row.
+            } catch (e: Throwable) {
+                // Bug C — was swallowed silently; the Sync feed still surfaces the
+                // failed row, but log so a stuck tap-path download is traceable.
+                logger.warn(tag = "Downloads", message = "queueDownload threw for offline pin (fileId=${item.id})", throwable = e)
             }
         }
     }
@@ -1651,7 +1846,11 @@ class FileBrowserViewModel(
                     _state.update { it.copy(pasteInFlight = false) }
                     when (outcome) {
                         is CopyOutcome.SyncFileCopy -> {
-                            eventChannel.send(FileBrowserEvent.ShowCopySuccessSnackbar)
+                            // No success snackbar (policy): the copied row
+                            // appears in the list on its own
+                            // (FileRepositoryImpl upserts to Room). The upfront
+                            // "Copying…" inflight snackbar was the only cue
+                            // needed.
                             _refreshSignal.emit(Unit)
                         }
                         is CopyOutcome.AsyncFolderCopy -> {
@@ -1727,8 +1926,10 @@ class FileBrowserViewModel(
                 downloadRepository.queueDownload(item.id, versionId, item.name, versionNumber)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
-            } catch (_: Throwable) {
-                // Best-effort — the Sync feed surfaces a failed download row.
+            } catch (e: Throwable) {
+                // Bug C — was swallowed silently; the Sync feed still surfaces the
+                // failed row, but log so a stuck tap-path download is traceable.
+                logger.warn(tag = "Downloads", message = "queueDownload threw for offline pin (fileId=${item.id})", throwable = e)
             }
         }
     }
@@ -1797,6 +1998,10 @@ class FileBrowserViewModel(
                 }
             } catch (e: Throwable) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
+                // The launch threw before any hand-off, so the app never
+                // backgrounded — lower the chooser flag so a later real
+                // background still re-locks the vault (review NOTE-001).
+                chooserActivityCoordinator.onChooserResultConsumed()
                 eventChannel.send(
                     FileBrowserEvent.ShowError(
                         UiText.Resource(Res.string.external_edit_failed, arrayOf(item.name)),
@@ -1807,6 +2012,88 @@ class FileBrowserViewModel(
                 // success the editor is now foreground; on failure the snackbar
                 // carries the outcome. Guard on identity so a different item
                 // selected during the await isn't clobbered.
+                _state.update {
+                    if (it.editGatingItemId == item.id) {
+                        it.copy(editGatingItemId = null, selectedItem = null)
+                    } else {
+                        it
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Issue 4 — tap-open of a non-editable kind (image / video / audio /
+     * archive / unknown) opens a read-only external VIEWer. Mirrors
+     * [onEditClick]'s offline guard (the viewer also needs the cached/warm
+     * envelope; bounce only when offline AND not-downloaded) but routes to
+     * [externalEditor.view] (ACTION_VIEW, no save-back). Large-file download
+     * confirm is intentionally skipped: viewing only warms the OS-evictable
+     * cache and never pins, and tap-to-preview should feel immediate.
+     */
+    private fun onViewClick(item: Item) {
+        if (item.type == FileType.FOLDER) return
+        val versionId = item.currentVersionId ?: return
+        val isDownloadedNow = item.id in _state.value.downloadedFileIds
+        if (_state.value.isOffline && !isDownloadedNow) {
+            dismissDialogs()
+            viewModelScope.launch {
+                eventChannel.send(
+                    FileBrowserEvent.ShowError(
+                        UiText.Resource(Res.string.external_view_offline_unavailable),
+                    ),
+                )
+            }
+            return
+        }
+        launchView(item, versionId)
+    }
+
+    /** Read-only external-view launch path (Issue 4). Sibling to [launchEdit]. */
+    private fun launchView(item: Item, versionId: String) {
+        if (_state.value.editGatingItemId == item.id) return
+        _state.update { it.copy(editGatingItemId = item.id) }
+        viewModelScope.launch {
+            try {
+                // #275: ACTION_VIEW hands off + backgrounds Foldio; suppress the
+                // auto-lock re-lock for this round-trip (one-shot clear on return).
+                chooserActivityCoordinator.onChooserLaunched()
+                val result = externalEditor.view(
+                    fileId = item.id,
+                    versionId = versionId,
+                    displayName = item.name,
+                    mimeType = item.mimeType ?: DEFAULT_EDIT_MIME_TYPE,
+                    plaintextSize = item.sizeBytes ?: 0L,
+                )
+                if (result != ViewLaunchResult.LAUNCHED) {
+                    chooserActivityCoordinator.onChooserResultConsumed()
+                }
+                when (result) {
+                    ViewLaunchResult.LAUNCHED -> Unit // viewer opened; nothing to show.
+                    ViewLaunchResult.NO_APP -> eventChannel.send(
+                        FileBrowserEvent.ShowError(
+                            UiText.Resource(Res.string.external_view_no_app),
+                        ),
+                    )
+                    ViewLaunchResult.FAILED -> eventChannel.send(
+                        FileBrowserEvent.ShowError(
+                            UiText.Resource(Res.string.external_view_failed, arrayOf(item.name)),
+                        ),
+                    )
+                }
+            } catch (e: Throwable) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                // The launch threw before any hand-off, so the app never
+                // backgrounded — lower the chooser flag so a later real
+                // background still re-locks the vault (review NOTE-001).
+                chooserActivityCoordinator.onChooserResultConsumed()
+                eventChannel.send(
+                    FileBrowserEvent.ShowError(
+                        UiText.Resource(Res.string.external_view_failed, arrayOf(item.name)),
+                    ),
+                )
+            } finally {
                 _state.update {
                     if (it.editGatingItemId == item.id) {
                         it.copy(editGatingItemId = null, selectedItem = null)
@@ -1836,23 +2123,20 @@ class FileBrowserViewModel(
             downloadRepository.observeRefreshingFileIds(),
             // #280: new-version uploads of existing files → Uploading / Failed badge.
             uploadRepository.observeUploadsByFileId(),
-        ) { statuses, conflicts, refreshingIds, uploadActivity ->
+            // Align with Home/Recents: the pinned (offline-available) set drives
+            // the offline dot directly, not only inferred from COMPLETED download
+            // rows — so Files shows the same per-item badge those screens do.
+            fileRepository.observeOfflineAvailableItems(OFFLINE_AVAILABLE_BADGE_LIMIT),
+        ) { statuses, conflicts, refreshingIds, uploadActivity, offlineItems ->
             val completedIds = statuses.asSequence()
                 .filter { it.state == DownloadState.COMPLETED }
                 .map { it.fileId }
                 .toSet()
 
-            // #197 / #277-B / #281 — #274 review: the badge-priority projection
-            // lives in ONE place ([buildItemSyncStatusMap]); this VM keeps only
-            // the thin repo wiring. Files does NOT observe
-            // `observeOfflineAvailableItems`, so `offlineAvailableIds` is empty
-            // here — offline readiness already flows through the COMPLETED
-            // download rows in `downloadFacetById`. The resolved key set is the
-            // union of download-tracked + conflicted + refreshing ids; items with
-            // none of these get their badge resolved at the row instead
-            // (offline-unreachable fallback via `resolveRowSyncStatus`).
+            // #274 review: the badge-priority projection lives in ONE place
+            // ([buildItemSyncStatusMap]); this VM keeps only the thin repo wiring.
             val syncStatusByItemId = buildItemSyncStatusMap(
-                offlineAvailableIds = emptySet(),
+                offlineAvailableIds = offlineItems.map { it.id }.toSet(),
                 downloadFacetById = statuses.associate { it.fileId to it.state.toDownloadFacet() },
                 conflictFileIds = conflicts.map { it.fileId }.toSet(),
                 refreshingFileIds = refreshingIds,
@@ -2559,27 +2843,41 @@ class FileBrowserViewModel(
     private fun observeUploadTerminalEvents() {
         uploadProgressObserver.observe()
             .onEach { event ->
-                // R5.2d — aggregator feed lives in GlobalBatchUploadSheetHost
-                // (App.kt) so it survives navigation away from Files. The VM
-                // observer is for the snackbar dispatch ONLY (single-file
-                // R5.2a path); batch sheet row state is driven globally.
+                // Snackbar dispatch is single-file ONLY. Files that belong to a
+                // batch are already owned by the global ops pill
+                // (GlobalBatchUploadSheetHost, App.kt) + per-Worker notification.
+                // Emitting a per-file terminal snackbar for them stacked N deep
+                // and serialized over the FAB (the upload "storm"); gate on
+                // aggregator membership so batch ids are suppressed here.
+                val isBatchMember =
+                    batchUploadAggregator.state.value.rows.containsKey(event.uploadId)
                 when (event) {
                     is UploadTerminalEvent.Completed -> {
+                        // No success snackbar (policy): the uploaded row appears
+                        // in the list on its own. Just clear retry state +
+                        // refresh.
                         _state.update { it.copy(lastUploadAttempt = null) }
-                        uploadEventChannel.send(
-                            FileBrowserUploadEvent.UploadCompleted(event.displayName),
-                        )
+                        // rename "Replace" migrate: the renamed file's content is
+                        // now a new version of the existing file — remove the
+                        // now-redundant renamed file once the migration completes.
+                        pendingMigrationDeletes.remove(event.uploadId)?.let { migratedItemId ->
+                            fileRepository.deleteItem(migratedItemId)
+                        }
                         _refreshSignal.emit(Unit)
                     }
                     is UploadTerminalEvent.Failed -> {
-                        val reason = event.error?.toUploadUiText()
-                            ?: UiText.Resource(Res.string.snackbar_upload_failed_unknown)
-                        uploadEventChannel.send(
-                            FileBrowserUploadEvent.UploadFailed(
-                                displayName = event.displayName,
-                                reason = reason,
-                            ),
-                        )
+                        // Migration upload failed — keep the renamed file (no data loss).
+                        pendingMigrationDeletes.remove(event.uploadId)
+                        if (!isBatchMember) {
+                            val reason = event.error?.toUploadUiText()
+                                ?: UiText.Resource(Res.string.snackbar_upload_failed_unknown)
+                            uploadEventChannel.send(
+                                FileBrowserUploadEvent.UploadFailed(
+                                    displayName = event.displayName,
+                                    reason = reason,
+                                ),
+                            )
+                        }
                     }
                 }
             }
@@ -2629,6 +2927,11 @@ class FileBrowserViewModel(
 
         // Cycle/runaway guard for the local breadcrumb parent-chain walk.
         const val MAX_BREADCRUMB_DEPTH = 64
+
+        // Upper bound for the offline-available (pinned) set that feeds the
+        // per-item dot. Pinned files are an explicitly-chosen, small set; this
+        // ceiling just bounds the query (mirrors Home/Recents' limited observe).
+        const val OFFLINE_AVAILABLE_BADGE_LIMIT = 1_000
     }
 }
 
@@ -2649,4 +2952,20 @@ private data class PendingCollision(
     val picked: PickedFile,
     val parentId: String?,
     val error: UploadError.DuplicateName,
+)
+
+/**
+ * VM-private context backing the RENAME name-collision dialog: the item being
+ * renamed, the desired (colliding) name, and the colliding item's id (for the
+ * Replace = delete-then-rename path).
+ */
+private data class PendingRenameCollision(
+    val itemId: String,
+    val parentId: String?,
+    val currentVersionId: String?,
+    val desiredName: String,
+    val existingFileId: String?,
+    // The existing colliding file's head version — the OCC base for the
+    // migrate-Replace new-version upload.
+    val existingCurrentVersionId: String?,
 )

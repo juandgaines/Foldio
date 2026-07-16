@@ -278,6 +278,9 @@
          the transfer queue is empty AND status is OFFLINE / ERROR / PAUSED. -->
     <string name="sync_empty_nothing_to_sync_title">Nothing to sync right now</string>
     <string name="sync_empty_nothing_to_sync_subtitle">Sync will resume when your connection is back.</string>
+    <!-- Distinct OFFLINE empty body (grey tray icon, no subtitle) — separate from
+         the generic degraded "Nothing to sync" copy. -->
+    <string name="sync_empty_offline_title">No files saved for offline</string>
 
     <!-- W5a-2 active-transfers feed (AC-W5a-2-001..023). -->
     <string name="sync_transferring_section">Transferring</string>
@@ -318,6 +321,35 @@
     <!-- Fallback row title when the conflicting file is not yet in the local cache. -->
     <string name="sync_conflict_unknown_file">Conflicted file</string>
     <string name="sync_conflict_row_a11y">Conflict: %1$s, 2 versions, tap to resolve</string>
+    <!-- × discard on a conflict row → discardLocal (accept server, drop local edit). -->
+    <string name="sync_conflict_discard_a11y">Discard local changes for %1$s</string>
+    <!-- Shown when discardLocal fails; the conflict row is kept so the user can retry. -->
+    <string name="sync_discard_conflict_failed">Couldn't discard your local changes. Pull to refresh.</string>
+
+    <!-- Failed row is whole-row tap-to-retry (no inline chip). -->
+    <string name="sync_failed_tap_to_retry">Upload failed · tap to retry</string>
+    <string name="sync_failed_row_retry_a11y">%1$s failed to upload, tap to retry</string>
+    <string name="sync_download_failed_row_retry_a11y">%1$s failed to download, tap to retry</string>
+
+    <!-- Cancel-upload confirm dialog (gates OnCancelTransfer). -->
+    <string name="sync_cancel_upload_dialog_title">Cancel upload?</string>
+    <string name="sync_cancel_upload_dialog_body">"%1$s" won't finish uploading. The file stays on this device.</string>
+    <string name="sync_cancel_upload_confirm">Cancel</string>
+    <string name="sync_cancel_upload_dismiss">Keep uploading</string>
+    <!-- Global ops-pill × cancels ALL in-flight uploads (no single file name). -->
+    <string name="sync_cancel_all_uploads_body">In-progress uploads won't finish. The files stay on this device.</string>
+
+    <!-- Retry-upload confirm dialog (gates the failed-row tap). -->
+    <string name="sync_retry_upload_dialog_title">Upload failed</string>
+    <string name="sync_retry_upload_dialog_body">%1$s couldn't finish uploading. Retry, or cancel this upload?</string>
+    <string name="sync_retry_upload_confirm">Retry upload</string>
+    <string name="sync_retry_upload_dismiss">Cancel upload</string>
+
+    <!-- Retry-download confirm dialog (gates the failed-download-row tap). -->
+    <string name="sync_retry_download_dialog_title">Download failed</string>
+    <string name="sync_retry_download_dialog_body">%1$s couldn't finish downloading. Retry, or cancel this download?</string>
+    <string name="sync_retry_download_confirm">Retry download</string>
+    <string name="sync_retry_download_dismiss">Cancel download</string>
 
     <!-- Storage indicator (AC-002-070/071) -->
     <string name="storage_label">Storage</string>
@@ -330,6 +362,10 @@
     <string name="move_picker_current_location">Current location</string>
     <!-- #295: offline guard — shown in the move picker when writes are blocked. -->
     <string name="move_picker_offline_hint">You're offline — moving and creating folders are unavailable.</string>
+    <!-- Move name-collision (409 FILE_DUPLICATE_NAME): Keep both / Cancel. %1$s = the colliding name. -->
+    <string name="move_duplicate_title">Name already exists</string>
+    <string name="move_duplicate_body">An item named %1$s already exists here. Keep both?</string>
+    <string name="move_duplicate_keep_both">Keep both</string>
     <!-- UPG-013: batch (multi-item) move picker title. Singular fires when
          itemIds.size == 1 (e.g. when only one item is selected and the user
          taps Move from the top-bar action). Plural fires otherwise. -->
@@ -572,6 +608,20 @@
     <string name="ds_operations_pill_failed">%1$d failed</string>
     <string name="ds_operations_pill_partial">Syncing %1$d of %2$d · %3$d failed</string>
     <string name="ds_operations_pill_action_progress">%1$s %2$d of %3$d items</string>
+    <!-- Persistent upload pill states + close affordance. -->
+    <string name="ds_operations_pill_uploading">Uploading %1$d items</string>
+    <string name="ds_operations_pill_complete">Upload complete</string>
+    <string name="ds_operations_pill_some_failed">Some uploads failed</string>
+    <string name="ds_operations_pill_dismiss_a11y">Dismiss</string>
+
+    <!-- App-global sync pill: covers ALL transfer activity (uploads single + batch,
+         downloads, pinned refreshes), not just uploads. Generic "Syncing" copy
+         (the upload-specific strings above stay for any remaining upload-only use). -->
+    <string name="ds_sync_pill_active">Syncing %1$d items</string>
+    <string name="ds_sync_pill_one">Syncing 1 item</string>
+    <string name="ds_sync_pill_complete">Sync complete</string>
+    <string name="ds_sync_pill_some_failed">Some items failed</string>
+    <string name="ds_sync_pill_partial">Syncing %1$d · %2$d failed</string>
 
     <!-- DS components: encryption status card (Wave 6 deferred consumer) -->
     <string name="ds_encryption_status_ok_title">Encryption active</string>
@@ -721,6 +771,12 @@
     <string name="sync_download_state_row_a11y">%1$s, %2$s</string>
     <string name="sync_download_cancel_a11y">Cancel download of %1$s</string>
 
+    <!-- #282: in-flight pinned-refresh feed rows (atomic refresh, no progress %). -->
+    <string name="sync_refresh_status_to_version">Updating to v%1$d…</string>
+    <string name="sync_refresh_status">Updating…</string>
+    <string name="sync_refresh_row_to_version_a11y">Updating %1$s to version %2$d</string>
+    <string name="sync_refresh_row_a11y">Updating %1$s</string>
+
     <!-- Offline Files screen (Settings → Manage offline files; Figma 1650:10319). -->
     <string name="offline_files_title">Offline files</string>
     <string name="offline_files_available">Available offline</string>
@@ -755,6 +811,8 @@
     <string name="external_edit_large_body">%1$s is large. Download it to edit?</string>
     <string name="external_edit_large_download">Download</string>
     <string name="external_edit_large_cancel">Cancel</string>
+    <!-- Large-file (>15 MB) view-open confirmation on the Version History screen. %1$s = formatted size. -->
+    <string name="external_view_large_body">%1$s is large. Download it to view?</string>
 
     <!-- ===== File Versioning (spec 005, Figma 1819:11221 / 1819:11261 / 1535:8723). =====
          AC-005 / docs/design-cache/versioning.md. Bare apostrophes only (no aapt2 escapes).
@@ -884,6 +942,10 @@
     <string name="external_view_failed">Couldn't open %1$s.</string>
     <string name="external_view_offline_unavailable">Connect to view this file.</string>
     <string name="external_download_failed">Couldn't download %1$s.</string>
+    <!-- #298: the export now runs in a background Worker, so the tap ack is immediate
+         ("queued") and the completion notification owns the "Saved to Downloads"
+         message. Bare apostrophe per cmp-resources rule. -->
+    <string name="external_download_queued">Downloading "%1$s" — we'll save it to Downloads</string>
 
     <!-- Quota-exceeded upload recovery (#299). All copy bare-apostrophe (not \') per
          cmp-resources rule. -->

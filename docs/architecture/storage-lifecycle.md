@@ -10,7 +10,7 @@ This doc explains where every byte Foldio writes to disk lives, why it lives the
 
 ## Store primer — what each store IS and who may delete it
 
-Every store answers one question: **"why do these bytes exist on disk, and who is allowed to delete them?"** There are five named stores plus the DB. Three hold *ciphertext* (warm, persistent, upload-temp), one holds *plaintext* (the external-edit working copy — the only plaintext on disk), one (`decrypt_cache`) is a **vestigial R5.4 directory that nothing writes to**, and the DB holds the metadata that makes the ciphertext usable.
+Every store answers one question: **"why do these bytes exist on disk, and who is allowed to delete them?"** There are four named stores plus the DB. Three hold *ciphertext* (warm, persistent, upload-temp), one holds *plaintext* (the external-edit working copy — the only plaintext on disk), and the DB holds the metadata that makes the ciphertext usable.
 
 | Store | One-line intention | Holds |
 |---|---|---|
@@ -18,7 +18,6 @@ Every store answers one question: **"why do these bytes exist on disk, and who i
 | `files/download_cipher_cache/` (**"persistent cache" / "pin"**) | "The user *explicitly asked* to keep this file on the device (Available offline) — only the user may remove it" | ciphertext of the pinned version |
 | `files/upload_temp_cipher/` | "The user *saved an edit* — these are the new bytes travelling TO the server; they must survive anything until the server confirms receipt, then they are *promoted into a cache* and the temp is wiped" | freshly-encrypted ciphertext of the NEW version |
 | `no_backup/edit_temp/` | "An external editor needs to read/write this file RIGHT NOW — this is the decrypted working copy" | **plaintext** (the only plaintext on disk) |
-| `cache/decrypt_cache/` | **vestigial** R5.4 directory (ADR-019); declared + cleared by `CacheManager` but **no writer** — decrypt-on-access streams plaintext to the renderer, never to disk | nothing (legacy) |
 | `databases/foldio.db` | the metadata twin of every `.bin`: which version, which wrapped key (`wrappedDek`), what state. A `.bin` without its row is an orphan = garbage | rows |
 
 ### The user journey — when each store enters the picture
@@ -144,10 +143,6 @@ Every store answers one question: **"why do these bytes exist on disk, and who i
 │   │           (e) Settings → Clear cache
 │   │           (f) OS reclaim under storage pressure
 │   │
-│   └── decrypt_cache/                        ◄ VESTIGIAL (ADR-019 R5.4): no writer — decrypt-
-│       └── (empty)                              on-access streams plaintext to the renderer,
-│                                                never to disk. Only declared + cleared/sized
-│                                                by CacheManager (Settings → Clear cache).
 │
 └── no_backup/                                ◄ persistent + backup-excluded
     │                                           (Android noBackupFilesDir; external-edit
@@ -221,7 +216,6 @@ files/upload_temp_cipher/
     requires TempCipherStore.listHandles() + both platform actuals  ← Gap C
 
 cache/edit_envelope_cache/   (unchanged; ADR-028 §1 documents why it stays in cache/)
-cache/decrypt_cache/         (unchanged — vestigial, ADR-019; no writer)
 no_backup/edit_temp/         (unchanged)
 
 ★ BACKUP POSTURE additions (ADR-028): .part files get NSURLIsExcludedFromBackupKey on iOS;

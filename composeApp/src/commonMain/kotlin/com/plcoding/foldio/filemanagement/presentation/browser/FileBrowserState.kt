@@ -231,6 +231,14 @@ data class FileBrowserState(
      */
     val nameCollision: NameCollisionUi? = null,
     /**
+     * Non-null while the RENAME name-collision dialog is up — renaming an item
+     * to a name already taken in its folder (`409 FILE_DUPLICATE_NAME` from
+     * `PATCH /files/{id}`). Drives the same `FoldioNameCollisionDialog`
+     * (Replace / Keep both / Skip). The pending rename context lives in a
+     * VM-private field; this holds display data only.
+     */
+    val renameCollision: NameCollisionUi? = null,
+    /**
      * Track D (ADR-020): the file currently being prepared for external edit,
      * or `null` when no edit is gating. While non-null the file-actions sheet's
      * Edit row shows a "Preparing…/Downloading…" affordance and is non-tappable

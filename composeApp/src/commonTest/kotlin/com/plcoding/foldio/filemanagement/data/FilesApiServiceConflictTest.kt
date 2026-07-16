@@ -9,7 +9,10 @@ import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
+import io.ktor.client.plugins.defaultRequest
+import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.contentType
 import io.ktor.http.headersOf
 import io.ktor.serialization.kotlinx.json.json
 import io.ktor.utils.io.ByteReadChannel
@@ -35,7 +38,7 @@ class FilesApiServiceConflictTest {
         val result = service.updateItem("id-1", UpdateItemRequest(name = "x"))
 
         assertTrue(result is Result.Failure)
-        assertEquals(FileManagementError.DuplicateName, result.error)
+        assertTrue(result.error is FileManagementError.DuplicateName)
     }
 
     @Test
@@ -122,6 +125,10 @@ class FilesApiServiceConflictTest {
             install(ContentNegotiation) {
                 json(Json { ignoreUnknownKeys = true })
             }
+            // Mirror production HttpClientFactory's defaultRequest so updateItem's
+            // typed PATCH body serializes; otherwise setBody fails before the 409
+            // ever reaches parseConflictError.
+            defaultRequest { contentType(ContentType.Application.Json) }
         }
         return FilesApiService(client)
     }

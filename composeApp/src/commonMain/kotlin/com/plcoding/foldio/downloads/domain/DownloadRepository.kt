@@ -43,6 +43,14 @@ interface DownloadRepository {
     fun observeRefreshingFileIds(): Flow<Set<String>>
 
     /**
+     * In-flight pinned refreshes for the unified Sync feed (#282) — richer than
+     * [observeRefreshingFileIds] (name + target version). Default empty so non-sync
+     * consumers/fakes need not implement it.
+     */
+    fun observeRefreshing(): Flow<List<RefreshingDownload>> =
+        kotlinx.coroutines.flow.flowOf(emptyList())
+
+    /**
      * Queue [fileId] (at [versionId]) for offline download. Idempotent: a file
      * already queued/downloading/completed is a no-op success. Fetches
      * ciphertext and stores it at rest (ADR-019); progress surfaces in the

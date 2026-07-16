@@ -1,12 +1,10 @@
 package com.plcoding.foldio.downloads.data
 
 import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
-import com.plcoding.foldio.core.domain.util.Result as DomainResult
 import com.plcoding.foldio.core.logging.FoldioLogger
 import com.plcoding.foldio.core.database.DownloadDao
 import com.plcoding.foldio.core.database.DownloadEntity
 import com.plcoding.foldio.downloads.domain.BackgroundDownloadScheduler
-import com.plcoding.foldio.downloads.domain.DownloadRepository
 import com.plcoding.foldio.downloads.domain.DownloadState
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.coroutines.CancellationException
@@ -17,7 +15,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import org.koin.mp.KoinPlatformTools
 import platform.BackgroundTasks.BGProcessingTask
@@ -46,10 +43,13 @@ import platform.darwin.dispatch_get_main_queue
  *
  * 1. Resolve the Koin graph; if it's not ready (pre-login / process just
  *    spawned) complete the task with `success = false` and return.
- * 2. Snapshot the durable `downloads` table and drain every QUEUED /
- *    DOWNLOADING row by calling [DownloadRepository.resumeDownload] — NO
- *    master key (downloads store ciphertext at rest; decryption is
- *    on-access, ADR-019/ADR-023).
+ * 2. Snapshot the durable `downloads` table and, if any pending row exists, drive them via
+ *    [IosDownloadEngine.resumeInterrupted] — resume-from-offset (persisted resume-data) where
+ *    possible, else a fresh start, skipping rows a live task already carries. The BACKGROUND wake
+ *    for backgrounded / Wi-Fi-deferred / force-quit-interrupted rows; foreground taps start
+ *    immediately in [IosBackgroundDownloadScheduler]. Returns once tasks are STARTED —
+ *    `nsurlsessiond` runs them out of process, so the BGTask needn't wait for the bytes. NO master
+ *    key (ciphertext at rest, ADR-019/ADR-023).
  * 3. Install [BGProcessingTask.setExpirationHandler] up-front so the OS
  *    watchdog can cancel the in-flight coroutine if the wall-clock budget
  *    runs out; the durable `.part` + QUEUED/DOWNLOADING row survive so the
@@ -90,8 +90,10 @@ object IosDownloadBGTaskHandler {
         val dispatchers = koin.get<DispatcherProvider>()
         val logger = koin.get<FoldioLogger>()
         val downloadDao = koin.get<DownloadDao>()
-        val downloadRepository = koin.get<DownloadRepository>()
+        val engine = koin.get<IosDownloadEngine>()
         val scheduler = koin.get<BackgroundDownloadScheduler>()
+        // #145 — runtime Wi-Fi-only gate (BGProcessingTask has no metered flag).
+        val wifiOnlySyncGate = koin.get<com.plcoding.foldio.sync.data.WifiOnlySyncGate>()
 
         val scope = CoroutineScope(SupervisorJob() + dispatchers.io)
         val completed = CompletableDeferred<Boolean>()
@@ -121,35 +123,32 @@ object IosDownloadBGTaskHandler {
                 return@launch
             }
 
-            logger.info(tag = TAG, message = "Draining ${pending.size} pending download(s)")
-            var allOk = true
-            for (row in pending) {
-                if (!isActive) break
-                val outcome = try {
-                    DomainResultWrapper.success(downloadRepository.resumeDownload(row.fileId))
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Throwable) {
-                    DomainResultWrapper.failure(e)
-                }
-                when {
-                    outcome.throwable != null -> {
-                        allOk = false
-                        logger.warn(
-                            tag = TAG,
-                            message = "resumeDownload threw — leaving row for next BGTask launch",
-                            throwable = outcome.throwable,
-                        )
-                    }
-                    outcome.result is DomainResult.Failure -> {
-                        // Terminal failure — the repo already persisted the
-                        // FAILED row + errorReason; nothing to bridge (silent).
-                        allOk = false
-                    }
-                    else -> Unit
-                }
+            // #145 — Wi-Fi-only ON + metered link: defer the drain. Rows stay
+            // QUEUED; complete false so the end-of-task reschedule re-submits a
+            // BGTask for a later (hopefully Wi-Fi) wake.
+            if (!wifiOnlySyncGate.isSyncAllowed()) {
+                logger.info(
+                    tag = TAG,
+                    message = "Wi-Fi-only ON + metered link — deferring download drain (${pending.size} pending)",
+                )
+                completed.complete(false)
+                return@launch
             }
-            completed.complete(allOk)
+
+            logger.info(tag = TAG, message = "Resuming ${pending.size} pending download(s) on URLSession")
+            // Drive pending rows: resume-from-offset (persisted resume-data) where possible, else a
+            // fresh start; skips rows a live task already carries. Returns once tasks are STARTED —
+            // nsurlsessiond runs them out of process, so the BGTask needn't stay alive for the bytes.
+            val ok = try {
+                engine.resumeInterrupted()
+                true
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                logger.warn(tag = TAG, message = "resumeInterrupted threw — rows stay for next launch", throwable = e)
+                false
+            }
+            completed.complete(ok)
         }
 
         job.invokeOnCompletion {
@@ -178,7 +177,10 @@ object IosDownloadBGTaskHandler {
                 rescheduleScope.launch {
                     try {
                         val remaining = try {
-                            drainableRows(downloadDao.observeAll().first())
+                            // CRIT-001: reschedule only for QUEUED rows — a DOWNLOADING row is
+                            // already carried by a live task; re-enqueue would risk a double-start.
+                            downloadDao.observeAll().first()
+                                .filter { it.state == DownloadState.QUEUED.name }
                         } catch (e: CancellationException) {
                             throw e
                         } catch (e: Throwable) {
@@ -224,21 +226,6 @@ object IosDownloadBGTaskHandler {
         rows.filter {
             it.state == DownloadState.QUEUED.name || it.state == DownloadState.DOWNLOADING.name
         }
-}
-
-/**
- * Tiny success/failure carrier so the drain loop can distinguish a thrown
- * (transient → retry next launch) outcome from a returned terminal
- * [DomainResult.Failure] without nesting `Result<Result<…>>`.
- */
-private class DomainResultWrapper private constructor(
-    val result: DomainResult<Unit, *>?,
-    val throwable: Throwable?,
-) {
-    companion object {
-        fun success(result: DomainResult<Unit, *>) = DomainResultWrapper(result, null)
-        fun failure(throwable: Throwable) = DomainResultWrapper(null, throwable)
-    }
 }
 
 /**

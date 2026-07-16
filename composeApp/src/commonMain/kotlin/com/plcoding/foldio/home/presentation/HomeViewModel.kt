@@ -1,5 +1,8 @@
 package com.plcoding.foldio.home.presentation
 
+import com.plcoding.foldio.core.logging.FoldioLogger
+import com.plcoding.foldio.core.logging.NoOpFoldioLogger
+
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.plcoding.foldio.auth.domain.SessionManager
@@ -97,6 +100,10 @@ class HomeViewModel(
      */
     private val chooserActivityCoordinator: com.plcoding.foldio.auth.domain.ChooserActivityCoordinator,
     // #280: new-version uploads of existing files → Uploading / Failed badge on the row.
+    // Bug C — tap-path visibility: log swallowed download-queue failures so a
+    // stuck 'Available offline' pin is traceable. Defaults to no-op for tests;
+    // production DI supplies the real logger (viewModelOf resolves the bound one).
+    private val logger: FoldioLogger = NoOpFoldioLogger,
     private val uploadRepository: UploadRepository,
 ) : ViewModel() {
 
@@ -204,7 +211,7 @@ class HomeViewModel(
             is HomeAction.OnItemRenameClick -> showRenameDialog(action.item)
             is HomeAction.ConfirmRename -> renameItem(action.newName)
             is HomeAction.OnItemMoveClick -> showMovePicker(action.item)
-            is HomeAction.OnMovePickerResult -> onMovePickerResult(action.moved)
+            is HomeAction.OnMovePickerResult -> onMovePickerResult(action.moved, action.folderName)
             HomeAction.DismissActionDialog -> dismissActionDialogs()
             is HomeAction.OnItemEditClick -> onItemEditClick(action.item)
             HomeAction.OnConfirmLargeEditDownload -> onConfirmLargeEditDownload()
@@ -316,8 +323,10 @@ class HomeViewModel(
                 dispatch(HomeEvent.ShowAvailableOfflineStartedSnackbar(item.name))
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
-            } catch (_: Throwable) {
-                // Best-effort — the Sync feed surfaces a failed download row.
+            } catch (e: Throwable) {
+                // Bug C — was swallowed silently; the Sync feed still surfaces the
+                // failed row, but log so a stuck tap-path download is traceable.
+                logger.warn(tag = "Downloads", message = "queueDownload threw for offline pin (fileId=${item.id})", throwable = e)
             }
         }
     }
@@ -392,8 +401,10 @@ class HomeViewModel(
                 downloadRepository.queueDownload(item.id, versionId, item.name, versionNumber)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
-            } catch (_: Throwable) {
-                // Best-effort — the Sync feed surfaces a failed download row.
+            } catch (e: Throwable) {
+                // Bug C — was swallowed silently; the Sync feed still surfaces the
+                // failed row, but log so a stuck tap-path download is traceable.
+                logger.warn(tag = "Downloads", message = "queueDownload threw for offline pin (fileId=${item.id})", throwable = e)
             }
         }
     }
@@ -522,10 +533,15 @@ class HomeViewModel(
         _state.update { it.copy(selectedItemForActions = item, showMovePicker = true) }
     }
 
-    /** Move picker host result — the picker VM performs the move; we refresh on success. */
-    private fun onMovePickerResult(moved: Boolean) {
+    /** Move picker host result — the picker VM performs the move; we refresh on
+     *  success and surface the unified "Moved to X" snackbar (destination not on
+     *  screen). */
+    private fun onMovePickerResult(moved: Boolean, folderName: String?) {
         _state.update { it.copy(showMovePicker = false, selectedItemForActions = null) }
-        if (moved) loadAll()
+        if (moved) {
+            folderName?.let { dispatch(HomeEvent.ShowMoveSuccessSnackbar(it)) }
+            loadAll()
+        }
     }
 
     private fun showDeleteDialog(item: Item) {
@@ -559,12 +575,14 @@ class HomeViewModel(
         viewModelScope.launch {
             fileRepository.deleteItem(item.id)
                 .onSuccess {
-                    dispatch(HomeEvent.ShowDeleteSuccessSnackbar)
+                    // No success snackbar (policy): the row disappears on its
+                    // own when the list reloads.
                     loadAll()
                 }
                 .onFailure { error ->
                     if (error == DataError.Remote.NOT_FOUND) {
-                        dispatch(HomeEvent.ShowDeleteSuccessSnackbar)
+                        // Already gone server-side — treat as success: just
+                        // reload (no snackbar).
                         loadAll()
                     } else {
                         dispatch(HomeEvent.ShowError(error.toDispatchedUiText()))

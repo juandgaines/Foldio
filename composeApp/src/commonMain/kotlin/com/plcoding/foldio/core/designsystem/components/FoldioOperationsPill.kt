@@ -1,18 +1,22 @@
 package com.plcoding.foldio.core.designsystem.components
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.ErrorOutline
-import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -20,38 +24,53 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.plcoding.foldio.core.designsystem.theme.extended
 import foldio.composeapp.generated.resources.Res
 import foldio.composeapp.generated.resources.ds_operations_pill_active_syncing
-import foldio.composeapp.generated.resources.ds_operations_pill_failed
+import foldio.composeapp.generated.resources.ds_operations_pill_complete
+import foldio.composeapp.generated.resources.ds_operations_pill_dismiss_a11y
 import foldio.composeapp.generated.resources.ds_operations_pill_in_progress
 import foldio.composeapp.generated.resources.ds_operations_pill_partial
+import foldio.composeapp.generated.resources.ds_operations_pill_some_failed
+import foldio.composeapp.generated.resources.ds_sync_pill_active
+import foldio.composeapp.generated.resources.ds_sync_pill_complete
+import foldio.composeapp.generated.resources.ds_sync_pill_one
+import foldio.composeapp.generated.resources.ds_sync_pill_partial
+import foldio.composeapp.generated.resources.ds_sync_pill_some_failed
 import org.jetbrains.compose.resources.stringResource
 
 /**
- * Per-operation queue indicator pill per Figma `ongoing-operations-pill`
- * (1357:8177). A single 320×44 pill with leading state icon + status copy +
- * trailing chevron-right affordance — taps drill into the operations queue.
- *
- * Distinct from [FoldioSyncStatusPill], which surfaces the SSE/sync engine
- * connection state. This pill counts in-flight uploads/downloads/etc. and
- * surfaces partial failures inline.
+ * Ongoing-operations / sync pill — Figma `upload-bar` (2790:14909). A dark rounded
+ * bar: leading status plate, copy, trailing chevron + close. Distinct from
+ * [FoldioSyncStatusPill] (the SSE connection dot). Stateless — counts + dismiss
+ * intent come from the caller; visual tokens live in the draw code + Figma.
  *
  * State semantics:
- *   - ACTIVE         -> primary tint, Sync icon. "Syncing <active> of <total>
- *                       items" when a `totalCount` is supplied (Sync) — the first
- *                       number is the IN-PROGRESS/transferring count, not done —
- *                       else the count-only "<n> in progress" (Home).
- *   - HAS_FAILURES   -> error tint, ErrorOutline icon, "<done> of <total> done ·
- *                       <failed> failed" copy.
- *   - PARTIAL_FAILURE -> primary tint, Sync icon, "<done> of <total> done · <failed> failed" copy.
- *
- * Wave 4 / W5a consumer.
+ *   - ACTIVE          -> blue plate; "Syncing N items" (SYNC) / "Syncing N of M
+ *                        items" or "N in progress" (UPLOAD).
+ *   - HAS_FAILURES    -> red plate; "Some items/uploads failed".
+ *   - PARTIAL_FAILURE -> red-text active row; "Syncing {active} · {failed}
+ *                        failed" (SYNC) / upload-scoped partial copy.
+ *   - COMPLETE        -> green plate; "Sync/Upload complete"; no chevron.
  */
 enum class OperationsPillState {
     ACTIVE,
     HAS_FAILURES,
     PARTIAL_FAILURE,
+    // Finished with zero failures — green check, "complete"; persists until the
+    // caller dismisses it. No chevron (nothing left to drill into).
+    COMPLETE,
+}
+
+/** Copy set: [UPLOAD] for upload-scoped consumers, [SYNC] for the app-global pill. */
+enum class OperationsPillCopy {
+    UPLOAD,
+    SYNC,
 }
 
 @Composable
@@ -60,72 +79,156 @@ fun FoldioOperationsPill(
     activeCount: Int,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    doneCount: Int = 0,
     totalCount: Int = 0,
     failedCount: Int = 0,
+    copy: OperationsPillCopy = OperationsPillCopy.UPLOAD,
+    // When non-null a trailing close (×) is rendered. Stateless — the persistence
+    // flag lives in the caller (the aggregator / VM), not here.
+    onDismiss: (() -> Unit)? = null,
 ) {
-    val (icon, tint, label) = when (state) {
-        OperationsPillState.ACTIVE ->
-            Triple(
-                Icons.Default.Sync,
-                MaterialTheme.colorScheme.primary,
-                // Two ACTIVE copies: when a total is supplied (Sync, sync-rows-spec
-                // §9) render "Syncing {active} of {total} items" — the first number
-                // is the in-progress/transferring count, NOT done (the phone-A proof
-                // frame reads "Syncing 2 of 5" with 0 done, 2 transferring). Otherwise
-                // the count-only "{n} in progress" (Home tracks only an active count).
-                if (totalCount > 0) {
-                    stringResource(Res.string.ds_operations_pill_active_syncing, activeCount, totalCount)
-                } else {
-                    stringResource(Res.string.ds_operations_pill_in_progress, activeCount)
-                },
-            )
-        OperationsPillState.HAS_FAILURES ->
-            Triple(
-                Icons.Default.ErrorOutline,
-                MaterialTheme.colorScheme.error,
-                // Durable feed (ADR-017): completed uploads leave the feed, so
-                // there is no surviving "done" count — surface only failures.
-                stringResource(Res.string.ds_operations_pill_failed, failedCount),
-            )
-        OperationsPillState.PARTIAL_FAILURE ->
-            Triple(
-                Icons.Default.Sync,
-                MaterialTheme.colorScheme.primary,
-                // Active + failed (no "done" under the durable model).
-                stringResource(Res.string.ds_operations_pill_partial, activeCount, totalCount, failedCount),
-            )
+    val isFailure =
+        state == OperationsPillState.HAS_FAILURES || state == OperationsPillState.PARTIAL_FAILURE
+    val isComplete = state == OperationsPillState.COMPLETE
+
+    // Leading-plate accent: blue (active), green (complete), red (failure).
+    val plateAccent = when {
+        isComplete -> MaterialTheme.colorScheme.extended.success
+        isFailure -> MaterialTheme.colorScheme.error
+        else -> MaterialTheme.colorScheme.primary
     }
+    val plateGlyph: ImageVector = when {
+        isComplete -> Icons.Default.CheckCircle
+        isFailure -> Icons.Default.ErrorOutline
+        else -> Icons.Default.CloudSync
+    }
+    // FAILED text is a lighter red than the plate's saturated error so it reads as
+    // copy, not an alarm fill; ACTIVE/COMPLETE text is plain onSurface.
+    val textColor =
+        if (isFailure) lighten(MaterialTheme.colorScheme.error) else MaterialTheme.colorScheme.onSurface
+
+    val label = pillLabel(
+        state = state,
+        copy = copy,
+        activeCount = activeCount,
+        totalCount = totalCount,
+        failedCount = failedCount,
+    )
 
     Row(
         modifier = modifier
-            .clip(RoundedCornerShape(22.dp))
-            .background(tint.copy(alpha = 0.12f))
+            .clip(RoundedCornerShape(14.dp))
+            .background(MaterialTheme.colorScheme.extended.surfaceElevated)
+            .border(
+                width = 1.dp,
+                color = MaterialTheme.colorScheme.extended.outlineSubtle,
+                shape = RoundedCornerShape(14.dp),
+            )
+            // Body/chevron tap drills into the transfers surface.
             .clickable(onClick = onClick)
-            .heightIn(min = 44.dp)
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+            .height(56.dp)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = tint,
-            modifier = Modifier.size(18.dp),
-        )
+        Box(
+            modifier = Modifier
+                .size(28.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(plateAccent.copy(alpha = 0.18f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = plateGlyph,
+                contentDescription = null,
+                tint = plateAccent,
+                modifier = Modifier.size(18.dp),
+            )
+        }
         Text(
             text = label,
-            style = MaterialTheme.typography.bodyMedium,
-            color = tint,
-            modifier = Modifier.weight(1f, fill = false),
+            style = MaterialTheme.typography.bodyMedium.copy(
+                fontWeight = FontWeight.Medium,
+                fontSize = 14.sp,
+            ),
+            color = textColor,
+            modifier = Modifier.weight(1f),
         )
-        // The Row content + chevron sit at the start; if the caller stretches
-        // the pill (e.g. .fillMaxWidth()) the trailing chevron pins right.
-        Icon(
-            imageVector = Icons.Default.ChevronRight,
-            contentDescription = null,
-            tint = tint,
-            modifier = Modifier.size(20.dp),
-        )
+        // The trailing affordances pin to the end when the caller stretches the bar.
+        // Chevron: ACTIVE + FAILED only (complete has nothing to drill into).
+        if (!isComplete) {
+            Icon(
+                imageVector = Icons.Default.ChevronRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(22.dp),
+            )
+        }
+        // Close (×) in a 28dp tappable box — present in ALL states.
+        if (onDismiss != null) {
+            Box(
+                modifier = Modifier
+                    .size(28.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(onClick = onDismiss),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Close,
+                    contentDescription = stringResource(Res.string.ds_operations_pill_dismiss_a11y),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        }
     }
 }
+
+/** Resolve the status copy for the current [state] + [copy] variant. */
+@Composable
+private fun pillLabel(
+    state: OperationsPillState,
+    copy: OperationsPillCopy,
+    activeCount: Int,
+    totalCount: Int,
+    failedCount: Int,
+): String = when (state) {
+    OperationsPillState.ACTIVE -> when (copy) {
+        // SYNC: generic count-only copy ("Syncing N items" / "Syncing 1 item").
+        OperationsPillCopy.SYNC ->
+            if (activeCount == 1) {
+                stringResource(Res.string.ds_sync_pill_one)
+            } else {
+                stringResource(Res.string.ds_sync_pill_active, activeCount)
+            }
+        // UPLOAD: with a total render "Syncing {active} of {total} items" (first
+        // number is the in-progress count, NOT done); otherwise count-only.
+        OperationsPillCopy.UPLOAD ->
+            if (totalCount > 0) {
+                stringResource(Res.string.ds_operations_pill_active_syncing, activeCount, totalCount)
+            } else {
+                stringResource(Res.string.ds_operations_pill_in_progress, activeCount)
+            }
+    }
+    OperationsPillState.HAS_FAILURES -> when (copy) {
+        OperationsPillCopy.SYNC -> stringResource(Res.string.ds_sync_pill_some_failed)
+        OperationsPillCopy.UPLOAD -> stringResource(Res.string.ds_operations_pill_some_failed)
+    }
+    OperationsPillState.PARTIAL_FAILURE -> when (copy) {
+        OperationsPillCopy.SYNC ->
+            stringResource(Res.string.ds_sync_pill_partial, activeCount, failedCount)
+        OperationsPillCopy.UPLOAD ->
+            stringResource(Res.string.ds_operations_pill_partial, activeCount, totalCount, failedCount)
+    }
+    OperationsPillState.COMPLETE -> when (copy) {
+        OperationsPillCopy.SYNC -> stringResource(Res.string.ds_sync_pill_complete)
+        OperationsPillCopy.UPLOAD -> stringResource(Res.string.ds_operations_pill_complete)
+    }
+}
+
+/** Softens FAILED text vs the saturated error plate (Figma `#ff7a7a`) — avoids a new theme token. */
+private fun lighten(color: Color, fraction: Float = 0.4f): Color = Color(
+    red = color.red + (1f - color.red) * fraction,
+    green = color.green + (1f - color.green) * fraction,
+    blue = color.blue + (1f - color.blue) * fraction,
+    alpha = color.alpha,
+)

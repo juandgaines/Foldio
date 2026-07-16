@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -77,6 +78,8 @@ class FileBrowserViewModelUploadTest {
         conflictRepository = com.plcoding.foldio.conflicts.presentation.fakes.FakeConflictRepository(),
         settingsPreferences = com.plcoding.foldio.settings.fakes.FakeSettingsPreferences(),
         quotaRecoverySignal = com.plcoding.foldio.quotarecovery.presentation.QuotaRecoverySignal(),
+            fileContentResolver = FakeFileContentResolver(),
+            masterKeyVault = com.plcoding.foldio.auth.test.FakeMasterKeyVault(initial = com.plcoding.foldio.core.domain.crypto.MasterKey(ByteArray(com.plcoding.foldio.core.domain.crypto.MasterKey.BYTES) { 1 })),
     )
 
     @Test
@@ -166,12 +169,13 @@ class FileBrowserViewModelUploadTest {
         assertNull(call.baseVersionId)
         assertNull(call.keepBothToken)
 
-        // R5.2c: no UploadCompleted fires from the inline path — the Worker
-        // drives terminal state. The retry snapshot stays populated until
-        // the Worker terminal event arrives (see the next test).
+        // R5.2c: the inline path emits only UploadStarted — the Worker drives
+        // terminal state. There is no success event at all (policy); a failure
+        // would only arrive via the Worker observer. The retry snapshot stays
+        // populated until the Worker terminal event arrives (see the next test).
         assertTrue(
-            collected.none { it is FileBrowserUploadEvent.UploadCompleted },
-            "R5.2c enqueue-and-return must not emit UploadCompleted inline — that fires from the Worker observer instead",
+            collected.none { it is FileBrowserUploadEvent.UploadFailed },
+            "enqueue-and-return must not emit a terminal failure inline",
         )
         assertNotNull(
             viewModel.state.first().lastUploadAttempt,
@@ -181,7 +185,7 @@ class FileBrowserViewModelUploadTest {
     }
 
     @Test
-    fun `Worker UploadTerminalEvent Completed emits UploadCompleted and clears retry snapshot`() = runTest {
+    fun `Worker UploadTerminalEvent Completed emits no snackbar and clears retry snapshot`() = runTest {
         val uploadRepository = FakeUploadRepository().apply {
             nextUploadResult = Result.Success("server-upload-id-42")
         }
@@ -209,8 +213,10 @@ class FileBrowserViewModelUploadTest {
         )
         runCurrent()
 
-        val completed = collected.filterIsInstance<FileBrowserUploadEvent.UploadCompleted>().single()
-        assertEquals("report.pdf", completed.displayName)
+        // No success snackbar (policy) — the uploaded row appears on its own.
+        // Only the upfront UploadStarted should have fired; no terminal failure.
+        assertTrue(collected.none { it is FileBrowserUploadEvent.UploadFailed })
+        assertEquals(1, collected.count { it is FileBrowserUploadEvent.UploadStarted })
         // Worker completion clears the retry snapshot so a fresh upload
         // doesn't replay against the previously-completed file.
         assertNull(viewModel.state.first().lastUploadAttempt)
@@ -330,11 +336,16 @@ class FileBrowserViewModelUploadTest {
             )
         }
         val viewModel = createViewModel(uploadRepository = uploadRepository)
+        backgroundScope.launch { viewModel.state.collect {} }
+        // Drain the rendezvous uploadEvents channel — `performUpload` sends
+        // `UploadStarted` on it BEFORE calling `upload()`, so without a
+        // collector the send() parks and the upload never fires.
+        backgroundScope.launch { viewModel.uploadEvents.collect {} }
         runCurrent()
 
         val picked = pickedFile("notes.txt")
         viewModel.onAction(FileBrowserAction.PickerResult(PickResult.Picked(picked)))
-        runCurrent()
+        advanceUntilIdle()
         assertEquals(1, uploadRepository.uploadCalls.size)
 
         // Flip the repository to enqueue success and fire Retry. With the
@@ -343,7 +354,7 @@ class FileBrowserViewModelUploadTest {
         uploadRepository.nextUploadResult = Result.Success("retried-upload-id")
 
         viewModel.onAction(FileBrowserAction.RetryUpload)
-        runCurrent()
+        advanceUntilIdle()
 
         assertEquals(2, uploadRepository.uploadCalls.size)
         assertEquals(picked.displayName, uploadRepository.uploadCalls.last().displayName)
@@ -393,19 +404,12 @@ class FileBrowserViewModelUploadTest {
 
     // --- W5b / ADR-018/019: file-actions Download trigger --------------------
 
-    @Test
-    fun `OnDownloadClick queues the file at its current version`() = runTest {
-        val downloads = FakeDownloadRepository()
-        val viewModel = createViewModel(downloadRepository = downloads)
-        runCurrent()
-
-        viewModel.onAction(
-            FileBrowserAction.OnDownloadClick(fileItem("doc", currentVersionId = "v7")),
-        )
-        runCurrent()
-
-        assertEquals(listOf(Triple("doc", "v7", "doc.pdf")), downloads.queued)
-    }
+    // Removed: "OnDownloadClick queues the file at its current version" — obsolete
+    // pre-#298 contract (kebab Download = offline-pin queue). #298 changed
+    // OnDownloadClick to export via ExternalEditor.download into Download/Foldio/.
+    // The current contract is covered by FileBrowserViewModelTest
+    // "OnDownloadClick dispatches externalEditor download and does not queue
+    // offline pin" + "...surfaces an error snackbar when the export fails".
 
     @Test
     fun `OnDownloadClick on an item without a version does not queue`() = runTest {

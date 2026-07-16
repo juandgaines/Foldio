@@ -5,6 +5,7 @@ import com.plcoding.foldio.core.database.FoldioDatabase
 import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
 import com.plcoding.foldio.externaledit.data.EditEnvelopeAligner
 import com.plcoding.foldio.externaledit.data.EditEnvelopeSweeper
+import com.plcoding.foldio.externaledit.data.ExportCipherSweeper
 import com.plcoding.foldio.externaledit.presentation.ExternalEditErrorSignal
 import org.koin.core.module.Module
 import org.koin.dsl.module
@@ -29,6 +30,13 @@ import org.koin.dsl.module
 val externalEditModule: Module = module {
     single { get<FoldioDatabase>().editEnvelopeDao() }
 
+    // #298 — iOS background-URLSession export queue DAO. iOS-only consumer
+    // (IosBackgroundExportScheduler / its URLSession delegate / the foreground
+    // resume scan); Android's export uses WorkManager's own durable queue and
+    // never reads it. Bound here (commonMain) because the DAO + entity are
+    // common (Room KMP code-gen requirement); the binding is harmless on Android.
+    single { get<FoldioDatabase>().exportJobDao() }
+
     // #323 review — process-wide signal for "couldn't open for editing" (raised by
     // the coordinator on the SAF binder thread, shown by GlobalExternalEditErrorHost).
     single { ExternalEditErrorSignal() }
@@ -42,6 +50,22 @@ val externalEditModule: Module = module {
         EditEnvelopeSweeper(
             dao = get(),
             store = get(),
+            applicationScope = get(qualifier = ApplicationScopeQualifier),
+            dispatchers = get<DispatcherProvider>(),
+            logger = get(),
+        )
+    }
+
+    // Cold-start orphan sweep for export_cipher/ (mirrors the EditEnvelopeSweeper
+    // + UploadTempCipherSweeper triggers). createdAtStart so the init-block sweep
+    // fires once at boot on both platforms. Explicit lambda, not singleOf: the
+    // `clock` param has a default and singleOf would ignore it.
+    // AndroidCacheManager / IosCacheManager also resolve this to reap on Clear
+    // cache — no cycle, the sweeper depends only on the DAO + platform store.
+    single(createdAtStart = true) {
+        ExportCipherSweeper(
+            exportJobDao = get(),
+            exportCipherStore = get(),
             applicationScope = get(qualifier = ApplicationScopeQualifier),
             dispatchers = get<DispatcherProvider>(),
             logger = get(),

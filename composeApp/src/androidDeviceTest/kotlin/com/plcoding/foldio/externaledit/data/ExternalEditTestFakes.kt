@@ -11,6 +11,7 @@ import com.plcoding.foldio.core.logging.FoldioLogger
 import com.plcoding.foldio.core.database.DownloadDao
 import com.plcoding.foldio.downloads.domain.DownloadCacheStore
 import com.plcoding.foldio.downloads.domain.DownloadRepository
+import com.plcoding.foldio.downloads.domain.DownloadState
 import com.plcoding.foldio.downloads.domain.DownloadStatus
 import com.plcoding.foldio.downloads.domain.FileContentResolver
 import com.plcoding.foldio.core.database.DownloadEntity
@@ -130,7 +131,7 @@ internal class FakeDownloadDao : DownloadDao {
             fileId = fileId,
             versionId = versionId,
             displayName = "fake.bin",
-            state = "COMPLETED",
+            state = DownloadState.COMPLETED.name,
             bytesDownloaded = 0L,
             totalBytes = null,
             localCiphertextPath = "file://fake/$fileId-$versionId",
@@ -150,6 +151,9 @@ internal class FakeDownloadDao : DownloadDao {
 
     override suspend fun byFileId(fileId: String): DownloadEntity? =
         rows.value.firstOrNull { it.fileId == fileId }
+
+    override suspend fun completedSizeBytes(): Long =
+        rows.value.filter { it.state == DownloadState.COMPLETED.name }.sumOf { it.sizeBytes ?: 0L }
 
     override suspend fun touchLastAccessed(fileId: String, timestamp: Long) = Unit
 
@@ -251,6 +255,44 @@ internal class RecordingFileDecryptor(
         }
         return plaintext
     }
+
+    // Keyed overload (ADR-011 Worker path) — same fixed plaintext; the supplied
+    // key is irrelevant to this fake's behaviour.
+    override suspend fun decrypt(
+        fileId: String,
+        versionId: String,
+        wrappedDek: String,
+        ciphertext: ByteArray,
+        masterKey: com.plcoding.foldio.core.domain.crypto.MasterKey,
+    ): ByteArray = decrypt(fileId, versionId, wrappedDek, ciphertext)
+
+    /**
+     * Streaming overload (#298) — drains the cipher source by calling [readFully]
+     * once over the whole envelope (so the cache-file / network source is still
+     * consumed), then emits the fixed plaintext to [write] in one chunk.
+     * `nextThrow` semantics match [decrypt].
+     */
+    override suspend fun decryptStream(
+        fileId: String,
+        versionId: String,
+        wrappedDek: String,
+        masterKey: com.plcoding.foldio.core.domain.crypto.MasterKey,
+        cipherSize: Long,
+        readFully: suspend (buf: ByteArray, len: Int) -> Unit,
+        write: suspend (buf: ByteArray, len: Int) -> Unit,
+    ) {
+        decryptCount++
+        lastWrappedDek = wrappedDek
+        lastVersionId = versionId
+        nextThrow?.let {
+            nextThrow = null
+            throw it
+        }
+        if (cipherSize > 0) {
+            readFully(ByteArray(cipherSize.toInt()), cipherSize.toInt())
+        }
+        write(plaintext, plaintext.size)
+    }
 }
 
 /**
@@ -288,6 +330,8 @@ internal class RecordingBackgroundUploadScheduler : BackgroundUploadScheduler {
         lastExternalEditTempFilePath = tempFilePath
         lastExternalEditBaseVersionId = baseVersionId
     }
+
+    override suspend fun rescheduleActiveWork() = Unit
 }
 
 /** Records every upload() so the read-only / no-version path can be asserted. */
@@ -473,7 +517,7 @@ internal class FakeVersionRepository(
     override suspend fun getDownloadUrl(
         fileId: String,
         versionId: String,
-    ): Result<com.plcoding.foldio.downloads.domain.DownloadUrlInfo, DataError> =
+    ): Result<com.plcoding.foldio.core.domain.download.DownloadUrlInfo, DataError> =
         Result.Failure(DataError.Local.UNKNOWN)
 
     override suspend fun restoreVersion(
@@ -591,6 +635,7 @@ internal class NoopDownloadRepository : DownloadRepository {
         fileId: String,
         versionId: String,
         displayName: String,
+        versionNumber: Int?,
     ): Result<Unit, DataError> = Result.Success(Unit)
 
     override suspend fun refreshDownload(

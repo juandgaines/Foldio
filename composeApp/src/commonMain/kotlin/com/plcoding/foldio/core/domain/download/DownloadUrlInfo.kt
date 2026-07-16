@@ -1,4 +1,4 @@
-package com.plcoding.foldio.downloads.domain
+package com.plcoding.foldio.core.domain.download
 
 import kotlin.time.Instant
 

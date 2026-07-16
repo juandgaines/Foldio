@@ -107,6 +107,11 @@ fun FileItemRow(
     onLongPress: () -> Unit,
     modifier: Modifier = Modifier,
     syncStatus: ItemSyncStatus? = null,
+    // When false the trailing sync badge plate is suppressed but the
+    // sync-derived offline dim is preserved. Files section sets this false
+    // (device feedback: the per-row badge clutters the browser) while keeping
+    // [syncStatus] so UNAVAILABLE rows still dim.
+    showSyncBadge: Boolean = true,
     isFolder: Boolean = false,
     isSelected: Boolean = false,
     selectionMode: Boolean = false,
@@ -140,6 +145,7 @@ fun FileItemRow(
     // file-only. Files render the badge for every state.
     val effectiveSyncStatus: ItemSyncStatus? = when {
         syncStatus == null -> null
+        !showSyncBadge -> null
         isFolder -> null
         else -> syncStatus
     }

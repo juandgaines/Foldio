@@ -35,6 +35,7 @@ import foldio.composeapp.generated.resources.action_delete
 import foldio.composeapp.generated.resources.action_download
 import foldio.composeapp.generated.resources.action_move
 import foldio.composeapp.generated.resources.action_rename
+import foldio.composeapp.generated.resources.external_edit_preparing
 import foldio.composeapp.generated.resources.file_action_edit
 import foldio.composeapp.generated.resources.versions_action_versions
 import org.jetbrains.compose.resources.stringResource
@@ -120,9 +121,11 @@ sealed interface ItemActionsKind {
  * @param onRename Always shown.
  * @param onMove Always shown.
  * @param onCopy Always shown.
- * @param onDownload File-only — ignored for folders. SAF export of the
- *   plaintext to a user-chosen OS location (`ExternalEditor.download`). Distinct
- *   from [onAvailableOffline] which pins to the internal encrypted cache.
+ * @param onDownload File-only — ignored for folders. Exports the plaintext into
+ *   the device Downloads folder (`ExternalEditor.download`, #298), fetching the
+ *   ciphertext on demand when not cached. Shown for every file; disabled only
+ *   when offline AND not cached. Distinct from [onAvailableOffline] which pins to
+ *   the internal encrypted cache.
  * @param onAvailableOffline File-only — ignored for folders. Pins the file's
  *   ciphertext to the internal `download_cipher_cache/` so it's accessible
  *   offline (`DownloadRepository.queueDownload`). Visible from Settings →
@@ -136,6 +139,7 @@ sealed interface ItemActionsKind {
  *   (AC-005-003). Inserted between Share and Delete in the file variant per
  *   design-cache §7 resolution. Ignored for folders (folders have no
  *   versions). Callers that don't yet wire versioning can pass a no-op.
+ * @param isEditGating True (ADR-020) while a download fetch is in flight for external editing; disables Edit + shows a "Preparing…" label. Default false.
  * @param onDelete Always shown (destructive tint).
  * @param onDismiss Sheet drag-to-dismiss / scrim tap.
  * @param footerText Optional muted footer line ("Modified Mar 13, 2026 ·
@@ -163,6 +167,7 @@ fun FoldioItemActionsSheet(
     onShowVersions: () -> Unit = {},
     isOffline: Boolean = false,
     isDownloaded: Boolean = false,
+    isEditGating: Boolean = false,
     footerText: String? = null,
     sheetState: SheetState = rememberModalBottomSheetState(),
 ) {
@@ -180,6 +185,7 @@ fun FoldioItemActionsSheet(
         onDelete = onDelete,
         isOffline = isOffline,
         isDownloaded = isDownloaded,
+        isEditGating = isEditGating,
     )
 
     FoldioBottomSheet(
@@ -255,6 +261,7 @@ private fun actionsForKind(
     onDelete: () -> Unit,
     isOffline: Boolean,
     isDownloaded: Boolean,
+    isEditGating: Boolean,
 ): List<BottomSheetAction> {
     // Writes are blocked while offline (no offline write queue in v1), matching
     // the Files section's FileContextMenu gating: Rename / Move / Copy / Delete
@@ -269,7 +276,12 @@ private fun actionsForKind(
     val downloadLabel = stringResource(Res.string.action_download)
     val availableOfflineLabel = stringResource(Res.string.action_available_offline)
     val removeOfflineLabel = stringResource(Res.string.offline_files_remove_action)
-    val editLabel = stringResource(Res.string.file_action_edit)
+    // ADR-020: gating label while a download fetch is in flight for external editing.
+    val editLabel = if (isEditGating) {
+        stringResource(Res.string.external_edit_preparing, kind.name)
+    } else {
+        stringResource(Res.string.file_action_edit)
+    }
     val versionsLabel = stringResource(Res.string.versions_action_versions)
     val deleteLabel = stringResource(Res.string.action_delete)
 
@@ -299,17 +311,20 @@ private fun actionsForKind(
             ),
         )
         if (kind is ItemActionsKind.File) {
-            // SAF export needs local plaintext — only available once pinned, and
-            // works offline (the bytes are already cached locally).
-            if (isAvailableOffline) {
-                add(
-                    BottomSheetAction(
-                        icon = Icons.Filled.Download,
-                        label = downloadLabel,
-                        onClick = onDownload,
-                    ),
-                )
-            }
+            // #298 — Download exports to the device Downloads folder for ANY file:
+            // the ciphertext is fetched on demand when not already cached, so this
+            // is no longer gated to pinned files (reverts the #297 interim gate).
+            // The one case it can't satisfy is offline AND not cached — nothing
+            // local to export and no network to fetch — so disable it then, the
+            // same condition as Edit below.
+            add(
+                BottomSheetAction(
+                    icon = Icons.Filled.Download,
+                    label = downloadLabel,
+                    onClick = onDownload,
+                    enabled = isDownloaded || !isOffline,
+                ),
+            )
             // W5' preview pivot — the pin-to-cache affordance. #288: when the
             // file is already pinned (available offline) it flips to "Remove
             // from offline" (evict) so a single row toggles both directions.
@@ -335,13 +350,14 @@ private fun actionsForKind(
             }
             // #196 — "Edit" row (file-only). Opens the file in another app for
             // external editing. Offline it's only possible when the file is
-            // already downloaded (matches Files' canEdit gating).
+            // already downloaded (matches Files' canEdit gating); also disabled
+            // while [isEditGating] (a download fetch is already in flight).
             add(
                 BottomSheetAction(
                     icon = Icons.Filled.EditNote,
                     label = editLabel,
                     onClick = onEdit,
-                    enabled = isDownloaded || !isOffline,
+                    enabled = (isDownloaded || !isOffline) && !isEditGating,
                 ),
             )
             // AC-005-003 / design-cache §7 — "Versions" entry inserted between

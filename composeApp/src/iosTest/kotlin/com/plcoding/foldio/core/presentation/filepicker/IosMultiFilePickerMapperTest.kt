@@ -83,6 +83,7 @@ class IosMultiFilePickerMapperTest {
                     },
                     resolveDisplayName = { it.displayName },
                     resolveMime = { ext -> if (ext == "pdf") "application/pdf" else null },
+                    makeReference = { it.path },
                 )
             },
         )
@@ -242,6 +243,7 @@ class IosMultiFilePickerMapperTest {
                     resolveAttrs = { _ -> mapOf<Any?, Any?>(NSFileSize to url.size) },
                     resolveDisplayName = { it.displayName },
                     resolveMime = { _ -> null },
+                    makeReference = { it.path },
                 )
             },
         )

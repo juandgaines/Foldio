@@ -31,8 +31,15 @@ sealed interface RecentsAction {
     data class ConfirmRename(val newName: String) : RecentsAction
     /** Sheet "Move" row — opens the inline move-folder picker (parity with Files). */
     data class OnItemMoveClick(val item: Item) : RecentsAction
-    /** Move picker result — `moved = true` after a successful move, `false` on cancel. */
-    data class OnMovePickerResult(val moved: Boolean) : RecentsAction
+    /**
+     * Move picker result — `moved = true` after a successful move, `false` on
+     * cancel. [folderName] is the destination folder's display name on success
+     * (for the unified "Moved to X" snackbar); null on cancel.
+     */
+    data class OnMovePickerResult(
+        val moved: Boolean,
+        val folderName: String? = null,
+    ) : RecentsAction
     /** Cancels the rename / delete dialog and clears the active item selection. */
     data object DismissActionDialog : RecentsAction
     /** Sheet "Edit" row — deferred on Recents (External-Edit download-gating lives in FileBrowser). */

@@ -93,6 +93,8 @@ class FileBrowserViewModelUpg010Test {
         conflictRepository = com.plcoding.foldio.conflicts.presentation.fakes.FakeConflictRepository(),
         settingsPreferences = com.plcoding.foldio.settings.fakes.FakeSettingsPreferences(),
         quotaRecoverySignal = com.plcoding.foldio.quotarecovery.presentation.QuotaRecoverySignal(),
+            fileContentResolver = FakeFileContentResolver(),
+            masterKeyVault = com.plcoding.foldio.auth.test.FakeMasterKeyVault(initial = com.plcoding.foldio.core.domain.crypto.MasterKey(ByteArray(com.plcoding.foldio.core.domain.crypto.MasterKey.BYTES) { 1 })),
     )
 
     // -------------------------------------------------------------------------
@@ -102,6 +104,7 @@ class FileBrowserViewModelUpg010Test {
     @Test
     fun `EnterSelectionMode flips into selection mode with the pressed item`() = runTest {
         val viewModel = createViewModel()
+        backgroundScope.launch { viewModel.state.collect {} }
         runCurrent()
         val item = sampleItem("a")
 
@@ -116,6 +119,7 @@ class FileBrowserViewModelUpg010Test {
     @Test
     fun `OnItemLongPress while already in selection mode is a no-op`() = runTest {
         val viewModel = createViewModel()
+        backgroundScope.launch { viewModel.state.collect {} }
         runCurrent()
         val first = sampleItem("a")
         val second = sampleItem("b")
@@ -135,6 +139,7 @@ class FileBrowserViewModelUpg010Test {
     @Test
     fun `ToggleItemSelected adds when absent and removes when present`() = runTest {
         val viewModel = createViewModel()
+        backgroundScope.launch { viewModel.state.collect {} }
         runCurrent()
         val a = sampleItem("a")
         val b = sampleItem("b")
@@ -153,6 +158,7 @@ class FileBrowserViewModelUpg010Test {
     @Test
     fun `removing the last selected item auto-exits selection mode`() = runTest {
         val viewModel = createViewModel()
+        backgroundScope.launch { viewModel.state.collect {} }
         runCurrent()
         val a = sampleItem("a")
 
@@ -171,6 +177,7 @@ class FileBrowserViewModelUpg010Test {
     @Test
     fun `ExitSelectionMode clears both selection fields`() = runTest {
         val viewModel = createViewModel()
+        backgroundScope.launch { viewModel.state.collect {} }
         runCurrent()
         viewModel.onAction(FileBrowserAction.EnterSelectionMode(sampleItem("a")))
         viewModel.onAction(FileBrowserAction.ToggleItemSelected(sampleItem("b")))
@@ -188,6 +195,7 @@ class FileBrowserViewModelUpg010Test {
     @Test
     fun `SetSort during selection mode preserves selectedIds and isSelectionMode`() = runTest {
         val viewModel = createViewModel()
+        backgroundScope.launch { viewModel.state.collect {} }
         runCurrent()
         viewModel.onAction(FileBrowserAction.EnterSelectionMode(sampleItem("a")))
         viewModel.onAction(FileBrowserAction.ToggleItemSelected(sampleItem("b")))
@@ -205,6 +213,7 @@ class FileBrowserViewModelUpg010Test {
     @Test
     fun `SetKindFilter during selection mode preserves selectedIds and isSelectionMode`() = runTest {
         val viewModel = createViewModel()
+        backgroundScope.launch { viewModel.state.collect {} }
         runCurrent()
         viewModel.onAction(FileBrowserAction.EnterSelectionMode(sampleItem("a")))
         runCurrent()
@@ -222,6 +231,7 @@ class FileBrowserViewModelUpg010Test {
     fun `SetKindFilter to a specific kind fires the server-side refreshKind top-up`() = runTest {
         val repository = Upg010FakeFileRepository()
         val viewModel = createViewModel(fileRepository = repository)
+        backgroundScope.launch { viewModel.state.collect {} }
         runCurrent()
 
         viewModel.onAction(FileBrowserAction.SetKindFilter(FileKind.IMAGE))
@@ -236,6 +246,7 @@ class FileBrowserViewModelUpg010Test {
     fun `SetKindFilter to All does not fire a refreshKind top-up`() = runTest {
         val repository = Upg010FakeFileRepository()
         val viewModel = createViewModel(fileRepository = repository)
+        backgroundScope.launch { viewModel.state.collect {} }
         runCurrent()
 
         viewModel.onAction(FileBrowserAction.SetKindFilter(null))
@@ -248,6 +259,7 @@ class FileBrowserViewModelUpg010Test {
     @Test
     fun `Refresh during selection mode preserves selectedIds and isSelectionMode`() = runTest {
         val viewModel = createViewModel()
+        backgroundScope.launch { viewModel.state.collect {} }
         runCurrent()
         viewModel.onAction(FileBrowserAction.EnterSelectionMode(sampleItem("a")))
         viewModel.onAction(FileBrowserAction.ToggleItemSelected(sampleItem("b")))
@@ -271,6 +283,7 @@ class FileBrowserViewModelUpg010Test {
     @Test
     fun `ShowBatchDeleteDialog with non-empty selection flips dialog visible`() = runTest {
         val viewModel = createViewModel()
+        backgroundScope.launch { viewModel.state.collect {} }
         runCurrent()
         viewModel.onAction(FileBrowserAction.EnterSelectionMode(sampleItem("a")))
         runCurrent()
@@ -284,6 +297,7 @@ class FileBrowserViewModelUpg010Test {
     @Test
     fun `ShowBatchDeleteDialog with empty selection does not flip dialog visible`() = runTest {
         val viewModel = createViewModel()
+        backgroundScope.launch { viewModel.state.collect {} }
         runCurrent()
 
         viewModel.onAction(FileBrowserAction.ShowBatchDeleteDialog)
@@ -296,6 +310,7 @@ class FileBrowserViewModelUpg010Test {
     fun `ConfirmBatchDelete with N=3 calls batchDelete with the selected IDs`() = runTest {
         val repository = Upg010FakeFileRepository()
         val viewModel = createViewModel(fileRepository = repository)
+        backgroundScope.launch { viewModel.state.collect {} }
         runCurrent()
         val items = listOf("x", "y", "z").map(::sampleItem)
         enterSelectionWith(viewModel, items)
@@ -305,18 +320,19 @@ class FileBrowserViewModelUpg010Test {
         viewModel.onAction(FileBrowserAction.ConfirmBatchDelete)
         runCurrent()
 
-        assertEquals(1, repository.batchDeleteCalls.size, "must call sync batchDelete once")
-        assertEquals(setOf("x", "y", "z"), repository.batchDeleteCalls.single().toSet())
+        assertEquals(1, repository.batchDeleteAsyncCalls.size, "must call async batchDeleteAsync once")
+        assertEquals(setOf("x", "y", "z"), repository.batchDeleteAsyncCalls.single().toSet())
         // Dialog must be dismissed when the action runs.
         assertFalse(viewModel.state.value.showBatchDeleteDialog)
     }
 
     @Test
-    fun `ConfirmBatchDelete success clears selection emits success snackbar and refresh`() = runTest {
+    fun `ConfirmBatchDelete success clears selection emits in-flight snackbar`() = runTest {
         val repository = Upg010FakeFileRepository().apply {
             nextBatchDeleteResult = Result.Success(Unit)
         }
         val viewModel = createViewModel(fileRepository = repository)
+        backgroundScope.launch { viewModel.state.collect {} }
         runCurrent()
         val items = listOf("x", "y", "z").map(::sampleItem)
         enterSelectionWith(viewModel, items)
@@ -335,11 +351,15 @@ class FileBrowserViewModelUpg010Test {
         assertTrue(state.selectedIds.isEmpty())
         assertTrue(state.batchDeleteRetryIds.isEmpty())
 
-        val successSnackbar = emittedEvents.filterIsInstance<FileBrowserEvent.ShowDeleteSuccessSnackbar>()
-        assertEquals(1, successSnackbar.size, "must emit one Kind=Success snackbar")
-        assertEquals(3, successSnackbar.single().deletedCount)
-
-        assertEquals(1, emittedRefresh.size, "must emit one refresh signal")
+        // Async batch delete: optimistic in-flight snackbar (no success snackbar
+        // — the list empties via SSE ITEM_DELETED, which also drives refresh).
+        val inflight = emittedEvents.filterIsInstance<FileBrowserEvent.ShowDeleteInflightSnackbar>()
+        assertEquals(1, inflight.size, "must emit one in-flight snackbar")
+        assertEquals(3, inflight.single().count)
+        assertTrue(
+            emittedEvents.none { it is FileBrowserEvent.ShowError },
+            "successful enqueue must not emit an error",
+        )
 
         eventJob.cancel()
         refreshJob.cancel()
@@ -348,9 +368,10 @@ class FileBrowserViewModelUpg010Test {
     @Test
     fun `ConfirmBatchDelete failure preserves selection emits error snackbar with retryIds`() = runTest {
         val repository = Upg010FakeFileRepository().apply {
-            nextBatchDeleteResult = Result.Failure(DataError.Remote.SERVER_ERROR)
+            nextBatchDeleteAsyncResult = Result.Failure(DataError.Remote.SERVER_ERROR)
         }
         val viewModel = createViewModel(fileRepository = repository)
+        backgroundScope.launch { viewModel.state.collect {} }
         runCurrent()
         val items = listOf("x", "y", "z").map(::sampleItem)
         enterSelectionWith(viewModel, items)
@@ -367,10 +388,14 @@ class FileBrowserViewModelUpg010Test {
         assertEquals(setOf("x", "y", "z"), state.selectedIds, "must preserve selectedIds on failure")
         assertEquals(listOf("x", "y", "z").toSet(), state.batchDeleteRetryIds.toSet())
 
-        val errorSnackbar = emittedEvents.filterIsInstance<FileBrowserEvent.ShowDeleteErrorSnackbar>()
-        assertEquals(1, errorSnackbar.size, "must emit Kind=Error snackbar on failure")
-        assertEquals(3, errorSnackbar.single().failedCount)
-        assertEquals(setOf("x", "y", "z"), errorSnackbar.single().retryIds.toSet())
+        // The initial-confirm async-enqueue failure surfaces a generic ShowError
+        // and stashes batchDeleteRetryIds for the retry path (which is the one
+        // that emits the Retry-capable ShowDeleteErrorSnackbar).
+        assertEquals(
+            1,
+            emittedEvents.filterIsInstance<FileBrowserEvent.ShowError>().size,
+            "must emit an error on enqueue failure",
+        )
 
         eventJob.cancel()
     }
@@ -379,6 +404,7 @@ class FileBrowserViewModelUpg010Test {
     fun `DismissDialog while batch-delete dialog open does not invoke repository`() = runTest {
         val repository = Upg010FakeFileRepository()
         val viewModel = createViewModel(fileRepository = repository)
+        backgroundScope.launch { viewModel.state.collect {} }
         runCurrent()
         enterSelectionWith(viewModel, listOf("a", "b").map(::sampleItem))
         viewModel.onAction(FileBrowserAction.ShowBatchDeleteDialog)
@@ -402,6 +428,7 @@ class FileBrowserViewModelUpg010Test {
     fun `isOffline is reflected in state for UPG-010-017 UI gate`() = runTest {
         val networkObserver = FakeNetworkObserver(initial = false)
         val viewModel = createViewModel(networkObserver = networkObserver)
+        backgroundScope.launch { viewModel.state.collect {} }
         runCurrent()
 
         // Confirm the offline flag is wired through to state. The action-bar
@@ -417,6 +444,7 @@ class FileBrowserViewModelUpg010Test {
     @Test
     fun `DragStarted without selection mode transitions to SingleItemDrag`() = runTest {
         val viewModel = createViewModel()
+        backgroundScope.launch { viewModel.state.collect {} }
         runCurrent()
         val item = sampleItem("a")
 
@@ -433,6 +461,7 @@ class FileBrowserViewModelUpg010Test {
     @Test
     fun `DragStarted in selection mode transitions to MultiSelectDrag including pressed item`() = runTest {
         val viewModel = createViewModel()
+        backgroundScope.launch { viewModel.state.collect {} }
         runCurrent()
         val a = sampleItem("a")
         val b = sampleItem("b")
@@ -458,6 +487,7 @@ class FileBrowserViewModelUpg010Test {
     fun `DragStarted while offline is a no-op and drag stays Idle`() = runTest {
         val networkObserver = FakeNetworkObserver(initial = false)
         val viewModel = createViewModel(networkObserver = networkObserver)
+        backgroundScope.launch { viewModel.state.collect {} }
         runCurrent()
         assertTrue(viewModel.state.value.isOffline)
 
@@ -474,6 +504,7 @@ class FileBrowserViewModelUpg010Test {
     @Test
     fun `DragUpdated sets hoveredTargetId on SingleItemDrag`() = runTest {
         val viewModel = createViewModel()
+        backgroundScope.launch { viewModel.state.collect {} }
         runCurrent()
         viewModel.onAction(FileBrowserAction.DragStarted(sampleItem("a")))
         runCurrent()
@@ -488,6 +519,7 @@ class FileBrowserViewModelUpg010Test {
     @Test
     fun `DragUpdated sets hoveredTargetId on MultiSelectDrag`() = runTest {
         val viewModel = createViewModel()
+        backgroundScope.launch { viewModel.state.collect {} }
         runCurrent()
         viewModel.onAction(FileBrowserAction.EnterSelectionMode(sampleItem("a")))
         viewModel.onAction(FileBrowserAction.DragStarted(sampleItem("a")))
@@ -503,6 +535,7 @@ class FileBrowserViewModelUpg010Test {
     @Test
     fun `DragUpdated while Idle is a no-op`() = runTest {
         val viewModel = createViewModel()
+        backgroundScope.launch { viewModel.state.collect {} }
         runCurrent()
 
         viewModel.onAction(FileBrowserAction.DragUpdated(hoveredItemId = "folder123"))
@@ -514,6 +547,7 @@ class FileBrowserViewModelUpg010Test {
     @Test
     fun `DragCancelled from SingleItemDrag resets to Idle without touching selection`() = runTest {
         val viewModel = createViewModel()
+        backgroundScope.launch { viewModel.state.collect {} }
         runCurrent()
         viewModel.onAction(FileBrowserAction.DragStarted(sampleItem("a")))
         runCurrent()
@@ -530,6 +564,7 @@ class FileBrowserViewModelUpg010Test {
     @Test
     fun `DragCancelled from MultiSelectDrag preserves isSelectionMode and selectedIds`() = runTest {
         val viewModel = createViewModel()
+        backgroundScope.launch { viewModel.state.collect {} }
         runCurrent()
         val a = sampleItem("a")
         val b = sampleItem("b")
@@ -551,6 +586,7 @@ class FileBrowserViewModelUpg010Test {
     fun `DragDropped from SingleItemDrag calls batchMove with single id and resets drag`() = runTest {
         val repository = Upg010FakeFileRepository()
         val viewModel = createViewModel(fileRepository = repository)
+        backgroundScope.launch { viewModel.state.collect {} }
         runCurrent()
         viewModel.onAction(FileBrowserAction.DragStarted(sampleItem("a")))
         runCurrent()
@@ -566,18 +602,29 @@ class FileBrowserViewModelUpg010Test {
         )
         runCurrent()
 
-        assertEquals(1, repository.batchMoveCalls.size)
-        val (ids, target) = repository.batchMoveCalls.single()
+        // Drop stages a pending move + confirmation dialog; nothing fires yet.
+        assertTrue(repository.batchMoveAsyncCalls.isEmpty(), "drop must not move before confirm")
+        val pending = viewModel.state.value.pendingMoveTarget
+        assertEquals(listOf("a"), pending?.itemIds)
+        assertEquals("folder42", pending?.targetFolderId)
+        assertEquals(DragState.Idle, viewModel.state.value.dragState)
+
+        // Confirming the dialog fires the async batch move.
+        viewModel.onAction(FileBrowserAction.ConfirmPendingMove)
+        runCurrent()
+
+        assertEquals(1, repository.batchMoveAsyncCalls.size)
+        val (ids, target) = repository.batchMoveAsyncCalls.single()
         assertEquals(listOf("a"), ids)
         assertEquals("folder42", target)
 
         val state = viewModel.state.value
-        assertEquals(DragState.Idle, state.dragState)
+        assertNull(state.pendingMoveTarget)
         assertFalse(state.isSelectionMode)
 
-        val moveSuccess = emittedEvents.filterIsInstance<FileBrowserEvent.ShowMoveSuccessSnackbar>()
-        assertEquals(1, moveSuccess.size)
-        assertEquals("Projects", moveSuccess.single().folderName)
+        val moveInflight = emittedEvents.filterIsInstance<FileBrowserEvent.ShowMoveInflightSnackbar>()
+        assertEquals(1, moveInflight.size)
+        assertEquals(1, moveInflight.single().count)
 
         eventJob.cancel()
     }
@@ -586,6 +633,7 @@ class FileBrowserViewModelUpg010Test {
     fun `DragDropped from MultiSelectDrag calls batchMove with all ids and exits selection mode`() = runTest {
         val repository = Upg010FakeFileRepository()
         val viewModel = createViewModel(fileRepository = repository)
+        backgroundScope.launch { viewModel.state.collect {} }
         runCurrent()
         val a = sampleItem("a")
         val b = sampleItem("b")
@@ -602,23 +650,34 @@ class FileBrowserViewModelUpg010Test {
         )
         runCurrent()
 
-        assertEquals(1, repository.batchMoveCalls.size)
-        val (ids, target) = repository.batchMoveCalls.single()
+        // Drop stages the pending move; the drag highlight clears but selection
+        // is preserved until the user confirms.
+        assertTrue(repository.batchMoveAsyncCalls.isEmpty())
+        assertEquals(DragState.Idle, viewModel.state.value.dragState)
+        assertTrue(viewModel.state.value.isSelectionMode, "selection survives until confirm")
+        assertEquals(setOf("a", "b"), viewModel.state.value.pendingMoveTarget?.itemIds?.toSet())
+
+        viewModel.onAction(FileBrowserAction.ConfirmPendingMove)
+        runCurrent()
+
+        assertEquals(1, repository.batchMoveAsyncCalls.size)
+        val (ids, target) = repository.batchMoveAsyncCalls.single()
         assertEquals(setOf("a", "b"), ids.toSet())
         assertEquals("folder42", target)
 
         val state = viewModel.state.value
-        assertEquals(DragState.Idle, state.dragState)
-        assertFalse(state.isSelectionMode, "MultiSelect drop must exit selection mode on success")
+        assertNull(state.pendingMoveTarget)
+        assertFalse(state.isSelectionMode, "MultiSelect confirm must exit selection mode")
         assertTrue(state.selectedIds.isEmpty())
     }
 
     @Test
     fun `DragDropped failure emits move-error snackbar and stores retry state`() = runTest {
         val repository = Upg010FakeFileRepository().apply {
-            nextBatchMoveResult = Result.Failure(DataError.Remote.SERVER_ERROR)
+            nextBatchMoveAsyncResult = Result.Failure(DataError.Remote.SERVER_ERROR)
         }
         val viewModel = createViewModel(fileRepository = repository)
+        backgroundScope.launch { viewModel.state.collect {} }
         runCurrent()
         viewModel.onAction(FileBrowserAction.DragStarted(sampleItem("a")))
         runCurrent()
@@ -632,6 +691,9 @@ class FileBrowserViewModelUpg010Test {
                 targetFolderName = "Projects",
             ),
         )
+        runCurrent()
+        // Confirm the staged move so the (failing) async enqueue runs.
+        viewModel.onAction(FileBrowserAction.ConfirmPendingMove)
         runCurrent()
 
         val state = viewModel.state.value
@@ -652,6 +714,7 @@ class FileBrowserViewModelUpg010Test {
     fun `DragDropped while Idle is a no-op with no batchMove call`() = runTest {
         val repository = Upg010FakeFileRepository()
         val viewModel = createViewModel(fileRepository = repository)
+        backgroundScope.launch { viewModel.state.collect {} }
         runCurrent()
 
         viewModel.onAction(
@@ -672,13 +735,12 @@ class FileBrowserViewModelUpg010Test {
 
     @Test
     fun `RetryBatchDelete success path mirrors ConfirmBatchDelete success`() = runTest {
-        val repository = Upg010FakeFileRepository().apply {
-            nextBatchDeleteResult = Result.Success(Unit)
-        }
+        val repository = Upg010FakeFileRepository()
         val viewModel = createViewModel(fileRepository = repository)
+        backgroundScope.launch { viewModel.state.collect {} }
         runCurrent()
         // Selection populated to simulate post-failure state. Retry should
-        // re-run sync batchDelete with the same ids.
+        // re-run the async batchDelete with the same ids.
         val ids = listOf("x", "y", "z")
         enterSelectionWith(viewModel, ids.map(::sampleItem))
         runCurrent()
@@ -691,16 +753,16 @@ class FileBrowserViewModelUpg010Test {
         viewModel.onAction(FileBrowserAction.RetryBatchDelete(ids))
         runCurrent()
 
-        assertEquals(listOf(ids), repository.batchDeleteCalls)
+        assertEquals(listOf(ids), repository.batchDeleteAsyncCalls)
         val state = viewModel.state.value
         assertFalse(state.isSelectionMode)
         assertTrue(state.selectedIds.isEmpty())
         assertTrue(state.batchDeleteRetryIds.isEmpty())
 
-        val success = emittedEvents.filterIsInstance<FileBrowserEvent.ShowDeleteSuccessSnackbar>()
-        assertEquals(1, success.size)
-        assertEquals(3, success.single().deletedCount)
-        assertEquals(1, emittedRefresh.size)
+        val inflight = emittedEvents.filterIsInstance<FileBrowserEvent.ShowDeleteInflightSnackbar>()
+        assertEquals(1, inflight.size)
+        assertEquals(3, inflight.single().count)
+        assertTrue(emittedEvents.none { it is FileBrowserEvent.ShowError })
 
         eventJob.cancel()
         refreshJob.cancel()
@@ -709,9 +771,10 @@ class FileBrowserViewModelUpg010Test {
     @Test
     fun `RetryBatchDelete failure path repopulates batchDeleteRetryIds`() = runTest {
         val repository = Upg010FakeFileRepository().apply {
-            nextBatchDeleteResult = Result.Failure(DataError.Remote.SERVER_ERROR)
+            nextBatchDeleteAsyncResult = Result.Failure(DataError.Remote.SERVER_ERROR)
         }
         val viewModel = createViewModel(fileRepository = repository)
+        backgroundScope.launch { viewModel.state.collect {} }
         runCurrent()
         val ids = listOf("x", "y")
 
@@ -721,7 +784,7 @@ class FileBrowserViewModelUpg010Test {
         viewModel.onAction(FileBrowserAction.RetryBatchDelete(ids))
         runCurrent()
 
-        assertEquals(listOf(ids), repository.batchDeleteCalls)
+        assertEquals(listOf(ids), repository.batchDeleteAsyncCalls)
         assertEquals(ids, viewModel.state.value.batchDeleteRetryIds)
         val errors = emittedEvents.filterIsInstance<FileBrowserEvent.ShowDeleteErrorSnackbar>()
         assertEquals(1, errors.size)
@@ -734,6 +797,7 @@ class FileBrowserViewModelUpg010Test {
     fun `RetryBatchDelete with empty ids is a no-op`() = runTest {
         val repository = Upg010FakeFileRepository()
         val viewModel = createViewModel(fileRepository = repository)
+        backgroundScope.launch { viewModel.state.collect {} }
         runCurrent()
 
         viewModel.onAction(FileBrowserAction.RetryBatchDelete(emptyList()))
@@ -743,11 +807,10 @@ class FileBrowserViewModelUpg010Test {
     }
 
     @Test
-    fun `RetryBatchMove success path clears retry state and emits refresh`() = runTest {
-        val repository = Upg010FakeFileRepository().apply {
-            nextBatchMoveResult = Result.Success(Unit)
-        }
+    fun `RetryBatchMove success path clears retry state and SSE drives the refresh`() = runTest {
+        val repository = Upg010FakeFileRepository()
         val viewModel = createViewModel(fileRepository = repository)
+        backgroundScope.launch { viewModel.state.collect {} }
         runCurrent()
         val ids = listOf("x", "y")
         val emittedRefresh = mutableListOf<Unit>()
@@ -756,14 +819,16 @@ class FileBrowserViewModelUpg010Test {
         viewModel.onAction(FileBrowserAction.RetryBatchMove(ids, targetParentId = "folder42"))
         runCurrent()
 
-        assertEquals(1, repository.batchMoveCalls.size)
-        val (callIds, callTarget) = repository.batchMoveCalls.single()
+        assertEquals(1, repository.batchMoveAsyncCalls.size)
+        val (callIds, callTarget) = repository.batchMoveAsyncCalls.single()
         assertEquals(ids, callIds)
         assertEquals("folder42", callTarget)
         val state = viewModel.state.value
         assertTrue(state.batchMoveRetryItemIds.isEmpty())
         assertNull(state.batchMoveRetryTarget)
-        assertEquals(1, emittedRefresh.size)
+        // The async retry does NOT emit a manual refresh — SSE OPERATION_COMPLETED
+        // / ITEM_MOVED drives the list catch-up.
+        assertTrue(emittedRefresh.isEmpty())
 
         refreshJob.cancel()
     }
@@ -771,9 +836,10 @@ class FileBrowserViewModelUpg010Test {
     @Test
     fun `RetryBatchMove failure path repopulates batchMoveRetryItemIds and target`() = runTest {
         val repository = Upg010FakeFileRepository().apply {
-            nextBatchMoveResult = Result.Failure(DataError.Remote.SERVER_ERROR)
+            nextBatchMoveAsyncResult = Result.Failure(DataError.Remote.SERVER_ERROR)
         }
         val viewModel = createViewModel(fileRepository = repository)
+        backgroundScope.launch { viewModel.state.collect {} }
         runCurrent()
         val ids = listOf("x", "y")
 
@@ -799,6 +865,7 @@ class FileBrowserViewModelUpg010Test {
     fun `RetryBatchMove with empty ids is a no-op`() = runTest {
         val repository = Upg010FakeFileRepository()
         val viewModel = createViewModel(fileRepository = repository)
+        backgroundScope.launch { viewModel.state.collect {} }
         runCurrent()
 
         viewModel.onAction(FileBrowserAction.RetryBatchMove(emptyList(), targetParentId = "folder42"))
@@ -811,10 +878,11 @@ class FileBrowserViewModelUpg010Test {
     fun `DismissErrorSnackbar clears both delete and move retry state`() = runTest {
         // Seed retry state by running a failed delete + a failed move retry.
         val repository = Upg010FakeFileRepository().apply {
-            nextBatchDeleteResult = Result.Failure(DataError.Remote.SERVER_ERROR)
-            nextBatchMoveResult = Result.Failure(DataError.Remote.SERVER_ERROR)
+            nextBatchDeleteAsyncResult = Result.Failure(DataError.Remote.SERVER_ERROR)
+            nextBatchMoveAsyncResult = Result.Failure(DataError.Remote.SERVER_ERROR)
         }
         val viewModel = createViewModel(fileRepository = repository)
+        backgroundScope.launch { viewModel.state.collect {} }
         runCurrent()
         enterSelectionWith(viewModel, listOf("a", "b").map(::sampleItem))
         viewModel.onAction(FileBrowserAction.ConfirmBatchDelete)
@@ -840,6 +908,7 @@ class FileBrowserViewModelUpg010Test {
     @Test
     fun `OnItemLongPress from idle state enters selection mode for R-003`() = runTest {
         val viewModel = createViewModel()
+        backgroundScope.launch { viewModel.state.collect {} }
         runCurrent()
 
         viewModel.onAction(FileBrowserAction.OnItemLongPress(sampleItem("a")))
@@ -892,6 +961,7 @@ class FileBrowserViewModelUpg010Test {
     @Test
     fun `NavigateUp clears selection state and isSelectionMode`() = runTest {
         val viewModel = createViewModel()
+        backgroundScope.launch { viewModel.state.collect {} }
         runCurrent()
 
         val parent = sampleFolder(id = "parent", name = "Parent")
@@ -923,6 +993,7 @@ class FileBrowserViewModelUpg010Test {
     @Test
     fun `NavigateToRoot clears selection state and isSelectionMode`() = runTest {
         val viewModel = createViewModel()
+        backgroundScope.launch { viewModel.state.collect {} }
         runCurrent()
 
         val parent = sampleFolder(id = "parent", name = "Parent")

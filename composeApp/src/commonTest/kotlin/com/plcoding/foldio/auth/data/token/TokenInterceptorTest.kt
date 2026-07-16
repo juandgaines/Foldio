@@ -10,6 +10,7 @@ import com.plcoding.foldio.auth.domain.SessionEventBus
 import com.plcoding.foldio.auth.test.FakeMasterKeyStore
 import com.plcoding.foldio.auth.test.FakeMasterKeyVault
 import com.plcoding.foldio.auth.test.FakeSecureTokenStorage
+import com.plcoding.foldio.core.data.network.BASE_URL_HTTP
 import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.Result
 import com.plcoding.foldio.core.test.TestDispatcherProvider
@@ -79,12 +80,12 @@ class TokenInterceptorTest {
             },
         )
 
-        val response: HttpResponse = client.get("https://example.com/api/v1/files")
+        val response: HttpResponse = client.get("${BASE_URL_HTTP}/files")
 
         assertEquals(HttpStatusCode.OK, response.status)
         assertEquals(0, fakeApi.callCount)
-        assertEquals(1, tracker.requestsTo("https://example.com/api/v1/files"))
-        assertEquals("valid-access", tracker.lastAuthTokenFor("https://example.com/api/v1/files"))
+        assertEquals(1, tracker.requestsTo("${BASE_URL_HTTP}/files"))
+        assertEquals("valid-access", tracker.lastAuthTokenFor("${BASE_URL_HTTP}/files"))
         assertEquals("valid-access", storage.accessToken) // unchanged
     }
 
@@ -112,7 +113,7 @@ class TokenInterceptorTest {
             engine = MockEngine { request ->
                 tracker.record(request)
                 val requestsToFiles =
-                    tracker.requestsTo("https://example.com/api/v1/files")
+                    tracker.requestsTo("${BASE_URL_HTTP}/files")
                 if (requestsToFiles == 1) {
                     respond(
                         content = """{"error":"expired"}""",
@@ -129,14 +130,14 @@ class TokenInterceptorTest {
             },
         )
 
-        val response: HttpResponse = client.get("https://example.com/api/v1/files")
+        val response: HttpResponse = client.get("${BASE_URL_HTTP}/files")
 
         assertEquals(HttpStatusCode.OK, response.status)
         // Exactly one refresh.
         assertEquals(1, fakeApi.callCount)
         assertEquals("valid-refresh", fakeApi.lastRefreshToken)
         // Two hits to the target endpoint: initial 401 + retry.
-        assertEquals(2, tracker.requestsTo("https://example.com/api/v1/files"))
+        assertEquals(2, tracker.requestsTo("${BASE_URL_HTTP}/files"))
         // Session was updated with the refreshed tokens.
         assertEquals("new-access", storage.accessToken)
         assertEquals("new-refresh", storage.refreshToken)
@@ -186,8 +187,8 @@ class TokenInterceptorTest {
         )
 
         val deferred = listOf(
-            async { client.get("https://example.com/api/v1/files") },
-            async { client.get("https://example.com/api/v1/folders") },
+            async { client.get("${BASE_URL_HTTP}/files") },
+            async { client.get("${BASE_URL_HTTP}/folders") },
         )
         val responses = deferred.awaitAll()
 
@@ -221,7 +222,7 @@ class TokenInterceptorTest {
             },
         )
 
-        val response: HttpResponse = client.get("https://example.com/api/v1/files")
+        val response: HttpResponse = client.get("${BASE_URL_HTTP}/files")
 
         assertEquals(HttpStatusCode.Unauthorized, response.status)
         assertEquals(1, fakeApi.callCount)
@@ -271,21 +272,21 @@ class TokenInterceptorTest {
         // The interceptor's sendWithoutRequest filter excludes the entire
         // `/auth/` prefix, so none of these carry an interceptor-attached
         // Bearer header.
-        client.post("https://example.com/api/v1/auth/params")
-        client.post("https://example.com/api/v1/auth/register")
-        client.post("https://example.com/api/v1/auth/verify")
-        client.post("https://example.com/api/v1/auth/verify/resend")
-        client.post("https://example.com/api/v1/auth/login")
-        client.post("https://example.com/api/v1/auth/refresh")
-        client.post("https://example.com/api/v1/auth/password-change/confirm")
+        client.post("${BASE_URL_HTTP}/auth/params")
+        client.post("${BASE_URL_HTTP}/auth/register")
+        client.post("${BASE_URL_HTTP}/auth/verify")
+        client.post("${BASE_URL_HTTP}/auth/verify/resend")
+        client.post("${BASE_URL_HTTP}/auth/login")
+        client.post("${BASE_URL_HTTP}/auth/refresh")
+        client.post("${BASE_URL_HTTP}/auth/password-change/confirm")
 
-        assertNull(tracker.lastAuthTokenFor("https://example.com/api/v1/auth/params"))
-        assertNull(tracker.lastAuthTokenFor("https://example.com/api/v1/auth/register"))
-        assertNull(tracker.lastAuthTokenFor("https://example.com/api/v1/auth/verify"))
-        assertNull(tracker.lastAuthTokenFor("https://example.com/api/v1/auth/verify/resend"))
-        assertNull(tracker.lastAuthTokenFor("https://example.com/api/v1/auth/login"))
-        assertNull(tracker.lastAuthTokenFor("https://example.com/api/v1/auth/refresh"))
-        assertNull(tracker.lastAuthTokenFor("https://example.com/api/v1/auth/password-change/confirm"))
+        assertNull(tracker.lastAuthTokenFor("${BASE_URL_HTTP}/auth/params"))
+        assertNull(tracker.lastAuthTokenFor("${BASE_URL_HTTP}/auth/register"))
+        assertNull(tracker.lastAuthTokenFor("${BASE_URL_HTTP}/auth/verify"))
+        assertNull(tracker.lastAuthTokenFor("${BASE_URL_HTTP}/auth/verify/resend"))
+        assertNull(tracker.lastAuthTokenFor("${BASE_URL_HTTP}/auth/login"))
+        assertNull(tracker.lastAuthTokenFor("${BASE_URL_HTTP}/auth/refresh"))
+        assertNull(tracker.lastAuthTokenFor("${BASE_URL_HTTP}/auth/password-change/confirm"))
     }
 
     /**
@@ -326,7 +327,7 @@ class TokenInterceptorTest {
             },
         )
 
-        client.post("https://example.com/api/v1/auth/password-change") {
+        client.post("${BASE_URL_HTTP}/auth/password-change") {
             // Mirrors AuthApiService.changePassword(): caller attaches Bearer
             // explicitly because the interceptor skips /auth/ routes.
             header(HttpHeaders.Authorization, "Bearer caller-supplied-access")
@@ -336,7 +337,7 @@ class TokenInterceptorTest {
         // overwritten by the interceptor's loadTokens value ("valid-access").
         assertEquals(
             "caller-supplied-access",
-            tracker.lastAuthTokenFor("https://example.com/api/v1/auth/password-change"),
+            tracker.lastAuthTokenFor("${BASE_URL_HTTP}/auth/password-change"),
         )
         // No refresh attempt — the response is 202, not 401.
         assertEquals(0, fakeApi.callCount)
@@ -367,7 +368,7 @@ class TokenInterceptorTest {
             },
         )
 
-        val response: HttpResponse = client.post("https://example.com/api/v1/auth/refresh")
+        val response: HttpResponse = client.post("${BASE_URL_HTTP}/auth/refresh")
 
         // 401 from /auth/refresh must propagate as-is. The interceptor returns null
         // from refreshTokens for /auth/ paths — the critical invariant is that NO
@@ -465,7 +466,7 @@ class TokenInterceptorTest {
             masterKeyStore = masterKeyStore,
         )
 
-        val response: HttpResponse = client.get("https://example.com/api/v1/files")
+        val response: HttpResponse = client.get("${BASE_URL_HTTP}/files")
 
         assertEquals(HttpStatusCode.Unauthorized, response.status)
         assertEquals(1, fakeApi.callCount)

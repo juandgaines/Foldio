@@ -101,7 +101,7 @@ class ExternalEditUploadWorkerInstrumentedTest {
         fakeUploadRepo = FakeExternalEditUploadRepository()
         fakeFileRepo = FakeFileRepositoryForEdit()
         fakeStore = FakeMasterKeyStore()
-        editTempStore = EditTempStore(context, silentLoggerForEditTest)
+        editTempStore = EditTempStore(context, com.plcoding.foldio.externaledit.data.RecordingBackgroundUploadScheduler(), silentLoggerForEditTest)
 
         // Each test starts with a populated temp file in the canonical
         // edit-temp dir (`noBackupFilesDir/edit_temp/<docId>`). Putting it

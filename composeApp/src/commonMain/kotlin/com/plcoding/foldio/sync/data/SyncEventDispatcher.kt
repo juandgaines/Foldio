@@ -302,6 +302,53 @@ internal class SyncEventDispatcher(
                             if (it is CancellationException) throw it
                             logger.warn(TAG, "downloads aligner onItemUpserted failed for $itemId", it)
                         }
+                    // ── Offline-edit data-loss guard (Issue #1 / ADR-026 §6).
+                    // If THIS device has an unresolved local edit for the file
+                    // (a pending IN_FLIGHT save-back or an AWAITING_CONFLICT_
+                    // RESOLUTION row), a remote ITEM_UPDATED must NOT advance
+                    // the local caches to the server's version — doing so would
+                    // (a) swap the persistent cache out from under the pending
+                    // upload via the Phase-J refresh enqueue and (b) evict the
+                    // warm entry the local edit still needs, silently dropping
+                    // the user's offline edit before its upload Worker can 409.
+                    // `OpenEditGuard` only covers files open RIGHT NOW; the pin
+                    // is cleared at edit-close, so the post-save/pre-upload
+                    // window is otherwise unprotected. We still mirror the
+                    // displayName above (onItemUpserted) — that never touches
+                    // bytes or the version pointer — and let the conflict path
+                    // surface once the Worker re-initiates on reconnect.
+                    //
+                    // Intentional double-guard with DownloadsAligner.maybeEnqueueRefresh
+                    // (step-4b): the aligner's guard is independently required for
+                    // the reconcileAll path (which bypasses this dispatcher-level
+                    // refreshItem), and THIS guard is independently required to also
+                    // skip editEnvelopeAligner.onItemVersionAdvanced below — which
+                    // the aligner does not cover. Neither check is dead code.
+                    val hasPendingLocalEdit = try {
+                        // A pending_uploads row covers the post-initiate (online) case;
+                        // hasPendingExternalEditUpload covers the offline / pre-initiate
+                        // case (Issue 1) AND the reconnect race where SSE ITEM_UPDATED
+                        // arrives before the save-back Worker re-initiates and creates
+                        // the row.
+                        pendingUploads.findByFileId(item.id) != null ||
+                            backgroundUploadScheduler.hasPendingExternalEditUpload(item.id)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Throwable) {
+                        // A probe failure must not crash the dispatcher; default
+                        // to "no pending edit" so a transient DAO hiccup doesn't
+                        // permanently freeze cache-advance for the file.
+                        logger.warn(TAG, "offline-edit guard: pending-edit probe threw for ${item.id}", e)
+                        false
+                    }
+                    if (hasPendingLocalEdit) {
+                        logger.info(
+                            TAG,
+                            "ITEM_UPDATED cache-advance SKIP for ${item.id.take(8)} — " +
+                                "unresolved local edit pending (offline-edit guard)",
+                        )
+                        return@onSuccess
+                    }
                     // Phase J (issue #199) — proactive background refresh trigger.
                     // `item.currentVersionId` is already populated here (used by
                     // editEnvelopeAligner below), so no extra fetch. The aligner's
@@ -349,6 +396,9 @@ internal class SyncEventDispatcher(
         withContext(dispatchers.io) {
             fileRepository.invalidateAll()
 
+            // No cursor dependency — must not be gated behind a slow/failing getStatus.
+            reconcileDeletedUploads()
+
             syncApiService.getStatus()
                 .onSuccess { status ->
                     val latest = status.latestEventId
@@ -376,16 +426,6 @@ internal class SyncEventDispatcher(
                     logger.debug(TAG, "Full-sync status fetch failed: $error")
                     _dispatcherEvents.trySend(SyncDispatcherEvent.FullSync(success = false))
                 }
-
-            // W5' D2 Path III — catch-up reconcile. After the >5min SSE replay
-            // window expires and we re-anchor on FULL_SYNC_REQUIRED, walk the
-            // (typically 0-3) pending update-uploads and check each fileId
-            // against the server. A 404 means another device deleted the file
-            // while we were offline — synthesize D2 proactively rather than
-            // waiting for the Worker's eventual /uploads/initiate to hit
-            // Path II. Best-effort: any per-fileId failure is logged + skipped
-            // so a transient hiccup on one row doesn't block the rest.
-            reconcileDeletedUploads()
 
             // Phase J — pinned-file catch-up. FULL_SYNC_REQUIRED means we were
             // disconnected past the SSE replay window, so any number of
