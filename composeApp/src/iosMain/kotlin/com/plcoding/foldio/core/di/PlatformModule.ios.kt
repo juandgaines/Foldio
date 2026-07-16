@@ -39,6 +39,8 @@ import com.plcoding.foldio.downloads.data.IosBackgroundDownloadScheduler
 import com.plcoding.foldio.downloads.data.IosDownloadEngine
 import com.plcoding.foldio.downloads.data.IosDownloadUrlSession
 import com.plcoding.foldio.auth.di.ApplicationScopeQualifier
+import com.plcoding.foldio.downloads.data.BgRefreshTaskSubmitter
+import com.plcoding.foldio.downloads.data.IosBgRefreshTaskSubmitter
 import com.plcoding.foldio.downloads.data.IosBackgroundRefreshScheduler
 import com.plcoding.foldio.downloads.data.DownloadRefreshReconciler
 import com.plcoding.foldio.downloads.data.NoOpOpenEditGuard
@@ -275,10 +277,24 @@ actual val platformModule: Module = module {
     // registered Swift-side in `iosApp/iosApp/iOSApp.swift` against
     // `IosBackgroundRefreshScheduler.TASK_IDENTIFIER` and calls back via
     // `IosDownloadRefreshBGTaskHandlerKt.handleDownloadRefreshBackgroundTask`.
-    single<BackgroundRefreshScheduler> {
+    // Named submission seam over BGTaskScheduler (replaces the former submitTaskRequest
+    // constructor lambda — maintainer review: no lambdas as constructor args).
+    single<BgRefreshTaskSubmitter> { IosBgRefreshTaskSubmitter(logger = get()) }
+
+    // createdAtStart so the single reactive drain collector is alive from launch,
+    // ready to receive the first foreground refresh trigger.
+    single<BackgroundRefreshScheduler>(createdAtStart = true) {
         IosBackgroundRefreshScheduler(
             dispatchers = get(),
             logger = get(),
+            // Route by foreground state: an SSE update to a pinned file while the app
+            // is OPEN refreshes immediately over URLSession (no wait for a BGTask
+            // window). Reuses the shared AppLifecycleObserver abstraction (its cold
+            // callbackFlow reads UIApplication.applicationState fresh, so the
+            // scheduler's `.first()` is a true point-in-time foreground read).
+            appLifecycleObserver = get(),
+            submitter = get(),
+            applicationScope = get(qualifier = ApplicationScopeQualifier),
         )
     }
 
