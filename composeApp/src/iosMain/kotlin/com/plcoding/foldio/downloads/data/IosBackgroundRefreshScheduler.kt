@@ -98,6 +98,11 @@ internal class IosBackgroundRefreshScheduler(
     private val logger: FoldioLogger,
     private val isForeground: suspend () -> Boolean,
     submitTaskRequest: ((Double?) -> Boolean)? = null,
+    // Test-only interposition seam: invoked once per drain pass, AFTER
+    // [drainPendingOnce] and BEFORE the atomic exit-decision, so a test can land a
+    // trigger in that exact window (the lost-wakeup / double-start boundary).
+    // Production leaves it a no-op with zero overhead.
+    private val onPassBoundary: suspend () -> Unit = {},
 ) : BackgroundRefreshScheduler, KoinComponent {
 
     // Lazy-injected to avoid any Scheduler ⇄ Repository/aligner constructor cycle.
@@ -215,6 +220,27 @@ internal class IosBackgroundRefreshScheduler(
      * BGTask / reconcile. The re-scan drains it promptly while still never running
      * two loops over the same row (a row marked DONE in pass N drops out of pass
      * N+1's `pending()` snapshot, so it is never re-processed).
+     *
+     * ## Exit is a single atomic locked decision — no post-loop reset
+     *
+     * The loop's exit check and the `draining = false` release happen in ONE locked
+     * block together with the [rescanRequested] read: either a pending re-scan is
+     * consumed (loop again, ownership retained) OR ownership is released and we exit.
+     * There is deliberately NO `finally`/post-loop reset of [draining]:
+     *
+     *  - a post-loop reset would be a SECOND lock acquisition with [draining] still
+     *    `true` in between — a trigger landing in that window sets [rescanRequested]
+     *    only for the reset to wipe it (lost wakeup); and
+     *  - it would also clobber the [draining] a freshly-started loop (a trigger that
+     *    raced our release) now legitimately owns (double-start → two loops over the
+     *    same row → double `bandwidthStore.add`).
+     *
+     * [drainPendingOnce] swallows every non-cancellation throwable, so the loop body
+     * throws ONLY [CancellationException]; the happy path therefore never needs a
+     * reset. The catch below runs only when this coroutine still owns [draining]
+     * (it never reached the atomic-release branch). Cancellation here means
+     * process-scope teardown (logout / process death) — a re-scan lost on that path
+     * is covered by the BGTask / cold-start reconcile backstop, which is acceptable.
      */
     private fun launchForegroundDrain() {
         fallbackScope.launch {
@@ -231,21 +257,34 @@ internal class IosBackgroundRefreshScheduler(
             if (!started) return@launch
 
             try {
-                do {
-                    drainPendingOnce()
-                    // Loop again iff a concurrent trigger arrived mid-pass. Reads-and-
-                    // clears under the lock while still holding [draining], so no
-                    // parallel loop can start between passes.
-                } while (drainStateGuard.withLock { rescanRequested.also { rescanRequested = false } })
-            } finally {
-                // Reset even on cancellation (process-scope teardown) so a later
-                // trigger can restart cleanly; a mid-download row stays PENDING.
+                while (true) {
+                    drainPendingOnce() // throws only CancellationException (see above)
+                    onPassBoundary() // no-op in production; test seam for the pass→release window
+                    val exit = drainStateGuard.withLock {
+                        if (rescanRequested) {
+                            // A concurrent trigger arrived mid-pass — drain again,
+                            // keeping ownership of [draining].
+                            rescanRequested = false
+                            false
+                        } else {
+                            // Release ownership ATOMICALLY with the exit decision, so
+                            // no trigger can set a flag we then discard, and no
+                            // post-loop code can clobber a new owner.
+                            draining = false
+                            true
+                        }
+                    }
+                    if (exit) break
+                }
+            } catch (ce: CancellationException) {
+                // Still own [draining] here (never took the atomic-release branch).
                 withContext(NonCancellable) {
                     drainStateGuard.withLock {
                         draining = false
                         rescanRequested = false
                     }
                 }
+                throw ce
             }
         }
     }

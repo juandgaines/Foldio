@@ -78,7 +78,10 @@ class IosBackgroundRefreshSchedulerTest {
     private val submitArgs = mutableListOf<Double?>()
     private var submitReturns = true
 
-    private fun scheduler(foreground: Boolean) = IosBackgroundRefreshScheduler(
+    private fun scheduler(
+        foreground: Boolean,
+        onPassBoundary: suspend () -> Unit = {},
+    ) = IosBackgroundRefreshScheduler(
         dispatchers = dispatchers,
         logger = NoOpFoldioLogger,
         isForeground = { foreground },
@@ -86,6 +89,7 @@ class IosBackgroundRefreshSchedulerTest {
             submitArgs += earliest
             submitReturns
         },
+        onPassBoundary = onPassBoundary,
     )
 
     @Test
@@ -157,9 +161,76 @@ class IosBackgroundRefreshSchedulerTest {
             assertEquals(ROW_BYTES, bandwidthStore.usedToday(), "bandwidth counted once, not doubled")
         }
 
+    @Test
+    fun `lost-wakeup — a trigger landing between the last pass and the release re-drains`() =
+        runTest(dispatcher) {
+            budgetDao.seedPending(FILE_ID, TARGET_VERSION)
+
+            // One-shot: on the FIRST pass boundary (after fileA drained, before the exit
+            // decision releases `draining`), a second SSE lands a NEW PENDING row + trigger.
+            // draining is still true, so it folds in via rescan — the fixed exit decision must
+            // observe that flag atomically and loop again to drain fileB, not strand it.
+            var landed = false
+            var sched: IosBackgroundRefreshScheduler? = null
+            sched = scheduler(
+                foreground = true,
+                onPassBoundary = {
+                    if (!landed) {
+                        landed = true
+                        budgetDao.seedPending(FILE_B, TARGET_VERSION_B)
+                        sched!!.enqueueRefresh(FILE_B)
+                    }
+                },
+            )
+
+            sched.enqueueRefresh(FILE_ID)
+            advanceUntilIdle()
+
+            assertEquals(
+                listOf(FILE_ID to TARGET_VERSION, FILE_B to TARGET_VERSION_B),
+                repo.refreshCalls,
+                "the row inserted in the pass→release window must still be drained",
+            )
+            assertEquals(RefreshBudgetStatus.DONE.name, budgetDao.rows[FILE_B]?.status)
+        }
+
+    @Test
+    fun `double-start — a trigger racing the pass to release boundary folds in without a 2nd loop`() =
+        runTest(dispatcher) {
+            downloadDao.rows[FILE_ID] = urlQueuedRow(FILE_ID, TARGET_VERSION).copy(sizeBytes = ROW_BYTES)
+            budgetDao.seedPending(FILE_ID, TARGET_VERSION)
+
+            // Hold the drain at the pass→release boundary (fileA already drained + marked DONE,
+            // `draining` still true) so a second trigger provably races the teardown.
+            val boundaryGate = CompletableDeferred<Unit>()
+            var gated = false
+            val sched = scheduler(
+                foreground = true,
+                onPassBoundary = { if (!gated) { gated = true; boundaryGate.await() } },
+            )
+
+            sched.enqueueRefresh(FILE_ID)
+            assertEquals(1, repo.refreshCalls.size, "first drain refreshed the row once")
+
+            // Trigger 2 races the boundary while `draining` is still true → must fold in, NOT
+            // start a second concurrent loop over the same row.
+            sched.enqueueRefresh(FILE_ID)
+            assertEquals(1, repo.refreshCalls.size, "boundary-racing trigger must not start a 2nd loop")
+
+            boundaryGate.complete(Unit)
+            advanceUntilIdle()
+
+            // The coalesced re-scan finds the row already DONE → no re-refresh, bandwidth once.
+            assertEquals(1, repo.refreshCalls.size, "row drained exactly once across both triggers")
+            assertEquals(ROW_BYTES, bandwidthStore.usedToday(), "bandwidth counted once, not doubled")
+            assertEquals(RefreshBudgetStatus.DONE.name, budgetDao.rows[FILE_ID]?.status)
+        }
+
     private companion object {
         const val FILE_ID = "file-abc"
         const val TARGET_VERSION = "v-2"
+        const val FILE_B = "file-def"
+        const val TARGET_VERSION_B = "v-9"
         const val ROW_BYTES = 4_096L
     }
 }
