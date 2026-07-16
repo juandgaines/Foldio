@@ -3,6 +3,7 @@ package com.plcoding.foldio.externaledit.data
 import com.plcoding.foldio.core.database.DownloadDao
 import com.plcoding.foldio.core.database.ExportJobDao
 import com.plcoding.foldio.core.database.ExportJobEntity
+import com.plcoding.foldio.core.data.IosAppDirectories
 import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
 import com.plcoding.foldio.core.domain.crypto.DecryptionException
 import com.plcoding.foldio.core.domain.crypto.FileDecryptor
@@ -11,6 +12,7 @@ import com.plcoding.foldio.core.domain.crypto.MasterKeyStore
 import com.plcoding.foldio.core.domain.util.Result as DomainResult
 import com.plcoding.foldio.core.logging.FoldioLogger
 import com.plcoding.foldio.downloads.data.DownloadApiService
+import com.plcoding.foldio.downloads.data.IosFileDownloadCacheStore
 import com.plcoding.foldio.downloads.domain.DownloadCacheStore
 import com.plcoding.foldio.downloads.domain.DownloadState
 import com.plcoding.foldio.externaledit.domain.ExportJobState
@@ -25,12 +27,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import platform.Foundation.NSApplicationSupportDirectory
-import platform.Foundation.NSDocumentDirectory
 import platform.Foundation.NSFileManager
-import platform.Foundation.NSSearchPathDirectory
 import platform.Foundation.NSURL
-import platform.Foundation.NSUserDomainMask
 import platform.Foundation.NSUUID
 import platform.posix.FILE
 import platform.posix.SEEK_END
@@ -414,7 +412,6 @@ internal class IosExportEngine(
             cacheRow.versionId == versionId &&
             cacheRow.wrappedDek.isNotEmpty()
         ) {
-            // Deterministic cache layout (mirrors IosFileDownloadCacheStore).
             val path = cachePathFor(fileId, versionId)
             if (downloadCacheStore.size(fileId, versionId) != null &&
                 NSFileManager.defaultManager.fileExistsAtPath(path)
@@ -494,38 +491,13 @@ internal class IosExportEngine(
         }
     }
 
-    private fun ensureCipherDir(): String {
-        // ApplicationSupport, NOT Documents — Documents is surfaced to the Files
-        // app by this app's UIFileSharingEnabled, and durable (unlike Caches) so
-        // the ciphertext survives a force-quit between bytes-land and decrypt.
-        val base = directoryPath(NSApplicationSupportDirectory)
-        val dir = "$base/$CIPHER_DIR"
-        val manager = NSFileManager.defaultManager
-        if (!manager.fileExistsAtPath(dir)) {
-            manager.createDirectoryAtPath(dir, withIntermediateDirectories = true, attributes = null, error = null)
-        }
-        // Encrypted temp must not sync to iCloud (it's transient ciphertext).
-        NSURL.fileURLWithPath(dir)
-            .setResourceValue(true, forKey = "NSURLIsExcludedFromBackupKey", error = null)
-        return dir
-    }
+    /** Shared with [IosExportUrlSession] via the single definition — see [IosAppDirectories.exportCipher]. */
+    private fun ensureCipherDir(): String = IosAppDirectories.exportCipher()
 
-    /** Deterministic download-cache path — mirrors IosFileDownloadCacheStore's layout. */
-    private fun cachePathFor(fileId: String, versionId: String): String {
-        val docs = directoryPath(NSDocumentDirectory)
-        return "$docs/$CACHE_DIR/${fileId}_$versionId.bin"
-    }
-
-    private fun directoryPath(directory: NSSearchPathDirectory): String {
-        val url = NSFileManager.defaultManager.URLForDirectory(
-            directory = directory,
-            inDomain = NSUserDomainMask,
-            appropriateForURL = null,
-            create = false,
-            error = null,
-        )?.path
-        return requireNotNull(url) { "iOS directory path unavailable for $directory" }
-    }
+    /** Delegates to the store's SHARED builder — a hand-rolled copy of the layout silently
+     *  missed every cache hit when ADR-036 moved the dir out of Documents. */
+    private fun cachePathFor(fileId: String, versionId: String): String =
+        IosFileDownloadCacheStore.binPathFor(fileId, versionId)
 
     /** Byte length of the file at [path], or null if absent. */
     private fun fileSize(path: String): Long? {
@@ -571,15 +543,6 @@ internal class IosExportEngine(
 
     private companion object {
         const val TAG = "ExportEngine"
-
-        // Encrypted-temp dir under ApplicationSupport: not surfaced by the app's
-        // file sharing (unlike Documents) and durable (unlike Caches) so a
-        // force-quit between bytes-land and decrypt can't lose the ciphertext
-        // (feedback_persistent_temp_store_for_workers).
-        const val CIPHER_DIR = "export_cipher"
-
-        // Persistent download cache dir — mirrors IosFileDownloadCacheStore.
-        const val CACHE_DIR = "download_cipher_cache"
 
         // Cache-stage file-copy window. Bounds the cache-hit staging to one
         // window in RAM (the decrypt loop has its own per-wire-chunk bound).

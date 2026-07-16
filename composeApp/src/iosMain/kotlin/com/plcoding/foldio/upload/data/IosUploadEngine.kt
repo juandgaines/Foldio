@@ -326,7 +326,7 @@ internal class IosUploadEngine(
             return false
         }
         val checksum = sha256Hex(bytes)
-        // Write the slice to its own backup-excluded file under NSDocumentDirectory (reuses
+        // Write the slice to its own backup-excluded file under Application Support (reuses
         // IosFileTempCipherStore's persistence) so the daemon can point a fromFile task at it.
         val scratchHandle = tempCipherStore.allocate(scratchName(uploadId, index))
         tempCipherStore.append(scratchHandle, bytes)

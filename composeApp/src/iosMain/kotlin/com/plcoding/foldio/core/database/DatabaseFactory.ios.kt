@@ -4,12 +4,8 @@ package com.plcoding.foldio.core.database
 
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import com.plcoding.foldio.core.data.IosAppDirectories
 import kotlinx.cinterop.ExperimentalForeignApi
-import platform.Foundation.NSDocumentDirectory
-import platform.Foundation.NSFileManager
-import platform.Foundation.NSURL
-import platform.Foundation.NSURLIsExcludedFromBackupKey
-import platform.Foundation.NSUserDomainMask
 
 /**
  * iOS Room database factory (Desquared primary path, Step 2.6e).
@@ -27,39 +23,20 @@ actual class DatabaseFactory(
     private val passphraseProvider: DatabasePassphraseProvider,
 ) {
     actual fun create(): RoomDatabase.Builder<FoldioDatabase> {
-        val dbFilePath = documentDirectory() + "/$DB_NAME"
+        // ADR-036: Application Support, not Documents — Documents is surfaced to Files by
+        // this app's UIFileSharingEnabled, where a user tidying up could delete foldio.db
+        // out from under a running BGTask.
+        val dbFilePath = IosAppDirectories.appSupport() + "/$DB_NAME"
         val passphrase = passphraseProvider.getPassphrase()
-        val builder = Room.databaseBuilder<FoldioDatabase>(
+        return Room.databaseBuilder<FoldioDatabase>(
             name = dbFilePath,
         ).setDriver(SqlCipherNativeDriver(passphrase = passphrase))
-        // ADR-026 §8 / Phase K — defense-in-depth: exclude the SQLCipher DB
-        // file from iCloud + device-transfer backups. The passphrase
-        // ciphertext file is already excluded by [DatabasePassphraseProvider]
-        // (Keychain doesn't sync by default, so a restored DB would be
-        // undecryptable anyway); excluding the DB itself prevents the
-        // wrapped-DEK entries from ever leaving the device boundary.
-        // Best-effort — the call is no-op if the DB file doesn't yet exist
-        // (Room will create it on first open), in which case the next
-        // launch will re-apply.
-        excludeFromBackup(dbFilePath)
-        return builder
-    }
-
-    private fun excludeFromBackup(path: String) {
-        val url = NSURL.fileURLWithPath(path)
-        url.setResourceValue(true, forKey = NSURLIsExcludedFromBackupKey, error = null)
-    }
-
-    private fun documentDirectory(): String {
-        val documentDirectory = NSFileManager.defaultManager.URLForDirectory(
-            directory = NSDocumentDirectory,
-            inDomain = NSUserDomainMask,
-            appropriateForURL = null,
-            create = false,
-            error = null
-        )?.path
-
-        return requireNotNull(documentDirectory)
+        // Backup exclusion is applied to the PARENT DIRECTORY by [IosAppDirectories], not
+        // here. Marking the file alone (the pre-ADR-036 shape) left `-wal`/`-shm` backed up:
+        // SQLite warns "if a database file is separated from its WAL file, then transactions
+        // that were previously committed to the database might be lost, or the database file
+        // might become corrupted" — a restored device got an orphan WAL. Marking the
+        // directory covers all three atomically and doesn't race SQLite's WAL creation.
     }
 
     companion object {

@@ -1,5 +1,6 @@
 package com.plcoding.foldio.externaledit.data
 
+import com.plcoding.foldio.core.data.IosAppDirectories
 import com.plcoding.foldio.core.data.transfer.IosTransferSession
 import com.plcoding.foldio.core.logging.FoldioLogger
 import kotlinx.cinterop.ExperimentalForeignApi
@@ -140,28 +141,20 @@ internal class IosExportUrlSession(
             completionStash.finishEvents()
         }
 
-        /** Move the URLSession temp into `ApplicationSupport/export_cipher/<uuid>.bin`. Sync. */
+        /**
+         * Move the URLSession temp into the export ciphertext dir. Sync.
+         *
+         * Resolves via [IosAppDirectories.exportCipher] — the SAME definition `IosExportEngine`
+         * uses. This previously hand-rolled `URLForDirectory(NSApplicationSupportDirectory)` +
+         * `/export_cipher` under a comment claiming it matched the engine; once ADR-036 scoped the
+         * App Support root by bundle id, that produced a silent *sibling* directory. Backup
+         * exclusion comes from the marked dir, so there's no per-file mark to lose either.
+         */
         private fun moveTempToCipherDir(tempUrl: NSURL): String? {
             val manager = NSFileManager.defaultManager
-            // ApplicationSupport, not Documents — the latter is surfaced to Files
-            // by UIFileSharingEnabled. Must match IosExportEngine.CIPHER_DIR.
-            val base = manager.URLForDirectory(
-                directory = platform.Foundation.NSApplicationSupportDirectory,
-                inDomain = platform.Foundation.NSUserDomainMask,
-                appropriateForURL = null,
-                create = true,
-                error = null,
-            )?.path ?: return null
-            val dir = "$base/export_cipher"
-            if (!manager.fileExistsAtPath(dir)) {
-                manager.createDirectoryAtPath(dir, withIntermediateDirectories = true, attributes = null, error = null)
-            }
-            val dest = "$dir/${NSUUID().UUIDString()}.bin"
-            val destUrl = NSURL.fileURLWithPath(dest)
-            val moved = manager.moveItemAtURL(tempUrl, destUrl, error = null)
-            if (!moved) return null
-            destUrl.setResourceValue(true, forKey = "NSURLIsExcludedFromBackupKey", error = null)
-            return dest
+            val dest = "${IosAppDirectories.exportCipher()}/${NSUUID().UUIDString()}.bin"
+            val moved = manager.moveItemAtURL(tempUrl, NSURL.fileURLWithPath(dest), error = null)
+            return if (moved) dest else null
         }
     }
 
