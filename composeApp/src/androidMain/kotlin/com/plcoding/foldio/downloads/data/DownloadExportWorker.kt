@@ -596,8 +596,9 @@ internal class DownloadExportWorker(
 
         // Temp cipher staging dir — filesDir (persistent), NOT cacheDir, so the
         // OS can't reclaim it mid-fetch. Each export uses a fresh <uuid>.bin
-        // deleted in doWork's finally.
-        private const val TEMP_DIR_NAME = "export_cipher"
+        // deleted in doWork's finally. That finally can't survive hard process
+        // death, so ExportCipherSweeper reaps what's orphaned.
+        private const val TEMP_DIR_NAME = AndroidExportCipherStore.DIR_NAME
 
         private const val CACHE_DIR_NAME = AndroidFileDownloadCacheStore.DIR_NAME
 

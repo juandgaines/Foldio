@@ -17,13 +17,9 @@ import kotlinx.coroutines.withContext
  * segments per [DeviceStorageReport]'s computation rules.
  *
  * `foldioCacheBytes` mirrors [com.plcoding.foldio.settings.domain.CacheManager]:
- * the provider measures the exact same three clear-cache dirs, so after a Clear
- * cache the "Foldio cache" segment drops to ~0.
- *
- * // Unit 5: keep DeviceStorageProvider's appCacheBytes dirs in sync with
- * //         CacheManager.clearCache() — both must sum {decrypt_cache,
- * //         edit_envelope_cache, edit_temp} or the bar won't drop to ~0 after a
- * //         clear. edit_temp is added to clearCache() in Unit 5.
+ * the provider measures the same clear-cache dirs, so after a Clear cache the
+ * "Foldio cache" segment drops to ~0. Keep the two sets in sync — a dir summed
+ * here but not cleared (or vice versa) leaves the bar stuck above 0.
  */
 internal class DeviceStorageRepositoryImpl(
     private val provider: DeviceStorageProvider,

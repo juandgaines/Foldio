@@ -54,9 +54,11 @@ import com.plcoding.foldio.externaledit.domain.EditEnvelopeCacheStore
 import com.plcoding.foldio.core.domain.BackgroundExportScheduler
 import com.plcoding.foldio.externaledit.data.IosBackgroundExportScheduler
 import com.plcoding.foldio.externaledit.data.IosDownloadsFolderWriter
+import com.plcoding.foldio.externaledit.data.IosExportCipherStore
 import com.plcoding.foldio.externaledit.data.IosExportEngine
 import com.plcoding.foldio.externaledit.data.IosExportNotifier
 import com.plcoding.foldio.externaledit.data.IosExportUrlSession
+import com.plcoding.foldio.externaledit.domain.ExportCipherStore
 import com.plcoding.foldio.externaledit.domain.ExternalEditor
 import com.plcoding.foldio.externaledit.domain.IosExternalEditor
 import com.plcoding.foldio.auth.data.token.TokenRefresher
@@ -195,6 +197,9 @@ actual val platformModule: Module = module {
             // caches.
             editEnvelopeCacheStore = get(),
             editEnvelopeDao = get(),
+            // Reaps orphaned export staging ciphertext. Same sweeper the boot
+            // sweep uses, so Clear cache inherits its live-export guards.
+            exportCipherSweeper = get(),
             dispatchers = get(),
         )
     }
@@ -304,6 +309,11 @@ actual val platformModule: Module = module {
     // NSCachesDirectory/edit_envelope_cache (NOT AppSupport —
     // warm-cache bytes are re-derivable and SHOULD be OS-reclaimable).
     single<EditEnvelopeCacheStore> { IosEditEnvelopeCacheStore(get()) }
+
+    // Reap-side view of ApplicationSupport/export_cipher for ExportCipherSweeper.
+    // Bound platform-side because the staging dir is a platform concept; the
+    // writer (IosExportEngine) still owns allocation + happy-path deletion.
+    single<ExportCipherStore> { IosExportCipherStore(dispatchers = get()) }
 
     // ADR-026 §7 — daily BGAppRefreshTask submission. createdAtStart so the
     // BGAppRefreshTaskRequest is enqueued at app launch; the Swift side in
