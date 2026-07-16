@@ -73,6 +73,8 @@ fun FoldioRenameDialog(
                     text = title,
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onSurface,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth(),
                 )
                 VerticalSpacer(height = 12.dp)
 

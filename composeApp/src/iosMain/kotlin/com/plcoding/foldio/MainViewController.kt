@@ -1,16 +1,14 @@
 package com.plcoding.foldio
 
 import androidx.compose.ui.window.ComposeUIViewController
-import com.plcoding.foldio.core.di.initKoin
-import kotlin.experimental.ExperimentalNativeApi
-import kotlin.native.Platform
 
-@OptIn(ExperimentalNativeApi::class)
 fun MainViewController() = ComposeUIViewController(
     configure = {
-        initKoin(
-            isDebug = Platform.isDebugBinary,
-        )
+        // Idempotent — on a normal foreground launch the AppDelegate's
+        // `didFinishLaunchingWithOptions` has usually already started Koin; on a scene recreate /
+        // hot reload this is a guarded no-op. See [startKoinIfNeeded] for why the AppDelegate is the
+        // load-bearing call (background relaunch delivers no scene).
+        startKoinIfNeeded()
     }
 ) {
     App()

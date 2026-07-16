@@ -1,5 +1,6 @@
 package com.plcoding.foldio.downloads.data
 
+import com.plcoding.foldio.core.data.lifecycle.AppLifecycleObserver
 import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
 import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.Result as DomainResult
@@ -8,25 +9,14 @@ import com.plcoding.foldio.core.database.DownloadDao
 import com.plcoding.foldio.core.database.RefreshBudgetDao
 import com.plcoding.foldio.downloads.domain.BackgroundRefreshScheduler
 import com.plcoding.foldio.downloads.domain.DownloadRepository
-import kotlinx.cinterop.BetaInteropApi
-import kotlinx.cinterop.ExperimentalForeignApi
-import kotlinx.cinterop.ObjCObjectVar
-import kotlinx.cinterop.alloc
-import kotlinx.cinterop.memScoped
-import kotlinx.cinterop.ptr
-import kotlinx.cinterop.value
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
-import platform.BackgroundTasks.BGProcessingTaskRequest
-import platform.BackgroundTasks.BGTaskScheduler
-import platform.Foundation.NSDate
-import platform.Foundation.NSError
-import platform.Foundation.dateWithTimeIntervalSinceNow
 import kotlin.time.Clock
 
 /**
@@ -58,7 +48,7 @@ import kotlin.time.Clock
  * vs `download-$fileId-$versionId` unique-work-key separation). This identifier
  * MUST also be declared in `iosApp/iosApp/Info.plist`'s
  * `BGTaskSchedulerPermittedIdentifiers` AND registered in `iOSApp.swift`, or
- * `submitTaskRequest` fails silently.
+ * [BgRefreshTaskSubmitter.submit] fails silently.
  *
  * ## Single shared identifier per task type
  *
@@ -67,11 +57,56 @@ import kotlin.time.Clock
  * the canonical per-file queue and the BGTask is just a "wake me when there's
  * work" signal. [enqueueRefresh]'s `fileId` is meaningful only in the foreground
  * fallback drain — the granted-BG handler reads the table itself.
+ *
+ * ## Foreground refresh routes immediately (issue #199 follow-up)
+ *
+ * When an SSE `ITEM_UPDATED` for a pinned file arrives while the app is OPEN, we
+ * refresh NOW over the same URLSession transport the foreground Download uses —
+ * we do NOT defer to a background window. [enqueueRefresh] routes by the injected
+ * [AppLifecycleObserver]:
+ *
+ *  - foreground → latch the reactive [refreshTrigger] so the drain runs now over
+ *    URLSession;
+ *  - background → submit the silent BGProcessingTask via [submitter], with the
+ *    existing reject-fallback drain (latch [refreshTrigger]) if the OS refuses.
+ *
+ * The two paths are MUTUALLY EXCLUSIVE by construction: a foreground call never
+ * submits a BGTask, so a single enqueue can never both drain AND run a BGTask for
+ * the same row — which would double-count [RefreshBandwidthStore.add] against the
+ * 500 MB/day cap. This matches Android, where the WorkManager `OneTimeWorkRequest`
+ * runs promptly whether foreground or background.
+ *
+ * The foreground check reads [AppLifecycleObserver.isInForeground] via `.first()`.
+ * That flow is a cold `callbackFlow` that reads `UIApplication.applicationState`
+ * fresh at each subscription, so `.first()` is a genuine point-in-time foreground
+ * read (no staleness window) — the same abstraction the SSE gate and the other
+ * background schedulers already consume, injected rather than a direct
+ * `UIApplication` call so the routing stays unit-testable.
+ *
+ * ## Reactive drain — one conflated channel, one long-lived collector
+ *
+ * A single collector launched on the injected application scope consumes a
+ * [Channel.CONFLATED] `refreshTrigger`: `for (trigger in refreshTrigger) {
+ * drainAllPending() }`. This replaces the old imperative `while(true)` + `Mutex` +
+ * `draining`/`rescanRequested` single-flight machinery:
+ *
+ *  - ONE collector means the drain is never run concurrently with itself, so the
+ *    same PENDING row can never be processed (and its bytes tallied) twice — the
+ *    invariant the old `Mutex`/`draining` flag enforced by hand.
+ *  - Conflation coalesces a burst of triggers into at most one buffered wake, and
+ *    a trigger that arrives WHILE a drain is in flight re-latches the channel so
+ *    the collector loops once more and re-snapshots `pending()` — picking up rows
+ *    inserted during the previous pass (`DownloadsAligner` upserts PENDING before
+ *    calling `enqueueRefresh`). This is what the old `rescanRequested` flag did.
+ *  - A row marked DONE in one pass drops out of the next pass's `pending()`
+ *    snapshot, so the re-latch never re-processes an already-drained row.
  */
-@OptIn(ExperimentalForeignApi::class, BetaInteropApi::class)
 internal class IosBackgroundRefreshScheduler(
     private val dispatchers: DispatcherProvider,
     private val logger: FoldioLogger,
+    private val appLifecycleObserver: AppLifecycleObserver,
+    private val submitter: BgRefreshTaskSubmitter,
+    applicationScope: CoroutineScope,
 ) : BackgroundRefreshScheduler, KoinComponent {
 
     // Lazy-injected to avoid any Scheduler ⇄ Repository/aligner constructor cycle.
@@ -80,19 +115,51 @@ internal class IosBackgroundRefreshScheduler(
     private val downloadDao: DownloadDao by inject()
     private val bandwidthStore: RefreshBandwidthStore by inject()
 
-    // Process-wide scope for the foreground-fallback drain. Survives ViewModel
-    // clears. SupervisorJob so one failed refresh doesn't tear down siblings.
-    private val fallbackScope = CoroutineScope(SupervisorJob() + dispatchers.io)
+    // CONFLATED: a burst of foreground SSE triggers collapses to one wake, and a
+    // trigger landing mid-drain re-latches so the collector re-snapshots pending()
+    // once more (replaces the old rescanRequested flag). trySend never suspends.
+    private val refreshTrigger = Channel<Unit>(Channel.CONFLATED)
+
+    init {
+        // ONE long-lived collector on the process-lifetime application scope. Because
+        // there is exactly one, the drain is never concurrent with itself, so no row
+        // is ever processed twice (the guarantee the old Mutex/draining flag hand-rolled).
+        applicationScope.launch(dispatchers.io) {
+            for (trigger in refreshTrigger) {
+                // drainAllPending already swallows per-row / snapshot failures, but guard
+                // the collector itself: an unexpected escape must not kill the sole
+                // long-lived drain loop for the rest of the process lifetime.
+                try {
+                    drainAllPending()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Throwable) {
+                    logger.warn(tag = TAG, message = "refresh drain pass threw — collector continues", throwable = e)
+                }
+            }
+        }
+    }
 
     override suspend fun enqueueRefresh(fileId: String) = withContext(dispatchers.io) {
-        val submitted = submitRequest()
-        if (!submitted) {
-            // BGTaskScheduler rejected the submission (typical on the iOS
-            // simulator where BGProcessingTask is unsupported, or on a device
-            // with Background App Refresh disabled). Without this fallback the
-            // PENDING refresh_budget row never drains. Mirrors the download
-            // scheduler's foreground fallback.
-            launchForegroundDrain()
+        // `.first()` on the cold callbackFlow reads UIApplication.applicationState
+        // fresh — a true point-in-time foreground read.
+        if (appLifecycleObserver.isInForeground.first()) {
+            // App is OPEN → refresh immediately over URLSession, the same as a
+            // foreground Download. No BGTask (a BGTask that also drains would
+            // double-count bandwidth against the daily cap).
+            refreshTrigger.trySend(Unit)
+            Unit
+        } else {
+            val submitted = submitter.submit(null)
+            if (!submitted) {
+                // BGTaskScheduler rejected the submission (typical on the iOS
+                // simulator where BGProcessingTask is unsupported, or on a device
+                // with Background App Refresh disabled). Without this fallback the
+                // PENDING refresh_budget row never drains. Mirrors the download
+                // scheduler's foreground fallback.
+                refreshTrigger.trySend(Unit)
+            }
+            Unit
         }
     }
 
@@ -107,94 +174,46 @@ internal class IosBackgroundRefreshScheduler(
         // Idempotent: iOS dedups by identifier, so a re-submit just updates
         // earliestBeginDate. No foreground fallback here — schedulePeriodic only
         // registers the cadence; the foreground fallback belongs to enqueueRefresh.
-        submitRequest(earliestBeginInSeconds = PERIODIC_INTERVAL_SECONDS)
+        submitter.submit(PERIODIC_INTERVAL_SECONDS)
         Unit
     }
 
     override suspend fun cancelAll() = withContext(dispatchers.io) {
-        cancelRequest()
+        submitter.cancel()
     }
 
-    /**
-     * Returns `true` when the BGTask request was scheduled, `false` when iOS
-     * rejected the submission (caller falls back to a foreground drain).
-     *
-     * [earliestBeginInSeconds] (when non-null) sets `earliestBeginDate` — the
-     * FLOOR before iOS may run the task. `null` (the [enqueueRefresh] reactive
-     * path) means "as soon as the OS is willing".
-     */
-    private fun submitRequest(earliestBeginInSeconds: Double? = null): Boolean {
-        val request = BGProcessingTaskRequest(identifier = TASK_IDENTIFIER)
-        request.requiresNetworkConnectivity = true
-        request.requiresExternalPower = false
-        if (earliestBeginInSeconds != null) {
-            request.earliestBeginDate = NSDate.dateWithTimeIntervalSinceNow(earliestBeginInSeconds)
+    /** One PENDING-table snapshot + per-row drain pass. Snapshot/row failures are
+     * swallowed (row stays PENDING for the next pass); [CancellationException] is
+     * rethrown so structured cancellation still propagates. */
+    private suspend fun drainAllPending() {
+        val pending = try {
+            refreshBudgetDao.pending()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            logger.warn(tag = TAG, message = "foreground drain snapshot failed", throwable = e)
+            return
         }
-        return memScoped {
-            val errPtr = alloc<ObjCObjectVar<NSError?>>()
-            val ok = BGTaskScheduler.sharedScheduler.submitTaskRequest(request, errPtr.ptr)
-            if (!ok) {
-                val err = errPtr.value
-                logger.warn(
-                    tag = TAG,
-                    message = "submitTaskRequest rejected (code=${err?.code ?: -1}): " +
-                        (err?.localizedDescription ?: "unknown") +
-                        " — falling back to foreground drain",
+        for (row in pending) {
+            try {
+                drainRefreshRow(
+                    fileId = row.fileId,
+                    targetVersionId = row.targetVersionId,
+                    downloadRepository = downloadRepository,
+                    refreshBudgetDao = refreshBudgetDao,
+                    downloadDao = downloadDao,
+                    bandwidthStore = bandwidthStore,
+                    logger = logger,
                 )
-            }
-            ok
-        }
-    }
-
-    /**
-     * Foreground fallback when BGTask is unavailable. Drains EVERY PENDING
-     * `refresh_budget` row in-process via the shared [drainRefreshRow] (which
-     * delegates to the EXISTING [DownloadRepository.refreshDownload] — no master
-     * key, ciphertext at rest, ADR-019/ADR-026 §5). Best-effort, silent — a
-     * transient row stays PENDING for the next pass, a terminal row is marked
-     * DONE so it can't wedge the queue.
-     */
-    private fun launchForegroundDrain() {
-        fallbackScope.launch {
-            val pending = try {
-                refreshBudgetDao.pending()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
-                logger.warn(tag = TAG, message = "foreground fallback snapshot failed", throwable = e)
-                return@launch
+                logger.warn(
+                    tag = TAG,
+                    message = "foreground drain threw — row stays PENDING for next launch",
+                    throwable = e,
+                )
             }
-            for (row in pending) {
-                try {
-                    drainRefreshRow(
-                        fileId = row.fileId,
-                        targetVersionId = row.targetVersionId,
-                        downloadRepository = downloadRepository,
-                        refreshBudgetDao = refreshBudgetDao,
-                        downloadDao = downloadDao,
-                        bandwidthStore = bandwidthStore,
-                        logger = logger,
-                    )
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Throwable) {
-                    logger.warn(
-                        tag = TAG,
-                        message = "foreground fallback drain threw — row stays PENDING for next launch",
-                        throwable = e,
-                    )
-                }
-            }
-        }
-    }
-
-    private fun cancelRequest() {
-        // Synchronous ObjC call — no suspension point, so it cannot throw
-        // CancellationException; only guard against a defensive ObjC throw.
-        try {
-            BGTaskScheduler.sharedScheduler.cancelTaskRequestWithIdentifier(TASK_IDENTIFIER)
-        } catch (e: Throwable) {
-            logger.warn(tag = TAG, message = "cancelTaskRequest threw", throwable = e)
         }
     }
 

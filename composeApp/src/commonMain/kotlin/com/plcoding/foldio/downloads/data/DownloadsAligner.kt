@@ -12,6 +12,7 @@ import com.plcoding.foldio.downloads.domain.OpenEditGuard
 import com.plcoding.foldio.filemanagement.domain.FileRepository
 import com.plcoding.foldio.filemanagement.domain.Item
 import com.plcoding.foldio.sync.domain.SyncPreferences
+import com.plcoding.foldio.upload.domain.PendingUploadQuery
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -54,6 +55,10 @@ internal class DownloadsAligner(
     private val downloadRepository: DownloadRepository,
     private val refreshBudgetDao: RefreshBudgetDao,
     private val openEditGuard: OpenEditGuard,
+    // Issue #1 (offline-edit data-loss) — used to skip a proactive refresh
+    // when the file has an unresolved local edit pending upload (see the
+    // step-4b guard in maybeEnqueueRefresh).
+    private val pendingUploads: PendingUploadQuery,
     private val syncPreferences: SyncPreferences,
     private val scheduler: BackgroundRefreshScheduler,
     private val bandwidthStore: RefreshBandwidthStore,
@@ -196,6 +201,28 @@ internal class DownloadsAligner(
         // 4. Mid-edit guard — never swap bytes under an open external-edit session.
         if (openEditGuard.isOpenForEdit(item.id)) {
             logger.info(TAG, "refresh SKIP (open for edit) fileId=$short")
+            return
+        }
+
+        // 4b. Offline-edit guard (Issue #1 / ADR-026 §6). [openEditGuard] only
+        // covers a file open in the editor RIGHT NOW; the OCC pin is cleared at
+        // edit-close, so a file the user edited offline (save-back enqueued but
+        // not yet uploaded) is no longer "open" yet still has an unresolved
+        // local edit. Refreshing its pin to the server's version here would let
+        // the Slice 3/4 runner swap the persistent bytes to the OTHER device's
+        // version, discarding the local edit before its upload Worker can 409.
+        // Skip while any pending upload (IN_FLIGHT save-back or AWAITING_
+        // CONFLICT_RESOLUTION) exists for the file; the conflict path resolves it.
+        val hasPendingLocalEdit = try {
+            pendingUploads.findByFileId(item.id) != null
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            logger.warn(TAG, "refresh: pending-upload probe threw fileId=$short", e)
+            false
+        }
+        if (hasPendingLocalEdit) {
+            logger.info(TAG, "refresh SKIP (unresolved local edit pending) fileId=$short")
             return
         }
 

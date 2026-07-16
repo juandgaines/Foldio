@@ -199,6 +199,7 @@ class SyncEventDispatcherFullSyncReconcileTest {
             downloadRepository = NoOpDownloadRepository,
             refreshBudgetDao = NoOpRefreshBudgetDao,
             openEditGuard = NoOpOpenEditGuard,
+            pendingUploads = NoOpPendingUploadQuery,
             syncPreferences = FakeSyncPreferences(),
             scheduler = NoOpBackgroundRefreshScheduler,
             bandwidthStore = noOpRefreshBandwidthStore(),

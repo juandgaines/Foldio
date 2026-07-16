@@ -16,6 +16,14 @@ internal interface ExportTransfer {
 
     /** Starts a task previously created by [createDownload]. */
     suspend fun resume(taskId: Long)
+
+    /** OS task ids of every still-in-flight transfer (from `getAllTasksWithCompletionHandler`), so the
+     *  foreground resume scan skips AWAITING_BYTES rows a live task still carries (no restart). */
+    suspend fun activeTaskIds(): Set<Long>
+
+    /** Cancel every in-flight export transfer. Best-effort — invoked when the user cancels the
+     *  progress pill (via [IosExportEngine.cancelAllTransfers]). */
+    suspend fun cancelAll()
 }
 
 /**

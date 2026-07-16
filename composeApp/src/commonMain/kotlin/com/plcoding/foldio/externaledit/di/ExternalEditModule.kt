@@ -5,6 +5,7 @@ import com.plcoding.foldio.core.database.FoldioDatabase
 import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
 import com.plcoding.foldio.externaledit.data.EditEnvelopeAligner
 import com.plcoding.foldio.externaledit.data.EditEnvelopeSweeper
+import com.plcoding.foldio.externaledit.data.ExportCipherSweeper
 import com.plcoding.foldio.externaledit.presentation.ExternalEditErrorSignal
 import org.koin.core.module.Module
 import org.koin.dsl.module
@@ -49,6 +50,22 @@ val externalEditModule: Module = module {
         EditEnvelopeSweeper(
             dao = get(),
             store = get(),
+            applicationScope = get(qualifier = ApplicationScopeQualifier),
+            dispatchers = get<DispatcherProvider>(),
+            logger = get(),
+        )
+    }
+
+    // Cold-start orphan sweep for export_cipher/ (mirrors the EditEnvelopeSweeper
+    // + UploadTempCipherSweeper triggers). createdAtStart so the init-block sweep
+    // fires once at boot on both platforms. Explicit lambda, not singleOf: the
+    // `clock` param has a default and singleOf would ignore it.
+    // AndroidCacheManager / IosCacheManager also resolve this to reap on Clear
+    // cache — no cycle, the sweeper depends only on the DAO + platform store.
+    single(createdAtStart = true) {
+        ExportCipherSweeper(
+            exportJobDao = get(),
+            exportCipherStore = get(),
             applicationScope = get(qualifier = ApplicationScopeQualifier),
             dispatchers = get<DispatcherProvider>(),
             logger = get(),

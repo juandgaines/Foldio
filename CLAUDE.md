@@ -79,7 +79,7 @@ Load the relevant spec document based on the feature being implemented:
 | Conflict Resolution (OCC) | `docs/spec-sections/007-conflict-resolution-spec.md` | Critical |
 | Offline Access | `docs/spec-sections/008-offline-access-spec.md` | Important |
 | Storage Management | `docs/spec-sections/009-storage-management-spec.md` | Medium |
-| Camera Access | `docs/spec-sections/010-camera-access-spec.md` | Medium |
+| ~~Camera Access~~ (DISCARDED — out of product scope) | `docs/spec-sections/010-camera-access-spec.md` (tombstone) | — |
 | User Settings | `docs/spec-sections/011-user-settings-spec.md` | Medium |
 | Device Compatibility | `docs/spec-sections/012-device-compatibility-spec.md` | Important |
 | Performance | `docs/spec-sections/013-performance-spec.md` | Important |

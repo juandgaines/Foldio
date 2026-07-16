@@ -1,5 +1,6 @@
 package com.plcoding.foldio.externaledit.data
 
+import com.plcoding.foldio.core.data.IosAppDirectories
 import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
 import com.plcoding.foldio.core.logging.FoldioLogger
 import kotlinx.cinterop.CPointer
@@ -11,10 +12,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import platform.Foundation.NSDocumentDirectory
 import platform.Foundation.NSFileManager
-import platform.Foundation.NSSearchPathDirectory
-import platform.Foundation.NSUserDomainMask
 import platform.Foundation.NSUUID
 import platform.posix.FILE
 import platform.posix.fclose
@@ -29,7 +27,14 @@ import platform.posix.size_t
  * appears in Files → On My iPhone → Foldio → Downloads (needs `UIFileSharingEnabled`
  * + `LSSupportsOpeningDocumentsInPlace`). iOS analog of Android's DownloadsFolderWriter;
  * holds only finished plaintext (the ciphertext temp lives under ApplicationSupport,
- * not Files-exposed). [writeStreaming] writes chunk-by-chunk to a `.partial` sibling,
+ * not Files-exposed — see `IosExportEngine.ensureCipherDir`). Downloads is the ONLY
+ * Foldio directory left in `Documents` (ADR-036) and is backup-excluded at the
+ * directory level by [IosAppDirectories.downloads]: exports are copies of cloud
+ * objects, and Apple's rule is a must — "any file that can be re-created or
+ * downloaded must be excluded from the backup". Before ADR-036 this store set no
+ * exclusion at all, so plaintext exports were the one thing an E2EE vault backed up
+ * to iCloud while the encrypted DB was excluded. [writeStreaming] writes
+ * chunk-by-chunk to a `.partial` sibling,
  * fsyncs via `fclose`, then atomically renames — bounded RAM + no truncated file on a
  * mid-write crash. A name clash de-duplicates to `name (1).ext`. Never logs plaintext.
  */
@@ -47,7 +52,7 @@ internal class IosDownloadsFolderWriter(
         displayName: String,
         produce: suspend (appender: suspend (buf: ByteArray, len: Int) -> Unit) -> Unit,
     ): String? = withContext(dispatchers.io) {
-        val dir = ensureDownloadsDir()
+        val dir = IosAppDirectories.downloads()
         val safeName = displayName.substringAfterLast('/').ifEmpty { "file" }
         // Name-independent temp; the collision-free final name is chosen under
         // publishLock at rename time so concurrent same-name exports don't race.
@@ -137,38 +142,7 @@ internal class IosDownloadsFolderWriter(
         }
     }
 
-    private fun ensureDownloadsDir(): String {
-        val docs = directoryPath(NSDocumentDirectory)
-        val dir = "$docs/$DIR_NAME"
-        val manager = NSFileManager.defaultManager
-        if (!manager.fileExistsAtPath(dir)) {
-            manager.createDirectoryAtPath(
-                dir,
-                withIntermediateDirectories = true,
-                attributes = null,
-                error = null,
-            )
-        }
-        return dir
-    }
-
-    private fun directoryPath(directory: NSSearchPathDirectory): String {
-        val url = NSFileManager.defaultManager.URLForDirectory(
-            directory = directory,
-            inDomain = NSUserDomainMask,
-            appropriateForURL = null,
-            create = false,
-            error = null,
-        )?.path
-        return requireNotNull(url) { "iOS directory path unavailable for $directory" }
-    }
-
     private companion object {
         const val TAG = "ExportDownloads"
-
-        // Subfolder of the Files-exposed Documents dir → "On My iPhone →
-        // Foldio → Downloads". MUST be a child of Documents (the only dir
-        // UIFileSharingEnabled / LSSupportsOpeningDocumentsInPlace expose).
-        const val DIR_NAME = "Downloads"
     }
 }

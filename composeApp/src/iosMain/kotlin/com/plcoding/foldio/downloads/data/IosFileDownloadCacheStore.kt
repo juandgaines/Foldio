@@ -1,5 +1,6 @@
 package com.plcoding.foldio.downloads.data
 
+import com.plcoding.foldio.core.data.IosAppDirectories
 import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
 import com.plcoding.foldio.downloads.domain.DownloadCacheStore
 import kotlinx.cinterop.ExperimentalForeignApi
@@ -8,11 +9,7 @@ import kotlinx.cinterop.convert
 import kotlinx.cinterop.usePinned
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
-import platform.Foundation.NSDocumentDirectory
 import platform.Foundation.NSFileManager
-import platform.Foundation.NSSearchPathDirectory
-import platform.Foundation.NSURL
-import platform.Foundation.NSUserDomainMask
 import platform.posix.SEEK_END
 import platform.posix.fclose
 import platform.posix.fopen
@@ -31,13 +28,18 @@ import platform.posix.size_t
  *
  * ## Location
  *
- * `NSDocumentDirectory/download_cipher_cache/<fileId>_<versionId>.bin`.
+ * `AppSupport/<bundle-id>/download_cipher_cache/<fileId>_<versionId>.bin`
+ * ([IosAppDirectories.appSupport]).
  *
- * `NSDocumentDirectory` (NOT `NSCachesDirectory`/`NSTemporaryDirectory`)
- * because iOS reclaims caches under storage pressure, which would silently
- * evict an offline file (CLAUDE.md §Offline). Excluded from iCloud backup via
- * `NSURLIsExcludedFromBackupKey`. Same `file://<absolute path>` handle shape as
- * Android so the common repository never branches on platform.
+ * Application Support (NOT `NSCachesDirectory`/`NSTemporaryDirectory`) because iOS
+ * reclaims caches under storage pressure, which would silently evict an offline file
+ * (CLAUDE.md §Offline). A user-pinned file is "actually used" in Apple's documented
+ * Caches→App-Support lifecycle, so this is the sanctioned home; speculative prefetch
+ * would belong in Caches instead (ADR-036). NOT Documents (the pre-ADR-036 home) —
+ * #298's `UIFileSharingEnabled` made that user-browsable and deletable. Backup
+ * exclusion is inherited from the marked parent dir, which also covers the `.part`
+ * and `.resume` siblings. Same `file://<absolute path>` handle shape as Android so
+ * the common repository never branches on platform.
  *
  * Uses POSIX `fopen`/`fread`/`fwrite` for the same reason as the upload-side
  * iOS store: the throwing `NSFileHandle` cinterop bindings are fragile.
@@ -59,7 +61,7 @@ internal class IosFileDownloadCacheStore(
         // COMPLETED → next decrypt-on-access hits an AES-GCM tag mismatch on a
         // file marked "Available offline". Write to a `.tmp` sibling, fsync via
         // fclose, then POSIX-rename — atomic on the same filesystem.
-        val path = pathFor(fileId, versionId)
+        val path = binPathFor(fileId, versionId)
         val tmp = "$path.tmp"
         val manager = NSFileManager.defaultManager
         // Clean any leftover .tmp from a prior crashed write.
@@ -90,15 +92,12 @@ internal class IosFileDownloadCacheStore(
         require(rename(tmp, path) == 0) {
             "atomic rename failed: $tmp → $path"
         }
-        // Exclude from iCloud backup — per-device offline cache, must not sync.
-        NSURL.fileURLWithPath(path)
-            .setResourceValue(true, forKey = "NSURLIsExcludedFromBackupKey", error = null)
         "$SCHEME$path"
     }
 
     override suspend fun read(fileId: String, versionId: String): ByteArray? =
         withContext(dispatchers.io) {
-            val path = pathFor(fileId, versionId)
+            val path = binPathFor(fileId, versionId)
             if (!NSFileManager.defaultManager.fileExistsAtPath(path)) {
                 return@withContext null
             }
@@ -138,7 +137,7 @@ internal class IosFileDownloadCacheStore(
 
     override suspend fun size(fileId: String, versionId: String): Long? =
         withContext(dispatchers.io) {
-            val path = pathFor(fileId, versionId)
+            val path = binPathFor(fileId, versionId)
             if (!NSFileManager.defaultManager.fileExistsAtPath(path)) {
                 return@withContext null
             }
@@ -157,7 +156,11 @@ internal class IosFileDownloadCacheStore(
         // after the Room row is deleted, leaving the two stores inconsistent.
         // Matches AndroidFileDownloadCacheStore.delete.
         withContext(dispatchers.io + NonCancellable) {
-            remove(pathFor(fileId, versionId))
+            remove(binPathFor(fileId, versionId))
+            // PR2b CRIT-001: cancel/evict (commonMain cancelDownload / evictDownload both call this)
+            // must also drop any orphaned URLSession resume-data blob, else a later download of the
+            // same fileId could resume stale/corrupt bytes and mark COMPLETED — silent corruption.
+            remove(resumeDataPathFor(fileId))
             Unit
         }
 
@@ -173,25 +176,11 @@ internal class IosFileDownloadCacheStore(
         versionId: String,
         bytes: ByteArray,
     ): Unit = withContext(dispatchers.io) {
+        // partPathFor -> ensureDir() creates + marks the parent before any bytes land, so
+        // the `.part` is backup-excluded by inheritance from its first byte (ADR-028).
         val partPath = partPathFor(fileId, versionId)
-        // First allocate: ensure the directory exists and the partial is
-        // excluded from iCloud backup before any bytes land. A mid-download
-        // partial must not sync (ADR-028) — same call `write` makes on the
-        // final `.bin`. fopen("ab") creates the file on first append.
-        val firstAllocate = !NSFileManager.defaultManager.fileExistsAtPath(partPath)
-        if (firstAllocate) {
-            ensureDir()
-        }
         val file = fopen(partPath, "ab")
             ?: error("Could not open partial for append: $partPath")
-        if (firstAllocate) {
-            // fopen("ab") just created the `.part` — mark it backup-excluded
-            // NOW, before any bytes, so a short-write-then-retry can't leave a
-            // backup-eligible partial on disk (ADR-028; the retry would see
-            // fileExistsAtPath == true and skip this otherwise).
-            NSURL.fileURLWithPath(partPath)
-                .setResourceValue(true, forKey = "NSURLIsExcludedFromBackupKey", error = null)
-        }
         try {
             if (bytes.isNotEmpty()) {
                 bytes.usePinned { pinned ->
@@ -229,7 +218,7 @@ internal class IosFileDownloadCacheStore(
     override suspend fun promotePartial(fileId: String, versionId: String): String =
         withContext(dispatchers.io) {
             val partPath = partPathFor(fileId, versionId)
-            val binPath = pathFor(fileId, versionId)
+            val binPath = binPathFor(fileId, versionId)
             // Atomic publish: POSIX rename overwrites any existing `.bin` on the
             // same filesystem, so a re-download replaces the prior cache without
             // a transient missing-file window.
@@ -247,42 +236,28 @@ internal class IosFileDownloadCacheStore(
             Unit
         }
 
-    private fun partPathFor(fileId: String, versionId: String): String =
-        "${pathFor(fileId, versionId)}.part"
-
-    private fun pathFor(fileId: String, versionId: String): String {
-        val dir = ensureDir()
-        return "$dir/${fileId}_$versionId.bin"
-    }
-
-    private fun ensureDir(): String {
-        val docs = directoryPath(NSDocumentDirectory)
-        val dir = "$docs/$DIR_NAME"
-        val manager = NSFileManager.defaultManager
-        if (!manager.fileExistsAtPath(dir)) {
-            manager.createDirectoryAtPath(
-                dir,
-                withIntermediateDirectories = true,
-                attributes = null,
-                error = null,
-            )
-        }
-        return dir
-    }
-
-    private fun directoryPath(directory: NSSearchPathDirectory): String {
-        val url = NSFileManager.defaultManager.URLForDirectory(
-            directory = directory,
-            inDomain = NSUserDomainMask,
-            appropriateForURL = null,
-            create = false,
-            error = null,
-        )?.path
-        return requireNotNull(url) { "iOS directory path unavailable for $directory" }
-    }
-
-    private companion object {
+    companion object {
         const val DIR_NAME = "download_cipher_cache"
         const val SCHEME = "file://"
+
+        // Path builders on the companion (single source of truth) so the IosDownloadUrlSession
+        // delegate lands the finished temp at the exact path promotePartial renames from
+        // (WARN-001: independent path strings drift = lost file).
+        fun binPathFor(fileId: String, versionId: String): String = "${ensureDir()}/${fileId}_$versionId.bin"
+
+        fun partPathFor(fileId: String, versionId: String): String = "${binPathFor(fileId, versionId)}.part"
+
+        /** Persisted URLSession resume-data blob path (keyed by fileId, versionId-independent — a pin
+         *  refresh reuses the fileId). Same durable cache dir; [delete] clears it on cancel/evict. */
+        fun resumeDataPathFor(fileId: String): String = "${ensureDir()}/$fileId.resume"
+
+        private fun ensureDir(): String {
+            val dir = "${IosAppDirectories.appSupport()}/$DIR_NAME"
+            val manager = NSFileManager.defaultManager
+            if (!manager.fileExistsAtPath(dir)) {
+                manager.createDirectoryAtPath(dir, withIntermediateDirectories = true, attributes = null, error = null)
+            }
+            return dir
+        }
     }
 }

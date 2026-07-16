@@ -3,6 +3,7 @@ package com.plcoding.foldio.externaledit.data
 import android.content.Context
 import com.plcoding.foldio.core.logging.FoldioLogger
 import com.plcoding.foldio.externaledit.domain.EditTempCleaner
+import com.plcoding.foldio.upload.domain.BackgroundUploadScheduler
 import java.io.File
 import java.security.SecureRandom
 
@@ -22,6 +23,9 @@ import java.security.SecureRandom
  */
 internal class EditTempStore(
     context: Context,
+    // Issue 1 — consulted by [sweepOrphans] so a pending offline save-back's temp
+    // is never reaped as an orphan (it's a queued local edit, not a leak).
+    private val backgroundUploadScheduler: BackgroundUploadScheduler,
     private val logger: FoldioLogger,
 ) : EditTempCleaner {
 
@@ -71,18 +75,38 @@ internal class EditTempStore(
      * the goal here is just to reclaim leaked plaintext that lingered past the
      * editing session, and a full overwrite of every stale file on a cold start
      * would add boot I/O for no extra real-world protection on flash storage.
+     *
+     * **Durability guard (Issue 1).** A temp whose offline save-back is still
+     * queued is NOT an orphan — it's a pending local edit that must survive
+     * across process death / relaunch until it syncs or its conflict is
+     * resolved, even past [TTL_MILLIS] (an extended offline window). The save-back
+     * is detected via [BackgroundUploadScheduler.hasPendingExternalEditUpload]
+     * keyed on the docId — which IS the file name for edit temps (a UUID,
+     * unchanged by [sanitize]; past-version view temps carry a sanitised `_` and
+     * never have a save-back, so they reap normally).
      */
-    fun sweepOrphans(nowMillis: Long = System.currentTimeMillis()) {
+    suspend fun sweepOrphans(nowMillis: Long = System.currentTimeMillis()) {
         val dir = editTempDir
         val children = dir.listFiles() ?: return
         var swept = 0
+        var preserved = 0
         for (child in children) {
             if (nowMillis - child.lastModified() >= TTL_MILLIS) {
+                if (backgroundUploadScheduler.hasPendingExternalEditUpload(child.name)) {
+                    preserved++
+                    continue
+                }
                 if (runCatching { child.delete() }.getOrDefault(false)) swept++
             }
         }
         if (swept > 0) {
             logger.info(tag = TAG, message = "swept $swept orphaned edit temp(s)")
+        }
+        if (preserved > 0) {
+            logger.info(
+                tag = TAG,
+                message = "preserved $preserved edit temp(s) with a still-queued save-back",
+            )
         }
     }
 

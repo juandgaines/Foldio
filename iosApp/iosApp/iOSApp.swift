@@ -7,12 +7,12 @@ import ComposeApp
  * AppDelegate for UIKit lifecycle hooks SwiftUI's `App` can't express (#298):
  *
  *  - `application(_:handleEventsForBackgroundURLSession:completionHandler:)` —
- *    iOS relaunches the app (possibly into the background) when the #298 export's
- *    background URLSession finishes. We forward to Kotlin
- *    (`IosBackgroundExportBridgeKt.handleEvents`) which eagerly recreates the
- *    same-identifier session (so its delegate is wired before the queued
- *    completion callbacks arrive) and stashes `completionHandler` to call from
- *    `urlSessionDidFinishEventsForBackgroundURLSession`.
+ *    iOS relaunches the app (possibly into the background) when a Foldio background
+ *    URLSession finishes. We forward to Kotlin's identifier-routed bridge
+ *    (`IosBackgroundTransferBridgeKt.handleEvents`) which dispatches by identifier to the
+ *    owning session, eagerly recreates the same-identifier session (so its delegate is
+ *    wired before the queued completion callbacks arrive), and stashes `completionHandler`
+ *    to call from `urlSessionDidFinishEventsForBackgroundURLSession`.
  *  - `UNUserNotificationCenter` delegate set in `didFinishLaunching` so the
  *    export's completion banner can show even while the app is foregrounded.
  */
@@ -22,6 +22,16 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
         _ application: UIApplication,
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
     ) -> Bool {
+        // Start the Koin DI graph on EVERY launch — including a BACKGROUND relaunch, where iOS
+        // wakes the app to deliver background-URLSession completion events and NO SwiftUI scene (hence
+        // no MainViewController) is ever created. Without this, the graph existed only after the user
+        // foregrounded, so handleEventsForBackgroundURLSession below early-returned and the finished
+        // transfer was never promoted/COMPLETED/notified until the next foreground resume scan.
+        // `startKoinIfNeeded` is idempotent (guarded by GlobalContext.getOrNull), so the scene's
+        // configure {} call remains a safe no-op.
+        NSLog("[FoldioBG] AppDelegate didFinishLaunching -> startKoinIfNeeded (state=\(application.applicationState.rawValue))")
+        IosKoinBootstrapKt.startKoinIfNeeded()
+
         // Must be set before launch finishes so foreground banners present.
         UNUserNotificationCenter.current().delegate = self
         return true
@@ -32,13 +42,18 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
         handleEventsForBackgroundURLSession identifier: String,
         completionHandler: @escaping () -> Void
     ) {
-        // Hand the relaunch's background-session events to Kotlin. If the
-        // identifier isn't ours, Kotlin returns false and we must still satisfy
-        // iOS by calling the handler ourselves.
-        let adopted = IosBackgroundExportBridgeKt.handleEvents(
+        // Hand the relaunch's background-session events to Kotlin's identifier-routed
+        // bridge. If the identifier matches no registered session, Kotlin returns false
+        // and we must still satisfy iOS by calling the handler ourselves.
+        NSLog("[FoldioBG] AppDelegate handleEventsForBackgroundURLSession identifier=\(identifier)")
+        // Defensive: guarantee the graph exists before routing (didFinishLaunching normally runs
+        // first, but the ordering guarantee is worth belt-and-suspenders here — it's idempotent).
+        IosKoinBootstrapKt.startKoinIfNeeded()
+        let adopted = IosBackgroundTransferBridgeKt.handleEvents(
             identifier: identifier,
             completionHandler: completionHandler
         )
+        NSLog("[FoldioBG] AppDelegate handleEvents adopted=\(adopted) identifier=\(identifier)")
         if !adopted {
             completionHandler()
         }
@@ -120,6 +135,44 @@ struct iOSApp: App {
             IosDownloadBGTaskHandlerKt.handleDownloadBackgroundTask(task: processingTask)
         }
 
+        // Download progress PILL — BGContinuedProcessingTask (iOS 26+). Unlike the
+        // silent downloadFetch wake above, this one surfaces a Control Center /
+        // Dynamic Island pill while an "Available offline" transfer runs. It is a
+        // progress OBSERVER: the bytes are carried by the background URLSession
+        // (nsurlsessiond); the Kotlin handler only reflects that transfer's live
+        // progress into task.progress + updateTitle. Submitted from the foreground
+        // enqueue path in IosBackgroundDownloadScheduler. Identifier MUST match
+        // Info.plist and IosBackgroundDownloadScheduler.PILL_TASK_IDENTIFIER.
+        BGTaskScheduler.shared.register(
+            forTaskWithIdentifier: "com.plcoding.foldio.downloadPill",
+            using: nil
+        ) { task in
+            guard let continuedTask = task as? BGContinuedProcessingTask else {
+                task.setTaskCompleted(success: false)
+                return
+            }
+            IosDownloadPillBGTaskHandlerKt.handleDownloadPillBackgroundTask(task: continuedTask)
+        }
+
+        // #298 export progress PILL — BGContinuedProcessingTask (iOS 26+). Parity with
+        // the downloadPill above: a Control Center / Dynamic Island pill while a
+        // "Download" (save-to-Files) export transfer runs. Progress OBSERVER only —
+        // the ciphertext bytes are carried by the export background URLSession
+        // (nsurlsessiond); the Kotlin handler only reflects that transfer's live
+        // progress into task.progress + updateTitle. Submitted from the foreground
+        // enqueue path in IosBackgroundExportScheduler. Identifier MUST match
+        // Info.plist and IosBackgroundExportScheduler.PILL_TASK_IDENTIFIER.
+        BGTaskScheduler.shared.register(
+            forTaskWithIdentifier: "com.plcoding.foldio.exportPill",
+            using: nil
+        ) { task in
+            guard let continuedTask = task as? BGContinuedProcessingTask else {
+                task.setTaskCompleted(success: false)
+                return
+            }
+            IosExportPillBGTaskHandlerKt.handleExportPillBackgroundTask(task: continuedTask)
+        }
+
         // Phase J (issue #199) — silent proactive offline-refresh drain
         // BGProcessingTask. Like the downloadFetch drain above, this is a
         // silent BGProcessingTask (no Control Center surface) because
@@ -139,6 +192,23 @@ struct iOSApp: App {
             }
             IosDownloadRefreshBGTaskHandlerKt.handleDownloadRefreshBackgroundTask(task: processingTask)
         }
+
+        // ADR-030 Track B — silent File Provider edit-capture drain
+        // BGProcessingTask. Backstop for "user edited a doc in another app via the
+        // FoldioFileProvider extension and didn't return to Foldio": the OS runs
+        // this to mint the new version from the DIRTY App-Group exchange item. The
+        // foreground didBecomeActive drain (IosEditCaptureReconciler) is primary.
+        // Identifier MUST match Info.plist + EDIT_CAPTURE_TASK_IDENTIFIER.
+        BGTaskScheduler.shared.register(
+            forTaskWithIdentifier: "com.plcoding.foldio.fileProviderCapture",
+            using: nil
+        ) { task in
+            guard let processingTask = task as? BGProcessingTask else {
+                task.setTaskCompleted(success: false)
+                return
+            }
+            IosEditCaptureBGTaskHandlerKt.handleFileProviderCaptureBackgroundTask(task: processingTask)
+        }
     }
 
     var body: some Scene {
@@ -157,12 +227,28 @@ struct iOSApp: App {
                     _ = IOSDeepLinkBridgeKt.handleAuthDeepLink(urlString: url.absoluteString)
                 }
         }
-        // #298 — on returning to the foreground, finish any export the
-        // background relaunch couldn't (decrypt-resume + re-enqueue interrupted
-        // transfers). Cheap no-op when there are no pending export_jobs rows.
+        // On returning to the foreground, finish transfers the background relaunch couldn't:
+        //  - #298 export — decrypt-resume + re-enqueue interrupted transfers.
+        //  - download — resume-from-offset (persisted URLSession resume-data) any transfer a USER
+        //    force-quit killed + start QUEUED orphans; OS suspend/terminate is carried by
+        //    nsurlsessiond + handleEventsForBackgroundURLSession. Cheap no-op when nothing is pending.
         .onChange(of: scenePhase) { newPhase in
             if newPhase == .active {
                 IosBackgroundExportBridgeKt.resumeExports()
+                IosBackgroundDownloadBridgeKt.resumeDownloads()
+                // PR4b — re-enqueue any IN_FLIGHT upload chunk from its durable lastSuccessfulChunk
+                // (refreshes the token first for the background-401 recovery). Cheap no-op when there
+                // are no pending_uploads rows.
+                IosUploadResumeBridgeKt.resumeUploads()
+            } else if newPhase == .background {
+                // INVERSE edge of the .active resume above: the app is confirmed-backgrounding, so post
+                // each active transfer's ongoing notification ONCE. This is the FIRST genuine (alerting)
+                // delivery of the "Uploading… N%" / "Downloading… / Saving for offline access" banner —
+                // per-chunk/progress callbacks don't fire while suspended, so this is the only moment it
+                // both appears on the lock screen AND is actually useful. Gated on .background (not
+                // .inactive) so a transient Control-Centre pulldown / call overlay doesn't fire it.
+                IosBackgroundDownloadBridgeKt.postDownloadOngoingForBackground()
+                IosUploadResumeBridgeKt.postUploadOngoingForBackground()
             }
         }
     }

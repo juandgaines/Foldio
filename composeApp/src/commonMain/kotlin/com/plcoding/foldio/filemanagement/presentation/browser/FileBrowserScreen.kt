@@ -1638,10 +1638,9 @@ private fun FileItemRowWithDrag(
             isOffline = state.isOffline,
             isDownloaded = item.id in state.downloadedFileIds,
         ),
-        // Device feedback: drop the per-row sync badge in the Files browser. We
-        // keep syncStatus so UNAVAILABLE rows still dim; only the badge plate is
-        // suppressed. Home / Recents / Sync keep the badge.
-        showSyncBadge = false,
+        // Per user request: show the per-row sync badge in Files too (pinned /
+        // syncing / offline-unavailable / conflict), matching Home / Recents / Sync.
+        showSyncBadge = true,
         onClick = { onAction(FileBrowserAction.OnItemClick(item)) },
         onOverflowClick = { onAction(FileBrowserAction.OnItemOverflowClick(item)) },
         // UPG-010 BUG FIX: the unified gesture handler on the outer modifier
@@ -1779,8 +1778,8 @@ private fun FileGridContent(
                     isOffline = state.isOffline,
                     isDownloaded = item.id in state.downloadedFileIds,
                 ),
-                // Device feedback: no per-card sync badge in the Files browser.
-                showSyncBadge = false,
+                // Per user request: show the sync badge on Files grid cards too.
+                showSyncBadge = true,
                 onOverflowClick = { onAction(FileBrowserAction.OnItemOverflowClick(item)) },
             )
         }

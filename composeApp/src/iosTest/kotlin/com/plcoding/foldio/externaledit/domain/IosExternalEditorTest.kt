@@ -5,8 +5,10 @@ import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
 import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.Result
 import com.plcoding.foldio.core.logging.FoldioLogger
+import com.plcoding.foldio.conflicts.data.NoOpBackgroundUploadScheduler
 import com.plcoding.foldio.downloads.domain.EnvelopeAndPlaintext
 import com.plcoding.foldio.downloads.domain.FileContentResolver
+import com.plcoding.foldio.externaledit.data.IosEditExchangeStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -44,6 +46,13 @@ class IosExternalEditorTest {
         IosExternalEditor(
             fileContentResolver = resolver,
             backgroundExportScheduler = scheduler,
+            backgroundUploadScheduler = NoOpBackgroundUploadScheduler,
+            // Real store: no App Group in a test host, so isAvailable() is false
+            // and edit() takes the share-sheet fallback — the path under test.
+            editExchangeStore = IosEditExchangeStore(
+                dispatchers = ImmediateDispatchers,
+                logger = NoopLogger,
+            ),
             applicationScope = scope,
             dispatchers = ImmediateDispatchers,
             logger = NoopLogger,

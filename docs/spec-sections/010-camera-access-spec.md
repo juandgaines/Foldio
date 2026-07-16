@@ -1,47 +1,34 @@
-# 10. Camera Access
+# 10. Camera Access — ❌ DISCARDED (out of product scope)
 
-## 10.1 Overview
-
-**Problem statement**
-Redirecting users to the system camera app breaks the upload flow and introduces unnecessary friction at exactly the moment the user is motivated to add content. If the user has to leave Foldio to take a photo, there is a risk they forget to return, save the file in the wrong place, or simply abandon the action.
-
-**Goals**
-- Provide an integrated camera experience for photo and video capture within the app
-- Feed captured files directly into the upload flow without leaving the app
-
-**Out of scope**
-- Advanced camera features (manual ISO, shutter speed, RAW capture)
-- Live video streaming
-- Document scanning (desirable but not required for v1)
+> **Status: DISCARDED (2026-06-19).** In-app camera capture was cut from the product, not
+> merely deferred. There is no camera code in the app and none is planned — uploads come from
+> the photo library / gallery and the device file picker (see spec 003). Users who want to
+> upload a new photo or video capture it with the OS camera app and pick the result through
+> the normal file/gallery picker.
+>
+> This file is retained as a tombstone so the section number is not silently reused and so the
+> decision is discoverable. The original camera requirements are preserved below struck through
+> for historical reference only — **none of them are in scope.**
 
 ---
 
-## 10.2 Behavioral Requirements
+## ~~10.1 Overview~~ *(discarded)*
 
-> **Why this matters:** When a user has to leave the app to take a photo and then navigate back to upload it, there are several steps where they can lose the thread — save the file in the wrong place, forget to return, or simply abandon the action. Keeping capture inside the app removes those gaps.
+~~**Problem statement** — Redirecting users to the system camera app breaks the upload flow and introduces friction.~~
 
-- The camera experience must be fully integrated within the app — the user must not be redirected to the device's system camera app or any third-party camera app
-- The in-app camera must support photo capture
-- The in-app camera must support video recording
-- Captured files must enter the upload flow directly without the user navigating to a file picker
-- If the user denies camera permission, the camera entry point must be disabled and a clear explanation must be shown with guidance to enable it in device settings
+~~**Goals**~~
+- ~~Provide an integrated camera experience for photo and video capture within the app~~
+- ~~Feed captured files directly into the upload flow without leaving the app~~
 
----
+## ~~10.2 Behavioral Requirements~~ *(discarded)*
 
-## 10.3 Acceptance Checklist
+- ~~The camera experience must be fully integrated within the app — no redirect to the system/third-party camera app~~
+- ~~The in-app camera must support photo capture~~
+- ~~The in-app camera must support video recording~~
+- ~~Captured files must enter the upload flow directly without navigating to a file picker~~
+- ~~If camera permission is denied, the entry point must be disabled with guidance to enable it in settings~~
 
-**Integrated camera**
-- [ ] Selecting the camera upload source opens an in-app camera screen — the system camera app does not launch
-- [ ] A photo captured in-app enters the upload flow directly without the user navigating to a file picker
-- [ ] A video recorded in-app enters the upload flow directly without the system camera app being involved at any point
+## ~~10.3 Acceptance Checklist~~ *(discarded)*
 
-**Permission handling**
-- [ ] Denying camera permission disables the camera entry point
-- [ ] A clear explanation is shown alongside a link to grant permission in device settings
-- [ ] Granting camera permission in settings and returning to the app re-enables the camera entry point immediately
-
----
-
----
-
----
+- ~~Integrated camera (in-app capture, direct-to-upload, no system camera launch)~~
+- ~~Permission handling (deny disables entry point; grant re-enables it)~~

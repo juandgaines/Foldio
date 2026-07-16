@@ -1,5 +1,6 @@
 package com.plcoding.foldio.upload.data
 
+import com.plcoding.foldio.core.data.IosAppDirectories
 import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.addressOf
@@ -9,10 +10,6 @@ import kotlinx.coroutines.withContext
 import platform.Foundation.NSDate
 import platform.Foundation.NSFileManager
 import platform.Foundation.NSFileModificationDate
-import platform.Foundation.NSURL
-import platform.Foundation.NSUserDomainMask
-import platform.Foundation.NSDocumentDirectory
-import platform.Foundation.NSSearchPathDirectory
 import platform.Foundation.timeIntervalSince1970
 import platform.posix.SEEK_END
 import platform.posix.SEEK_SET
@@ -33,14 +30,18 @@ import platform.posix.size_t
  *
  * ## Location
  *
- * Under `NSDocumentDirectory/upload_temp_cipher/<uploadId>.bin`.
+ * Under `AppSupport/<bundle-id>/upload_temp_cipher/<uploadId>.bin`
+ * ([IosAppDirectories.appSupport]).
  *
  * NOT `NSCachesDirectory` even though the original [TempCipherStore]
  * KDoc suggested `NSTemporaryDirectory` — iOS can reclaim caches under
  * storage pressure or between launches, which would invalidate mid-flight
- * uploads. `NSDocumentDirectory` is app-private and only our own [delete]
- * (or app uninstall) removes content. Excluded from iCloud backup via the
- * `NSURLIsExcludedFromBackupKey` resource value set in [allocate].
+ * uploads. Application Support is durable AND, unlike Documents, is never
+ * surfaced by `UIFileSharingEnabled` — so only our own [delete] (or app
+ * uninstall) removes content. Documents was the pre-ADR-036 home and was
+ * NOT app-private once #298 turned file sharing on: a user tidying Files
+ * could delete an in-flight upload blob out from under a running BGTask.
+ * iCloud-backup exclusion is inherited from the marked parent directory.
  *
  * Handle format: `file://<absoluteFilePath>` — same as Android so the
  * common [UploadRepositoryImpl] doesn't branch on platform.
@@ -65,10 +66,8 @@ internal class IosFileTempCipherStore(
             manager.removeItemAtPath(path, null)
         }
         manager.createFileAtPath(path, contents = null, attributes = null)
-        // Exclude from iCloud backup — the temp cipher blob is per-device
-        // ephemeral state, must never leave the device.
-        NSURL.fileURLWithPath(path)
-            .setResourceValue(true, forKey = "NSURLIsExcludedFromBackupKey", error = null)
+        // Backup exclusion is inherited from the marked parent dir (ADR-036) — no
+        // per-file mark to lose to an atomic replace.
         "$SCHEME$path"
     }
 
@@ -140,8 +139,7 @@ internal class IosFileTempCipherStore(
     }
 
     override suspend fun listHandles(): List<String> = withContext(dispatchers.io) {
-        val docs = directoryPath(NSDocumentDirectory)
-        val dir = "$docs/$DIR_NAME"
+        val dir = "${IosAppDirectories.appSupport()}/$DIR_NAME"
         val manager = NSFileManager.defaultManager
         if (!manager.fileExistsAtPath(dir)) return@withContext emptyList()
         val names = manager.contentsOfDirectoryAtPath(dir, error = null) ?: return@withContext emptyList()
@@ -159,8 +157,7 @@ internal class IosFileTempCipherStore(
     }
 
     private fun ensureDir(): String {
-        val docs = directoryPath(NSDocumentDirectory)
-        val dir = "$docs/$DIR_NAME"
+        val dir = "${IosAppDirectories.appSupport()}/$DIR_NAME"
         val manager = NSFileManager.defaultManager
         if (!manager.fileExistsAtPath(dir)) {
             manager.createDirectoryAtPath(
@@ -178,17 +175,6 @@ internal class IosFileTempCipherStore(
             "handle does not look like an IosFileTempCipherStore path: $handle"
         }
         return handle.removePrefix(SCHEME)
-    }
-
-    private fun directoryPath(directory: NSSearchPathDirectory): String {
-        val url = NSFileManager.defaultManager.URLForDirectory(
-            directory = directory,
-            inDomain = NSUserDomainMask,
-            appropriateForURL = null,
-            create = false,
-            error = null,
-        )?.path
-        return requireNotNull(url) { "iOS directory path unavailable for $directory" }
     }
 
     private companion object {

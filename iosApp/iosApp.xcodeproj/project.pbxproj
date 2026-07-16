@@ -7,10 +7,48 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		25FB210B2FE44F1B00E12BCC /* UniformTypeIdentifiers.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 25FB210A2FE44F1B00E12BCC /* UniformTypeIdentifiers.framework */; };
+		25FB21232FE44F1C00E12BCC /* FoldioFileProviderUI.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 25FB21192FE44F1C00E12BCC /* FoldioFileProviderUI.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		25FB21262FE44F1C00E12BCC /* FoldioFileProvider.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 25FB21092FE44F1B00E12BCC /* FoldioFileProvider.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		93D4657466180292FA1FACF9 /* Pods_iosApp.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = B70233AA33C706E73029A596 /* Pods_iosApp.framework */; };
 /* End PBXBuildFile section */
 
+/* Begin PBXContainerItemProxy section */
+		25FB21212FE44F1C00E12BCC /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 186B0FCEE5340FF8DCFE79AA /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 25FB21182FE44F1C00E12BCC;
+			remoteInfo = FoldioFileProviderUI;
+		};
+		25FB21242FE44F1C00E12BCC /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 186B0FCEE5340FF8DCFE79AA /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 25FB21082FE44F1B00E12BCC;
+			remoteInfo = FoldioFileProvider;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		25FB21272FE44F1C00E12BCC /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				25FB21262FE44F1C00E12BCC /* FoldioFileProvider.appex in Embed Foundation Extensions */,
+				25FB21232FE44F1C00E12BCC /* FoldioFileProviderUI.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
 /* Begin PBXFileReference section */
+		25FB21092FE44F1B00E12BCC /* FoldioFileProvider.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = FoldioFileProvider.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		25FB210A2FE44F1B00E12BCC /* UniformTypeIdentifiers.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = UniformTypeIdentifiers.framework; path = System/Library/Frameworks/UniformTypeIdentifiers.framework; sourceTree = SDKROOT; };
+		25FB21192FE44F1C00E12BCC /* FoldioFileProviderUI.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = FoldioFileProviderUI.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		38FF796FE5BE909CFBDEB92A /* Foldio.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Foldio.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		9051136327D2A6B62265E925 /* Pods-iosApp.debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-iosApp.debug.xcconfig"; path = "Target Support Files/Pods-iosApp/Pods-iosApp.debug.xcconfig"; sourceTree = "<group>"; };
 		B70233AA33C706E73029A596 /* Pods_iosApp.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = Pods_iosApp.framework; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -18,6 +56,20 @@
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
+		25FB212D2FE44F1C00E12BCC /* Exceptions for "FoldioFileProviderUI" folder in "FoldioFileProviderUI" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				Info.plist,
+			);
+			target = 25FB21182FE44F1C00E12BCC /* FoldioFileProviderUI */;
+		};
+		25FB212F2FE44F1C00E12BCC /* Exceptions for "FoldioFileProvider" folder in "FoldioFileProvider" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				Info.plist,
+			);
+			target = 25FB21082FE44F1B00E12BCC /* FoldioFileProvider */;
+		};
 		E9E708E5D242DA0098F29051 /* Exceptions for "iosApp" folder in "iosApp" target */ = {
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
@@ -28,6 +80,22 @@
 /* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
+		25FB210C2FE44F1B00E12BCC /* FoldioFileProvider */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				25FB212F2FE44F1C00E12BCC /* Exceptions for "FoldioFileProvider" folder in "FoldioFileProvider" target */,
+			);
+			path = FoldioFileProvider;
+			sourceTree = "<group>";
+		};
+		25FB211A2FE44F1C00E12BCC /* FoldioFileProviderUI */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				25FB212D2FE44F1C00E12BCC /* Exceptions for "FoldioFileProviderUI" folder in "FoldioFileProviderUI" target */,
+			);
+			path = FoldioFileProviderUI;
+			sourceTree = "<group>";
+		};
 		9FABA2E1D2BA8C9C6459D390 /* iosApp */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			exceptions = (
@@ -44,6 +112,21 @@
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
+		25FB21062FE44F1B00E12BCC /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				25FB210B2FE44F1B00E12BCC /* UniformTypeIdentifiers.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		25FB21162FE44F1C00E12BCC /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		AC0E01CE4ED3BC966B9B9834 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
@@ -68,6 +151,7 @@
 			isa = PBXGroup;
 			children = (
 				B70233AA33C706E73029A596 /* Pods_iosApp.framework */,
+				25FB210A2FE44F1B00E12BCC /* UniformTypeIdentifiers.framework */,
 			);
 			name = Frameworks;
 			sourceTree = "<group>";
@@ -76,6 +160,8 @@
 			isa = PBXGroup;
 			children = (
 				38FF796FE5BE909CFBDEB92A /* Foldio.app */,
+				25FB21092FE44F1B00E12BCC /* FoldioFileProvider.appex */,
+				25FB21192FE44F1C00E12BCC /* FoldioFileProviderUI.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -85,6 +171,8 @@
 			children = (
 				BA3FE3DB418189B98BD6450E /* Configuration */,
 				9FABA2E1D2BA8C9C6459D390 /* iosApp */,
+				25FB210C2FE44F1B00E12BCC /* FoldioFileProvider */,
+				25FB211A2FE44F1C00E12BCC /* FoldioFileProviderUI */,
 				E9C69A4C5C318EF4074E9169 /* Products */,
 				66BFC771DF688ACB64D06CE0 /* Pods */,
 				BF07EE70EC0A05404E3B6272 /* Frameworks */,
@@ -94,6 +182,50 @@
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
+		25FB21082FE44F1B00E12BCC /* FoldioFileProvider */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 25FB212E2FE44F1C00E12BCC /* Build configuration list for PBXNativeTarget "FoldioFileProvider" */;
+			buildPhases = (
+				25FB21052FE44F1B00E12BCC /* Sources */,
+				25FB21062FE44F1B00E12BCC /* Frameworks */,
+				25FB21072FE44F1B00E12BCC /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				25FB210C2FE44F1B00E12BCC /* FoldioFileProvider */,
+			);
+			name = FoldioFileProvider;
+			packageProductDependencies = (
+			);
+			productName = FoldioFileProvider;
+			productReference = 25FB21092FE44F1B00E12BCC /* FoldioFileProvider.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
+		25FB21182FE44F1C00E12BCC /* FoldioFileProviderUI */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 25FB212C2FE44F1C00E12BCC /* Build configuration list for PBXNativeTarget "FoldioFileProviderUI" */;
+			buildPhases = (
+				25FB21152FE44F1C00E12BCC /* Sources */,
+				25FB21162FE44F1C00E12BCC /* Frameworks */,
+				25FB21172FE44F1C00E12BCC /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				25FB211A2FE44F1C00E12BCC /* FoldioFileProviderUI */,
+			);
+			name = FoldioFileProviderUI;
+			packageProductDependencies = (
+			);
+			productName = FoldioFileProviderUI;
+			productReference = 25FB21192FE44F1C00E12BCC /* FoldioFileProviderUI.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
 		B0002668E1DF79FFFE516467 /* iosApp */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = 4A5E4387F53D0F46225219FB /* Build configuration list for PBXNativeTarget "iosApp" */;
@@ -104,10 +236,13 @@
 				9C472FC6C7EA2184B6D4BA7F /* Resources */,
 				F3BC4C9234DF66BE9BB1E287 /* [CP] Embed Pods Frameworks */,
 				D6B7E1854DF04022D210C03E /* [CP] Copy Pods Resources */,
+				25FB21272FE44F1C00E12BCC /* Embed Foundation Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				25FB21222FE44F1C00E12BCC /* PBXTargetDependency */,
+				25FB21252FE44F1C00E12BCC /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				9FABA2E1D2BA8C9C6459D390 /* iosApp */,
@@ -124,9 +259,15 @@
 			isa = PBXProject;
 			attributes = {
 				BuildIndependentTargetsInParallel = 1;
-				LastSwiftUpdateCheck = 1620;
+				LastSwiftUpdateCheck = 2630;
 				LastUpgradeCheck = 1620;
 				TargetAttributes = {
+					25FB21082FE44F1B00E12BCC = {
+						CreatedOnToolsVersion = 26.3;
+					};
+					25FB21182FE44F1C00E12BCC = {
+						CreatedOnToolsVersion = 26.3;
+					};
 					B0002668E1DF79FFFE516467 = {
 						CreatedOnToolsVersion = 16.2;
 					};
@@ -147,11 +288,27 @@
 			projectRoot = "";
 			targets = (
 				B0002668E1DF79FFFE516467 /* iosApp */,
+				25FB21082FE44F1B00E12BCC /* FoldioFileProvider */,
+				25FB21182FE44F1C00E12BCC /* FoldioFileProviderUI */,
 			);
 		};
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
+		25FB21072FE44F1B00E12BCC /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		25FB21172FE44F1C00E12BCC /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		9C472FC6C7EA2184B6D4BA7F /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -229,6 +386,20 @@
 /* End PBXShellScriptBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
+		25FB21052FE44F1B00E12BCC /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		25FB21152FE44F1C00E12BCC /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		62B598684E7D3EDB0B04CB0E /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -237,6 +408,19 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		25FB21222FE44F1C00E12BCC /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 25FB21182FE44F1C00E12BCC /* FoldioFileProviderUI */;
+			targetProxy = 25FB21212FE44F1C00E12BCC /* PBXContainerItemProxy */;
+		};
+		25FB21252FE44F1C00E12BCC /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 25FB21082FE44F1B00E12BCC /* FoldioFileProvider */;
+			targetProxy = 25FB21242FE44F1C00E12BCC /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
 		022EFA29468478D53E125D1E /* Release */ = {
@@ -321,6 +505,132 @@
 					"@executable_path/Frameworks",
 				);
 				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		25FB21282FE44F1C00E12BCC /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = FoldioFileProvider/FoldioFileProvider.entitlements;
+				CODE_SIGN_IDENTITY = "Apple Development";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 228A9WXHWY;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = FoldioFileProvider/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = FoldioFileProvider;
+				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				IPHONEOS_DEPLOYMENT_TARGET = 26.2;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.plcoding.foldio.Foldio.FoldioFileProvider;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				STRING_CATALOG_GENERATE_SYMBOLS = YES;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		25FB21292FE44F1C00E12BCC /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = FoldioFileProvider/FoldioFileProvider.entitlements;
+				CODE_SIGN_IDENTITY = "Apple Development";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 228A9WXHWY;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = FoldioFileProvider/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = FoldioFileProvider;
+				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				IPHONEOS_DEPLOYMENT_TARGET = 26.2;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.plcoding.foldio.Foldio.FoldioFileProvider;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				STRING_CATALOG_GENERATE_SYMBOLS = YES;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		25FB212A2FE44F1C00E12BCC /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_IDENTITY = "Apple Development";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 228A9WXHWY;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = FoldioFileProviderUI/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = FoldioFileProviderUI;
+				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				IPHONEOS_DEPLOYMENT_TARGET = 26.2;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.plcoding.foldio.Foldio.FoldioFileProviderUI;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				STRING_CATALOG_GENERATE_SYMBOLS = YES;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		25FB212B2FE44F1C00E12BCC /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_IDENTITY = "Apple Development";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 228A9WXHWY;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = FoldioFileProviderUI/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = FoldioFileProviderUI;
+				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				IPHONEOS_DEPLOYMENT_TARGET = 26.2;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.plcoding.foldio.Foldio.FoldioFileProviderUI;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				STRING_CATALOG_GENERATE_SYMBOLS = YES;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};
@@ -423,6 +733,24 @@
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
+		25FB212C2FE44F1C00E12BCC /* Build configuration list for PBXNativeTarget "FoldioFileProviderUI" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				25FB212A2FE44F1C00E12BCC /* Debug */,
+				25FB212B2FE44F1C00E12BCC /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		25FB212E2FE44F1C00E12BCC /* Build configuration list for PBXNativeTarget "FoldioFileProvider" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				25FB21282FE44F1C00E12BCC /* Debug */,
+				25FB21292FE44F1C00E12BCC /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
 		4A5E4387F53D0F46225219FB /* Build configuration list for PBXNativeTarget "iosApp" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (

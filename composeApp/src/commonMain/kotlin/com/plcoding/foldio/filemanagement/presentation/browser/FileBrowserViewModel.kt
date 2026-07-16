@@ -1,5 +1,8 @@
 package com.plcoding.foldio.filemanagement.presentation.browser
 
+import com.plcoding.foldio.core.logging.FoldioLogger
+import com.plcoding.foldio.core.logging.NoOpFoldioLogger
+
 import com.plcoding.foldio.upload.domain.UploadProgressSource
 
 import androidx.lifecycle.ViewModel
@@ -21,6 +24,7 @@ import com.plcoding.foldio.versioning.domain.VersionRepository
 import com.plcoding.foldio.auth.domain.ChooserActivityCoordinator
 import com.plcoding.foldio.downloads.domain.DownloadState
 import com.plcoding.foldio.externaledit.domain.EditLaunchResult
+import com.plcoding.foldio.externaledit.domain.ViewLaunchResult
 import com.plcoding.foldio.externaledit.domain.ExternalEditor
 import com.plcoding.foldio.filemanagement.domain.CopyOutcome
 import com.plcoding.foldio.filemanagement.domain.FileKind
@@ -59,6 +63,9 @@ import foldio.composeapp.generated.resources.batch_upload_too_large_template
 import foldio.composeapp.generated.resources.external_download_failed
 import foldio.composeapp.generated.resources.external_edit_failed
 import foldio.composeapp.generated.resources.external_edit_no_app
+import foldio.composeapp.generated.resources.external_view_failed
+import foldio.composeapp.generated.resources.external_view_no_app
+import foldio.composeapp.generated.resources.external_view_offline_unavailable
 import foldio.composeapp.generated.resources.external_edit_offline_unavailable
 import foldio.composeapp.generated.resources.files_batch_failed
 import foldio.composeapp.generated.resources.files_batch_move_target_fallback
@@ -173,6 +180,10 @@ class FileBrowserViewModel(
      * ([UploadRepository.uploadExternalEdit]).
      */
     private val fileContentResolver: FileContentResolver,
+    // Bug C — tap-path visibility: log swallowed download-queue failures so a
+    // stuck 'Available offline' pin is traceable. Defaults to no-op for tests;
+    // production DI supplies the real logger (viewModelOf resolves the bound one).
+    private val logger: FoldioLogger = NoOpFoldioLogger,
     private val masterKeyVault: MasterKeyVault,
 ) : ViewModel() {
 
@@ -1256,15 +1267,16 @@ class FileBrowserViewModel(
         }
         when (item.type) {
             FileType.FOLDER -> navigateToFolder(item)
-            // #179/#200: single-tap on a FILE opens it directly in the external
-            // editor with a WRITABLE (R+W) grant via the same path as the kebab
-            // "Edit" action (download-gating + offline guard + save-back
-            // listener). The prior read-only `view()` path let editors like
-            // QuickEdit type into a non-writable SAF URI and then throw
-            // SecurityException on save (#200) — opening writable from the start
-            // removes that failure mode. Per the 2026-06-11 triage decision:
-            // tap == edit, always.
-            FileType.REGULAR -> onEditClick(item)
+            // Issue 4: a single tap opens the file in the mode matching its kind
+            // (FileKind.editsByDefaultOnTap) — documents/text open WRITABLE in an
+            // editor (the #179/#200 reason tap==edit: QuickEdit needs an R/W SAF
+            // grant to save), while images/video/audio/archives open read-only in
+            // a viewer. Firing ACTION_EDIT at an image only yielded "Editing is
+            // not supported" from the gallery. The kebab "Edit" action still
+            // forces the editor for any kind (onEditClick).
+            FileType.REGULAR ->
+                if (FileKind.editsByDefaultOnTap(item.mimeType)) onEditClick(item)
+                else onViewClick(item)
         }
     }
 
@@ -1660,8 +1672,10 @@ class FileBrowserViewModel(
                 )
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
-            } catch (_: Throwable) {
-                // Best-effort — the Sync feed surfaces a failed download row.
+            } catch (e: Throwable) {
+                // Bug C — was swallowed silently; the Sync feed still surfaces the
+                // failed row, but log so a stuck tap-path download is traceable.
+                logger.warn(tag = "Downloads", message = "queueDownload threw for offline pin (fileId=${item.id})", throwable = e)
             }
         }
     }
@@ -1912,8 +1926,10 @@ class FileBrowserViewModel(
                 downloadRepository.queueDownload(item.id, versionId, item.name, versionNumber)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
-            } catch (_: Throwable) {
-                // Best-effort — the Sync feed surfaces a failed download row.
+            } catch (e: Throwable) {
+                // Bug C — was swallowed silently; the Sync feed still surfaces the
+                // failed row, but log so a stuck tap-path download is traceable.
+                logger.warn(tag = "Downloads", message = "queueDownload threw for offline pin (fileId=${item.id})", throwable = e)
             }
         }
     }
@@ -1982,6 +1998,10 @@ class FileBrowserViewModel(
                 }
             } catch (e: Throwable) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
+                // The launch threw before any hand-off, so the app never
+                // backgrounded — lower the chooser flag so a later real
+                // background still re-locks the vault (review NOTE-001).
+                chooserActivityCoordinator.onChooserResultConsumed()
                 eventChannel.send(
                     FileBrowserEvent.ShowError(
                         UiText.Resource(Res.string.external_edit_failed, arrayOf(item.name)),
@@ -1992,6 +2012,88 @@ class FileBrowserViewModel(
                 // success the editor is now foreground; on failure the snackbar
                 // carries the outcome. Guard on identity so a different item
                 // selected during the await isn't clobbered.
+                _state.update {
+                    if (it.editGatingItemId == item.id) {
+                        it.copy(editGatingItemId = null, selectedItem = null)
+                    } else {
+                        it
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Issue 4 — tap-open of a non-editable kind (image / video / audio /
+     * archive / unknown) opens a read-only external VIEWer. Mirrors
+     * [onEditClick]'s offline guard (the viewer also needs the cached/warm
+     * envelope; bounce only when offline AND not-downloaded) but routes to
+     * [externalEditor.view] (ACTION_VIEW, no save-back). Large-file download
+     * confirm is intentionally skipped: viewing only warms the OS-evictable
+     * cache and never pins, and tap-to-preview should feel immediate.
+     */
+    private fun onViewClick(item: Item) {
+        if (item.type == FileType.FOLDER) return
+        val versionId = item.currentVersionId ?: return
+        val isDownloadedNow = item.id in _state.value.downloadedFileIds
+        if (_state.value.isOffline && !isDownloadedNow) {
+            dismissDialogs()
+            viewModelScope.launch {
+                eventChannel.send(
+                    FileBrowserEvent.ShowError(
+                        UiText.Resource(Res.string.external_view_offline_unavailable),
+                    ),
+                )
+            }
+            return
+        }
+        launchView(item, versionId)
+    }
+
+    /** Read-only external-view launch path (Issue 4). Sibling to [launchEdit]. */
+    private fun launchView(item: Item, versionId: String) {
+        if (_state.value.editGatingItemId == item.id) return
+        _state.update { it.copy(editGatingItemId = item.id) }
+        viewModelScope.launch {
+            try {
+                // #275: ACTION_VIEW hands off + backgrounds Foldio; suppress the
+                // auto-lock re-lock for this round-trip (one-shot clear on return).
+                chooserActivityCoordinator.onChooserLaunched()
+                val result = externalEditor.view(
+                    fileId = item.id,
+                    versionId = versionId,
+                    displayName = item.name,
+                    mimeType = item.mimeType ?: DEFAULT_EDIT_MIME_TYPE,
+                    plaintextSize = item.sizeBytes ?: 0L,
+                )
+                if (result != ViewLaunchResult.LAUNCHED) {
+                    chooserActivityCoordinator.onChooserResultConsumed()
+                }
+                when (result) {
+                    ViewLaunchResult.LAUNCHED -> Unit // viewer opened; nothing to show.
+                    ViewLaunchResult.NO_APP -> eventChannel.send(
+                        FileBrowserEvent.ShowError(
+                            UiText.Resource(Res.string.external_view_no_app),
+                        ),
+                    )
+                    ViewLaunchResult.FAILED -> eventChannel.send(
+                        FileBrowserEvent.ShowError(
+                            UiText.Resource(Res.string.external_view_failed, arrayOf(item.name)),
+                        ),
+                    )
+                }
+            } catch (e: Throwable) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                // The launch threw before any hand-off, so the app never
+                // backgrounded — lower the chooser flag so a later real
+                // background still re-locks the vault (review NOTE-001).
+                chooserActivityCoordinator.onChooserResultConsumed()
+                eventChannel.send(
+                    FileBrowserEvent.ShowError(
+                        UiText.Resource(Res.string.external_view_failed, arrayOf(item.name)),
+                    ),
+                )
+            } finally {
                 _state.update {
                     if (it.editGatingItemId == item.id) {
                         it.copy(editGatingItemId = null, selectedItem = null)
@@ -2021,23 +2123,20 @@ class FileBrowserViewModel(
             downloadRepository.observeRefreshingFileIds(),
             // #280: new-version uploads of existing files → Uploading / Failed badge.
             uploadRepository.observeUploadsByFileId(),
-        ) { statuses, conflicts, refreshingIds, uploadActivity ->
+            // Align with Home/Recents: the pinned (offline-available) set drives
+            // the offline dot directly, not only inferred from COMPLETED download
+            // rows — so Files shows the same per-item badge those screens do.
+            fileRepository.observeOfflineAvailableItems(OFFLINE_AVAILABLE_BADGE_LIMIT),
+        ) { statuses, conflicts, refreshingIds, uploadActivity, offlineItems ->
             val completedIds = statuses.asSequence()
                 .filter { it.state == DownloadState.COMPLETED }
                 .map { it.fileId }
                 .toSet()
 
-            // #197 / #277-B / #281 — #274 review: the badge-priority projection
-            // lives in ONE place ([buildItemSyncStatusMap]); this VM keeps only
-            // the thin repo wiring. Files does NOT observe
-            // `observeOfflineAvailableItems`, so `offlineAvailableIds` is empty
-            // here — offline readiness already flows through the COMPLETED
-            // download rows in `downloadFacetById`. The resolved key set is the
-            // union of download-tracked + conflicted + refreshing ids; items with
-            // none of these get their badge resolved at the row instead
-            // (offline-unreachable fallback via `resolveRowSyncStatus`).
+            // #274 review: the badge-priority projection lives in ONE place
+            // ([buildItemSyncStatusMap]); this VM keeps only the thin repo wiring.
             val syncStatusByItemId = buildItemSyncStatusMap(
-                offlineAvailableIds = emptySet(),
+                offlineAvailableIds = offlineItems.map { it.id }.toSet(),
                 downloadFacetById = statuses.associate { it.fileId to it.state.toDownloadFacet() },
                 conflictFileIds = conflicts.map { it.fileId }.toSet(),
                 refreshingFileIds = refreshingIds,
@@ -2828,6 +2927,11 @@ class FileBrowserViewModel(
 
         // Cycle/runaway guard for the local breadcrumb parent-chain walk.
         const val MAX_BREADCRUMB_DEPTH = 64
+
+        // Upper bound for the offline-available (pinned) set that feeds the
+        // per-item dot. Pinned files are an explicitly-chosen, small set; this
+        // ceiling just bounds the query (mirrors Home/Recents' limited observe).
+        const val OFFLINE_AVAILABLE_BADGE_LIMIT = 1_000
     }
 }
 

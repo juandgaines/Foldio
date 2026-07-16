@@ -6,9 +6,9 @@
 Users need control over how the app behaves — specifically around account information, network usage, local storage, and sync preferences. Settings is the control panel for the app's configurable behavior.
 
 **Goals**
-- Allow account information to be viewed and edited
+- Allow account information to be **viewed** (email, created date). Account editing is not a v1 goal — see §11.2; password changes are handled by the auth password-change flow, not Settings.
 - Allow the user to control sync connectivity preferences
-- Allow manual sync trigger
+- Allow manual sync trigger _(⚠ not implemented — sync is automatic/continuous via SSE; no "Sync now" affordance ships. Reconciliation decision pending — see §11.3 Manual sync.)_
 - Allow manual cache clearing
 - Allow logout
 
@@ -23,10 +23,10 @@ Users need control over how the app behaves — specifically around account info
 
 > **Why this matters:** Sync over mobile data has a real cost for users on metered plans. The Wi-Fi-only setting exists because users need to control when that cost is incurred, and the app cannot make that decision for them.
 
-- The system must allow users to view their current account information
-- The system must allow users to edit their account information
+- The system must allow users to view their current account information (email, created date)
+- ~~The system must allow users to edit their account information~~ — **superseded:** the client account API is read-only (`PATCH /account` is intentionally not exposed; `settings/data/AccountApiService.kt`). Email editing is out of scope for v1; password changes go through the auth password-change flow (`/auth/password-change`, see spec 001), not Settings. See `docs/deviations/DEV-settings-001-account-read-only.md`.
 - The system must allow users to configure whether sync is permitted over mobile data or restricted to Wi-Fi only
-- The system must allow users to manually trigger a sync at any time
+- The system must allow users to manually trigger a sync at any time _(⚠ not implemented — no manual-trigger UI ships; sync runs automatically via the SSE stream. Reconciliation decision pending.)_
 - The system must allow users to clear the local cache from settings without affecting their cloud data
 - The system must allow users to log out from settings
 
@@ -34,12 +34,12 @@ Users need control over how the app behaves — specifically around account info
 
 ## 11.3 Acceptance Checklist
 
-**Account information**
+**Account information** *(view-only in v1 — see §11.2)*
 - [ ] The user's current email address is visible in settings
-- [ ] The user can update their account information and the change is reflected immediately
-- [ ] The updated information is persisted on the server
-- [ ] Updating email or password requires the user to enter their current password for verification (the UI includes a "current password" confirmation field)
-- [ ] If the current password is omitted or incorrect, the API returns `403 INVALID_CURRENT_PASSWORD` and the UI shows a clear error message
+- [ ] The user's account created-date is visible in settings
+- ~~The user can update their account information and the change is reflected immediately~~ — superseded (read-only)
+- ~~The updated information is persisted on the server~~ — superseded (no client `PATCH /account`)
+- ~~Updating email or password requires the current password…~~ — superseded; password change is handled by the auth password-change flow (spec 001), which carries its own current-password verification
 
 **Sync connectivity setting**
 - [ ] Enabling the Wi-Fi-only sync toggle pauses sync immediately when the device is on mobile data
@@ -47,7 +47,7 @@ Users need control over how the app behaves — specifically around account info
 - [ ] When the device connects to Wi-Fi, sync resumes automatically
 - [ ] Disabling the Wi-Fi-only sync toggle while on mobile data resumes sync immediately
 
-**Manual sync**
+**Manual sync** _(⚠ not implemented — no manual-trigger UI ships; sync is automatic/continuous via the SSE stream. Reconciliation decision pending: build a "Sync now" affordance, or drop this requirement. The mechanism below is still accurate for if/when it is built.)_
 - [ ] Triggering a manual sync shows a visible progress indicator while sync runs
 - [ ] The completed state is shown when sync finishes
 - [ ] **Implementation note:** There is no dedicated `POST /sync/trigger` endpoint. "Manual sync" is implemented client-side as: (a) call `GET /sync/status` to check pending events, (b) disconnect and reconnect the SSE stream (`GET /sync/events`) to force re-sync via `Last-Event-ID` replay, or (c) if `FULL_SYNC_REQUIRED` is received, re-fetch the full item tree via `GET /items`. The progress indicator reflects the SSE reconnection and data re-fetch progress, not a server-side sync job.
@@ -70,12 +70,12 @@ Users need control over how the app behaves — specifically around account info
 
 Account endpoints are under `/api/v1/account`. See `docs/backend-api/02-account.md` for full request/response details.
 
-| Endpoint | Method | Purpose |
+| Endpoint | Method | Client usage |
 |---|---|---|
-| `/account` | GET | Get current account info (email, createdAt) |
-| `/account` | PATCH | Update email or password. Requires `currentPassword` field for verification |
+| `/account` | GET | **Used** — `AccountApiService.getAccount()` reads current account info (email, createdAt) |
+| `/account` | PATCH | **Not used by the client.** `PATCH /account` is intentionally not wired (`AccountApiService` is read-only). Email editing is out of scope for v1; password changes go through `/auth/password-change` (spec 001). The PATCH contract below is retained for reference only. |
 
-**PATCH /account request fields:**
+**PATCH /account request fields _(backend contract — not exercised by the v1 client)_:**
 - `email` (optional) — new email, must be valid format
 - `newPassword` (optional) — new password, same rules as registration (min 9 chars, uppercase, lowercase, digit, special char)
 - `currentPassword` (required) — current password for verification

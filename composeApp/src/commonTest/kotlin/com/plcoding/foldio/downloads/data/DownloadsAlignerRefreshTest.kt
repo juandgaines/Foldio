@@ -29,6 +29,8 @@ import com.plcoding.foldio.filemanagement.domain.SortOrder
 import com.plcoding.foldio.core.test.TestDispatcherProvider
 import com.plcoding.foldio.settings.data.FakePreferencesDataStore
 import com.plcoding.foldio.sync.domain.SyncPreferences
+import com.plcoding.foldio.upload.domain.PendingUpload
+import com.plcoding.foldio.upload.domain.PendingUploadQuery
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.flow.Flow
@@ -58,6 +60,7 @@ class DownloadsAlignerRefreshTest {
     private val downloadDao = RefreshTestDownloadDao()
     private val budgetDao = RefreshTestBudgetDao()
     private val openEditGuard = RefreshTestOpenEditGuard()
+    private val pendingUploads = RefreshTestPendingUploadQuery()
     private val syncPrefs = RefreshTestSyncPreferences()
     private val scheduler = RefreshTestScheduler()
     private val fileRepository = RefreshTestFileRepository()
@@ -71,6 +74,7 @@ class DownloadsAlignerRefreshTest {
         downloadRepository = downloadRepository,
         refreshBudgetDao = budgetDao,
         openEditGuard = openEditGuard,
+        pendingUploads = pendingUploads,
         syncPreferences = syncPrefs,
         scheduler = scheduler,
         bandwidthStore = bandwidthStore,
@@ -146,6 +150,21 @@ class DownloadsAlignerRefreshTest {
     fun `mid edit skips refresh`() = runTest {
         downloadDao.put(refreshCompletedRow(FILE, versionId = "v1"))
         openEditGuard.openFiles += FILE
+
+        aligner().onItemUpdated(refreshItemOf(FILE, currentVersionId = "v2"))
+
+        assertTrue(scheduler.enqueued.isEmpty())
+    }
+
+    @Test
+    fun `unresolved local edit skips refresh`() = runTest {
+        // Issue #1 — the file was edited offline (save-back queued, not yet
+        // uploaded) but is NOT currently open in the editor, so openEditGuard
+        // returns false. The pending-upload guard must still skip the refresh so
+        // the Slice 3/4 runner doesn't swap the persistent bytes to the server's
+        // version and discard the local edit before its Worker can 409.
+        downloadDao.put(refreshCompletedRow(FILE, versionId = "v1"))
+        pendingUploads.pendingFiles += FILE
 
         aligner().onItemUpdated(refreshItemOf(FILE, currentVersionId = "v2"))
 
@@ -367,6 +386,29 @@ private class RefreshTestOpenEditGuard : OpenEditGuard {
     val openFiles = mutableSetOf<String>()
     override fun isOpenForEdit(fileId: String): Boolean = fileId in openFiles
 }
+
+private class RefreshTestPendingUploadQuery : PendingUploadQuery {
+    val pendingFiles = mutableSetOf<String>()
+    override suspend fun findByFileId(fileId: String): PendingUpload? =
+        if (fileId in pendingFiles) pendingUploadRowFor(fileId) else null
+    override suspend fun findAllWithBaseVersionId(): List<PendingUpload> =
+        pendingFiles.map { pendingUploadRowFor(it) }
+    override suspend fun findByUploadId(uploadId: String): PendingUpload? = null
+}
+
+private fun pendingUploadRowFor(fileId: String) = PendingUpload(
+    uploadId = "upload-$fileId",
+    fileId = fileId,
+    baseVersionId = "v1",
+    parentId = null,
+    displayName = "f",
+    mimeType = "text/plain",
+    plaintextSize = 1L,
+    wrappedDek = "",
+    temporaryCipherFilePath = "/tmp/$fileId",
+    chunkSize = 1,
+    chunkCount = 1,
+)
 
 private class RefreshTestSyncPreferences : SyncPreferences {
     var autoRefresh: Boolean = true

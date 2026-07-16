@@ -3,6 +3,7 @@ package com.plcoding.foldio.externaledit.data
 import com.plcoding.foldio.core.database.DownloadDao
 import com.plcoding.foldio.core.database.ExportJobDao
 import com.plcoding.foldio.core.database.ExportJobEntity
+import com.plcoding.foldio.core.data.IosAppDirectories
 import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
 import com.plcoding.foldio.core.domain.crypto.DecryptionException
 import com.plcoding.foldio.core.domain.crypto.FileDecryptor
@@ -11,6 +12,7 @@ import com.plcoding.foldio.core.domain.crypto.MasterKeyStore
 import com.plcoding.foldio.core.domain.util.Result as DomainResult
 import com.plcoding.foldio.core.logging.FoldioLogger
 import com.plcoding.foldio.downloads.data.DownloadApiService
+import com.plcoding.foldio.downloads.data.IosFileDownloadCacheStore
 import com.plcoding.foldio.downloads.domain.DownloadCacheStore
 import com.plcoding.foldio.downloads.domain.DownloadState
 import com.plcoding.foldio.externaledit.domain.ExportJobState
@@ -25,12 +27,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import platform.Foundation.NSApplicationSupportDirectory
-import platform.Foundation.NSDocumentDirectory
 import platform.Foundation.NSFileManager
-import platform.Foundation.NSSearchPathDirectory
 import platform.Foundation.NSURL
-import platform.Foundation.NSUserDomainMask
 import platform.Foundation.NSUUID
 import platform.posix.FILE
 import platform.posix.SEEK_END
@@ -86,6 +84,10 @@ internal class IosExportEngine(
     // attempt and a foreground resume scan can't both decrypt the same row.
     private val decryptLocks = mutableMapOf<String, Mutex>()
     private val locksGuard = Mutex()
+
+    // Serialises the whole resume scan so two concurrent foreground scans (rapid scenePhase
+    // flips) can't both snapshot activeTaskIds before either restarts a row and double-start it.
+    private val resumeScanMutex = Mutex()
 
     // ─────────────────────── enqueue (foreground) ───────────────────────────
 
@@ -168,12 +170,19 @@ internal class IosExportEngine(
 
     // ─────────────────────── URLSession delegate callbacks ──────────────────
 
-    /** Throttled progress → in-progress notification %. Best-effort, fire-and-forget. */
+    /**
+     * Live transfer progress → (a) the iOS-26 `BGContinuedProcessingTask` pill's cold-readable signal
+     * ([IosExportRunningProgressBus]) and (b) the in-progress OS notification %. Observer-only — the
+     * bytes are carried out-of-process by nsurlsessiond, not here. Best-effort, fire-and-forget.
+     */
     fun onProgress(taskId: Long, written: Long, total: Long) {
         if (total <= 0L) return
-        val percent = ((written.toFloat() / total.toFloat()) * 100f).toInt().coerceIn(0, 100)
+        val fraction = (written.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+        val percent = (fraction * 100f).toInt()
         scope.launch(dispatchers.io) {
             val row = exportJobDao.byTaskId(taskId) ?: return@launch
+            // Reflect live progress into the pill's active signal (observer-only — never moves bytes).
+            IosExportRunningProgressBus.emit(row.jobId, row.displayName, fraction)
             notifier.postProgress(row.jobId, row.displayName, percent)
         }
     }
@@ -194,6 +203,8 @@ internal class IosExportEngine(
             exportJobDao.upsert(
                 row.copy(cipherPath = cipherPath, state = ExportJobState.AWAITING_DECRYPT.name),
             )
+            // Network transfer done → settle the pill's active signal; the decrypt runs in-process next.
+            IosExportRunningProgressBus.clear(row.jobId)
             decryptAndFinish(row.jobId)
         }
     }
@@ -320,27 +331,43 @@ internal class IosExportEngine(
      * Called on app-active (foreground) to finish exports the background
      * relaunch couldn't:
      *  - AWAITING_DECRYPT → finish the decrypt + write now (full CPU budget).
-     *  - AWAITING_BYTES   → the transfer was interrupted by a force-quit/restart
-     *    (background URLSession does NOT survive a user kill); re-start the
-     *    download task with a fresh presigned URL.
-     * Also prunes terminal rows so the table stays small.
+     *  - AWAITING_BYTES   → only re-enqueue if the background task is GONE
+     *    (force-quit/restart kills nsurlsessiond). A normally-backgrounded
+     *    export is also AWAITING_BYTES but its task is still live (in
+     *    [activeTaskIds]) and finishing on its own — restarting it (#298 bug)
+     *    would download from scratch on every foreground return, so SKIP it.
+     * The whole scan runs under [resumeScanMutex] so overlapping foreground
+     * scans can't both snapshot the active set and double-start a row. Also
+     * prunes terminal rows so the table stays small.
      */
     suspend fun resumeInterrupted() = withContext(dispatchers.io) {
-        try {
-            exportJobDao.deleteTerminal()
-            val pending = exportJobDao.pending()
-            if (pending.isEmpty()) return@withContext
-            logger.info(tag = TAG, message = "export resume: ${pending.size} pending row(s)")
-            for (row in pending) {
-                when (row.state) {
-                    ExportJobState.AWAITING_DECRYPT.name -> decryptAndFinish(row.jobId)
-                    ExportJobState.AWAITING_BYTES.name -> reEnqueueBytes(row)
+        resumeScanMutex.withLock {
+            try {
+                exportJobDao.deleteTerminal()
+                val pending = exportJobDao.pending()
+                if (pending.isEmpty()) return@withLock
+                val active = urlSession.activeTaskIds()
+                logger.info(tag = TAG, message = "export resume: ${pending.size} pending row(s)")
+                for (row in pending) {
+                    when (row.state) {
+                        ExportJobState.AWAITING_DECRYPT.name -> decryptAndFinish(row.jobId)
+                        ExportJobState.AWAITING_BYTES.name ->
+                            if (row.urlSessionTaskId in active) {
+                                logger.info(
+                                    tag = TAG,
+                                    message = "export resume ${row.jobId}: task=${row.urlSessionTaskId} " +
+                                        "still live — leaving it to finish (no restart)",
+                                )
+                            } else {
+                                reEnqueueBytes(row)
+                            }
+                    }
                 }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                logger.warn(tag = TAG, message = "export resume scan threw", throwable = e)
             }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Throwable) {
-            logger.warn(tag = TAG, message = "export resume scan threw", throwable = e)
         }
     }
 
@@ -368,6 +395,12 @@ internal class IosExportEngine(
         logger.info(tag = TAG, message = "export resume ${row.jobId}: re-enqueued task=$taskId")
     }
 
+    // ─────────────────────── cancel (pill) ──────────────────────────────────
+
+    /** Cancel every in-flight export transfer — wired to the progress pill's Cancel affordance
+     *  ([IosExportPillBGTaskHandler]). The interrupted rows stay AWAITING_BYTES for the resume scan. */
+    suspend fun cancelAllTransfers() = urlSession.cancelAll()
+
     // ─────────────────────── helpers ────────────────────────────────────────
 
     /** The cached cipher `.bin` path + its wrappedDek for a COMPLETED pin of this
@@ -379,7 +412,6 @@ internal class IosExportEngine(
             cacheRow.versionId == versionId &&
             cacheRow.wrappedDek.isNotEmpty()
         ) {
-            // Deterministic cache layout (mirrors IosFileDownloadCacheStore).
             val path = cachePathFor(fileId, versionId)
             if (downloadCacheStore.size(fileId, versionId) != null &&
                 NSFileManager.defaultManager.fileExistsAtPath(path)
@@ -393,6 +425,7 @@ internal class IosExportEngine(
     private suspend fun markFailed(jobId: String, displayName: String, reason: String) {
         val row = exportJobDao.byJobId(jobId) ?: return
         row.cipherPath?.let { removeFile(it) }
+        IosExportRunningProgressBus.clear(jobId) // settle the pill's active signal
         exportJobDao.upsert(row.copy(state = ExportJobState.FAILED.name, errorReason = reason, cipherPath = null))
         notifier.postFailure(jobId, displayName)
         logger.warn(tag = TAG, message = "export $jobId: FAILED ($reason)")
@@ -458,38 +491,13 @@ internal class IosExportEngine(
         }
     }
 
-    private fun ensureCipherDir(): String {
-        // ApplicationSupport, NOT Documents — Documents is surfaced to the Files
-        // app by this app's UIFileSharingEnabled, and durable (unlike Caches) so
-        // the ciphertext survives a force-quit between bytes-land and decrypt.
-        val base = directoryPath(NSApplicationSupportDirectory)
-        val dir = "$base/$CIPHER_DIR"
-        val manager = NSFileManager.defaultManager
-        if (!manager.fileExistsAtPath(dir)) {
-            manager.createDirectoryAtPath(dir, withIntermediateDirectories = true, attributes = null, error = null)
-        }
-        // Encrypted temp must not sync to iCloud (it's transient ciphertext).
-        NSURL.fileURLWithPath(dir)
-            .setResourceValue(true, forKey = "NSURLIsExcludedFromBackupKey", error = null)
-        return dir
-    }
+    /** Shared with [IosExportUrlSession] via the single definition — see [IosAppDirectories.exportCipher]. */
+    private fun ensureCipherDir(): String = IosAppDirectories.exportCipher()
 
-    /** Deterministic download-cache path — mirrors IosFileDownloadCacheStore's layout. */
-    private fun cachePathFor(fileId: String, versionId: String): String {
-        val docs = directoryPath(NSDocumentDirectory)
-        return "$docs/$CACHE_DIR/${fileId}_$versionId.bin"
-    }
-
-    private fun directoryPath(directory: NSSearchPathDirectory): String {
-        val url = NSFileManager.defaultManager.URLForDirectory(
-            directory = directory,
-            inDomain = NSUserDomainMask,
-            appropriateForURL = null,
-            create = false,
-            error = null,
-        )?.path
-        return requireNotNull(url) { "iOS directory path unavailable for $directory" }
-    }
+    /** Delegates to the store's SHARED builder — a hand-rolled copy of the layout silently
+     *  missed every cache hit when ADR-036 moved the dir out of Documents. */
+    private fun cachePathFor(fileId: String, versionId: String): String =
+        IosFileDownloadCacheStore.binPathFor(fileId, versionId)
 
     /** Byte length of the file at [path], or null if absent. */
     private fun fileSize(path: String): Long? {
@@ -535,15 +543,6 @@ internal class IosExportEngine(
 
     private companion object {
         const val TAG = "ExportEngine"
-
-        // Encrypted-temp dir under ApplicationSupport: not surfaced by the app's
-        // file sharing (unlike Documents) and durable (unlike Caches) so a
-        // force-quit between bytes-land and decrypt can't lose the ciphertext
-        // (feedback_persistent_temp_store_for_workers).
-        const val CIPHER_DIR = "export_cipher"
-
-        // Persistent download cache dir — mirrors IosFileDownloadCacheStore.
-        const val CACHE_DIR = "download_cipher_cache"
 
         // Cache-stage file-copy window. Bounds the cache-hit staging to one
         // window in RAM (the decrypt loop has its own per-wire-chunk bound).

@@ -45,6 +45,20 @@ internal fun recoverUploadIdFromTags(tags: Set<String>): String? =
         ?.takeIf { it.isNotEmpty() }
 
 /**
+ * Ranks [WorkInfo.State] so a live replacement (REPLACE policy) outranks a stale
+ * CANCELLED/FAILED sibling — `observeActivity` never misreads a still-running
+ * upload as failed. (SUCCEEDED rank is dead — the row is deleted on success.)
+ */
+private fun workInfoActivityPriority(state: WorkInfo.State): Int = when (state) {
+    WorkInfo.State.RUNNING -> 5
+    WorkInfo.State.ENQUEUED -> 4
+    WorkInfo.State.BLOCKED -> 3
+    WorkInfo.State.SUCCEEDED -> 2
+    WorkInfo.State.FAILED -> 1
+    WorkInfo.State.CANCELLED -> 0
+}
+
+/**
  * Android [UploadProgressSource]: wraps
  * `WorkManager.getWorkInfosByTagFlow(UploadWorker.TAG)` and emits a
  * [UploadTerminalEvent] per upload that reaches a terminal `WorkInfo.State`.
@@ -92,7 +106,15 @@ internal class WorkManagerUploadProgressSource(
 ) : UploadProgressSource {
 
     override fun observe(): Flow<UploadTerminalEvent> {
-        val emittedWorkIds = mutableSetOf<String>()
+        // Keyed by uploadId (NOT Work UUID): a single upload owns MULTIPLE Work
+        // UUIDs over its lifetime — `rescheduleActiveWork` re-enqueues the same
+        // uploadId with `ExistingWorkPolicy.REPLACE`, cancelling the prior UUID
+        // and minting a new one. Per-UUID dedup let the superseded UUID's
+        // CANCELLED/FAILED state fire a ghost "Upload failed" snackbar while the
+        // replacement UUID succeeded (the user-reported "failed, then uploaded
+        // successfully" bug). We reconcile to ONE terminal event per uploadId.
+        val emittedFailedUploadIds = mutableSetOf<String>()
+        val completedUploadIds = mutableSetOf<String>()
         var firstEmission = true
         return WorkManager.getInstance(context)
             .getWorkInfosByTagFlow(UploadWorker.TAG)
@@ -101,53 +123,51 @@ internal class WorkManagerUploadProgressSource(
                 val isHistoricalFlush = firstEmission
                 firstEmission = false
 
-                for (info in workInfos) {
-                    if (!info.state.isFinished) continue
-                    val workIdKey = info.id.toString()
-                    if (!emittedWorkIds.add(workIdKey)) continue
+                // Group every WorkInfo by its uploadId so a per-upload verdict
+                // sees ALL of that upload's workers (old + replacement) at once.
+                val byUploadId: Map<String, List<WorkInfo>> = workInfos
+                    .mapNotNull { info -> recoverUploadIdFromTags(info.tags)?.let { it to info } }
+                    .groupBy({ it.first }, { it.second })
 
-                    // Historical flush: register the id so we don't
-                    // re-emit later, but do NOT fire a snackbar — the
-                    // event happened before this subscription started
-                    // (relaunch after process death).
-                    if (isHistoricalFlush) continue
+                for ((uploadId, infos) in byUploadId) {
+                    // Still has a live (non-finished) worker — e.g. the
+                    // REPLACE replacement is ENQUEUED/RUNNING while the old one
+                    // is CANCELLED. Defer: the terminal verdict isn't settled.
+                    if (infos.any { !it.state.isFinished }) continue
 
-                    val uploadId = recoverUploadIdFromTags(info.tags) ?: continue
+                    // All workers for this uploadId are finished. Reconcile:
+                    //  - any SUCCEEDED → Completed (success wins outright);
+                    //  - else any FAILED → Failed (a genuine terminal failure);
+                    //  - else all CANCELLED → SILENT. A CANCELLED-only upload is
+                    //    a REPLACE supersede or a user/cross-device cancel —
+                    //    never a user-facing failure.
+                    val succeeded = infos.any { it.state == WorkInfo.State.SUCCEEDED }
+                    val anyFailed = infos.any { it.state == WorkInfo.State.FAILED }
 
-                    // R5.2d fix-loop — on SUCCEEDED, the Worker has already
-                    // called `pendingUploadDao.delete(uploadId)` as part of
-                    // its complete handler, so `findById` returns null. We
-                    // MUST NOT drop the terminal event here — the
-                    // `BatchUploadAggregator` keys updates by `uploadId`
-                    // and uses the displayName it already stored at
-                    // `startBatch` time, so emitting with an empty
-                    // displayName is correct for the sheet. The snackbar
-                    // copy degrades to a generic "Upload complete" string
-                    // when displayName is empty, which is an acceptable
-                    // trade-off given the alternative is the row staying
-                    // stuck on `Uploading` forever with Cancel visible
-                    // (user-reported device-test bug).
-                    val displayName = pendingUploadDao.findById(uploadId)?.displayName
-                        .orEmpty()
-
-                    val event = when (info.state) {
-                        WorkInfo.State.SUCCEEDED -> UploadTerminalEvent.Completed(
-                            uploadId = uploadId,
-                            displayName = displayName,
-                        )
-                        WorkInfo.State.FAILED, WorkInfo.State.CANCELLED -> UploadTerminalEvent.Failed(
-                            uploadId = uploadId,
-                            displayName = displayName,
-                            // R5.2c — Worker does not yet publish an
-                            // errorKey on Result.failure outputData;
-                            // observer falls back to a generic snackbar
-                            // copy. R5.2d / W8 progress sheet wires
-                            // structured failure reasons.
-                            error = null,
-                        )
-                        else -> null
+                    if (succeeded) {
+                        // Completed overrides a previously-emitted Failed for the
+                        // same uploadId (failed-then-retried-then-succeeded), but
+                        // fires at most once.
+                        if (!completedUploadIds.add(uploadId)) continue
+                        if (isHistoricalFlush) continue
+                        // On SUCCEEDED the Worker already deleted the pending row,
+                        // so findById is null → empty displayName (aggregator
+                        // keeps the name it stored at startBatch; snackbar copy
+                        // degrades to a generic "complete"). See R5.2d.
+                        val displayName = pendingUploadDao.findById(uploadId)?.displayName.orEmpty()
+                        emit(UploadTerminalEvent.Completed(uploadId, displayName))
+                    } else if (anyFailed) {
+                        // Don't fire Failed if a success already won for this id,
+                        // and fire at most once.
+                        if (uploadId in completedUploadIds) continue
+                        if (!emittedFailedUploadIds.add(uploadId)) continue
+                        if (isHistoricalFlush) continue
+                        val displayName = pendingUploadDao.findById(uploadId)?.displayName.orEmpty()
+                        // R5.2c — Worker does not publish a structured errorKey on
+                        // Result.failure; observer falls back to generic copy.
+                        emit(UploadTerminalEvent.Failed(uploadId, displayName, error = null))
                     }
-                    if (event != null) emit(event)
+                    // else: all CANCELLED → emit nothing.
                 }
             }
     }
@@ -239,11 +259,17 @@ internal class WorkManagerUploadProgressSource(
             pendingUploadDao.observeAll(),
             WorkManager.getInstance(context).getWorkInfosByTagFlow(UploadWorker.TAG),
         ) { entities, workInfos ->
+            // One upload can map to several Work UUIDs after a REPLACE
+            // (old CANCELLED + new live). A plain toMap() keeps an arbitrary
+            // one (Set iteration order), so the list could classify a
+            // superseded-but-replaced upload as Failed off the stale CANCELLED
+            // worker. Pick the worker that best represents the upload's current
+            // state: live (RUNNING/ENQUEUED/BLOCKED) beats a finished one, so the
+            // replacement supersedes the cancelled original.
             val workInfoByUploadId: Map<String, WorkInfo> = workInfos
-                .mapNotNull { info ->
-                    recoverUploadIdFromTags(info.tags)?.let { id -> id to info }
-                }
-                .toMap()
+                .mapNotNull { info -> recoverUploadIdFromTags(info.tags)?.let { id -> id to info } }
+                .groupBy({ it.first }, { it.second })
+                .mapValues { (_, infos) -> infos.maxBy { workInfoActivityPriority(it.state) } }
 
             // Rows quarantined for conflict resolution (fix-loop 1k) are owned by
             // the Conflicts surface — not the Transferring / Failed feed. Filtering
