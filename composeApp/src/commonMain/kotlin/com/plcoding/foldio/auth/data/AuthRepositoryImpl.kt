@@ -39,22 +39,12 @@ import kotlin.io.encoding.ExperimentalEncodingApi
  * wrappingKey, wrapping/unwrapping the master key, and sequencing the API call +
  * session persistence so callers observe an atomic success/failure.
  *
- * ## Domain separation between authKey and wrappingKey
+ * ## Key derivation (ADR-037)
  *
- * The server issues a single 16-byte salt per account; the client must derive two
- * keys from it. Per UPG-001-002, the derivations must use distinct salts so the
- * outputs differ. We achieve this by XOR-flipping the low bit of the salt's first
- * byte for the wrappingKey derivation:
- *
- *   authSalt     = serverSalt
- *   wrappingSalt = serverSalt[0] XOR 0x01, then serverSalt[1..15]
- *
- * Both salts remain 16 bytes (Argon2id requirement), are derived deterministically
- * from the server salt (so the same password + server salt produces the same pair
- * across sessions), and differ in at least one bit (so the Argon2id outputs are
- * uncorrelated). Documented here as the canonical scheme — must not change for
- * the duration of UPG-001 since the wrappedMasterKey on the server is decryptable
- * only under the wrappingKey produced by this exact derivation.
+ * One Argon2id run per password: [PasswordKdf.derive] splits it into `authKey` and
+ * `wrappingKey` under fixed HKDF labels. The labels, not the server-supplied salt,
+ * keep the keys apart, so no salt the server serves can make the sent authKey
+ * unwrap the master key.
  */
 @OptIn(ExperimentalEncodingApi::class)
 internal class AuthRepositoryImpl(
@@ -111,18 +101,16 @@ internal class AuthRepositoryImpl(
             usedCachedParams = false
         }
 
-        // 2. Derive authKey + wrappingKey from the same plaintext password under
-        //    domain-separated salts. Argon2id is CPU-bound; PasswordKdf actuals
-        //    dispatch the work onto a background dispatcher so the caller's
-        //    coroutine doesn't pin the main thread.
-        var authKey = passwordKdf.derive(password, kdfParams)
-        var wrappingKey = passwordKdf.derive(password, kdfParams.forWrappingKey())
+        // 2. Derive authKey + wrappingKey from one Argon2id run (ADR-037). Argon2id
+        //    is CPU-bound; PasswordKdf actuals dispatch the work onto a background
+        //    dispatcher so the caller's coroutine doesn't pin the main thread.
+        var keys = passwordKdf.derive(password, kdfParams)
 
         // 3. Send authKey to the server.
         val loginResult = authApiService.loginZk(
             LoginRequestDto(
                 email = email,
-                authKey = Base64.encode(authKey),
+                authKey = Base64.encode(keys.authKey),
             ),
         )
         val response = when (loginResult) {
@@ -143,12 +131,11 @@ internal class AuthRepositoryImpl(
                 kdfParams = fetchFreshKdfParams(email)
                     .getOrElse { return Result.Failure(it) }
                 usedCachedParams = false
-                authKey = passwordKdf.derive(password, kdfParams)
-                wrappingKey = passwordKdf.derive(password, kdfParams.forWrappingKey())
+                keys = passwordKdf.derive(password, kdfParams)
                 authApiService.loginZk(
                     LoginRequestDto(
                         email = email,
-                        authKey = Base64.encode(authKey),
+                        authKey = Base64.encode(keys.authKey),
                     ),
                 ).getOrElse { return Result.Failure(it) }
             }
@@ -161,7 +148,7 @@ internal class AuthRepositoryImpl(
             return Result.Failure(AuthError.MasterKeyUnwrapFailed)
         }
         val masterKey: MasterKey = try {
-            passwordKdf.unwrapMasterKey(WrappedMasterKey(wrappedBytes), wrappingKey)
+            passwordKdf.unwrapMasterKey(WrappedMasterKey(wrappedBytes), keys.wrappingKey)
         } catch (cancellation: CancellationException) {
             throw cancellation
         } catch (_: Exception) {
@@ -248,10 +235,9 @@ internal class AuthRepositoryImpl(
         val kdfParams = canonicalParams.toKdfParams(clientSalt)
             ?: return Result.Failure(AuthError.KdfMismatch)
 
-        // 3. Derive authKey + wrappingKey under domain-separated salts; wrap master key.
-        val authKey = passwordKdf.derive(password, kdfParams)
-        val wrappingKey = passwordKdf.derive(password, kdfParams.forWrappingKey())
-        val wrappedMasterKey = passwordKdf.wrapMasterKey(masterKey, wrappingKey)
+        // 3. Derive authKey + wrappingKey from one Argon2id run (ADR-037); wrap master key.
+        val keys = passwordKdf.derive(password, kdfParams)
+        val wrappedMasterKey = passwordKdf.wrapMasterKey(masterKey, keys.wrappingKey)
 
         // 4. POST /auth/register. On 202 we return PendingVerification; the master
         //    key bytes generated above are discarded — the user must log in after
@@ -260,7 +246,7 @@ internal class AuthRepositoryImpl(
         val registerResult = authApiService.registerZk(
             RegisterRequestDto(
                 email = email,
-                authKey = Base64.encode(authKey),
+                authKey = Base64.encode(keys.authKey),
                 salt = Base64.encode(clientSalt),
                 kdfFunction = kdfParams.kdfFunction,
                 kdfMemoryKb = kdfParams.kdfMemoryKb,
@@ -311,7 +297,7 @@ internal class AuthRepositoryImpl(
         val currentKdfParams = currentParams.toKdfParams(currentSalt)
             ?: return Result.Failure(AuthError.KdfMismatch)
 
-        val oldAuthKey = passwordKdf.derive(oldPassword, currentKdfParams)
+        val oldAuthKey = passwordKdf.derive(oldPassword, currentKdfParams).authKey
 
         // Re-wrap the SAME master key under a new wrappingKey derived from the new
         // password + a fresh salt. The server promotes the bundle on confirm —
@@ -320,14 +306,13 @@ internal class AuthRepositoryImpl(
             ?: return Result.Failure(AuthError.InvalidCredentials)
         val newSalt = passwordKdf.generateSalt()
         val newKdfParams = KdfParams(salt = newSalt)
-        val newAuthKey = passwordKdf.derive(newPassword, newKdfParams)
-        val newWrappingKey = passwordKdf.derive(newPassword, newKdfParams.forWrappingKey())
-        val newWrappedMasterKey = passwordKdf.wrapMasterKey(masterKey, newWrappingKey)
+        val newKeys = passwordKdf.derive(newPassword, newKdfParams)
+        val newWrappedMasterKey = passwordKdf.wrapMasterKey(masterKey, newKeys.wrappingKey)
 
         return authApiService.changePassword(
             body = PasswordChangeRequestDto(
                 oldAuthKey = Base64.encode(oldAuthKey),
-                newAuthKey = Base64.encode(newAuthKey),
+                newAuthKey = Base64.encode(newKeys.authKey),
                 newSalt = Base64.encode(newSalt),
                 newKdfFunction = newKdfParams.kdfFunction,
                 newKdfMemoryKb = newKdfParams.kdfMemoryKb,
@@ -434,7 +419,7 @@ internal class AuthRepositoryImpl(
             return Result.Failure(AuthError.MasterKeyUnwrapFailed)
         }
 
-        val wrappingKey = passwordKdf.derive(password, kdfParams.forWrappingKey())
+        val wrappingKey = passwordKdf.derive(password, kdfParams).wrappingKey
         val masterKey: MasterKey = try {
             passwordKdf.unwrapMasterKey(WrappedMasterKey(wrappedBytes), wrappingKey)
         } catch (cancellation: CancellationException) {
@@ -491,19 +476,5 @@ internal class AuthRepositoryImpl(
     } catch (_: IllegalArgumentException) {
         null
     }
-}
-
-
-
-/**
- * Returns a copy of these params with the salt's first byte XOR-flipped, used as
- * the wrappingKey salt to give domain separation from the authKey derivation.
- * The XOR by 0x01 is the smallest perturbation that keeps the salt the same
- * length while guaranteeing a different Argon2id output.
- */
-private fun KdfParams.forWrappingKey(): KdfParams {
-    val mutated = salt.copyOf()
-    mutated[0] = (mutated[0].toInt() xor 0x01).toByte()
-    return copy(salt = mutated)
 }
 

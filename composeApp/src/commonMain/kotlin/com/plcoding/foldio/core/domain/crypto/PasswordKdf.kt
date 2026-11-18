@@ -8,11 +8,10 @@ import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
  * Two responsibilities live on this contract because both are pure crypto primitives
  * driven by the same KDF parameters:
  *
- * - [derive]: takes the user's plaintext password + a [KdfParams] bundle and returns
- *   a 32-byte derived key. Used to produce both the `authKey` (sent to the server)
- *   and the wrapping key (used to wrap/unwrap the [MasterKey]). Domain separation is
- *   the caller's responsibility — call [derive] twice with two different salts to get
- *   two non-overlapping outputs.
+ * - [derive]: one Argon2id run over the user's plaintext password + a [KdfParams]
+ *   bundle, split by HKDF labels into the `authKey` (sent to the server) and the
+ *   wrapping key (wraps/unwraps the [MasterKey]) — see [PasswordDerivedKeys] and
+ *   ADR-037. The raw Argon2id output never leaves this class, so no caller can send it.
  *
  * - [wrapMasterKey] / [unwrapMasterKey]: AES-256-GCM with a 12-byte random IV; the
  *   resulting 60-byte blob layout is documented on [WrappedMasterKey].
@@ -31,13 +30,13 @@ import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
  * - Random sources for [generateSalt] / [generateMasterKey] / IV inside
  *   [wrapMasterKey] MUST be cryptographically secure (`SecureRandom` on JVM,
  *   `SecRandomCopyBytes` on Apple platforms).
- * - Sensitive intermediate buffers (the password as bytes, the derived key bytes
- *   before they reach [MasterKey]) SHOULD be zeroed after use where the platform
- *   permits (best-effort).
+ * - Sensitive intermediate buffers (the password as bytes, the Argon2id output, the
+ *   derived key bytes before they reach [MasterKey]) SHOULD be zeroed after use where
+ *   the platform permits (best-effort).
  */
 expect open class PasswordKdf(dispatchers: DispatcherProvider) {
 
-    open suspend fun derive(password: String, params: KdfParams): ByteArray
+    open suspend fun derive(password: String, params: KdfParams): PasswordDerivedKeys
 
     open suspend fun wrapMasterKey(
         masterKey: MasterKey,

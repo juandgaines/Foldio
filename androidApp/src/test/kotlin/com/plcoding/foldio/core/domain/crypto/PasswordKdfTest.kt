@@ -6,76 +6,45 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
-import kotlin.test.assertTrue
 import kotlin.test.fail
 
 /**
  * Android-only tests for [PasswordKdf]. Lives in `androidUnitTest` because
  * BouncyCastle (the Argon2id implementation backing the Android actual) is JVM
- * only. The iOS actual delegates to libsodium and is covered separately at the
- * platform layer once the Clibsodium link is unblocked.
+ * only. The iOS twin of the `derive` vectors is `PasswordKeyDerivationTest` in
+ * composeApp's commonTest, which runs on the iOS simulator.
  *
  * The tests below exercise the **public PasswordKdf contract** through the
  * Android actual — i.e. `derive`, `wrapMasterKey`, `unwrapMasterKey`, and
- * `generateSalt`. They do not pin the underlying Argon2id implementation; they
- * only assert the documented properties (determinism, domain-separated salts,
- * round-trip wrap/unwrap, GCM tamper detection) that the rest of the auth
- * layer depends on.
+ * `generateSalt`. `derive` is pinned to known-answer vectors (ADR-037); the rest
+ * assert the documented properties (round-trip wrap/unwrap, GCM tamper detection)
+ * that the rest of the auth layer depends on.
  *
  * NOTE: the Argon2id calls below use the canonical [KdfParams] memory + iteration
  * counts (64 MB, 3 iterations). Each `derive(...)` runs ≈500ms–2s on a
  * developer-grade machine; these tests are intentionally few and the per-test
  * derive count is kept small so the suite stays runnable on CI.
- *
- * TODO: enable an iOS twin once `:composeApp:iosSimulatorArm64Test` runs and
- * verify the byte-identical determinism property that lets the wrappedMasterKey
- * be device-portable (see UPG-001-001 cross-platform vector).
  */
 class PasswordKdfTest {
 
     /**
-     * UPG-001-001 — KDF determinism. The same `(password, salt, params)` tuple
-     * MUST yield byte-identical 32-byte outputs on every call. Otherwise the
-     * wrappedMasterKey returned by the server cannot be unwrapped on subsequent
-     * logins.
+     * UPG-001-001 + ADR-037 — the full password → keys chain, pinned to vectors computed
+     * outside the codebase (OpenSSL 3 + Python). Must match the iOS twin byte for byte,
+     * or an account registered on one platform can't sign in on the other. The second
+     * password covers 2- and 4-byte UTF-8 sequences.
      */
     @Test
-    fun `derive with same inputs returns identical 32 byte output`() = runTest {
+    fun `derive yields the cross-platform known-answer keys`() = runTest {
         val kdf = PasswordKdf(StandardDispatcherProvider)
         val params = KdfParams(salt = ByteArray(KdfParams.SALT_BYTES) { it.toByte() })
 
-        val first = kdf.derive(password = "correct horse battery staple", params = params)
-        val second = kdf.derive(password = "correct horse battery staple", params = params)
+        val ascii = kdf.derive("correct horse battery staple", params)
+        val unicode = kdf.derive("contraseña-ñ-ü-🔐", params)
 
-        assertEquals(KdfParams.OUTPUT_BYTES, first.size)
-        assertEquals(KdfParams.OUTPUT_BYTES, second.size)
-        assertTrue(first.contentEquals(second), "derive must be deterministic")
-    }
-
-    /**
-     * UPG-001-002 — Domain-separated salts. Two derivations using the same
-     * password under salts that differ in only one bit (the XOR-flip scheme used
-     * by `AuthRepositoryImpl.forWrappingKey()`) must produce outputs that differ
-     * in MOST bits. We assert hamming distance > 100 on a 32-byte (256-bit)
-     * output — random outputs are expected to differ in ≈128 bits, so the
-     * threshold is conservative.
-     */
-    @Test
-    fun `derive with one bit salt difference produces nearly random outputs`() = runTest {
-        val kdf = PasswordKdf(StandardDispatcherProvider)
-        val saltA = ByteArray(KdfParams.SALT_BYTES) { it.toByte() }
-        val saltB = saltA.copyOf().apply { this[0] = (this[0].toInt() xor 0x01).toByte() }
-        val paramsA = KdfParams(salt = saltA)
-        val paramsB = KdfParams(salt = saltB)
-
-        val a = kdf.derive(password = "p@ssw0rd!", params = paramsA)
-        val b = kdf.derive(password = "p@ssw0rd!", params = paramsB)
-
-        assertFalse(a.contentEquals(b), "outputs must differ across salts")
-        assertTrue(
-            hammingDistanceBits(a, b) > 100,
-            "outputs must differ in most bits across domain-separated salts",
-        )
+        assertEquals("9c54795894564bc3e6295fa86bbd101a68acfa895b3074b4f20969fefbc54084", ascii.authKey.toHex())
+        assertEquals("70981ead838776a0e13d5fee8772a36de53930ea242cb35acccb930fd1edd5ef", ascii.wrappingKey.toHex())
+        assertEquals("4d295cb9edae9d816ca213920e734ba4c753838be9b32384268577bde2f3edb6", unicode.authKey.toHex())
+        assertEquals("2ee22cd6642b9ed62cdf5a35431e41c1d3f7cb0568d75fc942acab2cd31f8538", unicode.wrappingKey.toHex())
     }
 
     /**
@@ -208,12 +177,6 @@ class PasswordKdfTest {
         assertNotEquals(a, b, "successive generated master keys must differ")
     }
 
-    private fun hammingDistanceBits(a: ByteArray, b: ByteArray): Int {
-        require(a.size == b.size)
-        var diff = 0
-        for (i in a.indices) {
-            diff += Integer.bitCount((a[i].toInt() xor b[i].toInt()) and 0xFF)
-        }
-        return diff
-    }
+    private fun ByteArray.toHex(): String =
+        joinToString("") { (it.toInt() and 0xFF).toString(16).padStart(2, '0') }
 }

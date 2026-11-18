@@ -104,9 +104,9 @@ internal open class AuthApiService(
 
     /**
      * Exchanges `authKey` for a token pair + the wrapped master key. The server
-     * compares `SHA-256(authKey)` against its stored hash; the client derives
-     * `wrappingKey` separately under a domain-separated salt to unwrap the master
-     * key (see [AuthRepositoryImpl]).
+     * compares `SHA-256(authKey)` against its stored hash; the client unwraps the
+     * master key with the `wrappingKey` from the same derivation, which never
+     * leaves the device (see [AuthRepositoryImpl]).
      *
      * 401 AUTH_INVALID_CREDENTIALS covers all failure modes (unknown email, pending
      * account, wrong authKey) — the typed error makes the call site code clear,

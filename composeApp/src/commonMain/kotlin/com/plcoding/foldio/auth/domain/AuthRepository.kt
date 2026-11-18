@@ -11,7 +11,7 @@ import com.plcoding.foldio.core.domain.util.Result
  *
  * The repository hides the entire ZK key-derivation choreography: callers pass the
  * user's plaintext password; the implementation fetches `kdfParams`, derives
- * `authKey` and `wrappingKey` (under domain-separated salts), wraps/unwraps the
+ * `authKey` and `wrappingKey` (one Argon2id run, split by HKDF), wraps/unwraps the
  * master key, and never re-exposes any of those intermediates. The plaintext
  * password and the derived keys never leave the data layer.
  *
@@ -27,7 +27,7 @@ interface AuthRepository {
     /**
      * Logs the user in via the ZK flow:
      *  1. `POST /auth/params` — fetch the per-account salt + KDF parameters
-     *  2. Argon2id derive `authKey` (sent) and `wrappingKey` (kept local)
+     *  2. One Argon2id run, split by HKDF into `authKey` (sent) and `wrappingKey` (kept local)
      *  3. `POST /auth/login` with `{email, authKey}`
      *  4. Unwrap the returned `wrappedMasterKey` into [MasterKeyVault]
      *  5. Persist the token pair through [SessionManager]

@@ -18,11 +18,12 @@ actual open class PasswordKdf actual constructor(
     actual open suspend fun derive(
         password: String,
         params: KdfParams,
-    ): ByteArray = withContext(dispatchers.default) {
+    ): PasswordDerivedKeys = withContext(dispatchers.default) {
         require(params.kdfFunction == KdfParams.ARGON2ID) {
             "unsupported KDF: ${params.kdfFunction}"
         }
         val passwordBytes = password.toByteArray(Charsets.UTF_8)
+        val seed = ByteArray(params.outputBytes)
         try {
             val argon2Params = Argon2Parameters.Builder(Argon2Parameters.ARGON2_id)
                 .withVersion(Argon2Parameters.ARGON2_VERSION_13)
@@ -32,12 +33,12 @@ actual open class PasswordKdf actual constructor(
                 .withParallelism(params.kdfParallelism)
                 .build()
 
-            val output = ByteArray(params.outputBytes)
             Argon2BytesGenerator().apply { init(argon2Params) }
-                .generateBytes(passwordBytes, output)
-            output
+                .generateBytes(passwordBytes, seed)
+            PasswordDerivedKeys.fromSeed(seed)
         } finally {
             passwordBytes.fill(0)
+            seed.fill(0)
         }
     }
 

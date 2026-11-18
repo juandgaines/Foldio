@@ -49,7 +49,7 @@ actual open class PasswordKdf actual constructor(
     actual open suspend fun derive(
         password: String,
         params: KdfParams,
-    ): ByteArray = withContext(dispatchers.default) {
+    ): PasswordDerivedKeys = withContext(dispatchers.default) {
         require(params.kdfFunction == KdfParams.ARGON2ID) {
             "unsupported KDF: ${params.kdfFunction}"
         }
@@ -64,26 +64,30 @@ actual open class PasswordKdf actual constructor(
         // that to `String?`. Kotlin/Native handles UTF-8 encoding into a temporary
         // buffer it owns, so we cannot zero the bytes ourselves — best-effort only
         // (per the expect KDoc). The salt is fixed-length and passed as bytes.
-        val output = ByteArray(params.outputBytes)
+        val seed = ByteArray(params.outputBytes)
         val passwordByteCount = password.encodeToByteArray().size
-        output.usePinned { outPin ->
-            params.salt.usePinned { saltPin ->
-                val rc = crypto_pwhash(
-                    outPin.addressOf(0).reinterpret<UByteVar>(),
-                    output.size.convert(),
-                    password,
-                    passwordByteCount.toULong(),
-                    saltPin.addressOf(0).reinterpret<UByteVar>(),
-                    params.kdfIterations.toULong(),
-                    (params.kdfMemoryKb.toULong() * 1024UL).convert(),
-                    crypto_pwhash_ALG_ARGON2ID13,
-                )
-                check(rc == 0) {
-                    "Argon2id derivation failed (rc=$rc) — likely OOM at memlimit=${params.kdfMemoryKb}KB"
+        try {
+            seed.usePinned { outPin ->
+                params.salt.usePinned { saltPin ->
+                    val rc = crypto_pwhash(
+                        outPin.addressOf(0).reinterpret<UByteVar>(),
+                        seed.size.convert(),
+                        password,
+                        passwordByteCount.toULong(),
+                        saltPin.addressOf(0).reinterpret<UByteVar>(),
+                        params.kdfIterations.toULong(),
+                        (params.kdfMemoryKb.toULong() * 1024UL).convert(),
+                        crypto_pwhash_ALG_ARGON2ID13,
+                    )
+                    check(rc == 0) {
+                        "Argon2id derivation failed (rc=$rc) — likely OOM at memlimit=${params.kdfMemoryKb}KB"
+                    }
                 }
             }
+            PasswordDerivedKeys.fromSeed(seed)
+        } finally {
+            seed.fill(0)
         }
-        output
     }
 
     actual open suspend fun wrapMasterKey(
