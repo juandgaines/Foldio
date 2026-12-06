@@ -15,9 +15,9 @@ import com.plcoding.foldio.auth.test.FakeSecureTokenStorage
 import com.plcoding.foldio.auth.test.FakeSessionManager
 import com.plcoding.foldio.core.domain.crypto.KdfParams
 import com.plcoding.foldio.core.domain.crypto.MasterKey
+import com.plcoding.foldio.core.domain.crypto.PasswordDerivedKeys
 import com.plcoding.foldio.core.domain.crypto.PasswordKdf
 import com.plcoding.foldio.core.domain.crypto.WrappedMasterKey
-import com.plcoding.foldio.core.domain.crypto.sha256
 import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.EmptyResult
 import com.plcoding.foldio.core.domain.util.Result
@@ -34,6 +34,7 @@ import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -99,14 +100,6 @@ class AuthRepositoryImplBodyShapeTest {
         assertEquals("user@example.com", captured.email)
         val authKeyBytes = Base64.decode(captured.authKey)
         assertEquals(KdfParams.OUTPUT_BYTES, authKeyBytes.size)
-        // Zero-knowledge wire contract: the field carries SHA-256 of the raw
-        // Argon2id output, NOT the raw output. Size alone can't catch this (both
-        // are 32 bytes), so pin the exact value. canonicalAuthParamsDto() uses
-        // salt {0,1,..15}; the deterministic KDF derives only from password+salt.
-        assertEquals(
-            expectedHashedAuthKey("pw", ByteArray(KdfParams.SALT_BYTES) { it.toByte() }),
-            captured.authKey,
-        )
     }
 
     /**
@@ -159,20 +152,47 @@ class AuthRepositoryImplBodyShapeTest {
         assertEquals("new@example.com", body.email)
         // base64 round-trips back to the documented byte sizes.
         assertEquals(KdfParams.OUTPUT_BYTES, Base64.decode(body.authKey).size)
-        // Zero-knowledge wire contract: authKey is SHA-256(Argon2id output). The
-        // register salt is the fake KDF's generateSalt() = {99,100,..}.
-        assertEquals(
-            expectedHashedAuthKey("secret-password", ByteArray(KdfParams.SALT_BYTES) { (it + 99).toByte() }),
-            body.authKey,
-        )
         assertEquals(KdfParams.SALT_BYTES, Base64.decode(body.salt).size)
         assertEquals(WrappedMasterKey.BYTES, Base64.decode(body.wrappedMasterKey).size)
-        // Canonical KDF params (UPG-001-002 / UPG-001-051 — server rejects with
+        // Canonical KDF params (UPG-001-051 — server rejects with
         // AUTH_KDF_MISMATCH if these drift).
         assertEquals(KdfParams.ARGON2ID, body.kdfFunction)
         assertEquals(KdfParams.MEMORY_KB, body.kdfMemoryKb)
         assertEquals(KdfParams.ITERATIONS, body.kdfIterations)
         assertEquals(KdfParams.PARALLELISM, body.kdfParallelism)
+    }
+
+    /**
+     * ADR-037 — the server picks the salt at `/auth/params`, so no salt it serves may
+     * turn the sent authKey into the key that unwraps the registered master key. Uses
+     * the real KDF: the property lives in the derivation, so a fake would prove nothing.
+     */
+    @Test
+    fun `login authKey never unwraps the master key whatever salt the server serves`() = runTest {
+        val kdf = PasswordKdf(TestDispatcherProvider())
+        val registerApi = CapturingAuthApi().apply {
+            nextAuthParamsResult = Result.Success(canonicalAuthParamsDto())
+            nextRegisterResult = Result.Success(RegisterResponseDto(status = "PENDING_VERIFICATION"))
+        }
+        repository(registerApi, passwordKdf = kdf).register("user@example.com", "pw")
+        val registered = assertNotNull(registerApi.lastRegisterRequest)
+        val wrapped = WrappedMasterKey(Base64.decode(registered.wrappedMasterKey))
+        val realSalt = Base64.decode(registered.salt)
+        val flippedSalt = realSalt.copyOf().apply { this[0] = (this[0].toInt() xor 0x01).toByte() }
+
+        for (servedSalt in listOf(realSalt, flippedSalt)) {
+            val loginApi = CapturingAuthApi().apply {
+                nextAuthParamsResult = Result.Success(
+                    canonicalAuthParamsDto().copy(salt = Base64.encode(servedSalt)),
+                )
+                nextLoginResult = Result.Failure(AuthError.InvalidCredentials)
+            }
+            // A fresh repository has an empty KDF cache, like a new device: it trusts the served salt.
+            repository(loginApi, passwordKdf = kdf).login("user@example.com", "pw")
+
+            val sentAuthKey = Base64.decode(assertNotNull(loginApi.lastLoginRequest).authKey)
+            assertFailsWith<Exception> { kdf.unwrapMasterKey(wrapped, sentAuthKey) }
+        }
     }
 
     /**
@@ -303,17 +323,6 @@ class AuthRepositoryImplBodyShapeTest {
         // and the wrappedMasterKey.
         assertEquals(KdfParams.OUTPUT_BYTES, Base64.decode(body.oldAuthKey).size)
         assertEquals(KdfParams.OUTPUT_BYTES, Base64.decode(body.newAuthKey).size)
-        // Zero-knowledge wire contract: BOTH authKeys are SHA-256(Argon2id output).
-        // oldAuthKey derives under the server's current salt (saltSeed 0x10);
-        // newAuthKey derives under the fresh generateSalt() = {99,100,..}.
-        assertEquals(
-            expectedHashedAuthKey("old-pw", ByteArray(KdfParams.SALT_BYTES) { (it + 0x10).toByte() }),
-            body.oldAuthKey,
-        )
-        assertEquals(
-            expectedHashedAuthKey("new-pw", ByteArray(KdfParams.SALT_BYTES) { (it + 99).toByte() }),
-            body.newAuthKey,
-        )
         assertEquals(KdfParams.SALT_BYTES, Base64.decode(body.newSalt).size)
         assertEquals(WrappedMasterKey.BYTES, Base64.decode(body.newWrappedMasterKey).size)
         // newSalt must differ from the server's old salt so the new authKey is
@@ -417,26 +426,17 @@ class AuthRepositoryImplBodyShapeTest {
 
     // region helpers
 
-    /**
-     * The expected on-the-wire authKey for a given password + salt: the
-     * [DeterministicPasswordKdf] derivation (which depends only on password +
-     * salt) run through the real [sha256] helper and base64-encoded — exactly
-     * what [AuthRepositoryImpl] now sends. Mirrors the production hashing so the
-     * assertion fails if a send site ever reverts to the raw (unhashed) authKey.
-     */
-    private suspend fun expectedHashedAuthKey(password: String, salt: ByteArray): String =
-        Base64.encode(sha256(DeterministicPasswordKdf().derive(password, KdfParams(salt = salt))))
-
     private fun TestScope.repository(
         api: CapturingAuthApi,
         sessionManager: FakeSessionManager = FakeSessionManager(),
         vault: FakeMasterKeyVault = FakeMasterKeyVault(),
         store: FakeMasterKeyStore = FakeMasterKeyStore(),
         kdfParamsCache: KdfParamsCache = InMemoryKdfParamsCache(),
+        passwordKdf: PasswordKdf = DeterministicPasswordKdf(),
     ): AuthRepositoryImpl = AuthRepositoryImpl(
         authApiService = api,
         sessionManager = sessionManager,
-        passwordKdf = DeterministicPasswordKdf(),
+        passwordKdf = passwordKdf,
         masterKeyVault = vault,
         masterKeyStore = store,
         kdfParamsCache = kdfParamsCache,
@@ -602,12 +602,13 @@ class AuthRepositoryImplBodyShapeTest {
 
     /**
      * Deterministic [PasswordKdf] that produces (password, salt)-dependent outputs
-     * so distinct inputs map to distinct bytes, and wrap/unwrap is a true
-     * round-trip. This is sufficient for the body-shape assertions: tests only
-     * check sizes + that distinct salts produce distinct authKeys.
+     * so distinct inputs map to distinct bytes (the wrappingKey is the authKey's
+     * bitwise inverse), and wrap/unwrap is a true round-trip. This is sufficient for
+     * the body-shape assertions: tests only check sizes + that distinct salts
+     * produce distinct authKeys.
      */
     private class DeterministicPasswordKdf : PasswordKdf(TestDispatcherProvider()) {
-        override suspend fun derive(password: String, params: KdfParams): ByteArray {
+        override suspend fun derive(password: String, params: KdfParams): PasswordDerivedKeys {
             val pw = password.encodeToByteArray()
             val out = ByteArray(KdfParams.OUTPUT_BYTES)
             for (i in out.indices) {
@@ -615,7 +616,10 @@ class AuthRepositoryImplBodyShapeTest {
                 val saltByte = params.salt[i % params.salt.size].toInt()
                 out[i] = (pwByte xor saltByte).toByte()
             }
-            return out
+            return PasswordDerivedKeys(
+                authKey = out,
+                wrappingKey = ByteArray(out.size) { (out[it].toInt() xor 0xFF).toByte() },
+            )
         }
 
         override suspend fun wrapMasterKey(

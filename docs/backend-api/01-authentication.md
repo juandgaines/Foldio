@@ -1,6 +1,6 @@
 # Authentication
 
-Foldio uses **zero-knowledge authentication**: the server never sees the user's password. The client derives an `authKey` locally with Argon2id and only ever sends that derived key. The same Argon2id KDF (under a different salt) produces a master-key-wrapping key that decrypts the user's `wrappedMasterKey` blob; from that point on, all file content is encrypted client-side.
+Foldio uses **zero-knowledge authentication**: the server never sees the user's password. The client runs Argon2id once locally and splits the output with HKDF-SHA-256 into an `authKey`, the only derived key it ever sends, and a master-key-wrapping key that decrypts the user's `wrappedMasterKey` blob; from that point on, all file content is encrypted client-side.
 
 All auth endpoints live under `/api/v1/auth`.
 
@@ -34,8 +34,9 @@ client                              server
   │◀── 200 { salt, kdfFunction,     │
   │          kdfMemoryKb, … } ──────│
   │                                  │
-  │  client derives authKey =        │
+  │  client derives seed =           │
   │    argon2id(password, salt, …)   │
+  │  authKey = HKDF(seed, auth label)│
   │                                  │
   │  POST /auth/login                │
   │  { email, authKey }              │
@@ -45,13 +46,13 @@ client                              server
   │          wrappedMasterKey,      │
   │          salt, kdf* } ──────────│
   │                                  │
-  │  client derives wrappingKey =    │
-  │    argon2id(password, salt, …)   │
+  │  wrappingKey =                   │
+  │    HKDF(seed, wrapping label)    │
   │  client decrypts wrappedMasterKey│
   │  → masterKey                     │
 ```
 
-The server stores `SHA-256(authKey)` only. The `wrappedMasterKey` is `AES-256-GCM(masterKey, key=wrappingKey)` — 60 bytes total = 12-byte IV ‖ 32-byte ciphertext ‖ 16-byte GCM tag.
+The client runs Argon2id once per login: both keys are HKDF-SHA-256 outputs of the same seed under fixed labels, so the server-supplied salt cannot make the sent `authKey` equal the wrapping key ([ADR-037](../decisions/037-single-argon2id-hkdf-key-split.md)). The server stores `SHA-256(authKey)` only. The `wrappedMasterKey` is `AES-256-GCM(masterKey, key=wrappingKey)` — 60 bytes total = 12-byte IV ‖ 32-byte ciphertext ‖ 16-byte GCM tag.
 
 For unknown emails, `/auth/params` returns a deterministic synthetic salt, so an attacker cannot enumerate registered emails by comparing responses.
 
@@ -113,7 +114,7 @@ Create a pending account and trigger a verification email.
 
 | Field | Notes |
 |------|------|
-| `authKey` | 32-byte Argon2id output, base64. |
+| `authKey` | 32-byte HKDF-SHA-256 output of the client's Argon2id run, base64. |
 | `salt` | 16-byte client-generated salt, base64. |
 | `kdfFunction` | Must be `"argon2id"`. |
 | `kdfMemoryKb` | Must be `65536`. |

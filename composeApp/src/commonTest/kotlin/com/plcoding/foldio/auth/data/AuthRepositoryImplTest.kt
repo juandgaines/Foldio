@@ -14,6 +14,7 @@ import com.plcoding.foldio.auth.test.FakeMasterKeyVault
 import com.plcoding.foldio.auth.test.FakeSessionManager
 import com.plcoding.foldio.core.domain.crypto.KdfParams
 import com.plcoding.foldio.core.domain.crypto.MasterKey
+import com.plcoding.foldio.core.domain.crypto.PasswordDerivedKeys
 import com.plcoding.foldio.core.domain.crypto.PasswordKdf
 import com.plcoding.foldio.core.domain.session.SessionCleanupParticipant
 import com.plcoding.foldio.core.domain.crypto.WrappedMasterKey
@@ -130,6 +131,22 @@ class AuthRepositoryImplTest {
         assertEquals(0, vault.setCallCount)
     }
 
+    // ADR-037 — one Argon2id run per sign-in; a second run costs the user, not an attacker.
+    @Test
+    fun `login runs the password KDF once`() = runTest {
+        val kdf = FakePasswordKdf()
+        val api = FakeAuthApiService().apply {
+            nextAuthParamsResult = Result.Success(authParamsDto())
+            nextLoginResult = Result.Success(loginResponseDto())
+        }
+        val repo = repository(api, passwordKdf = kdf)
+
+        val result = repo.login("user@example.com", "password")
+
+        assertTrue(result is Result.Success)
+        assertEquals(1, kdf.deriveCallCount)
+    }
+
     // endregion login
 
     // region register
@@ -171,7 +188,48 @@ class AuthRepositoryImplTest {
         assertEquals(AuthError.EmailConflict, result.error)
     }
 
+    @Test
+    fun `register runs the password KDF once`() = runTest {
+        val kdf = FakePasswordKdf()
+        val api = FakeAuthApiService().apply {
+            nextAuthParamsResult = Result.Success(authParamsDto())
+            nextRegisterResult = Result.Success(RegisterResponseDto(status = "PENDING_VERIFICATION"))
+        }
+        val repo = repository(api, passwordKdf = kdf)
+
+        val result = repo.register("new@example.com", "password")
+
+        assertTrue(result is Result.Success)
+        assertEquals(1, kdf.deriveCallCount)
+    }
+
     // endregion register
+
+    // region changePassword
+
+    @Test
+    fun `changePassword runs the password KDF once per password`() = runTest {
+        val kdf = FakePasswordKdf()
+        val sessionManager = FakeSessionManager(
+            initialAccessToken = "access",
+            initialRefreshToken = "refresh",
+            initialUserId = "user",
+            initialEmail = "user@example.com",
+        )
+        val vault = FakeMasterKeyVault(initial = MasterKey(ByteArray(MasterKey.BYTES) { it.toByte() }))
+        val api = FakeAuthApiService().apply {
+            nextAuthParamsResult = Result.Success(authParamsDto())
+            nextChangePasswordResult = Result.Success(Unit)
+        }
+        val repo = repository(api, sessionManager, vault, passwordKdf = kdf)
+
+        val result = repo.changePassword(oldPassword = "old-password", newPassword = "new-password")
+
+        assertTrue(result is Result.Success)
+        assertEquals(2, kdf.deriveCallCount)
+    }
+
+    // endregion changePassword
 
     // region verify
 
@@ -476,11 +534,12 @@ class AuthRepositoryImplTest {
         store: com.plcoding.foldio.core.domain.crypto.MasterKeyStore = FakeMasterKeyStore(),
         kdfParamsCache: KdfParamsCache = InMemoryKdfParamsCache(),
         sessionCleanupParticipants: List<com.plcoding.foldio.core.domain.session.SessionCleanupParticipant> = emptyList(),
+        passwordKdf: PasswordKdf = FakePasswordKdf(),
     ): AuthRepositoryImpl {
         return AuthRepositoryImpl(
             authApiService = api,
             sessionManager = sessionManager,
-            passwordKdf = FakePasswordKdf(),
+            passwordKdf = passwordKdf,
             masterKeyVault = vault,
             masterKeyStore = store,
             kdfParamsCache = kdfParamsCache,
@@ -617,23 +676,28 @@ class AuthRepositoryImplTest {
     }
 
     /**
-     * Deterministic [PasswordKdf] for tests. `derive` returns a 32-byte buffer
-     * derived from the password's UTF-8 bytes (truncated/padded) XOR'd with the
-     * salt, which is enough to make different (password, salt) pairs produce
-     * different outputs without paying the Argon2id memory cost.
+     * Deterministic [PasswordKdf] for tests. `derive` returns an authKey built from
+     * the password's UTF-8 bytes (truncated/padded) XOR'd with the salt, and its
+     * bitwise inverse as the wrappingKey — enough to make different (password,
+     * salt) pairs produce different, distinct keys without paying the Argon2id
+     * memory cost.
      *
      * Wrap/unwrap is a deterministic identity: the wrapped blob is a fixed
      * 60-byte pattern that unwraps back to a known master key, regardless of
      * the wrapping key. This is sufficient because the repository only relies
      * on round-trip behavior under a single key, and tests don't assert
-     * cryptographic correctness — that's covered by PasswordKdfRoundTripTest
-     * on each platform.
+     * cryptographic correctness — that's covered by `PasswordKdfTest` (Android)
+     * and `PasswordKeyDerivationTest` (iOS).
      */
     private class FakePasswordKdf : PasswordKdf(TestDispatcherProvider()) {
 
         // Backing instance not used — we override every public member.
 
-        override suspend fun derive(password: String, params: KdfParams): ByteArray {
+        var deriveCallCount: Int = 0
+            private set
+
+        override suspend fun derive(password: String, params: KdfParams): PasswordDerivedKeys {
+            deriveCallCount++
             val pw = password.encodeToByteArray()
             val out = ByteArray(KdfParams.OUTPUT_BYTES)
             for (i in out.indices) {
@@ -641,7 +705,10 @@ class AuthRepositoryImplTest {
                 val saltByte = params.salt[i % params.salt.size].toInt()
                 out[i] = (pwByte xor saltByte).toByte()
             }
-            return out
+            return PasswordDerivedKeys(
+                authKey = out,
+                wrappingKey = ByteArray(out.size) { (out[it].toInt() xor 0xFF).toByte() },
+            )
         }
 
         override suspend fun wrapMasterKey(

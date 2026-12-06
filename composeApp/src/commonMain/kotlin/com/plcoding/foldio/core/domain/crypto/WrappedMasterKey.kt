@@ -5,9 +5,8 @@ package com.plcoding.foldio.core.domain.crypto
  *
  *   [12-byte IV][32-byte ciphertext][16-byte GCM auth tag]
  *
- * The wrapping key is derived from the user's password via Argon2id under a
- * domain-separated salt; the server never sees either the master key or the wrapping
- * key.
+ * The wrapping key is derived from the user's password via Argon2id + an HKDF label
+ * (ADR-037); the server never sees either the master key or the wrapping key.
  */
 class WrappedMasterKey(bytes: ByteArray) {
 
