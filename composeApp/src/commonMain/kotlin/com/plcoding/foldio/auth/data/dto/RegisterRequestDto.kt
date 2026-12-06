@@ -9,7 +9,9 @@ import kotlinx.serialization.Serializable
  * the wire. The repository performs the encoding from the raw bytes returned by
  * [com.plcoding.foldio.core.domain.crypto.PasswordKdf] before constructing this DTO.
  *
- * The server stores only `SHA-256(authKey)` plus the `wrappedMasterKey` blob —
+ * `authKey` is `SHA-256` of the Argon2id output (hashed client-side so the raw
+ * derivation never reaches server memory), base64-encoded. The server applies a
+ * second `SHA-256` and stores only that digest plus the `wrappedMasterKey` blob —
  * it never sees the user's password or the master key bytes.
  */
 @Serializable
