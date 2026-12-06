@@ -38,7 +38,7 @@ A cloud storage app that requires manual refresh to see changes from another dev
 
 **Sync state communication**
 - [ ] The sync state is visible to the user while the app is open
-- [ ] A progress indicator is visible while a sync operation is in progress
+- [ ] A progress indicator is visible while a sync operation is in progress (per-transfer progress in the app-global sync pill / Sync screen; there is no single overall "N% of tree synced" bar — sync state is communicated via connection status + active-transfer progress)
 - [ ] The completed state is shown when sync finishes
 
 **Connectivity handling**

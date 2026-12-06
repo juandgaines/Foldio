@@ -3,6 +3,7 @@ package com.plcoding.foldio.core.data.network
 import com.plcoding.foldio.core.logging.FoldioLogger
 import io.ktor.client.HttpClient
 import io.ktor.client.HttpClientConfig
+import io.ktor.client.engine.HttpClientEngine
 import io.ktor.client.engine.HttpClientEngineFactory
 import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
@@ -70,9 +71,13 @@ fun createHttpClient(
     isDebug: Boolean,
     foldioLogger: FoldioLogger,
     deviceIdProvider: DeviceIdProvider,
+    apiKeyProvider: ApiKeyProvider,
+    // Test seam: inject a MockEngine so tests exercise this factory's real
+    // plugin + defaultRequest setup. Defaults to the platform engine in production.
+    engine: HttpClientEngine? = null,
     extraConfig: HttpClientConfig<*>.() -> Unit = {},
 ): HttpClient {
-    return HttpClient(createPlatformEngine()) {
+    val config: HttpClientConfig<*>.() -> Unit = {
         install(ContentNegotiation) {
             json(
                 Json {
@@ -147,8 +152,10 @@ fun createHttpClient(
             headers {
                 set("X-Device-Id", deviceIdProvider.deviceId())
                 set("X-App-Platform", deviceIdProvider.platform.wireValue)
+                set("x-api-key", apiKeyProvider.apiKey())
             }
         }
         extraConfig()
     }
+    return if (engine != null) HttpClient(engine, config) else HttpClient(createPlatformEngine(), config)
 }

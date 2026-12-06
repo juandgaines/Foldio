@@ -28,6 +28,7 @@ class FoldioApplication : Application() {
         super.onCreate()
         initKoin(
             isDebug = BuildConfig.DEBUG,
+            apiKey = BuildConfig.API_KEY,
         ) {
             androidContext(this@FoldioApplication)
         }

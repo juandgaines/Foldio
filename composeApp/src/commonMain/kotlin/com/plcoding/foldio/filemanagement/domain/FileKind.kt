@@ -21,6 +21,17 @@ enum class FileKind(val wire: String) {
 
     companion object {
         /**
+         * Tap-open policy (Issue 4): true for text/office docs (tap → ACTION_EDIT);
+         * false for media/archives/unknown AND PDFs (most PDF apps don't register
+         * ACTION_EDIT, so a tap would dead-end on "no app to edit"). Kebab Edit is
+         * unaffected — it always forces the editor.
+         */
+        fun editsByDefaultOnTap(mimeType: String?): Boolean {
+            if (fromMimeType(mimeType) != DOCUMENT) return false
+            return mimeType?.trim()?.lowercase() != "application/pdf"
+        }
+
+        /**
          * Client-side `mimeType → FileKind` classifier mirroring the backend's
          * computation (the wire never echoes a per-item `kind`; the server
          * derives it from `mimeType` — see `docs/backend-api/00-overview.md`).

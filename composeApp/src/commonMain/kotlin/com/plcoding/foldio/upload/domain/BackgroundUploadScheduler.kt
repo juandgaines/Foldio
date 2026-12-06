@@ -111,4 +111,18 @@ interface BackgroundUploadScheduler {
      * preference on every wake, so there is nothing to re-enqueue.
      */
     suspend fun rescheduleActiveWork()
+
+    /**
+     * Issue 1 — `true` when an external-edit save-back is still pending for
+     * [fileId] (its unique Worker is enqueued / running / retrying), i.e. a
+     * local edit that hasn't reached `/uploads/initiate` yet — the offline case,
+     * where there is NO `pending_uploads` row to detect it by. Lets the editor
+     * serve the unresolved edit on re-open and the sync layer avoid clobbering
+     * it. Android queries WorkManager by the unique work name; iOS returns false
+     * (External Edit is Android-only, ADR-020).
+     *
+     * Defaults to `false` so only the Android scheduler overrides it — iOS and
+     * test fakes inherit the no-pending-edit answer.
+     */
+    suspend fun hasPendingExternalEditUpload(fileId: String): Boolean = false
 }

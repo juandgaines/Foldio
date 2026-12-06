@@ -39,9 +39,9 @@ Android runs on an enormous range of devices — compact phones, large phones, f
 
 **Tablet**
 - [ ] On a tablet in landscape orientation, the layout makes meaningful use of the wider screen rather than stretching phone-sized content
-- [ ] Navigation uses a rail or drawer rather than a bottom bar on tablet
-- [ ] Selecting a file on a large tablet opens the preview in a right-hand pane alongside the file browser
-- [ ] The user does not need to navigate back to return to the file list from the preview pane
+- [ ] Navigation uses a rail rather than a bottom bar on wide screens (NavigationRail, not a drawer — ADR-008)
+- [ ] ~~Selecting a file on a large tablet opens the preview in a right-hand pane alongside the file browser~~ _(⚠ not implemented — the two-pane adaptive container exists, but the right-hand preview pane is not built. Also note in-app preview is delegated to "Open with" entirely, spec 004. Reconciliation decision pending: build the detail pane, or drop this item.)_
+- [ ] ~~The user does not need to navigate back to return to the file list from the preview pane~~ _(⚠ depends on the preview pane above — not implemented.)_
 
 ---
 

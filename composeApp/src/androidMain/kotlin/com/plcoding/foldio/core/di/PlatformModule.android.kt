@@ -46,7 +46,9 @@ import com.plcoding.foldio.downloads.domain.OpenEditGuard
 import com.plcoding.foldio.downloads.domain.DownloadCacheStore
 import com.plcoding.foldio.core.domain.BackgroundExportScheduler
 import com.plcoding.foldio.downloads.data.AndroidBackgroundExportScheduler
+import com.plcoding.foldio.downloads.data.AndroidExportCipherStore
 import com.plcoding.foldio.downloads.data.DownloadsFolderWriter
+import com.plcoding.foldio.externaledit.domain.ExportCipherStore
 import com.plcoding.foldio.externaledit.data.AndroidEditEnvelopeCacheStore
 import com.plcoding.foldio.externaledit.domain.EditEnvelopeCacheStore
 import com.plcoding.foldio.externaledit.data.EditEnvelopeSweeperScheduler
@@ -242,6 +244,13 @@ actual val platformModule: Module = module {
         AndroidEditEnvelopeCacheStore(androidContext(), get())
     }
 
+    // Reap-side view of filesDir/export_cipher for ExportCipherSweeper. Bound
+    // platform-side because the staging dir is a platform concept; the writer
+    // (DownloadExportWorker) still owns allocation + happy-path deletion.
+    single<ExportCipherStore> {
+        AndroidExportCipherStore(context = androidContext(), dispatchers = get())
+    }
+
     // R5.2c — Worker terminal-state observer. ViewModel collects this in
     // onStart() to fire the post-Worker terminal snackbars
     // (UploadCompleted / UploadFailed) per AC-R5-2c-037. The Android
@@ -268,6 +277,9 @@ actual val platformModule: Module = module {
             // "Foldio cache" bar drops to ~0 after a clear. Injected via the
             // narrow EditTempCleaner seam (not the concrete sibling-feature class).
             editTempCleaner = get(),
+            // Reaps orphaned export staging ciphertext. Same sweeper the boot
+            // sweep uses, so Clear cache inherits its live-export guards.
+            exportCipherSweeper = get(),
             dispatchers = get(),
         )
     }
@@ -276,7 +288,7 @@ actual val platformModule: Module = module {
     // and pulls these from the global Koin context; the ExternalEditor impl
     // takes the Context + the shared BiometricActivityHolder to reach the
     // foreground Activity.
-    single { EditTempStore(androidContext(), get()) }
+    single { EditTempStore(androidContext(), get<BackgroundUploadScheduler>(), get()) }
     // Narrow seam for Settings "Clear cache" (constitution §II — no settings/data
     // → externaledit/data dependency); same singleton instance, interface key.
     single<EditTempCleaner> { get<EditTempStore>() }
@@ -297,6 +309,12 @@ actual val platformModule: Module = module {
             fileDecryptor = get(),
             fileContentResolver = get(),
             backgroundUploadScheduler = get(),
+            // Issue 1 — pending-local-edit priority on edit-open. Both bound in
+            // UploadModule (PendingUploadQuery / PreservedTempDecoder); MasterKeyVault
+            // is the same in-memory foreground key DefaultFileDecryptor reads.
+            pendingUploads = get(),
+            preservedTempDecoder = get(),
+            masterKeyVault = get(),
             editTempStore = get(),
             // ADR-026 Phase C — warm-cache leg between persistent cache
             // and network. Side-effect write on every successful network

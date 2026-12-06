@@ -178,8 +178,10 @@ internal class AuthRepositoryImpl(
         // vault populated + Keystore wrapped + session persisted + KDF cache
         // warmed, all in one place. The biometric upgrade prompt stays in the
         // VM (BiometricEnrolmentSignal) because it depends on user gesture.
-        // Failure is non-fatal — the worst case is the user re-logs on next
-        // cold start (no DEVICE_CREDENTIAL blob means no silent unwrap).
+        // Failure is non-fatal — post-Issue-3 a cold start routes to the unlock
+        // screen regardless of the blob; worst case is a missing blob means the
+        // hardware-protected slot isn't refreshed (the user still unlocks via
+        // password, no re-login required).
         try {
             masterKeyStore.enroll(masterKey, EnrolmentKind.DEVICE_CREDENTIAL)
         } catch (cancellation: CancellationException) {
@@ -445,8 +447,10 @@ internal class AuthRepositoryImpl(
             return Result.Failure(AuthError.InvalidCredentials)
         }
         masterKeyVault.set(masterKey)
-        // Re-enrol the device-credential blob so future cold starts auto
-        // unwrap silently — same treatment a fresh login gets.
+        // Re-enrol the device-credential blob to keep the hardware-protected slot
+        // current — same treatment a fresh login gets. Post-Issue-3 cold starts
+        // route through this unlock screen (no silent auto-unwrap), so the blob is
+        // not used for auto-restore; it stays enrolled for protection-class parity.
         try {
             masterKeyStore.enroll(
                 masterKey,

@@ -79,11 +79,11 @@ private fun topMostController(): UIViewController? {
  * `try/finally` so a partial failure cannot leak `NSFileHandle`s,
  * AC-R5-2d-015) and the path / attribute / mime resolution.
  *
- * iOS does NOT have a persistable URI grant analog — security-scoped
- * resources are session-scoped, not persistable — so the `takePersistGrant`
- * lambda passed to the shared mapper is a no-op. The Worker re-opens the
- * file via the recorded `path` reference after the foreground encryption
- * pass (consistent with R5.2a iOS behaviour).
+ * `takePersistGrant` is a no-op here: iOS grants scope on the `NSURL` object
+ * rather than via a separate persist call. Each picked URL is registered in
+ * [ScopedUrlRegistry] and `PickedFile.reference` carries the resulting token,
+ * so `IosSourceFileFactory` opens the scope-intact object rather than a
+ * reconstructed, scope-less one.
  *
  * Over-cap (>`MAX_BATCH_FILES`) handling: the shared mapper short-circuits
  * to [PickResult.BatchTooLarge] BEFORE invoking either lambda, so no
@@ -133,10 +133,8 @@ private class MultiDocumentPickerDelegate(
         val urls = didPickDocumentsAtURLs.filterIsInstance<NSURL>()
         val result = mapMultiPickToResult(
             uris = urls,
-            // iOS security-scoped resources cannot be persisted across
-            // process boundaries (unlike Android's `takePersistableUriPermission`);
-            // foreground encryption holds the lease for the duration of the
-            // read, and the Worker re-opens via the recorded `path`. No-op.
+            // iOS has no separate persist call — scope rides on the NSURL
+            // object, which `makeReference` below hands to the registry.
             takePersistGrant = { /* no iOS analog */ },
             resolveMetadata = { url ->
                 resolvePickedFileFromUrl(
@@ -149,6 +147,7 @@ private class MultiDocumentPickerDelegate(
                     },
                     resolveDisplayName = { it.lastPathComponent },
                     resolveMime = { ext -> inferMimeFromExtension(ext) },
+                    makeReference = { ScopedUrlRegistry.shared.register(it) },
                 )
             },
         )
@@ -176,9 +175,9 @@ private class DocumentPickerDelegate(
             onResult(PickResult.Cancelled)
             return
         }
-        // Picker-side security-scoped access is short-lived: we only need it
-        // long enough to stat the file. The SourceFile actual takes its own
-        // start/stop pair for the upload read loop.
+        // Picker-side access is short-lived: only long enough to stat the file.
+        // The scope itself travels to the factory on the NSURL object via
+        // ScopedUrlRegistry, which takes its own lease for the read.
         val accessing = url.startAccessingSecurityScopedResource()
         try {
             val path = url.path
@@ -206,7 +205,9 @@ private class DocumentPickerDelegate(
             onResult(
                 PickResult.Picked(
                     PickedFile(
-                        reference = path,
+                        // The URL object, not its path: the security scope does
+                        // not survive a round trip through a string.
+                        reference = ScopedUrlRegistry.shared.register(url),
                         mimeType = mime,
                         plaintextSize = size,
                         displayName = displayName,
@@ -272,6 +273,12 @@ private const val FALLBACK_MIME = "application/octet-stream"
  *  - Returns `null` (signalling the caller should skip this URL but
  *    continue the batch) when path is empty / attrs are unreadable /
  *    display name is missing. Returns a [PickedFile] on the happy path.
+ *  - [makeReference] produces the value stored in [PickedFile.reference].
+ *    Production passes [ScopedUrlRegistry.register] so the scope-carrying
+ *    `NSURL` object reaches the factory. It MUST NOT be the path — the
+ *    security scope does not survive a string round trip, which is what
+ *    broke Files-app imports before this seam existed. It is called only
+ *    once every other field has resolved, so a skipped URL never registers.
  *
  * The size lookup uses the same `NSFileSize` key the production accessor
  * keys against, so a test-only fake `attrs` map populated with `NSFileSize`
@@ -288,6 +295,7 @@ internal fun <T : Any> resolvePickedFileFromUrl(
     resolveAttrs: (String) -> Map<Any?, *>?,
     resolveDisplayName: (T) -> String?,
     resolveMime: (String?) -> String?,
+    makeReference: (T) -> String,
 ): PickedFile? {
     val accessing = startAccess(url)
     if (!accessing) return null
@@ -303,7 +311,7 @@ internal fun <T : Any> resolvePickedFileFromUrl(
         val ext = displayName.substringAfterLast('.', missingDelimiterValue = "")
         val mime = resolveMime(ext.ifEmpty { null }) ?: FALLBACK_MIME
         return PickedFile(
-            reference = path,
+            reference = makeReference(url),
             mimeType = mime,
             plaintextSize = size,
             displayName = displayName,

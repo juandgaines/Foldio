@@ -90,6 +90,7 @@ val coreModule = module {
             isDebug = get(IsDebugBuildQualifier),
             foldioLogger = get(),
             deviceIdProvider = get(),
+            apiKeyProvider = get(),
         ) {
             installTokenInterceptor(
                 sessionManager = get<SessionManager>(),

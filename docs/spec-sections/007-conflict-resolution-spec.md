@@ -24,7 +24,7 @@ Conflicts arise when two devices modify the same file and one of them is disconn
 - When two devices modify the same file and a conflict is detected, the system must never silently discard either version
 - The system must notify the user that a conflict exists and identify the affected file clearly
 - The system must present the user with three resolution choices: keep the local copy, keep the remote copy, or keep both
-- When the user chooses to keep both, the client must re-upload the local copy as a new file (named via the `keepBothToken` flow described in §7.4) so both versions remain independently accessible
+- When the user chooses to keep both, the client must re-upload the local (preserved) copy as a brand-new file (named `"originalName (recovered)"`, see §7.4) so both versions remain independently accessible
 - Both copies must remain stored and accessible until the user explicitly removes one
 - After the user resolves a conflict, no conflict indicator must remain for that file
 
@@ -37,9 +37,9 @@ Conflicts arise when two devices modify the same file and one of them is disconn
 - [ ] Neither version is silently overwritten when a conflict occurs
 
 **Resolution options**
-- [ ] Choosing "keep local" makes the local version current on the server and removes the conflict indicator
-- [ ] Choosing "keep remote" keeps the remote version current and removes the conflict indicator
-- [ ] Choosing "keep both" retains both copies; the client re-uploads the local copy via `keepBothToken`, producing a new file named `"originalName (copy)"`
+- [ ] Choosing "keep local" (Keep Mine) makes the local version current on the server and removes the conflict indicator
+- [ ] Choosing "keep remote" (Use Server) keeps the remote version current and removes the conflict indicator
+- [ ] Choosing "keep both" (Save As New) retains both copies; the client re-uploads the local copy as a brand-new file named `"originalName (recovered)"` (e.g. `report (recovered).pdf`)
 - [ ] After choosing "keep both", both files are independently accessible and downloadable
 
 **Post-resolution state**
@@ -57,48 +57,50 @@ The server uses Optimistic Concurrency Control (OCC). When a client completes an
 supplied at session initiation against the file's current `currentVersionId`. A mismatch
 means another device uploaded a new version while this upload was in flight.
 
-- Server returns **409 Conflict** with error code `VERSION_CONFLICT`
+- Server returns **409 `FILE_VERSION_CONFLICT`** (the `/uploads/initiate` and
+  `/uploads/{id}/complete` paths both surface it)
 - Both versions are preserved in version history — the conflicting upload's bytes are
   stored on S3 and a `ContentVersion` record exists, but it is **not** the current version
-- The 409 response body includes `details: { currentVersionId }` — only the ID of the
-  remote version that won. It does **not** include a `conflictVersionId` field.
+- On spec-015+ servers the 409 body carries a structured `conflictDetected` block
+  (`theirsVersionId`, `mineVersionId`, device names, sizes). The client uses this directly —
+  it does **not** need to derive the conflict version by listing versions. Older servers fall
+  back to the SSE `FILE_VERSION_CONFLICT_DETECTED` round-trip, which still works.
 
-**Deriving the conflict version ID:** The error response does not return the version ID of
-the just-uploaded (non-current) version. To obtain it, the client must call
-`GET /api/v1/content-items/{contentItemId}/versions` and find the most recent non-current
-version (i.e., the version with the highest `versionNumber` where `isCurrent == false`).
-This is the version the client just uploaded. The client should persist this ID locally
-alongside the `currentVersionId` from the error response to enable conflict resolution.
+**Resolution actions by choice — client-local (ADR-025)**
 
-**Resolution actions by choice**
+> **Note (2026-06-03, ADR-025):** Conflict resolution is **client-local**. The earlier
+> server-side `/resolve/keep-remote`, `/resolve/keep-local`, and `/resolve/keep-both`
+> endpoints (and the `keepBothToken` / `/fork` flows) were **never exposed by the backend** and
+> the matching `ConflictApiService` was deleted. All three choices route through
+> `POST /api/v1/uploads/initiate` (or no server call at all), re-uploading the **preserved temp
+> ciphertext** held in the `pending_uploads` row. See `docs/decisions/025-client-local-conflict-resolution.md`
+> and `conflicts/domain/ConflictRepository.kt`.
 
-> **Note (2026-05-11):** Per spec 015 + replan §Move 4, the legacy server-side `/fork` endpoint is **removed**. Stateless conflict-resolution endpoints replace it. "Keep both" is now a client-orchestrated re-upload using `keepBothToken`. See `docs/backend-api/10-conflict-resolution.md`.
-
-| User choice | Client action | Endpoint |
+| User choice | Code path | Client action |
 |---|---|---|
-| Keep remote | Resolve the conflict in favor of the remote (current) version | `POST /api/v1/files/{id}/resolve/keep-remote` |
-| Keep local | Restore the local (conflict) version as the new current | `POST /api/v1/files/{id}/resolve/keep-local { conflictVersionId }` |
-| Keep both | Re-upload the local copy as a new file using the issued `keepBothToken` | `POST /api/v1/files/{id}/resolve/keep-both` returns `{ keepBothToken }` → client re-runs the upload flow with that token |
+| Keep local | `ConflictRepository.keepMine(fileId)` | Re-upload the preserved temp via `/uploads/initiate` with `overwrite=true` on the **same** `fileId`. The server skips OCC and advances `currentVersionId` unconditionally on complete. |
+| Keep remote | `ConflictRepository.discardLocal(fileId)` | Purely local cleanup — **no server call**. Cancels the pending upload, deletes the temp blob + pending row + conflict row (the server's current version is already what the user wants to keep). |
+| Keep both | `ConflictRepository.saveAsNew(fileId)` | Re-upload the preserved temp via `/uploads/initiate` with **no `baseVersionId`** under a renamed display name, minting a brand-new `fileId`. Creates a new file alongside the server's current version. |
 
-**"Keep both" uses a client re-upload**
+**"Keep both" naming**
 
-The `keep-both` endpoint issues a `keepBothToken` that the client passes to
-`POST /api/v1/uploads/initiate` (per R5). The server names the resulting file
-`"originalName (copy)"` (e.g., `"document (copy).pdf"`) and emits `ITEM_CREATED` once the
-upload completes. The server never copies ciphertext directly because per-chunk AAD
-binds the ciphertext to the original `contentItemId` — a fresh client upload is required
-to produce ciphertext bound to the new file's identity.
+`saveAsNew` names the new file `"{stem} (recovered){.ext}"` (e.g. `report.pdf` →
+`report (recovered).pdf`; no-extension `report` → `report (recovered)`). The
+**"(recovered)"** suffix (not "(copy)") is intentional — per ADR-020/ADR-025 the file is the
+user's recovered local edits, not a duplicate. The server never copies ciphertext directly
+because per-chunk AAD/DEK binds the ciphertext to its version identity — a fresh client upload
+is required. The new file gets a fresh `fileId` and the server emits `ITEM_CREATED` on complete.
 
 **Client state after conflict detection**
 
-The client must persist the following locally when it receives a 409 from complete:
-- `currentVersionId` — from the 409 error `details`, identifies the remote version that won
-- `contentItemId` — required for all resolution calls (already known by the client)
-- `conflictVersionId` — derived by calling `GET /api/v1/content-items/{contentItemId}/versions`
-  and selecting the most recent non-current version (see "Deriving the conflict version ID" above).
-  Needed to call `keep-local` (restore the local version)
+The client persists a `ConflictRecord` (Room, `fileId` PK) carrying the detection kind
+(`EditEdit(theirsVersionId)` or `DeletedElsewhere`) plus the preserved temp ciphertext in the
+`pending_uploads` row (status `AWAITING_CONFLICT_RESOLUTION`). This is what the three
+resolution paths consume. Both versions can be previewed before resolution using
+`GET /api/v1/content-items/{id}/versions/{versionId}/download-url`.
 
-Both versions can be previewed before resolution using:
-`GET /api/v1/content-items/{id}/versions/{versionId}/download-url`
+> **DeletedElsewhere (D2):** if the file was deleted on another device while a local edit was
+> pending, the client synthesizes a `DeletedElsewhere` conflict (`synthesizeDeletedElsewhere`)
+> offering Discard (`discardLocal`) or recover-to-new-file (`saveAsNew`). See ADR-026.
 
 ---

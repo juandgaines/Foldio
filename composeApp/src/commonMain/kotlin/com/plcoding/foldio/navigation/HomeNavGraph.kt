@@ -559,6 +559,15 @@ fun NavGraphBuilder.homeNavGraph(navController: NavController) {
             val postNotificationsPermissionRequester =
                 rememberPostNotificationsPermissionRequester()
 
+            // #298 — the Files-Downloads export posts a completion notification,
+            // but the only opt-in point used to be the upload FAB. A user who
+            // only ever downloads never got asked, so the notification was
+            // silently suppressed (iOS authorization not-determined / Android 13+
+            // POST_NOTIFICATIONS not-granted). Request once when the browser
+            // appears too. Idempotent + cross-platform (expect/actual): no-op if
+            // already determined, so it never re-prompts.
+            LaunchedEffect(Unit) { postNotificationsPermissionRequester.requestIfNeeded() }
+
             // R5.2a: upload-flow one-time events. The VM emits OpenUploadPicker
             // when the user taps the FAB; we launch the OS picker here so the
             // platform actuals stay inside the launcher composable scope. The
@@ -961,7 +970,12 @@ fun NavGraphBuilder.homeNavGraph(navController: NavController) {
                         )
                     }
                     is SyncEvent.OpenConflictResolution -> {
-                        navController.navigate(ConflictResolutionRoute(fileId = event.fileId))
+                        // launchSingleTop so a fast double-tap on the conflict row
+                        // doesn't stack two identical dialogs (the second would then
+                        // resolve an already-resolved conflict).
+                        navController.navigate(ConflictResolutionRoute(fileId = event.fileId)) {
+                            launchSingleTop = true
+                        }
                     }
                     is SyncEvent.ShowConflictDetectedSnackbar -> {
                         // Choose parameterised or generic copy depending on whether
@@ -988,7 +1002,9 @@ fun NavGraphBuilder.homeNavGraph(navController: NavController) {
                         if (result == SnackbarResult.ActionPerformed) {
                             navController.navigate(
                                 ConflictResolutionRoute(fileId = event.fileId),
-                            )
+                            ) {
+                                launchSingleTop = true
+                            }
                         }
                     }
                 }

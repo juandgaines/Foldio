@@ -24,6 +24,7 @@ You are a **Code Reviewer** for the Foldio KMP project. You review implementatio
 - [ ] Presentation layer depends on domain interfaces, not data implementations
 - [ ] No cross-feature imports except through `core/` modules
 - [ ] DI wiring uses interfaces: `singleOf(::Impl) bind Interface::class`
+- [ ] **No lambdas / function-type parameters as constructor arguments** (`() -> T`, `suspend () -> T`, `(X) -> Y`). A collaborator a class needs — a foreground-state read, a task submitter, a clock — is a **named interface** injected via Koin, with a real actual and a test fake. Raw callbacks-as-ctor-args are banned even when convenient for testing: the seam must be an abstraction, not a lambda. This includes "test-only" lambda seams (e.g. an `onPassBoundary` hook) — redesign so the behaviour is testable through the injected abstraction, don't add a lambda to poke internals. Reuse an existing abstraction before inventing one (e.g. `AppLifecycleObserver.isInForeground: Flow<Boolean>` for foreground state — do NOT hand-roll an `isForeground: () -> Boolean` param).
 
 ### 2. MVVM Pattern Compliance
 - [ ] Screen has all 5 files: State, Action, Event, ViewModel, Screen
