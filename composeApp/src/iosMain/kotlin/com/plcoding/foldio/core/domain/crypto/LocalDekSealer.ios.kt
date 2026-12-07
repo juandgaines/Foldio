@@ -37,6 +37,7 @@ import platform.Foundation.CFBridgingRelease
 import platform.Foundation.CFBridgingRetain
 import platform.Foundation.NSData
 import platform.Foundation.NSNumber
+import platform.Foundation.NSProcessInfo
 import platform.Foundation.dataWithBytes
 import platform.Security.SecAccessControlCreateWithFlags
 import platform.Security.SecItemCopyMatching
@@ -246,9 +247,21 @@ class KeychainLocalDekKeyBackend(
             return it
         }
         return createKey(secureEnclave = false)?.also {
-            logger.warn(LOG_TAG, "Secure Enclave unavailable; created software sealing key")
+            if (isSimulator()) {
+                logger.warn(LOG_TAG, "Secure Enclave unavailable; created software sealing key")
+            } else {
+                // Expected only on the simulator; on a device this downgrade lasts until logout.
+                logger.error(
+                    LOG_TAG,
+                    "Secure Enclave key creation failed on a device; localDeks are sealed by a " +
+                        "software Keychain key until logout",
+                )
+            }
         }
     }
+
+    private fun isSimulator(): Boolean =
+        NSProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] != null
 
     override fun deletePrivateKey() {
         memScoped {
