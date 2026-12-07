@@ -22,6 +22,7 @@ import com.plcoding.foldio.core.database.migrations.MIGRATION_7_8
 import com.plcoding.foldio.core.database.migrations.MIGRATION_5_6
 import com.plcoding.foldio.core.database.migrations.MIGRATION_8_9
 import com.plcoding.foldio.core.database.migrations.MIGRATION_6_7
+import com.plcoding.foldio.core.domain.crypto.BackgroundDekPreparer
 import com.plcoding.foldio.core.domain.crypto.MasterKeyStore
 import com.plcoding.foldio.core.data.coroutines.StandardDispatcherProvider
 import com.plcoding.foldio.core.data.network.createHttpClient
@@ -133,6 +134,9 @@ val coreModule = module {
     }
 
     single { get<FoldioDatabase>().remoteKeysDao() }
+
+    // ADR-038: foreground half of export / save-back; LocalDekSealer is bound per platform.
+    single { BackgroundDekPreparer(vault = get(), sealer = get(), chunkCipher = get()) }
 
     // Shared core storage API (Phase 6c, PR #125): single Ktor client for
     // GET /storage/usage used by Settings + Home + File Management. Replaces

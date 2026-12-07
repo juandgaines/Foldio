@@ -23,7 +23,9 @@ import com.plcoding.foldio.core.data.network.NetworkObserverImpl
 import com.plcoding.foldio.core.database.DatabaseFactory
 import com.plcoding.foldio.core.database.DatabasePassphraseProvider
 import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
+import com.plcoding.foldio.core.domain.crypto.AndroidLocalDekSealer
 import com.plcoding.foldio.core.domain.crypto.AndroidMasterKeyStore
+import com.plcoding.foldio.core.domain.crypto.LocalDekSealer
 import com.plcoding.foldio.core.domain.crypto.MasterKeyStore
 import com.plcoding.foldio.deviceinfo.domain.AndroidDeviceInfoProvider
 import com.plcoding.foldio.deviceinfo.domain.DeviceInfoProvider
@@ -139,6 +141,8 @@ actual val platformModule: Module = module {
     // this platform module does NOT bind it (would be a duplicate definition).
     // MasterKeyStore IS bound here because the Android actual takes (Context, CryptoProvider).
     single<MasterKeyStore> { AndroidMasterKeyStore(androidContext(), get(), get()) }
+    // ADR-038: device key that seals per-file DEKs for Workers.
+    single<LocalDekSealer> { AndroidLocalDekSealer(get()) }
 
     single<DataStore<Preferences>> { provideOnboardingDataStore(androidContext()) }
     single { provideSessionDataStore(androidContext(), get()) }

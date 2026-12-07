@@ -19,7 +19,10 @@ import com.plcoding.foldio.core.data.network.NetworkObserverImpl
 import com.plcoding.foldio.core.database.DatabaseFactory
 import com.plcoding.foldio.core.database.DatabasePassphraseProvider
 import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
+import com.plcoding.foldio.core.domain.crypto.IosLocalDekSealer
 import com.plcoding.foldio.core.domain.crypto.IosMasterKeyStore
+import com.plcoding.foldio.core.domain.crypto.KeychainLocalDekKeyBackend
+import com.plcoding.foldio.core.domain.crypto.LocalDekSealer
 import com.plcoding.foldio.core.domain.crypto.MasterKeyStore
 import com.plcoding.foldio.deviceinfo.domain.DeviceInfoProvider
 import com.plcoding.foldio.deviceinfo.domain.IosDeviceInfoProvider
@@ -127,6 +130,8 @@ actual val platformModule: Module = module {
     // MasterKeyStore IS bound here because the iOS actual takes no constructor args
     // but needs platform-specific selection (IosMasterKeyStore vs AndroidMasterKeyStore).
     single<MasterKeyStore> { IosMasterKeyStore(get(), get()) }
+    // ADR-038: device key (Secure Enclave when present) that seals per-file DEKs for background tasks.
+    single<LocalDekSealer> { IosLocalDekSealer(KeychainLocalDekKeyBackend(get()), get(), get()) }
 
     // iOS SecureTokenStorage uses Keychain directly — no DataStore or CryptoProvider
     // needed, since Keychain entries are already encrypted at rest by the OS.

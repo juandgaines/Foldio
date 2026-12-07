@@ -1,0 +1,78 @@
+package com.plcoding.foldio.core.domain.crypto
+
+import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
+import com.plcoding.foldio.core.logging.FoldioLogger
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.test.runTest
+import kotlin.io.encoding.Base64
+import kotlin.io.encoding.ExperimentalEncodingApi
+import kotlin.test.Test
+import kotlin.test.assertContentEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+
+/**
+ * ADR-038 §3: real ECIES seal/open over a software P-256 key. The key lives in memory
+ * because a bare simulator test binary has no keychain entitlement to persist one.
+ */
+@OptIn(ExperimentalEncodingApi::class)
+class IosLocalDekSealerTest {
+
+    private val dispatchers = object : DispatcherProvider {
+        override val main = Dispatchers.Default
+        override val io = Dispatchers.Default
+        override val default = Dispatchers.Default
+    }
+
+    private val logger = object : FoldioLogger {
+        override fun debug(tag: String, message: String, throwable: Throwable?) = Unit
+        override fun info(tag: String, message: String, throwable: Throwable?) = Unit
+        override fun warn(tag: String, message: String, throwable: Throwable?) = Unit
+        override fun error(tag: String, message: String, throwable: Throwable?) = Unit
+    }
+
+    private val sealer = IosLocalDekSealer(InMemoryLocalDekKeyBackend(), dispatchers, logger)
+
+    @Test
+    fun `seal then open returns the same DEK`() = runTest {
+        val dek = generateDek()
+
+        val opened = sealer.open(sealer.seal(dek))
+
+        assertNotNull(opened)
+        assertContentEquals(dek, opened)
+    }
+
+    @Test
+    fun `open after clear returns null`() = runTest {
+        val localDek = sealer.seal(generateDek())
+
+        sealer.clear()
+
+        assertNull(sealer.open(localDek))
+    }
+
+    @Test
+    fun `a sealer key created after clear cannot open older localDeks`() = runTest {
+        val old = sealer.seal(generateDek())
+        sealer.clear()
+        sealer.seal(generateDek())
+
+        assertNull(sealer.open(old))
+    }
+
+    @Test
+    fun `open with a tampered byte returns null`() = runTest {
+        val wire = Base64.decode(sealer.seal(generateDek()))
+        wire[wire.size - 1] = (wire[wire.size - 1].toInt() xor 0x01).toByte()
+
+        assertNull(sealer.open(Base64.encode(wire)))
+    }
+
+    @Test
+    fun `open with malformed base64 returns null`() = runTest {
+        sealer.seal(generateDek())
+
+        assertNull(sealer.open("not base64!!"))
+    }
+}
