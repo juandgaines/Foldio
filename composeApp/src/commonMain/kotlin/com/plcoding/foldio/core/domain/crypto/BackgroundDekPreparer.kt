@@ -14,16 +14,19 @@ class BackgroundDekPreparer(
 ) {
 
     /**
-     * Mints a fresh DEK (external-edit save-back). Returns null when the vault is locked.
+     * Mints a fresh DEK (external-edit save-back). Returns null when the vault is locked, or
+     * gets locked or cleared while sealing.
      *
      * @throws LocalDekSealException if sealing fails.
      */
     suspend fun prepareNew(): PreparedDek? {
-        val masterKey = vault.get()?.copyBytes() ?: return null
+        val key = vault.get() ?: return null
+        val masterKey = key.copyBytes()
         val dek = generateDek()
         try {
             val wrappedDek = wrapDek(dek, masterKey, chunkCipher)
-            return PreparedDek(wrappedDek = wrappedDek, localDek = sealer.seal(dek))
+            val localDek = sealer.seal(dek)
+            return if (sessionStillOpen(key)) PreparedDek(wrappedDek = wrappedDek, localDek = localDek) else null
         } finally {
             dek.fill(0)
             masterKey.fill(0)
@@ -31,17 +34,20 @@ class BackgroundDekPreparer(
     }
 
     /**
-     * Re-seals the DEK inside an existing [wrappedDek] (export). Returns null when the vault is locked.
+     * Re-seals the DEK inside an existing [wrappedDek] (export). Returns null when the vault is
+     * locked, or gets locked or cleared while sealing.
      *
      * @throws AeadIntegrityException if [wrappedDek] wasn't wrapped under the current master key.
      * @throws LocalDekSealException if sealing fails.
      */
     suspend fun prepareExisting(wrappedDek: String): PreparedDek? {
-        val masterKey = vault.get()?.copyBytes() ?: return null
+        val key = vault.get() ?: return null
+        val masterKey = key.copyBytes()
         try {
             val dek = unwrapDek(wrappedDek, masterKey, chunkCipher)
             try {
-                return PreparedDek(wrappedDek = wrappedDek, localDek = sealer.seal(dek))
+                val localDek = sealer.seal(dek)
+                return if (sessionStillOpen(key)) PreparedDek(wrappedDek = wrappedDek, localDek = localDek) else null
             } finally {
                 dek.fill(0)
             }
@@ -49,4 +55,8 @@ class BackgroundDekPreparer(
             masterKey.fill(0)
         }
     }
+
+    // A logout racing the seal may already have run LocalDekSessionCleanup; a key minted
+    // after it must not be handed to a job that would outlive the session.
+    private fun sessionStillOpen(key: MasterKey): Boolean = vault.get() === key
 }

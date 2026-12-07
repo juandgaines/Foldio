@@ -52,4 +52,29 @@ class BackgroundDekPreparerTest {
         assertEquals(DEK_BYTES, opened.size)
         assertContentEquals(unwrapDek(prepared.wrappedDek, masterKey.copyBytes(), cipher), opened)
     }
+
+    @Test
+    fun `prepareNew drops the result when logout clears the vault mid-seal`() = runTest {
+        vault.set(masterKey)
+        val racing = BackgroundDekPreparer(vault, LogoutDuringSealSealer(sealer, vault), cipher)
+
+        assertNull(racing.prepareNew())
+    }
+
+    @Test
+    fun `prepareExisting drops the result when logout clears the vault mid-seal`() = runTest {
+        vault.set(masterKey)
+        val wrapped = wrapDek(generateDek(), masterKey.copyBytes(), cipher)
+        val racing = BackgroundDekPreparer(vault, LogoutDuringSealSealer(sealer, vault), cipher)
+
+        assertNull(racing.prepareExisting(wrapped))
+    }
+}
+
+/** Simulates a logout landing while the platform seal is in flight. */
+private class LogoutDuringSealSealer(
+    private val delegate: LocalDekSealer,
+    private val vault: MasterKeyVault,
+) : LocalDekSealer by delegate {
+    override suspend fun seal(dek: ByteArray): String = delegate.seal(dek).also { vault.clear() }
 }
