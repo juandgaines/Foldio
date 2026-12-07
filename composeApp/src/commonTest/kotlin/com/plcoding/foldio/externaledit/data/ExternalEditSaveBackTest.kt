@@ -93,6 +93,7 @@ class ExternalEditSaveBackTest {
 
         assertEquals(SaveBackOutcome.Enqueued("upload-1"), outcome)
         assertFalse(outcome.keepsTemp)
+        assertFalse(outcome.retries)
         val call = uploads.calls.single()
         assertEquals(row.wrappedDek, call.wrappedDek)
         assertContentEquals(unwrapDek(row.wrappedDek, masterKey.copyBytes(), cipher), call.dekAtCall)
@@ -108,11 +109,12 @@ class ExternalEditSaveBackTest {
     }
 
     @Test
-    fun `missing key keeps the temp and uploads nothing`() = runTest {
+    fun `missing key keeps the temp and retries without uploading`() = runTest {
         val outcome = runSaveBack()
 
         assertEquals(SaveBackOutcome.KeyUnavailable, outcome)
         assertTrue(outcome.keepsTemp)
+        assertTrue(outcome.retries, "a FAILED work would let the next open overwrite the edit")
         assertTrue(uploads.calls.isEmpty())
     }
 
@@ -126,6 +128,7 @@ class ExternalEditSaveBackTest {
 
         assertEquals(SaveBackOutcome.KeyUnavailable, outcome)
         assertTrue(outcome.keepsTemp)
+        assertTrue(outcome.retries)
         assertNull(dao.rows[DOC])
         assertTrue(keyStore.ensureKey(DOC))
         assertTrue(dao.rows.getValue(DOC) != deadRow)
@@ -140,6 +143,7 @@ class ExternalEditSaveBackTest {
 
         assertEquals(SaveBackOutcome.Transient, outcome)
         assertTrue(outcome.keepsTemp)
+        assertTrue(outcome.retries)
     }
 
     @Test
@@ -151,6 +155,7 @@ class ExternalEditSaveBackTest {
 
         assertEquals(SaveBackOutcome.Terminal(UploadError.VaultLocked), outcome)
         assertFalse(outcome.keepsTemp)
+        assertFalse(outcome.retries)
     }
 
     @Test

@@ -10,11 +10,18 @@ internal sealed interface SaveBackOutcome {
     /** True when the plaintext temp (and its key row) must survive this attempt. */
     val keepsTemp: Boolean
 
+    /**
+     * True when the Worker must return `Result.retry()`. Every temp-keeping outcome retries:
+     * the work must stay unfinished so `tryServeUnsyncedOfflineEdit` re-serves the temp and
+     * the orphan sweep preserves it (ADR-026 §6).
+     */
+    val retries: Boolean get() = keepsTemp
+
     data class Enqueued(val uploadId: String) : SaveBackOutcome {
         override val keepsTemp = false
     }
 
-    /** No openable key: keep the temp so the next edit-open re-serves it with a fresh key (ADR-026 §6). */
+    /** No openable key: keep the temp and retry so the next edit-open re-serves it with a fresh key (ADR-038). */
     data object KeyUnavailable : SaveBackOutcome {
         override val keepsTemp = true
     }

@@ -63,9 +63,11 @@ import java.io.File
  *    transition. The temp lives in the app-private no-backup edit-temp dir;
  *    storage-pressure reclaim is the only way it disappears between retries.
  *  - **No openable key** (save-back queued before the upgrade, or the key died
- *    at logout) → KEEP the temp + return `Result.retry()`. The work stays
- *    unfinished, so the sweeper preserves the temp and the next edit-open
- *    re-serves it and prepares a fresh key that a later retry picks up.
+ *    at logout) → KEEP the temp + return `Result.retry()`, never `failure()`:
+ *    the work must stay unfinished, because both `tryServeUnsyncedOfflineEdit`
+ *    (re-serve on the next edit-open, which prepares a fresh key) and
+ *    `EditTempStore.sweepOrphans` only preserve a temp whose save-back is still
+ *    pending. A FAILED work would let the next open decrypt over the edit.
  *
  * Pre-ADR-026 the Worker wiped on every exit ("user can re-edit") which
  * destroyed offline edits — the original conflict-trigger device test
@@ -140,13 +142,12 @@ internal class ExternalEditUploadWorker(
                 source.close()
             }
             shouldWipeTemp = !outcome.keepsTemp
-            return when (outcome) {
+            when (outcome) {
                 is SaveBackOutcome.Enqueued -> {
                     logger.info(
                         tag = TAG,
                         message = "edit save-back: enqueued new version for $docId (uploadId=${outcome.uploadId})",
                     )
-                    Result.success()
                 }
                 // Transient — KEEP the plaintext temp + let WorkManager back
                 // off and retry. This is the load-bearing offline-edit
@@ -161,32 +162,34 @@ internal class ExternalEditUploadWorker(
                 // defense — but WorkManager 2.10's NetworkRequestConstraint
                 // sometimes reports a usable network (captive portal, stale
                 // validation) when `/uploads/initiate` still hits
-                // UnknownHostException. This Result.retry() arm is the SECOND line.
+                // UnknownHostException. This retry is the SECOND line.
                 SaveBackOutcome.Transient -> {
                     logger.warn(
                         tag = TAG,
                         message = "edit save-back: transient network failure for $docId — " +
                             "preserving temp + scheduling retry (ADR-026 §6)",
                     )
-                    Result.retry()
                 }
-                // Retry, not failure: a FAILED work would let the next open
-                // re-decrypt over the temp and the boot sweep reap it.
+                // Retries (see [SaveBackOutcome.retries]): a FAILED work would let
+                // the next open re-decrypt over the temp and the boot sweep reap it.
                 SaveBackOutcome.KeyUnavailable -> {
                     logger.warn(
                         tag = TAG,
                         message = "edit save-back: no save-back key for $docId — " +
                             "preserving temp until the next edit-open prepares one (ADR-038)",
                     )
-                    Result.retry()
                 }
                 is SaveBackOutcome.Terminal -> {
                     logger.warn(
                         tag = TAG,
                         message = "edit save-back: terminal failure for $docId (${outcome.error})",
                     )
-                    Result.failure()
                 }
+            }
+            return when {
+                outcome is SaveBackOutcome.Enqueued -> Result.success()
+                outcome.retries -> Result.retry()
+                else -> Result.failure()
             }
         } catch (e: CancellationException) {
             throw e
