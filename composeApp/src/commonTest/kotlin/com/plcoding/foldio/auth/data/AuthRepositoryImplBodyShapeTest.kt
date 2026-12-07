@@ -450,6 +450,7 @@ class AuthRepositoryImplBodyShapeTest {
         }),
         sessionCleanupParticipants = emptyList(),
         localDekCleanup = { },
+        logger = com.plcoding.foldio.sync.data.fakes.NoOpLogger,
     )
 
     /**

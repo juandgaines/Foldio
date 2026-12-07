@@ -123,6 +123,7 @@ val authModule = module {
             httpClient = get(),
             sessionCleanupParticipants = getAll(),
             localDekCleanup = get<LocalDekSessionCleanup>(),
+            logger = get(),
         )
     }
 

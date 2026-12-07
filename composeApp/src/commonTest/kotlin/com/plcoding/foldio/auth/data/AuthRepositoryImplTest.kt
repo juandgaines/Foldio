@@ -556,6 +556,55 @@ class AuthRepositoryImplTest {
         )
     }
 
+    @Test
+    fun `a throwing cleanup participant does not skip the localDek cleanup on logout`() = runTest {
+        val orderLog = mutableListOf<String>()
+        val sessionManager = FakeSessionManager(
+            initialAccessToken = "access-1",
+            initialRefreshToken = "refresh-1",
+            initialUserId = "user-1",
+        )
+        val throwing = SessionCleanupParticipant { throw IllegalStateException("WorkManager result.get() failed") }
+        val after = SessionCleanupParticipant { orderLog += "afterThrowing" }
+        val api = FakeAuthApiService().apply { nextLogoutResult = Result.Success(Unit) }
+        val repo = repository(
+            api, sessionManager,
+            sessionCleanupParticipants = listOf(throwing, after),
+            localDekCleanup = { orderLog += "localDekCleanup" },
+        )
+
+        val result = repo.logout()
+
+        assertTrue(result is Result.Success)
+        assertEquals(listOf("afterThrowing", "localDekCleanup"), orderLog)
+        assertEquals(1, api.logoutCallCount)
+    }
+
+    @Test
+    fun `a throwing cleanup participant does not skip the localDek cleanup on confirmPasswordChange`() = runTest {
+        val orderLog = mutableListOf<String>()
+        val sessionManager = FakeSessionManager(
+            initialAccessToken = "access-1",
+            initialRefreshToken = "refresh-1",
+            initialUserId = "user-1",
+            initialEmail = "user@example.com",
+        )
+        val throwing = SessionCleanupParticipant { throw IllegalStateException("WorkManager result.get() failed") }
+        val api = FakeAuthApiService().apply {
+            nextConfirmPasswordChangeResult = Result.Success(Unit)
+        }
+        val repo = repository(
+            api, sessionManager,
+            sessionCleanupParticipants = listOf(throwing),
+            localDekCleanup = { orderLog += "localDekCleanup" },
+        )
+
+        val result = repo.confirmPasswordChange(token = "tok")
+
+        assertTrue(result is Result.Success)
+        assertEquals(listOf("localDekCleanup"), orderLog)
+    }
+
     // endregion logout
 
     // region refreshToken
@@ -631,6 +680,7 @@ class AuthRepositoryImplTest {
             }),
             sessionCleanupParticipants = sessionCleanupParticipants,
             localDekCleanup = localDekCleanup,
+            logger = NoOpLogger,
         )
     }
 

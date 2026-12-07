@@ -24,6 +24,7 @@ import com.plcoding.foldio.core.domain.util.getOrElse
 import com.plcoding.foldio.core.domain.util.map
 import com.plcoding.foldio.core.domain.util.onSuccess
 import com.plcoding.foldio.core.domain.session.SessionCleanupParticipant
+import com.plcoding.foldio.core.logging.FoldioLogger
 import io.ktor.client.HttpClient
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.async
@@ -78,6 +79,7 @@ internal class AuthRepositoryImpl(
     private val sessionCleanupParticipants: List<SessionCleanupParticipant>,
     // ADR-038 — LocalDekSessionCleanup; runs after the participants above.
     private val localDekCleanup: SessionCleanupParticipant,
+    private val logger: FoldioLogger,
 ) : AuthRepository {
 
     override suspend fun login(
@@ -318,9 +320,7 @@ internal class AuthRepositoryImpl(
             sessionManager.clearSession()
             masterKeyVault.clear()
             masterKeyStore.clear()
-            // Cancel key-reading Workers BEFORE invalidating localDeks so they stop cooperatively.
-            sessionCleanupParticipants.forEach { it.onSessionCleared() }
-            localDekCleanup.onSessionCleared()
+            runSessionCleanup()
             if (!email.isNullOrBlank()) {
                 kdfParamsCache.remove(email)
             }
@@ -344,9 +344,7 @@ internal class AuthRepositoryImpl(
             // Clear the master key even if the server is unreachable; both local clears precede the network call.
             masterKeyVault.clear()
             masterKeyStore.clear()
-            // Cancel key-reading Workers BEFORE invalidating localDeks so they stop cooperatively.
-            sessionCleanupParticipants.forEach { it.onSessionCleared() }
-            localDekCleanup.onSessionCleared()
+            runSessionCleanup()
             // EXT-004 — drop the cached KDF entry so a stale logout leaves no per-account residue.
             if (!email.isNullOrBlank()) {
                 kdfParamsCache.remove(email)
@@ -361,6 +359,23 @@ internal class AuthRepositoryImpl(
                 accessToken = accessToken,
             )
         }.await()
+    }
+
+    /**
+     * Cancels key-reading Workers, then invalidates localDeks so they stop cooperatively.
+     * A failing participant is logged and skipped: it must never leave localDeks alive.
+     */
+    private suspend fun runSessionCleanup() {
+        sessionCleanupParticipants.forEach { participant ->
+            try {
+                participant.onSessionCleared()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                logger.warn(TAG, "Session cleanup participant failed; continuing", e)
+            }
+        }
+        localDekCleanup.onSessionCleared()
     }
 
     override suspend fun refreshToken(): Result<AuthInfo, DataError> {
@@ -434,5 +449,8 @@ internal class AuthRepositoryImpl(
     } catch (_: IllegalArgumentException) {
         null
     }
-}
 
+    private companion object {
+        const val TAG = "AuthRepositoryImpl"
+    }
+}
