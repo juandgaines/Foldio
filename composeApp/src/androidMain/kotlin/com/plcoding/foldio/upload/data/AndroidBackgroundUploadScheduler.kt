@@ -31,7 +31,7 @@ import java.util.concurrent.TimeUnit
  * upload (e.g. after a transient ViewModel re-binding) is a safe no-op.
  *
  * The Worker is tagged `"upload"` so logout can call [cancelAllUploads]
- * before clearing the worker master key slot (ADR-011).
+ * before invalidating localDeks (ADR-038).
  *
  * The network constraint is chosen per-enqueue from [SyncPreferences.syncWifiOnly]
  * (#145): UNMETERED when the user opted into Wi-Fi-only sync, else CONNECTED. A

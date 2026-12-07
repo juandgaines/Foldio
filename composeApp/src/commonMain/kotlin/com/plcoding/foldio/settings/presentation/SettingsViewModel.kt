@@ -264,8 +264,8 @@ class SettingsViewModel(
         // Persist the user's explicit choice so the post-login biometric offer
         // (LoginViewModel.canOfferBiometric) can suppress itself for users who
         // said NO. Without this flag, the offer fires on every login because
-        // disabling biometric re-enrols as DEVICE_CREDENTIAL — `enrolledKind`
-        // alone can't distinguish "user said no" from "user never chose".
+        // disabling biometric leaves no enrolment — `enrolledKind` alone can't
+        // distinguish "user said no" from "user never chose".
         // (Phase 6c device triage, issue #1.)
         //
         // Write → emit ordering matters: the host runs the platform prompt the
@@ -342,12 +342,10 @@ class SettingsViewModel(
 
     /**
      * Called by [com.plcoding.foldio.navigation.HomeNavGraph] when a
-     * [SettingsEvent.RequestBiometricDisable] reaches the host but
-     * `masterKeyVault.get()` returns `null` — meaning the on-disk
-     * `EnrolmentKind.BIOMETRIC` cannot be flipped to `DEVICE_CREDENTIAL`. Without
-     * an explicit error signal, [refreshBiometricState] re-reads the unchanged
-     * persisted kind, the toggle snaps back to ON, and the user has no idea
-     * why. Phase 6c review finding on PR #125 (HomeNavGraph.kt:505).
+     * [SettingsEvent.RequestBiometricDisable] reaches the host but deleting the
+     * biometric blob fails. Without an explicit error signal, [refreshBiometricState]
+     * re-reads the unchanged persisted kind, the toggle snaps back to ON, and the
+     * user has no idea why. Phase 6c review finding on PR #125.
      */
     fun notifyBiometricDisableFailed() {
         sendEvent(

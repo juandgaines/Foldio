@@ -11,7 +11,6 @@ import com.plcoding.foldio.auth.domain.AuthInfo
 import com.plcoding.foldio.auth.domain.AuthRepository
 import com.plcoding.foldio.auth.domain.RegisterResult
 import com.plcoding.foldio.auth.domain.SessionManager
-import com.plcoding.foldio.core.domain.crypto.EnrolmentKind
 import com.plcoding.foldio.core.domain.crypto.KdfParams
 import com.plcoding.foldio.core.domain.crypto.MasterKey
 import com.plcoding.foldio.core.domain.crypto.MasterKeyStore
@@ -75,8 +74,10 @@ internal class AuthRepositoryImpl(
     // refreshTokens tries the stale refresh token and also 403's → user is
     // logged out in a loop. See `invalidateBearerCache` doc in TokenInterceptor.
     private val httpClient: HttpClient,
-    // Feature hooks that cancel session-scoped background Workers (uploads, downloads, refresh) before the master-key Worker slot is wiped (R5.2c / ADR-011).
+    // Feature hooks that cancel session-scoped background Workers (uploads, downloads, refresh) before localDeks are invalidated.
     private val sessionCleanupParticipants: List<SessionCleanupParticipant>,
+    // ADR-038 — LocalDekSessionCleanup; runs after the participants above.
+    private val localDekCleanup: SessionCleanupParticipant,
 ) : AuthRepository {
 
     override suspend fun login(
@@ -159,31 +160,8 @@ internal class AuthRepositoryImpl(
         //    Order matters: the vault is set BEFORE setSession() flips
         //    isLoggedIn=true, so any observer reacting to isLoggedIn already sees a
         //    populated MasterKeyVault.
+        // ADR-038: no silent master-key copy is persisted; the biometric blob is opt-in.
         masterKeyVault.set(masterKey)
-        // FIX-LOOP-7 (4) — enrol the DEVICE_CREDENTIAL blob here so "successful
-        // login" has a single canonical post-condition at the data boundary:
-        // vault populated + Keystore wrapped + session persisted + KDF cache
-        // warmed, all in one place. The biometric upgrade prompt stays in the
-        // VM (BiometricEnrolmentSignal) because it depends on user gesture.
-        // Failure is non-fatal — post-Issue-3 a cold start routes to the unlock
-        // screen regardless of the blob; worst case is a missing blob means the
-        // hardware-protected slot isn't refreshed (the user still unlocks via
-        // password, no re-login required).
-        try {
-            masterKeyStore.enroll(masterKey, EnrolmentKind.DEVICE_CREDENTIAL)
-        } catch (cancellation: CancellationException) {
-            throw cancellation
-        } catch (_: Throwable) { /* non-fatal */ }
-        // R5.2b / ADR-011 — populate the Worker-accessible slot so background
-        // uploads (R5.2c UploadWorker / BGTaskScheduler handler) can decrypt
-        // chunks without prompting the user. Paired with the enrol above —
-        // kept as a separate explicit call (not merged into a helper) so the
-        // pairing is visible to reviewers. Non-fatal on failure.
-        try {
-            masterKeyStore.enrollWorkerKey(masterKey)
-        } catch (cancellation: CancellationException) {
-            throw cancellation
-        } catch (_: Throwable) { /* non-fatal */ }
 
         val authInfo = AuthInfo(
             accessToken = response.accessToken,
@@ -340,9 +318,9 @@ internal class AuthRepositoryImpl(
             sessionManager.clearSession()
             masterKeyVault.clear()
             masterKeyStore.clear()
-            // Cancel all key-reading Workers BEFORE wiping the Worker key slot so they stop cooperatively (R5.2c / ADR-011).
+            // Cancel key-reading Workers BEFORE invalidating localDeks so they stop cooperatively.
             sessionCleanupParticipants.forEach { it.onSessionCleared() }
-            masterKeyStore.clearWorkerKey()
+            localDekCleanup.onSessionCleared()
             if (!email.isNullOrBlank()) {
                 kdfParamsCache.remove(email)
             }
@@ -366,9 +344,9 @@ internal class AuthRepositoryImpl(
             // Clear the master key even if the server is unreachable; both local clears precede the network call.
             masterKeyVault.clear()
             masterKeyStore.clear()
-            // Cancel all key-reading Workers BEFORE wiping the Worker key slot so they stop cooperatively (R5.2c / ADR-011).
+            // Cancel key-reading Workers BEFORE invalidating localDeks so they stop cooperatively.
             sessionCleanupParticipants.forEach { it.onSessionCleared() }
-            masterKeyStore.clearWorkerKey()
+            localDekCleanup.onSessionCleared()
             // EXT-004 — drop the cached KDF entry so a stale logout leaves no per-account residue.
             if (!email.isNullOrBlank()) {
                 kdfParamsCache.remove(email)
@@ -432,26 +410,6 @@ internal class AuthRepositoryImpl(
             return Result.Failure(AuthError.InvalidCredentials)
         }
         masterKeyVault.set(masterKey)
-        // Re-enrol the device-credential blob to keep the hardware-protected slot
-        // current — same treatment a fresh login gets. Post-Issue-3 cold starts
-        // route through this unlock screen (no silent auto-unwrap), so the blob is
-        // not used for auto-restore; it stays enrolled for protection-class parity.
-        try {
-            masterKeyStore.enroll(
-                masterKey,
-                EnrolmentKind.DEVICE_CREDENTIAL,
-            )
-        } catch (e: kotlinx.coroutines.CancellationException) {
-            throw e
-        } catch (_: Throwable) { /* non-fatal */ }
-        // R5.2b / ADR-011 — re-populate the Worker slot after an offline
-        // re-lock unlock so background uploads survive. Same pairing pattern
-        // as login(); non-fatal on failure.
-        try {
-            masterKeyStore.enrollWorkerKey(masterKey)
-        } catch (e: kotlinx.coroutines.CancellationException) {
-            throw e
-        } catch (_: Throwable) { /* non-fatal */ }
         return Result.Success(Unit)
     }
 

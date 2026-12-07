@@ -141,7 +141,7 @@ actual val platformModule: Module = module {
     // constructor resolves to the Android actual via expect/actual at runtime, so
     // this platform module does NOT bind it (would be a duplicate definition).
     // MasterKeyStore IS bound here because the Android actual takes (Context, CryptoProvider).
-    single<MasterKeyStore> { AndroidMasterKeyStore(androidContext(), get(), get()) }
+    single<MasterKeyStore> { AndroidMasterKeyStore(androidContext(), get(), get(), get()) }
     // ADR-038: device key that seals per-file DEKs for Workers.
     single<LocalDekSealer> { AndroidLocalDekSealer(get()) }
 

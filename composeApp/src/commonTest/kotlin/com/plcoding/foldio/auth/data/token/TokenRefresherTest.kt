@@ -2,12 +2,20 @@ package com.plcoding.foldio.auth.data.token
 
 import com.plcoding.foldio.auth.data.AuthApiService
 import com.plcoding.foldio.auth.data.dto.TokenResponseDto
+import com.plcoding.foldio.auth.domain.AuthError
 import com.plcoding.foldio.auth.domain.SessionEventBus
 import com.plcoding.foldio.auth.test.FakeMasterKeyStore
+import com.plcoding.foldio.core.data.crypto.LocalDekSessionCleanup
+import com.plcoding.foldio.core.data.crypto.ThrowingClearSealer
+import com.plcoding.foldio.core.database.ExternalEditKeyEntity
+import com.plcoding.foldio.core.domain.crypto.FakeLocalDekSealer
+import com.plcoding.foldio.core.domain.session.SessionCleanupParticipant
 import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.Result
 import com.plcoding.foldio.core.test.TestDispatcherProvider
+import com.plcoding.foldio.externaledit.data.FakeExternalEditKeyDao
 import com.plcoding.foldio.sync.data.fakes.FakeSessionManager
+import com.plcoding.foldio.sync.data.fakes.NoOpLogger
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
@@ -17,6 +25,8 @@ import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 /**
  * #144 regression — pins the `failedAccessToken` contract of [TokenRefresher.tryRefresh]
@@ -101,21 +111,77 @@ class TokenRefresherTest {
             )
         }
 
+    @Test
+    fun `forced logout on refresh failure invalidates localDeks and drops the key rows`() = runTest {
+        val sealer = FakeLocalDekSealer()
+        val localDek = sealer.seal(ByteArray(32) { 9 })
+        val dao = FakeExternalEditKeyDao().apply {
+            upsert(ExternalEditKeyEntity("doc-1", "wrapped", localDek, createdAt = 0L))
+        }
+        val sessionManager = FakeSessionManager(loggedIn = true)
+        val refresher = buildRefresher(
+            FakeRefreshService(nextResult = Result.Failure(AuthError.TokenReuse)),
+            sessionManager,
+            localDekCleanup = LocalDekSessionCleanup(sealer, dao, NoOpLogger),
+        )
+
+        val outcome = refresher.tryRefresh(failedAccessToken = sessionManager.getAccessToken())
+
+        assertIs<TokenRefresher.Outcome.Failed>(outcome)
+        assertNull(sealer.open(localDek))
+        assertTrue(dao.rows.isEmpty())
+        assertEquals(1, sessionManager.clearSessionCallCount)
+    }
+
+    @Test
+    fun `forced logout with no refresh token also invalidates localDeks`() = runTest {
+        val sealer = FakeLocalDekSealer()
+        val localDek = sealer.seal(ByteArray(32) { 9 })
+        val refresher = buildRefresher(
+            FakeRefreshService(nextResult = Result.Failure(AuthError.TokenReuse)),
+            FakeSessionManager(loggedIn = false),
+            localDekCleanup = LocalDekSessionCleanup(sealer, FakeExternalEditKeyDao(), NoOpLogger),
+        )
+
+        val outcome = refresher.tryRefresh(failedAccessToken = null)
+
+        assertIs<TokenRefresher.Outcome.Failed>(outcome)
+        assertNull(sealer.open(localDek))
+    }
+
+    @Test
+    fun `a throwing sealer clear does not abort the forced logout`() = runTest {
+        val sealer = ThrowingClearSealer()
+        val sessionManager = FakeSessionManager(loggedIn = true)
+        val refresher = buildRefresher(
+            FakeRefreshService(nextResult = Result.Failure(AuthError.TokenReuse)),
+            sessionManager,
+            localDekCleanup = LocalDekSessionCleanup(sealer, FakeExternalEditKeyDao(), NoOpLogger),
+        )
+
+        val outcome = refresher.tryRefresh(failedAccessToken = sessionManager.getAccessToken())
+
+        assertIs<TokenRefresher.Outcome.Failed>(outcome)
+        assertEquals(1, sealer.clearCallCount)
+        assertEquals(1, sessionManager.clearSessionCallCount)
+    }
+
     // region helpers ----------------------------------------------------------
 
     private fun buildRefresher(
         authService: AuthApiService,
         sessionManager: FakeSessionManager = FakeSessionManager(loggedIn = true),
+        localDekCleanup: SessionCleanupParticipant = SessionCleanupParticipant {},
     ): TokenRefresher = TokenRefresher(
         sessionManager = sessionManager,
         sessionEventBus = SessionEventBus(),
         masterKeyStore = FakeMasterKeyStore(),
         authApiServiceProvider = { authService },
-        // Only resolved on clear-paths (Failed / no refresh token); these tests
-        // never hit them, so fail loudly if a future change does.
+        // Only resolved on clear-paths, where cancelAllUploadsBestEffort swallows the throw.
         uploadRepositoryProvider = {
             error("UploadRepository must not be resolved by TokenRefresherTest")
         },
+        localDekCleanup = localDekCleanup,
     )
 
     /**

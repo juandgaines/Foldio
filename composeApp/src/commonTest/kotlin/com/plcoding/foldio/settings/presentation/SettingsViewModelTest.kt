@@ -241,7 +241,7 @@ class SettingsViewModelTest {
 
     @Test
     fun enable_biometric_emits_enrolment_request() = runTest {
-        val store = FakeMasterKeyStore(available = true, enrolled = EnrolmentKind.DEVICE_CREDENTIAL)
+        val store = FakeMasterKeyStore(available = true, enrolled = null)
         val vm = buildVm(masterKeyStore = store)
         val job = subscribe(vm, this)
         advanceUntilIdle()
@@ -371,9 +371,7 @@ class SettingsViewModelTest {
         override suspend fun enroll(masterKey: MasterKey, kind: EnrolmentKind) = Unit
         override suspend fun unwrap(): MasterKey = MasterKey(ByteArray(32))
         override suspend fun clear() = Unit
-        override suspend fun enrollWorkerKey(masterKey: MasterKey) = Unit
-        override suspend fun unwrapWorkerKey(): MasterKey? = null
-        override suspend fun clearWorkerKey() = Unit
+        override suspend fun purgeLegacySlots() = Unit
     }
 
     private class FakeAuthRepository : AuthRepository {

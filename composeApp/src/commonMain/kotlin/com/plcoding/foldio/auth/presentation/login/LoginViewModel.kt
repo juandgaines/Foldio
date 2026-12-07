@@ -160,11 +160,6 @@ class LoginViewModel(
     }
 
     private suspend fun handleLoginSuccess() {
-        // FIX-LOOP-7 (4): DEVICE_CREDENTIAL enrolment moved into
-        // AuthRepositoryImpl.login() so "successful login" has a single
-        // canonical post-condition at the data boundary. This VM now only
-        // handles the optional BIOMETRIC upgrade offer.
-        //
         // UPG-001-027 / -034: offer the BIOMETRIC upgrade prompt when available.
         // FIX-LOOP-4 #28: the dialog now lives at the root composition (App.kt)
         // — by the time we reach this code, AuthRepositoryImpl has already
@@ -178,10 +173,9 @@ class LoginViewModel(
                 masterKeyStore.enrolledKind() != EnrolmentKind.BIOMETRIC &&
                 // Phase 6c device triage (issue #1): respect the user's explicit
                 // "no biometric" choice from Settings. Without this check the
-                // offer fires on every login for users who said no, because
-                // disabling biometric in Settings re-enrols as DEVICE_CREDENTIAL
-                // and the `enrolledKind != BIOMETRIC` check above is no longer
-                // sufficient to distinguish "user never chose" from "user opted out".
+                // offer fires on every login for users who said no: after a
+                // Settings disable nothing is enrolled, so `enrolledKind != BIOMETRIC`
+                // can't distinguish "user never chose" from "user opted out".
                 !settingsPreferences.userOptedOutOfBiometric.first()
         } catch (e: CancellationException) {
             throw e

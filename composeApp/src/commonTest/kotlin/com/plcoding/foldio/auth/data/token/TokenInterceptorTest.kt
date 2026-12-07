@@ -11,6 +11,7 @@ import com.plcoding.foldio.auth.test.FakeMasterKeyStore
 import com.plcoding.foldio.auth.test.FakeMasterKeyVault
 import com.plcoding.foldio.auth.test.FakeSecureTokenStorage
 import com.plcoding.foldio.core.data.network.BASE_URL_HTTP
+import com.plcoding.foldio.core.domain.session.SessionCleanupParticipant
 import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.Result
 import com.plcoding.foldio.core.test.TestDispatcherProvider
@@ -476,9 +477,6 @@ class TokenInterceptorTest {
         // Master-key store cleared so the biometric-wrapped key cannot be used
         // to silently continue the session under the new token. UPG-001-024..026.
         assertEquals(1, masterKeyStore.clearCallCount)
-        // R5.2b / ADR-011 — Worker slot also wiped synchronously so background
-        // uploads cannot continue under a now-orphaned master key.
-        assertEquals(1, masterKeyStore.clearWorkerKeyCallCount)
         // Exactly one event emitted, of the expected variant.
         assertEquals(1, received.size, "expected one SessionEvent, got $received")
         assertEquals(expected, received.first())
@@ -526,6 +524,7 @@ class TokenInterceptorTest {
             uploadRepositoryProvider = {
                 error("UploadRepository must not be resolved by TokenInterceptorTest")
             },
+            localDekCleanup = SessionCleanupParticipant {},
         )
     }
 

@@ -44,23 +44,12 @@ import platform.Security.kSecReturnData
 import platform.Security.kSecValueData
 
 /**
- * Narrow seam over the Keychain "generic password" item operations the
- * Worker master-key slot needs (idempotent put / read / remove on one
- * account, all under [kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly], never
- * iCloud-synced — see ADR-011 §iOS).
- *
- * Extracting these three calls lets [IosMasterKeyStore]'s enroll/unwrap/clear
- * *logic* (account routing, byte-length validation, MasterKey wrapping) be
- * unit-tested against an in-memory double — the real `Security` framework can't
- * be written from a bare Kotlin/Native simulator test binary (no
- * keychain-access-group entitlement → `SecItemAdd` fails `errSecMissingEntitlement`).
- * The [RealKeychainAccess] path is still exercised by the manual on-device test
- * (AC-R5-2b-023/024).
- *
- * The foreground biometric slots (BIOMETRIC / DEVICE_CREDENTIAL) keep their own
- * inline `SecItem*` + `LAContext` calls in [IosMasterKeyStore] — they involve
- * `SecAccessControl` / interactive evaluation that this seam intentionally does
- * not model.
+ * Narrow seam over Keychain "generic password" put / read / remove on one account
+ * (written under [kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly], never synchronised).
+ * [IosMasterKeyStore] purges the pre-ADR-038 master-key items through it so that logic is
+ * unit-testable: a bare Kotlin/Native simulator test binary has no keychain-access-group
+ * entitlement (`SecItemAdd` fails `errSecMissingEntitlement`). The biometric item keeps
+ * its inline `SecItem*` + `LAContext` calls, which this seam does not model.
  */
 interface KeychainAccess {
     /** Idempotent replace: delete any prior item for [account], then add [data]. */

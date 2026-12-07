@@ -73,6 +73,8 @@ class AndroidLocalDekSealer(
                 if (ks.containsAlias(ALIAS)) ks.deleteEntry(ALIAS)
             } catch (e: GeneralSecurityException) {
                 // An unopenable keystore has no key left to invalidate.
+            } catch (e: ProviderException) {
+                // Keystore HAL hiccup: logout must still complete.
             } catch (e: IOException) {
                 // Same: nothing reachable to delete.
             }

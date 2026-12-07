@@ -7,6 +7,7 @@ import com.plcoding.foldio.auth.domain.SessionEvent
 import com.plcoding.foldio.auth.domain.SessionEventBus
 import com.plcoding.foldio.auth.domain.SessionManager
 import com.plcoding.foldio.core.domain.crypto.MasterKeyStore
+import com.plcoding.foldio.core.domain.session.SessionCleanupParticipant
 import com.plcoding.foldio.core.domain.util.Result
 import com.plcoding.foldio.upload.domain.UploadRepository
 import kotlinx.coroutines.CancellationException
@@ -28,7 +29,7 @@ import kotlinx.coroutines.sync.withLock
  * second `POST /auth/refresh` (which would trigger server-side reuse detection
  * and revoke every session for the user — see spec 001 §1.4).
  *
- * Failures clear `MasterKeyStore` and the [SessionManager] session, then emit
+ * Failures clear `MasterKeyStore`, every `localDek` and the [SessionManager] session, then emit
  * the appropriate [SessionEvent] so the root snackbar can render the right
  * message before navigation gates the user back to login.
  *
@@ -46,6 +47,9 @@ internal open class TokenRefresher(
     // Called at clear-time only (not in the hot path), so the lookup cost is
     // amortised over user-facing rare events (TokenReuse, etc.).
     private val uploadRepositoryProvider: () -> UploadRepository,
+    // ADR-038 — LocalDekSessionCleanup. Forced logout skips the session-cleanup
+    // participants, so localDeks are invalidated here explicitly.
+    private val localDekCleanup: SessionCleanupParticipant,
 ) {
 
     /**
@@ -105,14 +109,9 @@ internal open class TokenRefresher(
 
             if (currentRefreshToken.isNullOrBlank()) {
                 masterKeyStore.clear()
-                // R5.2c / ADR-011 — cancel in-flight upload Workers BEFORE
-                // wiping the Worker slot so they terminate cooperatively
-                // rather than hitting a missing key on the next chunk read.
+                // Cancel upload Workers before invalidating localDeks so they stop cooperatively.
                 cancelAllUploadsBestEffort()
-                // R5.2b / ADR-011 — Worker slot wiped in lockstep with the
-                // foreground enrolment so background uploads cannot continue
-                // under a now-orphaned key.
-                masterKeyStore.clearWorkerKey()
+                localDekCleanup.onSessionCleared()
                 sessionManager.clearSession()
                 return@withLock Outcome.Failed
             }
@@ -146,14 +145,9 @@ internal open class TokenRefresher(
                         else -> SessionEvent.TokenInvalid
                     }
                     masterKeyStore.clear()
-                    // R5.2c / ADR-011 — cancel in-flight upload Workers BEFORE
-                    // wiping the Worker slot so they terminate cooperatively
-                    // rather than hitting a missing key on the next chunk read.
+                    // Cancel upload Workers before invalidating localDeks so they stop cooperatively.
                     cancelAllUploadsBestEffort()
-                    // R5.2b / ADR-011 — Worker slot must be wiped on
-                    // AUTH_TOKEN_REUSE / InactivityExpired / TokenExpired etc.
-                    // alongside the foreground enrolment.
-                    masterKeyStore.clearWorkerKey()
+                    localDekCleanup.onSessionCleared()
                     sessionManager.clearSession()
                     sessionEventBus.tryEmit(event)
                     Outcome.Failed

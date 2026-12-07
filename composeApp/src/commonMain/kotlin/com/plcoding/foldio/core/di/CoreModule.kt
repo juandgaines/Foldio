@@ -26,6 +26,7 @@ import com.plcoding.foldio.core.database.migrations.MIGRATION_6_7
 import com.plcoding.foldio.core.domain.crypto.BackgroundDekPreparer
 import com.plcoding.foldio.core.domain.crypto.MasterKeyStore
 import com.plcoding.foldio.core.data.coroutines.StandardDispatcherProvider
+import com.plcoding.foldio.core.data.crypto.LocalDekSessionCleanup
 import com.plcoding.foldio.core.data.network.createHttpClient
 import com.plcoding.foldio.core.database.DatabaseFactory
 import com.plcoding.foldio.core.database.FoldioDatabase
@@ -80,6 +81,7 @@ val coreModule = module {
             // clear-paths (TokenReuse / InactivityExpired / etc.), so the
             // resolution cost is amortised across rare events.
             uploadRepositoryProvider = { get<UploadRepository>() },
+            localDekCleanup = get<LocalDekSessionCleanup>(),
         )
     }
 
@@ -139,6 +141,9 @@ val coreModule = module {
 
     // ADR-038: foreground half of export / save-back; LocalDekSealer is bound per platform.
     single { BackgroundDekPreparer(vault = get(), sealer = get(), chunkCipher = get()) }
+    // Injected directly into both logout routes (not bound as a participant) so it runs
+    // after the Worker-cancelling participants.
+    single { LocalDekSessionCleanup(sealer = get(), externalEditKeyDao = get(), logger = get()) }
 
     // Shared core storage API (Phase 6c, PR #125): single Ktor client for
     // GET /storage/usage used by Settings + Home + File Management. Replaces

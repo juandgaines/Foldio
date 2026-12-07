@@ -36,9 +36,8 @@ import kotlinx.coroutines.flow.flowOf
  *    row for a single in-flight session.
  *
  * 5. [cancelAllUploads] is the R5.2c session-loss cleanup hook. Cancels every
- *    in-flight Worker / BGTask before the master-key Worker slot is wiped at
- *    logout / token-reuse / password-change so a Worker cannot read a
- *    half-erased key mid-chunk. See ADR-011 §Consequences.
+ *    in-flight Worker / BGTask before localDeks are invalidated at
+ *    logout / token-reuse / password-change so Workers stop cooperatively (ADR-038).
  *
  * 6. [observeProgress] emits [UploadProgress] snapshots while a foreground
  *    upload is in flight. Worker-driven uploads do NOT emit on this flow —
@@ -293,8 +292,8 @@ interface UploadRepository {
      * sites ([com.plcoding.foldio.auth.data.AuthRepositoryImpl.logout],
      * `confirmPasswordChange`, and the
      * [com.plcoding.foldio.auth.data.token.TokenRefresher] clear paths)
-     * BEFORE `MasterKeyStore.clearWorkerKey()` so any Worker mid-chunk-read
-     * terminates cooperatively before the key vanishes. Best-effort — does
+     * BEFORE `LocalDekSessionCleanup` so any Worker terminates cooperatively
+     * before its key vanishes. Best-effort — does
      * NOT block the calling logout flow on failure.
      */
     suspend fun cancelAllUploads()

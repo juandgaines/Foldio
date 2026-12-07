@@ -12,6 +12,12 @@ import com.plcoding.foldio.auth.domain.RegisterResult
 import com.plcoding.foldio.auth.test.FakeMasterKeyStore
 import com.plcoding.foldio.auth.test.FakeMasterKeyVault
 import com.plcoding.foldio.auth.test.FakeSessionManager
+import com.plcoding.foldio.core.data.crypto.LocalDekSessionCleanup
+import com.plcoding.foldio.core.data.crypto.ThrowingClearSealer
+import com.plcoding.foldio.core.database.ExternalEditKeyEntity
+import com.plcoding.foldio.core.domain.crypto.FakeLocalDekSealer
+import com.plcoding.foldio.externaledit.data.FakeExternalEditKeyDao
+import com.plcoding.foldio.sync.data.fakes.NoOpLogger
 import com.plcoding.foldio.core.domain.crypto.KdfParams
 import com.plcoding.foldio.core.domain.crypto.MasterKey
 import com.plcoding.foldio.core.domain.crypto.PasswordDerivedKeys
@@ -87,10 +93,29 @@ class AuthRepositoryImplTest {
         assertEquals("access-token", sessionManager.lastSetSessionAuthInfo?.accessToken)
         assertEquals(1, vault.setCallCount)
         assertNotNull(vault.get())
-        // R5.2b / ADR-011 — Worker slot populated alongside the foreground
-        // DEVICE_CREDENTIAL enrolment so background uploads can decrypt.
-        assertEquals(1, store.enrollWorkerKeyCallCount)
-        assertNotNull(store.unwrapWorkerKey())
+        // ADR-038: login persists no silent master-key copy; only the opt-in
+        // biometric dialog ever enrols.
+        assertEquals(0, store.enrollCallCount)
+    }
+
+    @Test
+    fun `password unlock populates the vault without enrolling a silent master-key copy`() = runTest {
+        val sessionManager = FakeSessionManager()
+        val vault = FakeMasterKeyVault()
+        val store = FakeMasterKeyStore()
+        val api = FakeAuthApiService().apply {
+            nextAuthParamsResult = Result.Success(authParamsDto())
+            nextLoginResult = Result.Success(loginResponseDto())
+        }
+        val repo = repository(api, sessionManager, vault, store)
+        repo.login("user@example.com", "password")
+        vault.clear()
+
+        val result = repo.unlockWithPassword("password")
+
+        assertTrue(result is Result.Success)
+        assertNotNull(vault.get())
+        assertEquals(0, store.enrollCallCount)
     }
 
     @Test
@@ -274,14 +299,16 @@ class AuthRepositoryImplTest {
         )
         val vault = FakeMasterKeyVault(initial = MasterKey(ByteArray(MasterKey.BYTES) { 1 }))
         val seededKey = MasterKey(ByteArray(MasterKey.BYTES) { 1 })
-        val store = FakeMasterKeyStore(
-            enrolled = seededKey,
-            initialWorkerSlot = seededKey,
-        )
+        val store = FakeMasterKeyStore(enrolled = seededKey)
+        val sealer = FakeLocalDekSealer()
+        val localDek = sealer.seal(ByteArray(32) { 5 })
         val api = FakeAuthApiService().apply {
             nextConfirmPasswordChangeResult = Result.Success(Unit)
         }
-        val repo = repository(api, sessionManager, vault, store)
+        val repo = repository(
+            api, sessionManager, vault, store,
+            localDekCleanup = LocalDekSessionCleanup(sealer, FakeExternalEditKeyDao(), NoOpLogger),
+        )
 
         val result = repo.confirmPasswordChange("change-token")
 
@@ -290,12 +317,8 @@ class AuthRepositoryImplTest {
         assertEquals(1, sessionManager.clearSessionCallCount)
         // MasterKeyStore.clear() also called via the noop holder mechanism — see helper below.
         assertEquals(1, store.clearCallCount)
-        // R5.2b / ADR-011 — Worker slot must follow the foreground enrolment
-        // out the door so password rotation does not leave a key that can
-        // still decrypt new (post-rotation) content for an attacker who had
-        // background access.
-        assertEquals(1, store.clearWorkerKeyCallCount)
-        assertNull(store.unwrapWorkerKey())
+        // ADR-038: every localDek dies with the session.
+        assertNull(sealer.open(localDek))
     }
 
     @Test
@@ -348,10 +371,7 @@ class AuthRepositoryImplTest {
         )
         val seeded = MasterKey(ByteArray(MasterKey.BYTES) { 1 })
         val vault = FakeMasterKeyVault(initial = seeded)
-        val store = FakeMasterKeyStore(
-            enrolled = seeded,
-            initialWorkerSlot = seeded,
-        )
+        val store = FakeMasterKeyStore(enrolled = seeded)
         val api = FakeAuthApiService().apply {
             nextLogoutResult = Result.Success(Unit)
         }
@@ -363,12 +383,7 @@ class AuthRepositoryImplTest {
         assertEquals(1, api.logoutCallCount)
         assertEquals(1, sessionManager.clearSessionCallCount)
         assertEquals(1, vault.clearCallCount)
-        // R5.2b / ADR-011 — Worker slot must clear synchronously on logout;
-        // leaving it behind would let a background upload after sign-out
-        // continue to decrypt content.
         assertEquals(1, store.clearCallCount)
-        assertEquals(1, store.clearWorkerKeyCallCount)
-        assertNull(store.unwrapWorkerKey())
     }
 
     @Test
@@ -380,10 +395,15 @@ class AuthRepositoryImplTest {
         )
         val vault = FakeMasterKeyVault()
         val store = FakeMasterKeyStore()
+        val sealer = FakeLocalDekSealer()
+        val localDek = sealer.seal(ByteArray(32) { 5 })
         val api = FakeAuthApiService().apply {
             nextLogoutResult = Result.Failure(DataError.Remote.SERVER_ERROR)
         }
-        val repo = repository(api, sessionManager, vault, store)
+        val repo = repository(
+            api, sessionManager, vault, store,
+            localDekCleanup = LocalDekSessionCleanup(sealer, FakeExternalEditKeyDao(), NoOpLogger),
+        )
 
         val result = repo.logout()
 
@@ -391,11 +411,58 @@ class AuthRepositoryImplTest {
         assertEquals(DataError.Remote.SERVER_ERROR, result.error)
         assertEquals(1, sessionManager.clearSessionCallCount)
         assertEquals(1, vault.clearCallCount)
-        // R5.2b / ADR-011 — Worker slot must clear synchronously on logout
-        // EVEN when the server logout call fails; otherwise a still-running
-        // background upload could continue to decrypt content after the user
-        // already sees themselves as signed out.
-        assertEquals(1, store.clearWorkerKeyCallCount)
+        // localDeks die before the network call, so a server failure can't keep them alive.
+        assertNull(sealer.open(localDek))
+    }
+
+    @Test
+    fun `logout invalidates every localDek and drops the external-edit key rows`() = runTest {
+        val sessionManager = FakeSessionManager(
+            initialAccessToken = "access-abc",
+            initialRefreshToken = "refresh-xyz",
+            initialUserId = "user-1",
+        )
+        val sealer = FakeLocalDekSealer()
+        val localDek = sealer.seal(ByteArray(32) { 5 })
+        val dao = FakeExternalEditKeyDao().apply {
+            upsert(ExternalEditKeyEntity("doc-1", "wrapped", localDek, createdAt = 0L))
+        }
+        val api = FakeAuthApiService().apply { nextLogoutResult = Result.Success(Unit) }
+        val repo = repository(
+            api, sessionManager,
+            localDekCleanup = LocalDekSessionCleanup(sealer, dao, NoOpLogger),
+        )
+
+        repo.logout()
+
+        assertNull(sealer.open(localDek))
+        assertTrue(dao.rows.isEmpty())
+    }
+
+    @Test
+    fun `a throwing sealer clear does not abort logout`() = runTest {
+        val sessionManager = FakeSessionManager(
+            initialAccessToken = "access-abc",
+            initialRefreshToken = "refresh-xyz",
+            initialUserId = "user-1",
+        )
+        val sealer = ThrowingClearSealer()
+        val dao = FakeExternalEditKeyDao().apply {
+            upsert(ExternalEditKeyEntity("doc-1", "wrapped", "local", createdAt = 0L))
+        }
+        val api = FakeAuthApiService().apply { nextLogoutResult = Result.Success(Unit) }
+        val repo = repository(
+            api, sessionManager,
+            localDekCleanup = LocalDekSessionCleanup(sealer, dao, NoOpLogger),
+        )
+
+        val result = repo.logout()
+
+        assertTrue(result is Result.Success)
+        assertEquals(1, sealer.clearCallCount)
+        assertTrue(dao.rows.isEmpty())
+        assertEquals(1, api.logoutCallCount)
+        assertEquals(1, sessionManager.clearSessionCallCount)
     }
 
     @Test
@@ -426,7 +493,7 @@ class AuthRepositoryImplTest {
     }
 
     @Test
-    fun `logout runs session-cleanup participants before clearing the Worker key slot`() = runTest {
+    fun `logout runs session-cleanup participants before invalidating localDeks`() = runTest {
         val orderLog = mutableListOf<String>()
         val sessionManager = FakeSessionManager(
             initialAccessToken = "access-1",
@@ -436,22 +503,26 @@ class AuthRepositoryImplTest {
         val store = RecordingMasterKeyStore { event -> orderLog += event }
         val cleanup = SessionCleanupParticipant { orderLog += "cleanup" }
         val api = FakeAuthApiService().apply { nextLogoutResult = Result.Success(Unit) }
-        val repo = repository(api, sessionManager, store = store, sessionCleanupParticipants = listOf(cleanup))
+        val repo = repository(
+            api, sessionManager, store = store,
+            sessionCleanupParticipants = listOf(cleanup),
+            localDekCleanup = { orderLog += "localDekCleanup" },
+        )
 
         repo.logout()
 
         val cleanupIndex = orderLog.indexOf("cleanup")
-        val clearIndex = orderLog.indexOf("clearWorkerKey")
+        val clearIndex = orderLog.indexOf("localDekCleanup")
         assertTrue(cleanupIndex >= 0, "cleanup participant was not invoked during logout")
-        assertTrue(clearIndex >= 0, "clearWorkerKey was not invoked during logout")
+        assertTrue(clearIndex >= 0, "localDek cleanup was not invoked during logout")
         assertTrue(
             cleanupIndex < clearIndex,
-            "cleanup must run BEFORE clearWorkerKey; observed order=$orderLog",
+            "cleanup must run BEFORE the localDek cleanup; observed order=$orderLog",
         )
     }
 
     @Test
-    fun `confirmPasswordChange runs session-cleanup participants before clearing the Worker key slot`() = runTest {
+    fun `confirmPasswordChange runs session-cleanup participants before invalidating localDeks`() = runTest {
         val orderLog = mutableListOf<String>()
         val sessionManager = FakeSessionManager(
             initialAccessToken = "access-1",
@@ -467,17 +538,21 @@ class AuthRepositoryImplTest {
         val api = FakeAuthApiService().apply {
             nextConfirmPasswordChangeResult = Result.Success(Unit)
         }
-        val repo = repository(api, sessionManager, vault, store, sessionCleanupParticipants = listOf(cleanup))
+        val repo = repository(
+            api, sessionManager, vault, store,
+            sessionCleanupParticipants = listOf(cleanup),
+            localDekCleanup = { orderLog += "localDekCleanup" },
+        )
 
         repo.confirmPasswordChange(token = "tok")
 
         val cleanupIndex = orderLog.indexOf("cleanup")
-        val clearIndex = orderLog.indexOf("clearWorkerKey")
+        val clearIndex = orderLog.indexOf("localDekCleanup")
         assertTrue(cleanupIndex >= 0, "cleanup participant was not invoked during confirmPasswordChange")
-        assertTrue(clearIndex >= 0, "clearWorkerKey was not invoked during confirmPasswordChange")
+        assertTrue(clearIndex >= 0, "localDek cleanup was not invoked during confirmPasswordChange")
         assertTrue(
             cleanupIndex < clearIndex,
-            "cleanup must run BEFORE clearWorkerKey; observed order=$orderLog",
+            "cleanup must run BEFORE the localDek cleanup; observed order=$orderLog",
         )
     }
 
@@ -535,6 +610,7 @@ class AuthRepositoryImplTest {
         kdfParamsCache: KdfParamsCache = InMemoryKdfParamsCache(),
         sessionCleanupParticipants: List<com.plcoding.foldio.core.domain.session.SessionCleanupParticipant> = emptyList(),
         passwordKdf: PasswordKdf = FakePasswordKdf(),
+        localDekCleanup: SessionCleanupParticipant = SessionCleanupParticipant {},
     ): AuthRepositoryImpl {
         return AuthRepositoryImpl(
             authApiService = api,
@@ -554,6 +630,7 @@ class AuthRepositoryImplTest {
                 respond(content = "", status = HttpStatusCode.OK, headers = headersOf())
             }),
             sessionCleanupParticipants = sessionCleanupParticipants,
+            localDekCleanup = localDekCleanup,
         )
     }
 
@@ -833,10 +910,7 @@ class AuthRepositoryImplTest {
     ) : com.plcoding.foldio.core.domain.crypto.MasterKeyStore {
         private var enrolled: MasterKey? = null
         private var enrolledKind = com.plcoding.foldio.core.domain.crypto.EnrolmentKind.BIOMETRIC
-        private var workerSlot: MasterKey? = null
         var clearCallCount: Int = 0
-            private set
-        var clearWorkerKeyCallCount: Int = 0
             private set
         override suspend fun isBiometricAvailable(): Boolean = true
         override suspend fun enrolledKind() =
@@ -857,15 +931,7 @@ class AuthRepositoryImplTest {
             enrolled = null
             recorder("clear")
         }
-        override suspend fun enrollWorkerKey(masterKey: MasterKey) {
-            workerSlot = masterKey
-        }
-        override suspend fun unwrapWorkerKey(): MasterKey? = workerSlot
-        override suspend fun clearWorkerKey() {
-            clearWorkerKeyCallCount++
-            workerSlot = null
-            recorder("clearWorkerKey")
-        }
+        override suspend fun purgeLegacySlots() = Unit
     }
 
     // endregion helpers

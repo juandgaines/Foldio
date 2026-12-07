@@ -78,9 +78,8 @@ import com.plcoding.foldio.settings.presentation.SettingsEvent
 import com.plcoding.foldio.settings.presentation.SettingsScreen
 import com.plcoding.foldio.settings.presentation.SettingsViewModel
 import com.plcoding.foldio.auth.domain.BiometricEnrolmentSignal
-import com.plcoding.foldio.core.domain.crypto.EnrolmentKind
 import com.plcoding.foldio.core.domain.crypto.MasterKeyStore
-import com.plcoding.foldio.core.domain.crypto.MasterKeyVault
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import org.koin.compose.koinInject
@@ -802,13 +801,11 @@ fun NavGraphBuilder.homeNavGraph(navController: NavController) {
             val state by viewModel.state.collectAsStateWithLifecycle()
             val snackbarHostState = remember { SnackbarHostState() }
 
-            // Biometric enrol/disable needs the platform prompt + the master key
-            // in memory — both owned outside the VM. The enable path reuses the
-            // existing root BiometricEnrolmentSignal (reads the vault → enrols
-            // BIOMETRIC under the OS prompt), the disable path re-enrols
-            // DEVICE_CREDENTIAL so cold start still auto-unlocks silently.
+            // Biometric enrol needs the platform prompt + the master key in memory,
+            // both owned outside the VM: the enable path reuses the root
+            // BiometricEnrolmentSignal (reads the vault → enrols BIOMETRIC under the
+            // OS prompt); the disable path deletes the blob (ADR-038: no silent copy).
             val biometricEnrolmentSignal = koinInject<BiometricEnrolmentSignal>()
-            val masterKeyVault = koinInject<MasterKeyVault>()
             val masterKeyStore = koinInject<MasterKeyStore>()
             val biometricScope = rememberCoroutineScope()
 
@@ -855,20 +852,13 @@ fun NavGraphBuilder.homeNavGraph(navController: NavController) {
                     }
                     SettingsEvent.RequestBiometricDisable -> {
                         biometricScope.launch {
-                            val key = masterKeyVault.get()
-                            if (key != null) {
-                                // Re-enrol silently so cold-start remember-me survives.
-                                masterKeyStore.enroll(key, EnrolmentKind.DEVICE_CREDENTIAL)
-                            } else {
-                                // Empty vault is an unlikely mid-session edge (the
-                                // gate routes to Login first if the session is gone).
-                                // We do NOT re-enrol — the old EnrolmentKind.BIOMETRIC
-                                // stays — so refreshBiometricState() will snap the
-                                // toggle back to ON. Surface that as an error so the
-                                // user can actually diagnose it (Phase 6c review
-                                // finding on PR #125 — HomeNavGraph.kt:505). Without
-                                // this signal, the unexplained snap-back is
-                                // indistinguishable from a UI bug.
+                            try {
+                                masterKeyStore.clear()
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (_: Exception) {
+                                // The blob survived, so the toggle snaps back to ON;
+                                // explain why instead of a silent snap-back (PR #125).
                                 viewModel.notifyBiometricDisableFailed()
                             }
                             viewModel.refreshBiometricState()

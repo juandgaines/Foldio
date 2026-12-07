@@ -449,6 +449,7 @@ class AuthRepositoryImplBodyShapeTest {
             respond(content = "", status = HttpStatusCode.OK, headers = headersOf())
         }),
         sessionCleanupParticipants = emptyList(),
+        localDekCleanup = { },
     )
 
     /**

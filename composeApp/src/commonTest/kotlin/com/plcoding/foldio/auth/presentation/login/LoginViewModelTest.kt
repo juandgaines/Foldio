@@ -561,29 +561,19 @@ class LoginViewModelTest {
 
     // --- Phase 6c device triage — issue #1 ----------------------------------
     //
-    // REGRESSION: before the fix, disabling biometric in Settings re-enrolled
-    // the user as DEVICE_CREDENTIAL. The existing canOfferBiometric check
-    // (`enrolledKind != BIOMETRIC`) then evaluated TRUE on the next login, so
-    // the biometric prompt fired AGAIN despite the user's explicit "no" in
-    // Settings. The fix added a `userOptedOutOfBiometric` preference; the
-    // LoginViewModel must consult it before requesting the offer.
+    // REGRESSION: disabling biometric in Settings leaves no BIOMETRIC enrolment,
+    // so `enrolledKind != BIOMETRIC` alone re-fired the offer on every login
+    // despite the user's explicit "no". The `userOptedOutOfBiometric` preference
+    // must be consulted before requesting the offer.
 
     @Test
     fun `successful login with biometric available but user opted out in settings does NOT request offer`() = runTest {
         val repository = FakeAuthRepository().apply {
             nextLoginResult = Result.Success(AuthInfo("acc", "ref", "u1"))
         }
-        // Mirrors the post-Settings-disable state: BIOMETRIC hardware exists,
-        // the persisted enrolment was flipped from BIOMETRIC → DEVICE_CREDENTIAL
-        // so `enrolledKind != BIOMETRIC` is TRUE — the OLD `canOfferBiometric`
-        // would have requested the offer in this configuration.
-        val store = com.plcoding.foldio.auth.test.FakeMasterKeyStore(
-            biometricAvailable = true,
-            // Persisted enrolment kind after the user disables biometric in
-            // Settings — re-enrolment as DEVICE_CREDENTIAL is what created the
-            // bug, since `enrolledKind != BIOMETRIC` then evaluated TRUE.
-            enrolledKindValue = com.plcoding.foldio.core.domain.crypto.EnrolmentKind.DEVICE_CREDENTIAL,
-        )
+        // Post-Settings-disable state: hardware exists but nothing is enrolled, so
+        // `enrolledKind != BIOMETRIC` is TRUE — the OLD check would have offered.
+        val store = com.plcoding.foldio.auth.test.FakeMasterKeyStore(biometricAvailable = true)
         val vault = com.plcoding.foldio.auth.test.FakeMasterKeyVault(
             initial = com.plcoding.foldio.core.domain.crypto.MasterKey(
                 ByteArray(com.plcoding.foldio.core.domain.crypto.MasterKey.BYTES) { 7 },

@@ -109,9 +109,8 @@ import kotlin.uuid.Uuid
  * [cancel] calls `DELETE /uploads/{id}`, removes the `pending_uploads` row,
  * and tells the [TempCipherStore] to delete the underlying temp blob.
  * [cancelAllUploads] additionally cancels every in-flight Worker / BGTask
- * BEFORE the master-key Worker slot is wiped at logout sites — ordering
- * matters so a Worker mid-chunk-read terminates cooperatively rather than
- * having the key vanish on its next read (ADR-011 §Consequences).
+ * BEFORE localDeks are invalidated at logout sites, so Workers terminate
+ * cooperatively rather than having their key vanish mid-job (ADR-038).
  */
 @OptIn(ExperimentalUuidApi::class)
 internal class UploadRepositoryImpl(

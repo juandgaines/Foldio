@@ -48,7 +48,7 @@ interface BackgroundUploadScheduler {
 
     /**
      * Cancel every in-flight upload Worker / BGTask. Called BEFORE
-     * `MasterKeyStore.clearWorkerKey()` at session-loss sites
+     * `LocalDekSessionCleanup` at session-loss sites
      * ([com.plcoding.foldio.auth.data.AuthRepositoryImpl.logout],
      * `confirmPasswordChange`, [com.plcoding.foldio.auth.data.token.TokenRefresher]
      * clear paths) so any Worker mid-chunk-read terminates cooperatively
