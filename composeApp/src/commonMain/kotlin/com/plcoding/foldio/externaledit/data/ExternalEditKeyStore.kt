@@ -25,12 +25,13 @@ internal class ExternalEditKeyStore(
 ) {
 
     /**
-     * Foreground only. Inserts a key for [docId] unless one exists. Returns false when none
-     * could be prepared (vault locked, sealing or DB failure); the open still proceeds and
-     * the save-back Worker keeps the temp until a later open succeeds.
+     * Foreground only. Keeps [docId]'s key if it still opens, otherwise prepares a fresh one
+     * (replacing a dead row). Returns false when none could be prepared (vault locked, sealing
+     * or DB failure); the open still proceeds and the save-back Worker keeps the temp until a
+     * later open succeeds.
      */
     suspend fun ensureKey(docId: String): Boolean = try {
-        if (dao.get(docId) != null) {
+        if (existingKeyOpens(docId)) {
             true
         } else {
             val prepared = preparer.prepareNew()
@@ -56,9 +57,17 @@ internal class ExternalEditKeyStore(
         false
     }
 
+    private suspend fun existingKeyOpens(docId: String): Boolean {
+        val row = dao.get(docId) ?: return false
+        val probe = sealer.open(row.localDek) ?: return false
+        probe.fill(0)
+        return true
+    }
+
     /**
      * Opens [docId]'s key, or returns null when there is no row or its `localDek` can't be
-     * opened. A dead row is deleted so the next edit-open prepares a fresh key.
+     * opened. The row is kept either way: a null may be a transient Keystore failure, and
+     * [ensureKey] replaces a row that is really dead on the next edit-open.
      */
     suspend fun open(docId: String): EditSaveBackKey? = try {
         val row = dao.get(docId)
@@ -67,8 +76,7 @@ internal class ExternalEditKeyStore(
         } else {
             val dek = sealer.open(row.localDek)
             if (dek == null) {
-                logger.warn(TAG, "save-back key for $docId can't be opened; dropping it")
-                dao.delete(docId)
+                logger.warn(TAG, "save-back key for $docId can't be opened")
                 null
             } else {
                 EditSaveBackKey(dek = dek, wrappedDek = row.wrappedDek)

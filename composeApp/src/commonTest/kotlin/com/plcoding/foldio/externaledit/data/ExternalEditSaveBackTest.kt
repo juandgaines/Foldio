@@ -5,6 +5,7 @@ import com.plcoding.foldio.core.database.ExternalEditKeyEntity
 import com.plcoding.foldio.core.domain.crypto.BackgroundDekPreparer
 import com.plcoding.foldio.core.domain.crypto.FakeLocalDekSealer
 import com.plcoding.foldio.core.domain.crypto.InMemoryMasterKeyVault
+import com.plcoding.foldio.core.domain.crypto.LocalDekSealer
 import com.plcoding.foldio.core.domain.crypto.MasterKey
 import com.plcoding.foldio.core.domain.crypto.defaultChunkCipher
 import com.plcoding.foldio.core.domain.crypto.unwrapDek
@@ -119,7 +120,7 @@ class ExternalEditSaveBackTest {
     }
 
     @Test
-    fun `dead key after sealer clear keeps the temp and drops the row so the next open re-prepares`() = runTest {
+    fun `dead key after sealer clear keeps the temp and the next open replaces the row`() = runTest {
         keyStore.ensureKey(DOC)
         val deadRow = dao.rows.getValue(DOC)
         sealer.clear()
@@ -129,9 +130,43 @@ class ExternalEditSaveBackTest {
         assertEquals(SaveBackOutcome.KeyUnavailable, outcome)
         assertTrue(outcome.keepsTemp)
         assertTrue(outcome.retries)
-        assertNull(dao.rows[DOC])
         assertTrue(keyStore.ensureKey(DOC))
-        assertTrue(dao.rows.getValue(DOC) != deadRow)
+        val fresh = dao.rows.getValue(DOC)
+        assertTrue(fresh != deadRow, "ensureKey must replace a row that no longer opens")
+        assertNotNull(sealer.open(fresh.localDek))
+    }
+
+    @Test
+    fun `a transient open failure keeps the key row so the retry uploads under it`() = runTest {
+        val flakySealer = FlakyOpenSealer(sealer)
+        val flakyStore = ExternalEditKeyStore(
+            dao = dao,
+            preparer = BackgroundDekPreparer(vault, sealer, cipher),
+            sealer = flakySealer,
+            logger = NoOpLogger,
+        )
+        val flakySaveBack = ExternalEditSaveBack(flakyStore, uploads)
+        flakyStore.ensureKey(DOC)
+        val row = dao.rows.getValue(DOC)
+        flakySealer.failNextOpen = true
+
+        val first = flakySaveBack.upload(DOC, source, "parent", "base-v", DOC)
+        val retry = flakySaveBack.upload(DOC, source, "parent", "base-v", DOC)
+
+        assertEquals(SaveBackOutcome.KeyUnavailable, first)
+        assertEquals(row, dao.rows[DOC], "a transient Keystore failure must not destroy the key")
+        assertIs<SaveBackOutcome.Enqueued>(retry)
+        assertEquals(row.wrappedDek, uploads.calls.single().wrappedDek)
+    }
+
+    @Test
+    fun `ensureKey keeps a row that still opens`() = runTest {
+        keyStore.ensureKey(DOC)
+        val row = dao.rows.getValue(DOC)
+        vault.clear()
+
+        assertTrue(keyStore.ensureKey(DOC), "a live key needs no vault")
+        assertEquals(row, dao.rows.getValue(DOC))
     }
 
     @Test
@@ -179,6 +214,19 @@ class ExternalEditSaveBackTest {
 
     private companion object {
         const val DOC = "doc-1"
+    }
+}
+
+/** Fails one [open] like a transient Keystore hiccup, then delegates. */
+private class FlakyOpenSealer(private val delegate: LocalDekSealer) : LocalDekSealer by delegate {
+    var failNextOpen = false
+
+    override suspend fun open(localDek: String): ByteArray? {
+        if (failNextOpen) {
+            failNextOpen = false
+            return null
+        }
+        return delegate.open(localDek)
     }
 }
 
