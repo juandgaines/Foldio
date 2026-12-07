@@ -232,8 +232,8 @@ interface UploadRepository {
      *     `expiresAt`; delete the dead row.
      *  4. Enqueue the Worker / BGTask on the new id. The Worker's resume reads
      *     the existing temp blob from chunk 0 and completes against the same
-     *     `expectedCiphertextSha256` — no master key needed in this method
-     *     (the Worker pulls its own per ADR-011).
+     *     `expectedCiphertextSha256` — no master key needed anywhere on
+     *     this path (ADR-038).
      *
      * If the temp blob is gone, no upfront check is made — the Worker's resume
      * fails naturally with [UploadError.SourceUnreadable].

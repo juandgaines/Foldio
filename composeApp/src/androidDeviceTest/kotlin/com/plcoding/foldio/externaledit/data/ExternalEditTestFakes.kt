@@ -264,7 +264,7 @@ internal class RecordingFileDecryptor(
         return plaintext
     }
 
-    // Keyed overload (ADR-011 Worker path) — same fixed plaintext; the supplied
+    // Keyed overload — same fixed plaintext; the supplied
     // key is irrelevant to this fake's behaviour.
     override suspend fun decrypt(
         fileId: String,

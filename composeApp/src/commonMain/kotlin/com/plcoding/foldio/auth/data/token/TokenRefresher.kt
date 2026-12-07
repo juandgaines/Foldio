@@ -41,7 +41,7 @@ internal open class TokenRefresher(
     private val sessionEventBus: SessionEventBus,
     private val masterKeyStore: MasterKeyStore,
     private val authApiServiceProvider: () -> AuthApiService,
-    // R5.2c / ADR-011 — lazy provider so the
+    // R5.2c — lazy provider so the
     // TokenRefresher ↔ HttpClient ↔ UploadApiService ↔ UploadRepository cycle
     // breaks at construction time. Same pattern as [authApiServiceProvider].
     // Called at clear-time only (not in the hot path), so the lookup cost is

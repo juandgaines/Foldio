@@ -953,7 +953,7 @@ class AuthRepositoryImplTest {
     /**
      * MasterKeyStore fake that emits an event string to [recorder] on each
      * lifecycle method call. Used by the cancel-BEFORE-clear ordering tests
-     * to capture interleaving between Worker cancel and Worker-slot wipe.
+     * to capture interleaving between Worker cancel and localDek invalidation (ADR-038).
      */
     internal class RecordingMasterKeyStore(
         private val recorder: (String) -> Unit,

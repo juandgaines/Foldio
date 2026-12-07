@@ -80,17 +80,16 @@ interface FileDecryptor {
     ): ByteArray
 
     /**
-     * Keyed overload for **background** callers (Android `CoroutineWorker` /
-     * iOS `BGTask` handler) that run AFTER the foreground process has died, when
-     * the in-memory [MasterKeyVault] is empty (ADR-011). The caller supplies the
-     * master key it obtained itself.
+     * Keyed overload for callers that already hold a [MasterKey] and must not
+     * read the in-memory [MasterKeyVault]. Background jobs no longer get a master
+     * key (they hold a per-file `localDek`, ADR-038).
      *
      * Identical crypto to the no-key [decrypt]; the ONLY difference is where the
      * master key comes from. Foreground / iOS in-process callers keep using the
      * vault-reading overload above.
      *
-     * @param masterKey the master key the caller already unwrapped from the
-     *   Worker slot. Never read from the vault on this path.
+     * @param masterKey the master key supplied by the caller. Never read from
+     *   the vault on this path.
      * @throws DecryptionException on any AEAD integrity failure or a degenerate
      *   envelope — but NEVER [DecryptionException.Reason.VAULT_LOCKED], since the
      *   key is supplied, not vault-read.

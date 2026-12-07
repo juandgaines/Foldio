@@ -83,6 +83,13 @@ Background code paths always use `localDek` and never consult the vault, so the 
 - **Worst case on a compromised device:** the DEKs of jobs in flight at that moment, never the master key.
 - **Behaviour change:** on upgrade, exports or save-backs already queued under ADR-011 have no `localDek`. Exports fail once (re-tap works); edits are re-served from their kept temp file and re-enqueued on the next open.
 - **Disabling biometric unlock** no longer re-enrols a silent copy; the next cold start uses password unlock.
+- **External-edit save-back with a missing or unopenable key** keeps the temp and returns `Result.retry()`, not failure: a finished work would let the next open overwrite the edit and the sweeper reap it. A document that is never reopened retries with WorkManager backoff until logout cancels it.
+- **Android export of a file not cached locally** now fails right away while offline instead of queueing, because the foreground must resolve `wrappedDek` first. Cached files still export offline.
+- **Cold start with no session** also clears a leftover biometric blob and the local DEK sealing key, because the iOS Keychain survives uninstall.
+- **Password unlock** no longer replaces an existing BIOMETRIC enrolment.
+- **Logout** runs each cleanup participant independently, so a failing one can't skip localDek invalidation.
+- **Foreground upload resume** no longer requires an unlocked vault: resume only sends existing ciphertext.
+- **Test gap:** the Android `androidDeviceTest` source set has pre-existing compile errors (not caused by this branch), so the Worker instrumented tests were updated but not run.
 - **Room 18 → 19:** `export_jobs.localDek` and a new `external_edit_keys` table.
 - `UploadRepository.resumeUpload` loses its unused `masterKey` parameter. `WorkerMasterKeyProvider` is deleted.
 

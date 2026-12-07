@@ -145,8 +145,8 @@ class FileDecryptorTest {
 
     @Test
     fun `keyed overload decrypts using the supplied key even when the vault is empty`() = runTest {
-        // ADR-011 Worker path: the in-memory vault is empty (process death) but
-        // the Worker supplies the key it unwrapped from the secure-storage slot.
+        // Keyed path: the in-memory vault is empty (process death) but the
+        // caller supplies the key (ADR-038: background jobs use localDek instead).
         // Same envelope round-trips through the keyed overload.
         val lockedVault = InMemoryMasterKeyVault()
         val workerDecryptor = DefaultFileDecryptor(cipher, lockedVault, dispatchers)
