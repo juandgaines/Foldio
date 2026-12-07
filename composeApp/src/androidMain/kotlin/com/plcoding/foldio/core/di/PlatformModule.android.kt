@@ -183,7 +183,8 @@ actual val platformModule: Module = module {
     }
 
     // R5.2c — TempCipherStore Android binding. File-backed, replaces R5.1's
-    // InMemoryTempCipherStore. Required for resume-after-process-death: in-memory chunks vanish on `am force-stop`, surfacing as
+    // InMemoryTempCipherStore. Required for resume-after-process-death:
+    // in-memory chunks vanish on `am force-stop`, surfacing as
     // `unknown handle: mem://...` and `Result.failure()` on Worker resume
     // (observed in PR #105 user testing).
     single<TempCipherStore> { AndroidFileTempCipherStore(androidContext(), get()) }

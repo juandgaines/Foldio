@@ -42,7 +42,7 @@ The master key lives in the RAM vault while the session is unlocked. The only pe
 | Who can open it | The user, on **any** device, once unlocked | **This** device, with no user present |
 | Purpose | Reading the file: open, preview, edit, offline, new device, server-side restore and copy | Letting a background job encrypt or decrypt **one** file |
 | Stored | Server version row plus local rows | The job's own row or WorkData |
-| Lifetime | As long as the version exists | Deleted when the job ends (and every one is invalidated on logout) |
+| Lifetime | As long as the version exists | Deleted when the job ends (an Android export's copy stays in WorkManager input data until WorkManager prunes the finished work); every one is invalidated on logout |
 
 `localDek` is opaque to common code: its size differs per platform.
 
@@ -69,7 +69,7 @@ No user auth is required: Workers run with nobody present. Background work remai
 | Export to Downloads | Master key → `wrappedDek` → DEK → seal into `localDek` → enqueue | Worker: `localDek` → DEK → decrypt → write |
 | External-edit save-back | At edit open: fresh DEK → `wrappedDek` + `localDek`, persisted per document | Worker: `localDek` → DEK → encrypt → upload with `wrappedDek` |
 
-Background code paths always use `localDek` and never consult the vault, so the same path runs whether or not the session is unlocked. If `localDek` cannot be opened (key cleared by logout, or a Keystore failure), the job fails cleanly: an export shows a failure, and an edit keeps its temp file so it's re-served and re-enqueued on the next open (the ADR-026 invariant).
+Background code paths always use `localDek` and never consult the vault, so the same path runs whether or not the session is unlocked. If `localDek` cannot be opened (key cleared by logout, or a Keystore failure), the job fails cleanly: an export shows a failure, and an edit keeps its temp file so it's re-served on the next open, which replaces a dead key, and the upload is picked up at the queued Worker's next attempt (the ADR-026 invariant). A `localDek` that fails to open once is not deleted, since the failure may be transient.
 
 ## Alternatives considered
 
@@ -81,13 +81,14 @@ Background code paths always use `localDek` and never consult the vault, so the 
 ## Consequences
 
 - **Worst case on a compromised device:** the DEKs of jobs in flight at that moment, never the master key.
-- **Behaviour change:** on upgrade, exports or save-backs already queued under ADR-011 have no `localDek`. Exports fail once (re-tap works); edits are re-served from their kept temp file and re-enqueued on the next open.
+- **Behaviour change:** on upgrade, exports or save-backs already queued under ADR-011 have no `localDek`. Exports fail once (re-tap works); edits are re-served from their kept temp file on the next open, which prepares a key, and are picked up at the queued Worker's next attempt.
 - **Disabling biometric unlock** no longer re-enrols a silent copy; the next cold start uses password unlock.
 - **External-edit save-back with a missing or unopenable key** keeps the temp and returns `Result.retry()`, not failure: a finished work would let the next open overwrite the edit and the sweeper reap it. A document that is never reopened retries with WorkManager backoff until logout cancels it.
 - **Android export of a file not cached locally** now fails right away while offline instead of queueing, because the foreground must resolve `wrappedDek` first. Cached files still export offline.
 - **Cold start with no session** also clears a leftover biometric blob and the local DEK sealing key, because the iOS Keychain survives uninstall.
 - **Password unlock** no longer replaces an existing BIOMETRIC enrolment.
-- **Logout** runs each cleanup participant independently, so a failing one can't skip localDek invalidation.
+- **Every logout, including server-side session revocation, invalidates every `localDek`.** User logout runs it after the cleanup participants; forced logouts (failed token refresh, SSE `SESSION_REVOKED`, terminal SSE 401/403) share `ForcedSessionTeardown`. Each step is guarded, so a failing one can't skip localDek invalidation or keep the session alive.
+- **ADR-023's per-version DEK is relaxed to per edit session** on save-back edge paths: a `Transient` retry after the server accepted initiate, or a failed key discard, uploads a second version under the same DEK. Confidentiality holds (random 96-bit nonces), but the chunk AAD carries no `versionId`, so a malicious server could splice chunks between two such versions with the same `chunkCount`. Accepted: it needs a hostile server and only affects the user's own consecutive edits of one document.
 - **Foreground upload resume** no longer requires an unlocked vault: resume only sends existing ciphertext.
 - **Test gap:** the Android `androidDeviceTest` source set has pre-existing compile errors (not caused by this branch), so the Worker instrumented tests were updated but not run.
 - **Room 18 → 19:** `export_jobs.localDek` and a new `external_edit_keys` table.

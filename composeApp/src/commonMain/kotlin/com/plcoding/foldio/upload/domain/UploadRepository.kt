@@ -290,8 +290,8 @@ interface UploadRepository {
     /**
      * Cancel every in-flight upload Worker / BGTask. Called by session-loss
      * sites ([com.plcoding.foldio.auth.data.AuthRepositoryImpl.logout],
-     * `confirmPasswordChange`, and the
-     * [com.plcoding.foldio.auth.data.token.TokenRefresher] clear paths)
+     * `confirmPasswordChange`, and every forced logout via
+     * `ForcedSessionTeardown`: refresh failure, SSE revocation)
      * BEFORE `LocalDekSessionCleanup` so any Worker terminates cooperatively
      * before its key vanishes. Best-effort — does
      * NOT block the calling logout flow on failure.

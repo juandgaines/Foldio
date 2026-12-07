@@ -315,9 +315,9 @@ internal class UploadRepositoryImpl(
 
         val ciphertextSha256 = digest.final()
 
-        // Drop the DEK reference — the temp ciphertext is the canonical record
-        // of "what to PUT", the wrapped DEK is on the row, and the worker
-        // unwraps it again from there on resume.
+        // Drop the DEK — the temp ciphertext is the canonical record of
+        // "what to PUT" and the wrapped DEK is on the row; resume re-sends
+        // that ciphertext and needs no key (ADR-038).
         dek.fill(0)
 
         // --- /uploads/initiate ---
@@ -671,8 +671,8 @@ internal class UploadRepositoryImpl(
         }
 
     override suspend fun cancelAllUploads() {
-        // Called by session-loss sites BEFORE the master key is cleared.
-        // Best-effort by contract — never propagate failures into the logout
+        // Called by session-loss sites after the biometric blob is cleared and
+        // BEFORE localDeks are invalidated. Best-effort by contract — never propagate failures into the logout
         // flow. CancellationException is rethrown so structured concurrency
         // works (the calling coroutine may be tearing down).
         try {

@@ -50,8 +50,8 @@ interface BackgroundUploadScheduler {
      * Cancel every in-flight upload Worker / BGTask. Called BEFORE
      * `LocalDekSessionCleanup` at session-loss sites
      * ([com.plcoding.foldio.auth.data.AuthRepositoryImpl.logout],
-     * `confirmPasswordChange`, [com.plcoding.foldio.auth.data.token.TokenRefresher]
-     * clear paths) so any Worker mid-chunk-read terminates cooperatively
+     * `confirmPasswordChange`, and every forced logout via `ForcedSessionTeardown`)
+     * so any Worker mid-chunk-read terminates cooperatively
      * before the key vanishes — reverse order risks a Worker on its next
      * read finding a missing key and surfacing as a real-looking failure.
      *
