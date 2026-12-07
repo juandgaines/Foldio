@@ -2,12 +2,16 @@ package com.plcoding.foldio.core.domain.crypto
 
 import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
 import com.plcoding.foldio.core.logging.FoldioLogger
+import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.test.runTest
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
+import platform.Security.SecKeyRef
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 
@@ -75,4 +79,37 @@ class IosLocalDekSealerTest {
 
         assertNull(sealer.open("not base64!!"))
     }
+
+    @Test
+    fun `seal with a failing key lookup throws and never creates a key`() = runTest {
+        val backend = FailingLookupBackend()
+        val failing = IosLocalDekSealer(backend, dispatchers, logger)
+
+        assertFailsWith<LocalDekSealException> { failing.seal(generateDek()) }
+
+        assertEquals(0, backend.createCalls)
+    }
+
+    @Test
+    fun `open with a failing key lookup returns null`() = runTest {
+        val failing = IosLocalDekSealer(FailingLookupBackend(), dispatchers, logger)
+        val localDek = sealer.seal(generateDek())
+
+        assertNull(failing.open(localDek))
+    }
+}
+
+/** Lookup fails with a non-"not found" status, e.g. a locked or broken Keychain. */
+@OptIn(ExperimentalForeignApi::class)
+private class FailingLookupBackend : LocalDekKeyBackend {
+    var createCalls = 0
+
+    override fun loadPrivateKey(): SecKeyRef? = throw LocalDekSealException("lookup failed (OSStatus=-25308)")
+
+    override fun createPrivateKey(): SecKeyRef? {
+        createCalls++
+        return null
+    }
+
+    override fun deletePrivateKey() = Unit
 }

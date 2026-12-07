@@ -82,7 +82,12 @@ import kotlin.io.encoding.ExperimentalEncodingApi
  */
 @OptIn(ExperimentalForeignApi::class)
 interface LocalDekKeyBackend {
-    /** The private key, or null when none exists. */
+    /**
+     * The private key, or null only when none exists.
+     *
+     * @throws LocalDekSealException on any other lookup failure, so callers never mistake an
+     *   error for "absent" and mint a second key under the same tag.
+     */
     fun loadPrivateKey(): SecKeyRef?
 
     /** Creates a new private key; null when creation fails. Only called when [loadPrivateKey] is null. */
@@ -130,7 +135,12 @@ class IosLocalDekSealer(
             return@withContext null
         }
         keyMutex.withLock {
-            val privateKey = backend.loadPrivateKey() ?: return@withLock null
+            val privateKey = try {
+                backend.loadPrivateKey()
+            } catch (e: LocalDekSealException) {
+                logger.warn(LOG_TAG, "sealing key lookup failed; cannot open localDek", e)
+                null
+            } ?: return@withLock null
             try {
                 decrypt(privateKey, sealed)
             } finally {
@@ -222,10 +232,7 @@ class KeychainLocalDekKeyBackend(
             when (val status = SecItemCopyMatching(query, result.ptr)) {
                 errSecSuccess -> result.value?.reinterpret()
                 errSecItemNotFound -> null
-                else -> {
-                    logger.error(LOG_TAG, "SecItemCopyMatching failed for sealing key (OSStatus=$status)")
-                    null
-                }
+                else -> throw LocalDekSealException("sealing key lookup failed (OSStatus=$status)")
             }
         } finally {
             CFBridgingRelease(tag)

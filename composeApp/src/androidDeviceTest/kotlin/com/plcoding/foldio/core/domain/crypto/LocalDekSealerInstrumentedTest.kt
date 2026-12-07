@@ -6,6 +6,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Before
@@ -66,7 +67,7 @@ class LocalDekSealerInstrumentedTest {
 
         assertNull(sealer.open(localDek))
         val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        assert(!ks.containsAlias("foldio_local_dek_key")) { "sealing key alias survived clear()" }
+        assertFalse("sealing key alias survived clear()", ks.containsAlias("foldio_local_dek_key"))
     }
 
     @Test
