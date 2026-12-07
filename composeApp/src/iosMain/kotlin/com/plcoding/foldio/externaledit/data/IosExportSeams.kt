@@ -47,3 +47,8 @@ internal interface ExportNotifications {
     fun postCompletion(jobId: String, displayName: String)
     fun postFailure(jobId: String, displayName: String)
 }
+
+/** iOS data protection state: false before the first unlock after a reboot, when keys can't be read. */
+internal interface ProtectedDataAvailability {
+    suspend fun isAvailable(): Boolean
+}

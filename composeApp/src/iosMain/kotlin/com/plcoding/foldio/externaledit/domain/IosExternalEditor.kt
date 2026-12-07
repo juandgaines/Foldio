@@ -164,7 +164,7 @@ internal class IosExternalEditor(
      * Worker). Hands the export to [BackgroundExportScheduler.enqueueExport],
      * which downloads the ciphertext out of process via a background
      * `NSURLSession` (survives suspend / terminate / relaunch), decrypts it with
-     * the ADR-011 worker key, and writes the plaintext to `Documents/Downloads/`
+     * a localDek sealed at enqueue (ADR-038), and writes the plaintext to `Documents/Downloads/`
      * so it lands in **Files → On My iPhone → Foldio → Downloads** (requires
      * `UIFileSharingEnabled` + `LSSupportsOpeningDocumentsInPlace` in
      * `Info.plist`). A `UNUserNotificationCenter` notification fires on

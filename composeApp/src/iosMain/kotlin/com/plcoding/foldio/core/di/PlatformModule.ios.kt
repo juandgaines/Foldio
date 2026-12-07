@@ -61,6 +61,7 @@ import com.plcoding.foldio.externaledit.data.IosBackgroundExportScheduler
 import com.plcoding.foldio.externaledit.data.IosDownloadsFolderWriter
 import com.plcoding.foldio.externaledit.data.IosExportCipherStore
 import com.plcoding.foldio.externaledit.data.IosExportEngine
+import com.plcoding.foldio.externaledit.data.IosProtectedDataAvailability
 import com.plcoding.foldio.externaledit.data.IosExportNotifier
 import com.plcoding.foldio.externaledit.data.IosExportUrlSession
 import com.plcoding.foldio.externaledit.domain.ExportCipherStore
@@ -366,7 +367,7 @@ actual val platformModule: Module = module {
     // ─── #298 — background-URLSession Files-Downloads export ──────────────────
     // iOS parity for Android's DownloadExportWorker. A background NSURLSession
     // downloads the ciphertext out of process (survives suspend/terminate/
-    // relaunch); the engine stream-decrypts with the ADR-011 worker key and
+    // relaunch); the engine stream-decrypts with the row's localDek (ADR-038) and
     // writes the plaintext to Documents/Downloads (Files → On My iPhone →
     // Foldio → Downloads, via UIFileSharingEnabled + LSSupportsOpeningDocumentsInPlace).
 
@@ -387,8 +388,8 @@ actual val platformModule: Module = module {
 
     // The engine: durable export_jobs state machine + stream-decrypt-and-write +
     // the foreground resume scan; also the URLSession delegate's target (resolved
-    // lazily from Koin to break the engine ⇄ session cycle). Injects MasterKeyStore
-    // from core (ADR-011 worker key), not the upload feature. createdAtStart so its
+    // lazily from Koin to break the engine ⇄ session cycle). Decrypts with the row's
+    // localDek (ADR-038), never the master key. createdAtStart so its
     // construction eagerly builds IosExportUrlSession (session recreation).
     single(createdAtStart = true) {
         IosExportEngine(
@@ -397,7 +398,9 @@ actual val platformModule: Module = module {
             downloadCacheStore = get(),
             apiService = get(),
             fileDecryptor = get(),
-            masterKeyStore = get(),
+            dekPreparer = get(),
+            sealer = get(),
+            protectedData = IosProtectedDataAvailability(dispatchers = get()),
             downloadsFolderWriter = get<IosDownloadsFolderWriter>(),
             notifier = get<IosExportNotifier>(),
             urlSession = get<IosExportUrlSession>().also { it.ensureSession() },
