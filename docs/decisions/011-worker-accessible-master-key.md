@@ -1,6 +1,6 @@
 # ADR-011: Worker-accessible master key for background uploads
 
-**Status:** Accepted (R5.2 implementation plan)
+**Status:** Superseded by [ADR-038](038-local-dek-replaces-worker-master-key.md) (2026-12-07)
 **Date:** 2026-05-19
 **Context PR:** #99 (R5.1)
 
