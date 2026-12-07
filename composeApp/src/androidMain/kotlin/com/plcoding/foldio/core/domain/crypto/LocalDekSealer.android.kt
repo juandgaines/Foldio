@@ -103,9 +103,16 @@ class AndroidLocalDekSealer(
             generator.generateKey()
         } catch (e: ProviderException) {
             // StrongBoxUnavailableException is a ProviderException: fall back to the TEE.
-            generator.init(builder.setIsStrongBoxBacked(false).build())
-            generator.generateKey()
+            createTeeKey(generator, builder)
+        } catch (e: GeneralSecurityException) {
+            // Some OEM builds reject StrongBox with InvalidAlgorithmParameterException / KeyStoreException.
+            createTeeKey(generator, builder)
         }
+    }
+
+    private fun createTeeKey(generator: KeyGenerator, builder: KeyGenParameterSpec.Builder): SecretKey {
+        generator.init(builder.setIsStrongBoxBacked(false).build())
+        return generator.generateKey()
     }
 
     private companion object {
