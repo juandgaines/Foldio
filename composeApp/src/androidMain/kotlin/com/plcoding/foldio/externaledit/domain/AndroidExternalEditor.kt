@@ -156,8 +156,9 @@ internal class AndroidExternalEditor(
         // instead of copying in-process on the caller's scope. The Worker
         // survives backgrounding / app-kill, shows a progress + "Saved to
         // Downloads" completion notification, reuses the persistent download
-        // cache when the file is already on disk, and decrypts with the ADR-011
-        // worker key (the foreground vault is empty in a Worker). No pin row is
+        // cache when the file is already on disk, and decrypts with a localDek
+        // sealed at enqueue (ADR-038; the scheduler throws → FAILED if the vault
+        // is locked or the wrappedDek can't be resolved). No pin row is
         // created — this stays a transient export. LAUNCHED == "enqueued"; the
         // notification owns the completion signal, the VM shows an immediate ack.
         val effectiveMime = resolveMimeFor(mimeType, displayName)

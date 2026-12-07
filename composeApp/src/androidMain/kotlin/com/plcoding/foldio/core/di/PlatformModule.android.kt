@@ -48,6 +48,7 @@ import com.plcoding.foldio.downloads.domain.OpenEditGuard
 import com.plcoding.foldio.downloads.domain.DownloadCacheStore
 import com.plcoding.foldio.core.domain.BackgroundExportScheduler
 import com.plcoding.foldio.downloads.data.AndroidBackgroundExportScheduler
+import com.plcoding.foldio.downloads.data.ExportDekPreparer
 import com.plcoding.foldio.downloads.data.AndroidExportCipherStore
 import com.plcoding.foldio.downloads.data.DownloadsFolderWriter
 import com.plcoding.foldio.externaledit.domain.ExportCipherStore
@@ -344,6 +345,11 @@ actual val platformModule: Module = module {
             context = androidContext(),
             dispatchers = get(),
             syncPreferences = get(),
+            exportDekPreparer = ExportDekPreparer(
+                downloadDao = get(),
+                apiService = get(),
+                dekPreparer = get(),
+            ),
         )
     }
     single<ExternalEditor> {

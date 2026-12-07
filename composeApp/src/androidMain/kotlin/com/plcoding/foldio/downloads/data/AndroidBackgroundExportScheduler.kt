@@ -10,6 +10,7 @@ import androidx.work.WorkManager
 import androidx.work.workDataOf
 import com.plcoding.foldio.core.domain.BackgroundExportScheduler
 import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
+import com.plcoding.foldio.core.domain.crypto.PreparedDek
 import com.plcoding.foldio.sync.domain.SyncPreferences
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
@@ -28,11 +29,15 @@ import java.util.concurrent.TimeUnit
  * The network constraint is chosen per-enqueue from [SyncPreferences.syncWifiOnly]
  * (#145): UNMETERED when the user opted into Wi-Fi-only sync, else CONNECTED —
  * matching `AndroidBackgroundDownloadScheduler`.
+ *
+ * ADR-038: the DEK is sealed into a `localDek` here, in the foreground, and handed to the
+ * Worker via [DownloadExportWorker.KEY_LOCAL_DEK]; the Worker never needs the master key.
  */
 internal class AndroidBackgroundExportScheduler(
     private val context: Context,
     private val dispatchers: DispatcherProvider,
     private val syncPreferences: SyncPreferences,
+    private val exportDekPreparer: ExportDekPreparer,
 ) : BackgroundExportScheduler {
 
     private val workManager: WorkManager
@@ -44,6 +49,7 @@ internal class AndroidBackgroundExportScheduler(
         displayName: String,
         mimeType: String,
     ) = withContext(dispatchers.io) {
+        val prepared: PreparedDek = exportDekPreparer.prepare(fileId, versionId)
         val constraints = Constraints.Builder()
             .setRequiredNetworkType(resolveNetworkType())
             .setRequiresStorageNotLow(true)
@@ -56,6 +62,7 @@ internal class AndroidBackgroundExportScheduler(
                     DownloadExportWorker.KEY_VERSION_ID to versionId,
                     DownloadExportWorker.KEY_DISPLAY_NAME to displayName,
                     DownloadExportWorker.KEY_MIME_TYPE to mimeType,
+                    DownloadExportWorker.KEY_LOCAL_DEK to prepared.localDek,
                 )
             )
             .addTag(DownloadExportWorker.TAG)

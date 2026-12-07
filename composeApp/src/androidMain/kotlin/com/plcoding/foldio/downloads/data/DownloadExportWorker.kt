@@ -18,7 +18,7 @@ import com.plcoding.foldio.core.database.DownloadDao
 import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
 import com.plcoding.foldio.core.domain.crypto.DecryptionException
 import com.plcoding.foldio.core.domain.crypto.FileDecryptor
-import com.plcoding.foldio.core.domain.crypto.MasterKeyStore
+import com.plcoding.foldio.core.domain.crypto.LocalDekSealer
 import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.Result as DomainResult
 import com.plcoding.foldio.core.logging.FoldioLogger
@@ -66,10 +66,10 @@ import java.util.UUID
  * with `KoinComponent.by inject()` because [CoroutineWorker] requires a
  * `(Context, WorkerParameters)` constructor.
  *
- * Reads the master key from the [MasterKeyStore] Worker slot (ADR-011 — the
- * foreground [com.plcoding.foldio.core.domain.crypto.MasterKeyVault] is empty in
- * a Worker after process death). A `null` key is a permanent failure: the user
- * is logged out or the device has not unlocked since boot.
+ * Decrypts with the DEK sealed in [KEY_LOCAL_DEK] (ADR-038), opened via
+ * [LocalDekSealer] just before the decrypt; the fetched `wrappedDek` is ignored and
+ * the master key is never needed. A missing or unopenable `localDek` (work queued
+ * before the upgrade, or logout cleared the device key) is a terminal failure.
  *
  * This is a TRANSIENT export — it never writes a `downloads` pin row, so no
  * Offline-list entry is created. The only durable artifact is the plaintext file
@@ -80,7 +80,7 @@ internal class DownloadExportWorker(
     params: WorkerParameters,
 ) : CoroutineWorker(appContext, params), KoinComponent {
 
-    private val masterKeyStore: MasterKeyStore by inject()
+    private val sealer: LocalDekSealer by inject()
     private val apiService: DownloadApiService by inject()
     private val fileDecryptor: FileDecryptor by inject()
     private val downloadDao: DownloadDao by inject()
@@ -99,14 +99,11 @@ internal class DownloadExportWorker(
         val mimeType = inputData.getString(KEY_MIME_TYPE)
             ?.takeIf { it.isNotBlank() } ?: WILDCARD_MIME
 
-        // null key ⇒ logged out / pre-first-unlock ⇒ permanent failure. No
-        // notification spam: retrying without a key would never succeed.
-        val masterKey = masterKeyStore.unwrapWorkerKey()
+        // Work queued before ADR-038 carries no localDek; retrying can't help.
+        val localDek = inputData.getString(KEY_LOCAL_DEK)?.takeIf { it.isNotBlank() }
             ?: run {
-                logger.warn(
-                    tag = TAG,
-                    message = "export: no worker master key (logged out?) for $fileId",
-                )
+                logger.warn(tag = TAG, message = "export: no localDek in work data for $fileId")
+                postTerminalFailure()
                 return Result.failure()
             }
 
@@ -135,29 +132,39 @@ internal class DownloadExportWorker(
                 }
                 tempCipher = source.tempFile
 
-                // Create the PENDING Downloads entry only after the cipher is in
-                // hand, so a fetch failure never leaves an orphan pending row.
-                destination = downloadsFolderWriter
-                    .newDownloadDestination(displayNameOrFallback(), mimeType)
+                // Opened only after the fetch so a logout meanwhile (sealer cleared)
+                // still fails. The PENDING Downloads entry is created after this too,
+                // so a fetch or key failure never leaves an orphan pending row.
+                val dek = sealer.open(localDek)
                     ?: run {
-                        logger.warn(
-                            tag = TAG,
-                            message = "export: could not create Downloads destination for $fileId",
-                        )
+                        logger.warn(tag = TAG, message = "export: localDek unopenable for $fileId")
                         postTerminalFailure()
                         return@withContext Result.failure()
                     }
+                try {
+                    destination = downloadsFolderWriter
+                        .newDownloadDestination(displayNameOrFallback(), mimeType)
+                        ?: run {
+                            logger.warn(
+                                tag = TAG,
+                                message = "export: could not create Downloads destination for $fileId",
+                            )
+                            postTerminalFailure()
+                            return@withContext Result.failure()
+                        }
 
-                // Stream-decrypt the cipher file straight into the MediaStore
-                // output — one chunk in RAM at a time. Never log plaintext.
-                streamDecryptToDestination(
-                    fileId = fileId,
-                    versionId = versionId,
-                    wrappedDek = source.wrappedDek,
-                    cipherFile = source.file,
-                    destination = destination,
-                    masterKey = masterKey,
-                )
+                    // Stream-decrypt the cipher file straight into the MediaStore
+                    // output — one chunk in RAM at a time. Never log plaintext.
+                    streamDecryptToDestination(
+                        fileId = fileId,
+                        versionId = versionId,
+                        cipherFile = source.file,
+                        destination = destination,
+                        dek = dek,
+                    )
+                } finally {
+                    dek.fill(0)
+                }
                 downloadsFolderWriter.finalizePending(destination)
                 logger.info(
                     tag = TAG,
@@ -208,10 +215,9 @@ internal class DownloadExportWorker(
     private suspend fun streamDecryptToDestination(
         fileId: String,
         versionId: String,
-        wrappedDek: String,
         cipherFile: File,
         destination: Uri,
-        masterKey: com.plcoding.foldio.core.domain.crypto.MasterKey,
+        dek: ByteArray,
     ) {
         val cipherSize = cipherFile.length()
         val input: InputStream = cipherFile.inputStream()
@@ -226,8 +232,7 @@ internal class DownloadExportWorker(
                 fileDecryptor.decryptStream(
                     fileId = fileId,
                     versionId = versionId,
-                    wrappedDek = wrappedDek,
-                    masterKey = masterKey,
+                    dek = dek,
                     cipherSize = cipherSize,
                     readFully = { buf, len ->
                         // Fill EXACTLY len bytes, looping the stream if a single
@@ -265,11 +270,10 @@ internal class DownloadExportWorker(
         }
     }
 
-    /** A cipher source: a [file] to read, its [wrappedDek], and the [tempFile]
-     *  to delete afterwards (null when [file] is the persistent cache file). */
+    /** A cipher source: a [file] to read and the [tempFile] to delete afterwards
+     *  (null when [file] is the persistent cache file). */
     private class CipherSource(
         val file: File,
-        val wrappedDek: String,
         val tempFile: File?,
     )
 
@@ -300,7 +304,7 @@ internal class DownloadExportWorker(
             if (cacheFile.exists() && cacheFile.length() > 0L) {
                 logger.info(tag = TAG, message = "export: cache hit for $fileId/$versionId")
                 return DomainResult.Success(
-                    CipherSource(file = cacheFile, wrappedDek = row.wrappedDek, tempFile = null),
+                    CipherSource(file = cacheFile, tempFile = null),
                 )
             }
         }
@@ -375,7 +379,7 @@ internal class DownloadExportWorker(
         when (val r = attempt(firstUrl.url)) {
             is DomainResult.Success ->
                 return DomainResult.Success(
-                    CipherSource(file = temp, wrappedDek = firstUrl.wrappedDek, tempFile = temp),
+                    CipherSource(file = temp, tempFile = temp),
                 )
             is DomainResult.Failure -> {
                 val expired = r.error == DataError.Remote.FORBIDDEN ||
@@ -391,7 +395,7 @@ internal class DownloadExportWorker(
         return when (val r = attempt(freshUrl.url)) {
             is DomainResult.Success ->
                 DomainResult.Success(
-                    CipherSource(file = temp, wrappedDek = freshUrl.wrappedDek, tempFile = temp),
+                    CipherSource(file = temp, tempFile = temp),
                 )
             is DomainResult.Failure -> { temp.delete(); DomainResult.Failure(r.error) }
         }
@@ -590,6 +594,9 @@ internal class DownloadExportWorker(
         internal const val KEY_VERSION_ID = "versionId"
         internal const val KEY_DISPLAY_NAME = "displayName"
         internal const val KEY_MIME_TYPE = "mimeType"
+
+        // ADR-038: the DEK sealed under the device key by the foreground scheduler.
+        internal const val KEY_LOCAL_DEK = "localDek"
         internal const val TAG = "export"
 
         private const val WILDCARD_MIME = "*/*"

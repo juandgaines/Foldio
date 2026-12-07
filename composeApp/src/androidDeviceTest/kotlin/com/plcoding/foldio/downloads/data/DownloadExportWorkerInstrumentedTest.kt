@@ -16,7 +16,7 @@ import androidx.work.testing.WorkManagerTestInitHelper
 import androidx.work.workDataOf
 import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
 import com.plcoding.foldio.core.domain.crypto.FileDecryptor
-import com.plcoding.foldio.core.domain.crypto.MasterKey
+import com.plcoding.foldio.core.domain.crypto.LocalDekSealer
 import com.plcoding.foldio.core.database.DownloadDao
 import com.plcoding.foldio.core.logging.FoldioLogger
 import com.plcoding.foldio.downloads.domain.DownloadCacheStore
@@ -26,8 +26,6 @@ import com.plcoding.foldio.externaledit.data.RecordingFileDecryptor
 import com.plcoding.foldio.core.domain.download.DownloadUrlInfo
 import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.Result as DomainResult
-import com.plcoding.foldio.upload.data.FakeMasterKeyStore
-import com.plcoding.foldio.upload.data.WorkerMasterKeyProvider
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.okhttp.OkHttp
 import kotlinx.coroutines.Dispatchers
@@ -49,7 +47,7 @@ import kotlin.test.assertTrue
  * Instrumented smoke test for [DownloadExportWorker] (#298). Exercises the
  * cache-hit success path end-to-end against a real MediaStore: a COMPLETED
  * `downloads` row + a real cache `.bin` on disk means NO network fetch, the
- * worker key is read from a [FakeMasterKeyStore] (ADR-011), the
+ * DEK is opened from the work data's `localDek` via [FakeLocalDekSealer] (ADR-038), the
  * [RecordingFileDecryptor] streams fixed plaintext, and the bytes land in
  * `Download/Foldio/`.
  *
@@ -76,7 +74,7 @@ class DownloadExportWorkerInstrumentedTest {
     private lateinit var context: Context
     private lateinit var fakeDao: FakeDownloadDao
     private lateinit var fakeCache: FakeDownloadCacheStore
-    private lateinit var fakeKeyStore: FakeMasterKeyStore
+    private lateinit var sealer: FakeLocalDekSealer
 
     private val testDispatchers = object : DispatcherProvider {
         override val main get() = Dispatchers.Main
@@ -101,9 +99,7 @@ class DownloadExportWorkerInstrumentedTest {
 
         fakeDao = FakeDownloadDao()
         fakeCache = FakeDownloadCacheStore()
-        fakeKeyStore = FakeMasterKeyStore().apply {
-            workerKey = MasterKey(ByteArray(32) { it.toByte() })
-        }
+        sealer = FakeLocalDekSealer()
         // Cache hit: COMPLETED row with a non-empty DEK + a REAL cache .bin on
         // disk at the path the worker reconstructs (mirrors
         // AndroidFileDownloadCacheStore's layout). The worker reads this file
@@ -119,7 +115,7 @@ class DownloadExportWorkerInstrumentedTest {
         startKoin {
             modules(
                 module {
-                    single { WorkerMasterKeyProvider(fakeKeyStore) }
+                    single<LocalDekSealer> { sealer }
                     single { apiService }
                     single<FileDecryptor> { RecordingFileDecryptor() }
                     single<DownloadDao> { fakeDao }
@@ -153,6 +149,7 @@ class DownloadExportWorkerInstrumentedTest {
                     DownloadExportWorker.KEY_VERSION_ID to versionId,
                     DownloadExportWorker.KEY_DISPLAY_NAME to displayName,
                     DownloadExportWorker.KEY_MIME_TYPE to "text/plain",
+                    DownloadExportWorker.KEY_LOCAL_DEK to sealer.seal(ByteArray(32) { it.toByte() }),
                 )
             )
             .build()
@@ -177,30 +174,42 @@ class DownloadExportWorkerInstrumentedTest {
     }
 
     @Test
-    fun export_fails_permanently_when_no_worker_key() = runTest {
-        fakeKeyStore.workerKey = null
+    fun export_fails_permanently_when_localDek_cannot_be_opened() = runTest {
+        val localDek = sealer.seal(ByteArray(32) { it.toByte() })
+        sealer.clear() // logout between enqueue and run
+
+        assertEquals(
+            WorkInfo.State.FAILED,
+            runExport(displayName = "dead-key.txt", localDek = localDek),
+            "an unopenable localDek is a permanent failure, not a retry",
+        )
+    }
+
+    @Test
+    fun export_fails_permanently_when_work_has_no_localDek() = runTest {
+        assertEquals(
+            WorkInfo.State.FAILED,
+            runExport(displayName = "pre-upgrade.txt", localDek = null),
+            "work queued before ADR-038 has no localDek and must fail, not retry",
+        )
+    }
+
+    private fun runExport(displayName: String, localDek: String?): WorkInfo.State {
+        val data = mutableListOf<Pair<String, Any?>>(
+            DownloadExportWorker.KEY_FILE_ID to fileId,
+            DownloadExportWorker.KEY_VERSION_ID to versionId,
+            DownloadExportWorker.KEY_DISPLAY_NAME to displayName,
+            DownloadExportWorker.KEY_MIME_TYPE to "text/plain",
+        )
+        if (localDek != null) data += DownloadExportWorker.KEY_LOCAL_DEK to localDek
         val request = OneTimeWorkRequestBuilder<DownloadExportWorker>()
-            .setInputData(
-                workDataOf(
-                    DownloadExportWorker.KEY_FILE_ID to fileId,
-                    DownloadExportWorker.KEY_VERSION_ID to versionId,
-                    DownloadExportWorker.KEY_DISPLAY_NAME to "no-key.txt",
-                    DownloadExportWorker.KEY_MIME_TYPE to "text/plain",
-                )
-            )
+            .setInputData(workDataOf(*data.toTypedArray()))
             .build()
 
         val wm = WorkManager.getInstance(context)
         wm.enqueue(request).result.get()
         WorkManagerTestInitHelper.getTestDriver(context)!!.setAllConstraintsMet(request.id)
-
-        val info = wm.getWorkInfoById(request.id).get()
-            ?: error("getWorkInfoById returned null")
-        assertEquals(
-            WorkInfo.State.FAILED,
-            info.state,
-            "a null worker key (logged out) is a permanent failure, not a retry",
-        )
+        return (wm.getWorkInfoById(request.id).get() ?: error("getWorkInfoById returned null")).state
     }
 
     private fun cleanupFoldioDownloads() {
@@ -234,4 +243,16 @@ private class NeverFetchApiService(httpClient: HttpClient) : DownloadApiService(
 
     override suspend fun fetchCiphertext(url: String): DomainResult<ByteArray, DataError> =
         error("export must not fetch on a cache hit")
+}
+
+/** Opaque in-memory sealer; [clear] invalidates every localDek, like logout. */
+private class FakeLocalDekSealer : LocalDekSealer {
+    private val sealed = mutableMapOf<String, ByteArray>()
+
+    override suspend fun seal(dek: ByteArray): String =
+        "local-${sealed.size}".also { sealed[it] = dek.copyOf() }
+
+    override suspend fun open(localDek: String): ByteArray? = sealed[localDek]?.copyOf()
+
+    override suspend fun clear() = sealed.clear()
 }
