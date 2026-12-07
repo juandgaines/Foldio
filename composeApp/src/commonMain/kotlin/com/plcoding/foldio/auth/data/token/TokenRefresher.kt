@@ -6,11 +6,7 @@ import com.plcoding.foldio.auth.domain.AuthError
 import com.plcoding.foldio.auth.domain.SessionEvent
 import com.plcoding.foldio.auth.domain.SessionEventBus
 import com.plcoding.foldio.auth.domain.SessionManager
-import com.plcoding.foldio.core.domain.crypto.MasterKeyStore
-import com.plcoding.foldio.core.domain.session.SessionCleanupParticipant
 import com.plcoding.foldio.core.domain.util.Result
-import com.plcoding.foldio.upload.domain.UploadRepository
-import kotlinx.coroutines.CancellationException
 import io.ktor.client.plugins.auth.providers.BearerTokens
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -29,8 +25,8 @@ import kotlinx.coroutines.sync.withLock
  * second `POST /auth/refresh` (which would trigger server-side reuse detection
  * and revoke every session for the user — see spec 001 §1.4).
  *
- * Failures clear `MasterKeyStore`, every `localDek` and the [SessionManager] session, then emit
- * the appropriate [SessionEvent] so the root snackbar can render the right
+ * Failures run [ForcedSessionTeardown] (biometric blob, upload Workers, every `localDek`, then
+ * the [SessionManager] session), then emit the appropriate [SessionEvent] so the root snackbar can render the right
  * message before navigation gates the user back to login.
  *
  * Lazy resolution of [AuthApiService] via [authApiServiceProvider] breaks the
@@ -39,17 +35,8 @@ import kotlinx.coroutines.sync.withLock
 internal open class TokenRefresher(
     private val sessionManager: SessionManager,
     private val sessionEventBus: SessionEventBus,
-    private val masterKeyStore: MasterKeyStore,
     private val authApiServiceProvider: () -> AuthApiService,
-    // R5.2c — lazy provider so the
-    // TokenRefresher ↔ HttpClient ↔ UploadApiService ↔ UploadRepository cycle
-    // breaks at construction time. Same pattern as [authApiServiceProvider].
-    // Called at clear-time only (not in the hot path), so the lookup cost is
-    // amortised over user-facing rare events (TokenReuse, etc.).
-    private val uploadRepositoryProvider: () -> UploadRepository,
-    // ADR-038 — LocalDekSessionCleanup. Forced logout skips the session-cleanup
-    // participants, so localDeks are invalidated here explicitly.
-    private val localDekCleanup: SessionCleanupParticipant,
+    private val forcedSessionTeardown: ForcedSessionTeardown,
 ) {
 
     /**
@@ -108,11 +95,7 @@ internal open class TokenRefresher(
             }
 
             if (currentRefreshToken.isNullOrBlank()) {
-                masterKeyStore.clear()
-                // Cancel upload Workers before invalidating localDeks so they stop cooperatively.
-                cancelAllUploadsBestEffort()
-                localDekCleanup.onSessionCleared()
-                sessionManager.clearSession()
+                forcedSessionTeardown.tearDown()
                 return@withLock Outcome.Failed
             }
 
@@ -134,9 +117,7 @@ internal open class TokenRefresher(
                 is Result.Failure -> {
                     // Branch on the typed AuthError so the UI snackbar can
                     // render the right message before the user lands on
-                    // login. SessionManager.clearSession() additionally
-                    // clears MasterKeyVault + MasterKeyStore (UPG-001-024
-                    // through UPG-001-026).
+                    // login.
                     val event: SessionEvent = when (refreshResult.error) {
                         is AuthError.TokenReuse -> SessionEvent.TokenReuse
                         is AuthError.InactivityExpired -> SessionEvent.InactivityExpired
@@ -144,32 +125,12 @@ internal open class TokenRefresher(
                         is AuthError.TokenInvalid -> SessionEvent.TokenInvalid
                         else -> SessionEvent.TokenInvalid
                     }
-                    masterKeyStore.clear()
-                    // Cancel upload Workers before invalidating localDeks so they stop cooperatively.
-                    cancelAllUploadsBestEffort()
-                    localDekCleanup.onSessionCleared()
-                    sessionManager.clearSession()
+                    forcedSessionTeardown.tearDown()
                     sessionEventBus.tryEmit(event)
                     Outcome.Failed
                 }
             }
         }
-
-    /**
-     * Lazily resolves [UploadRepository] and best-effort cancels every
-     * in-flight Worker. Never throws — token-refresh failure paths cannot
-     * be blocked on the upload subsystem; the worst case is a Worker
-     * surfacing a benign failure on its next chunk read.
-     */
-    private suspend fun cancelAllUploadsBestEffort() {
-        try {
-            uploadRepositoryProvider().cancelAllUploads()
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Throwable) {
-            // Swallowed — see KDoc.
-        }
-    }
 
     private companion object {
         /**

@@ -8,8 +8,9 @@ import kotlin.coroutines.cancellation.CancellationException
 
 /**
  * Kills every `localDek` when the session ends (ADR-038): deletes the device sealing key,
- * then the external-edit key rows that can no longer be opened. Run by both logout routes
- * (`AuthRepositoryImpl` and `TokenRefresher`'s forced logout), after Workers are cancelled.
+ * then the external-edit key rows that can no longer be opened. Run by user logout
+ * (`AuthRepositoryImpl`) and every forced logout (`ForcedSessionTeardown`: refresh failure,
+ * SSE `SESSION_REVOKED`, terminal SSE 401/403), after Workers are cancelled.
  * Never throws: a Keystore / Keychain or Room failure is logged and must not abort logout.
  */
 class LocalDekSessionCleanup(

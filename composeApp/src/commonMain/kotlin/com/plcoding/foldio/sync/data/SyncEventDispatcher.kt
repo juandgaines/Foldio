@@ -1,6 +1,6 @@
 package com.plcoding.foldio.sync.data
 
-import com.plcoding.foldio.auth.domain.SessionManager
+import com.plcoding.foldio.auth.data.token.ForcedSessionTeardown
 import com.plcoding.foldio.conflicts.domain.ConflictKind
 import com.plcoding.foldio.conflicts.domain.ConflictRecord
 import com.plcoding.foldio.conflicts.domain.ConflictRepository
@@ -55,7 +55,8 @@ import kotlinx.coroutines.withContext
  * **Wave 3 scope:**
  * - `ItemCreated` / `ItemUpdated` / `ItemDeleted` → `fileRepository.invalidateItem(id)`.
  * - `FullSyncRequired` → `invalidateAll()` then `GET /sync/status`; emits [SyncDispatcherEvent.FullSync]; then reconciles deleted uploads (D2 Path III) AND pinned-file freshness ([DownloadsAligner.reconcileAll], Phase J).
- * - `SessionRevoked` → clear auth + emit [SyncDispatcherEvent.SessionRevoked]. The
+ * - `SessionRevoked` → [ForcedSessionTeardown] (incl. every `localDek`, ADR-038) + emit
+ *   [SyncDispatcherEvent.SessionRevoked]. The
  *   SSE connection is torn down by the repository itself when this event arrives
  *   (the repository sets its internal `sessionRevoked` flag, which flips the
  *   gate combine and cancels the socket).
@@ -68,7 +69,7 @@ internal class SyncEventDispatcher(
     private val fileItemChecker: FileItemChecker,
     private val syncPreferences: SyncPreferences,
     private val fileRepository: FileRepository,
-    private val sessionManager: SessionManager,
+    private val forcedSessionTeardown: ForcedSessionTeardown,
     private val conflictRepository: ConflictRepository,
     private val downloadsAligner: com.plcoding.foldio.downloads.data.DownloadsAligner,
     private val editEnvelopeAligner: com.plcoding.foldio.externaledit.data.EditEnvelopeAligner,
@@ -609,10 +610,10 @@ internal class SyncEventDispatcher(
     private suspend fun handleSessionRevoked() {
         // The SSE socket is torn down by the repository when this event arrives —
         // it sets its internal `sessionRevoked` flag inside the SSE consumer, which
-        // flips the upstream gate and cancels the callbackFlow. Here we just clean
-        // up local session state and surface the UI signal.
+        // flips the upstream gate and cancels the callbackFlow. Here we tear the
+        // session down like any forced logout and surface the UI signal.
         withContext(dispatchers.io) {
-            sessionManager.clearSession()
+            forcedSessionTeardown.tearDown()
             // Drop the resume cursor so a future login starts fresh.
             syncPreferences.clearLastEventId()
         }

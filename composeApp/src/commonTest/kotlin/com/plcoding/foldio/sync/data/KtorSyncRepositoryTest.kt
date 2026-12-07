@@ -1,6 +1,13 @@
 package com.plcoding.foldio.sync.data
 
+import com.plcoding.foldio.auth.data.token.ForcedSessionTeardown
+import com.plcoding.foldio.auth.data.token.ThrowingClearMasterKeyStore
 import com.plcoding.foldio.auth.data.token.TokenRefresher
+import com.plcoding.foldio.auth.data.token.testForcedSessionTeardown
+import com.plcoding.foldio.core.data.crypto.LocalDekSessionCleanup
+import com.plcoding.foldio.core.database.ExternalEditKeyEntity
+import com.plcoding.foldio.core.domain.crypto.FakeLocalDekSealer
+import com.plcoding.foldio.externaledit.data.FakeExternalEditKeyDao
 import com.plcoding.foldio.auth.domain.SessionEvent
 import com.plcoding.foldio.auth.domain.SessionEventBus
 import com.plcoding.foldio.auth.domain.SessionManager
@@ -33,6 +40,7 @@ import kotlinx.serialization.json.Json
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
@@ -205,6 +213,44 @@ class KtorSyncRepositoryTest {
     }
 
     @Test
+    fun `terminal SSE 403 invalidates localDeks and clears the session even if an earlier step throws`() =
+        runTest {
+            val refresher = FakeTokenRefresher().apply {
+                nextOutcome = TokenRefresher.Outcome.Refreshed(
+                    BearerTokens(accessToken = "fresh-access", refreshToken = "fresh-refresh"),
+                )
+            }
+            val sealer = FakeLocalDekSealer()
+            val localDek = sealer.seal(ByteArray(32) { 5 })
+            val keyDao = FakeExternalEditKeyDao().apply {
+                upsert(ExternalEditKeyEntity("doc-1", "wrapped", localDek, createdAt = 0L))
+            }
+            val sessionManager = FakeSessionManager(loggedIn = true)
+            val scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler))
+            val repository = buildRepository(
+                tokenRefresher = refresher,
+                sessionManager = sessionManager,
+                sessionEventBus = SessionEventBus(),
+                scope = scope,
+                // Biometric-blob clear and upload cancel both throw; neither may skip the rest.
+                forcedSessionTeardown = testForcedSessionTeardown(
+                    sessionManager = sessionManager,
+                    masterKeyStore = ThrowingClearMasterKeyStore(),
+                    localDekCleanup = LocalDekSessionCleanup(sealer, keyDao, NoOpLogger),
+                ),
+            )
+
+            assertTrue(repository.shouldRetry(buildSseException(status = 403)))
+            assertFalse(repository.shouldRetry(buildSseException(status = 403)))
+
+            assertNull(sealer.open(localDek), "terminal SSE auth failure must kill the sealing key")
+            assertTrue(keyDao.rows.isEmpty(), "terminal SSE auth failure must drop the key rows")
+            assertEquals(1, sessionManager.clearSessionCallCount)
+
+            scope.cancel()
+        }
+
+    @Test
     fun `backgrounding pauses the gate and foregrounding resumes connecting`() = runTest {
         // #193 upgrade: app lifecycle gates the SSE socket. When authed + online, the always-on
         // status driver reports CONNECTING (the gate wants to open) in the foreground and PAUSED
@@ -266,6 +312,7 @@ class KtorSyncRepositoryTest {
         sessionEventBus: SessionEventBus,
         scope: CoroutineScope,
         appLifecycleObserver: AppLifecycleObserver = FakeAppLifecycleObserver(initial = true),
+        forcedSessionTeardown: ForcedSessionTeardown = testForcedSessionTeardown(sessionManager),
     ): KtorSyncRepository = KtorSyncRepository(
         httpClient = HttpClient(MockEngine { _ ->
             respond("", HttpStatusCode.OK, headersOf())
@@ -277,6 +324,7 @@ class KtorSyncRepositoryTest {
         sessionManager = sessionManager,
         sessionEventBus = sessionEventBus,
         tokenRefresher = tokenRefresher,
+        forcedSessionTeardown = forcedSessionTeardown,
         applicationScope = scope,
         dispatchers = TestDispatcherProvider(),
         logger = NoOpLogger,

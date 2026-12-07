@@ -4,11 +4,12 @@ import com.plcoding.foldio.auth.data.AuthApiService
 import com.plcoding.foldio.auth.data.dto.TokenResponseDto
 import com.plcoding.foldio.auth.domain.AuthError
 import com.plcoding.foldio.auth.domain.SessionEventBus
-import com.plcoding.foldio.auth.test.FakeMasterKeyStore
 import com.plcoding.foldio.core.data.crypto.LocalDekSessionCleanup
 import com.plcoding.foldio.core.data.crypto.ThrowingClearSealer
 import com.plcoding.foldio.core.database.ExternalEditKeyEntity
+import com.plcoding.foldio.auth.test.FakeMasterKeyStore
 import com.plcoding.foldio.core.domain.crypto.FakeLocalDekSealer
+import com.plcoding.foldio.core.domain.crypto.MasterKeyStore
 import com.plcoding.foldio.core.domain.session.SessionCleanupParticipant
 import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.Result
@@ -166,22 +167,41 @@ class TokenRefresherTest {
         assertEquals(1, sessionManager.clearSessionCallCount)
     }
 
+    @Test
+    fun `a throwing biometric-blob clear still invalidates localDeks and clears the session`() = runTest {
+        val sealer = FakeLocalDekSealer()
+        val localDek = sealer.seal(ByteArray(32) { 9 })
+        val sessionManager = FakeSessionManager(loggedIn = true)
+        val refresher = buildRefresher(
+            FakeRefreshService(nextResult = Result.Failure(AuthError.TokenReuse)),
+            sessionManager,
+            localDekCleanup = LocalDekSessionCleanup(sealer, FakeExternalEditKeyDao(), NoOpLogger),
+            masterKeyStore = ThrowingClearMasterKeyStore(),
+        )
+
+        val outcome = refresher.tryRefresh(failedAccessToken = sessionManager.getAccessToken())
+
+        assertIs<TokenRefresher.Outcome.Failed>(outcome)
+        assertNull(sealer.open(localDek))
+        assertEquals(1, sessionManager.clearSessionCallCount)
+    }
+
     // region helpers ----------------------------------------------------------
 
     private fun buildRefresher(
         authService: AuthApiService,
         sessionManager: FakeSessionManager = FakeSessionManager(loggedIn = true),
         localDekCleanup: SessionCleanupParticipant = SessionCleanupParticipant {},
+        masterKeyStore: MasterKeyStore = FakeMasterKeyStore(),
     ): TokenRefresher = TokenRefresher(
         sessionManager = sessionManager,
         sessionEventBus = SessionEventBus(),
-        masterKeyStore = FakeMasterKeyStore(),
         authApiServiceProvider = { authService },
-        // Only resolved on clear-paths, where cancelAllUploadsBestEffort swallows the throw.
-        uploadRepositoryProvider = {
-            error("UploadRepository must not be resolved by TokenRefresherTest")
-        },
-        localDekCleanup = localDekCleanup,
+        forcedSessionTeardown = testForcedSessionTeardown(
+            sessionManager = sessionManager,
+            masterKeyStore = masterKeyStore,
+            localDekCleanup = localDekCleanup,
+        ),
     )
 
     /**

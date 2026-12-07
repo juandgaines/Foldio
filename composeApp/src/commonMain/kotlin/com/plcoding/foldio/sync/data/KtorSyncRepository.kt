@@ -1,5 +1,6 @@
 package com.plcoding.foldio.sync.data
 
+import com.plcoding.foldio.auth.data.token.ForcedSessionTeardown
 import com.plcoding.foldio.auth.data.token.TokenRefresher
 import com.plcoding.foldio.auth.data.token.invalidateBearerCache
 import com.plcoding.foldio.auth.domain.SessionEvent
@@ -113,6 +114,7 @@ internal class KtorSyncRepository(
     private val sessionManager: SessionManager,
     private val sessionEventBus: SessionEventBus,
     private val tokenRefresher: TokenRefresher,
+    private val forcedSessionTeardown: ForcedSessionTeardown,
     private val applicationScope: CoroutineScope,
     private val dispatchers: DispatcherProvider,
     private val logger: FoldioLogger,
@@ -396,13 +398,14 @@ internal class KtorSyncRepository(
                 // We just refreshed and the server STILL says 401/403 — this
                 // isn't a stale-token problem, it's a permission / revoked-
                 // session problem. Stop retrying and let the gate close the
-                // flow via clearSession's effect on isLoggedIn.
+                // flow via clearSession's effect on isLoggedIn. A revoked
+                // session must also kill every localDek (ADR-038).
                 logger.warn(
                     TAG,
                     "SSE auth failure after refresh — terminal",
                     cause,
                 )
-                sessionManager.clearSession()
+                forcedSessionTeardown.tearDown()
                 sessionEventBus.tryEmit(SessionEvent.TokenInvalid)
                 justRefreshed = false
                 return false

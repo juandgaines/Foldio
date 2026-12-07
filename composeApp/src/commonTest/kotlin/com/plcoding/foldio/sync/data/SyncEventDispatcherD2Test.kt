@@ -1,5 +1,6 @@
 package com.plcoding.foldio.sync.data
 
+import com.plcoding.foldio.auth.data.token.testForcedSessionTeardown
 import androidx.paging.PagingData
 import com.plcoding.foldio.conflicts.domain.ConflictRecord
 import com.plcoding.foldio.conflicts.domain.ConflictRepository
@@ -161,7 +162,7 @@ class SyncEventDispatcherD2Test {
         fileItemChecker = newAlwaysGoneFileItemChecker(),
         syncPreferences = FakeSyncPreferences(),
         fileRepository = D2NoOpFileRepository,
-        sessionManager = FakeSessionManager(loggedIn = true),
+        forcedSessionTeardown = testForcedSessionTeardown(FakeSessionManager(loggedIn = true)),
         conflictRepository = conflictRepository,
         downloadsAligner = com.plcoding.foldio.downloads.data.DownloadsAligner(
             downloadDao = NoOpDownloadDao,

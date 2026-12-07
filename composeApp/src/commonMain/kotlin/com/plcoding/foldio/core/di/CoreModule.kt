@@ -1,6 +1,7 @@
 package com.plcoding.foldio.core.di
 
 import com.plcoding.foldio.auth.data.AuthApiService
+import com.plcoding.foldio.auth.data.token.ForcedSessionTeardown
 import com.plcoding.foldio.auth.data.token.TokenRefresher
 import com.plcoding.foldio.auth.data.token.installTokenInterceptor
 import com.plcoding.foldio.auth.domain.SessionEventBus
@@ -74,14 +75,22 @@ val coreModule = module {
         TokenRefresher(
             sessionManager = get<SessionManager>(),
             sessionEventBus = get<SessionEventBus>(),
-            masterKeyStore = get<MasterKeyStore>(),
             authApiServiceProvider = { get<AuthApiService>() },
-            // Lazy lookup breaks the TokenRefresher ↔ HttpClient ↔
-            // UploadApiService ↔ UploadRepository cycle. Only invoked from
-            // clear-paths (TokenReuse / InactivityExpired / etc.), so the
-            // resolution cost is amortised across rare events.
-            uploadRepositoryProvider = { get<UploadRepository>() },
+            forcedSessionTeardown = get(),
+        )
+    }
+
+    // ADR-038 — shared by the forced-logout routes (TokenRefresher, SSE SESSION_REVOKED,
+    // terminal SSE 401/403) so every one of them invalidates localDeks.
+    single {
+        ForcedSessionTeardown(
+            sessionManager = get<SessionManager>(),
+            masterKeyStore = get<MasterKeyStore>(),
+            // Lazy: breaks the HttpClient ↔ UploadApiService ↔ UploadRepository cycle;
+            // resolved only on the rare forced-logout path.
+            uploadRepository = lazy { get<UploadRepository>() },
             localDekCleanup = get<LocalDekSessionCleanup>(),
+            logger = get(),
         )
     }
 
@@ -141,8 +150,8 @@ val coreModule = module {
 
     // ADR-038: foreground half of export / save-back; LocalDekSealer is bound per platform.
     single { BackgroundDekPreparer(vault = get(), sealer = get(), chunkCipher = get()) }
-    // Injected directly into both logout routes (not bound as a participant) so it runs
-    // after the Worker-cancelling participants.
+    // Injected into AuthRepositoryImpl and ForcedSessionTeardown (not bound as a participant)
+    // so it runs after Workers are cancelled.
     single { LocalDekSessionCleanup(sealer = get(), externalEditKeyDao = get(), logger = get()) }
 
     // Shared core storage API (Phase 6c, PR #125): single Ktor client for

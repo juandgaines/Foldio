@@ -1,5 +1,6 @@
 package com.plcoding.foldio.sync.data
 
+import com.plcoding.foldio.auth.data.token.testForcedSessionTeardown
 import com.plcoding.foldio.conflicts.domain.ConflictRecord
 import com.plcoding.foldio.conflicts.domain.ConflictRepository
 import com.plcoding.foldio.conflicts.domain.ConflictResolutionError
@@ -192,7 +193,7 @@ class SyncEventDispatcherFullSyncReconcileTest {
         fileItemChecker = fileItemChecker,
         syncPreferences = FakeSyncPreferences(),
         fileRepository = D2NoOpFileRepository,
-        sessionManager = FakeSessionManager(loggedIn = true),
+        forcedSessionTeardown = testForcedSessionTeardown(FakeSessionManager(loggedIn = true)),
         conflictRepository = conflictRepository,
         downloadsAligner = com.plcoding.foldio.downloads.data.DownloadsAligner(
             downloadDao = NoOpDownloadDao,

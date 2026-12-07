@@ -11,7 +11,6 @@ import com.plcoding.foldio.auth.test.FakeMasterKeyStore
 import com.plcoding.foldio.auth.test.FakeMasterKeyVault
 import com.plcoding.foldio.auth.test.FakeSecureTokenStorage
 import com.plcoding.foldio.core.data.network.BASE_URL_HTTP
-import com.plcoding.foldio.core.domain.session.SessionCleanupParticipant
 import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.Result
 import com.plcoding.foldio.core.test.TestDispatcherProvider
@@ -517,14 +516,11 @@ class TokenInterceptorTest {
         installTokenInterceptor(
             sessionManager = sessionManager,
             sessionEventBus = sessionEventBus,
-            masterKeyStore = masterKeyStore,
             authApiServiceProvider = apiProvider,
-            // R5.2c: tests in this file never trigger the clear-paths that
-            // call cancelAllUploads(); fail loudly if a future change does.
-            uploadRepositoryProvider = {
-                error("UploadRepository must not be resolved by TokenInterceptorTest")
-            },
-            localDekCleanup = SessionCleanupParticipant {},
+            forcedSessionTeardown = testForcedSessionTeardown(
+                sessionManager = sessionManager,
+                masterKeyStore = masterKeyStore,
+            ),
         )
     }
 

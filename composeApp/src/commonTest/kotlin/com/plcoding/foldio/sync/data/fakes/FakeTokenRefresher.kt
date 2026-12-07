@@ -1,9 +1,8 @@
 package com.plcoding.foldio.sync.data.fakes
 
 import com.plcoding.foldio.auth.data.token.TokenRefresher
+import com.plcoding.foldio.auth.data.token.testForcedSessionTeardown
 import com.plcoding.foldio.auth.domain.SessionEventBus
-import com.plcoding.foldio.auth.test.FakeMasterKeyStore
-import com.plcoding.foldio.core.domain.session.SessionCleanupParticipant
 
 /**
  * Concrete [TokenRefresher] subclass that records calls and returns canned
@@ -16,12 +15,8 @@ import com.plcoding.foldio.core.domain.session.SessionCleanupParticipant
 internal class FakeTokenRefresher : TokenRefresher(
     sessionManager = NeverCalledSessionManager,
     sessionEventBus = SessionEventBus(),
-    masterKeyStore = FakeMasterKeyStore(),
     authApiServiceProvider = { error("AuthApiService must not be resolved by the fake refresher") },
-    uploadRepositoryProvider = {
-        error("UploadRepository must not be resolved by the fake refresher")
-    },
-    localDekCleanup = SessionCleanupParticipant {},
+    forcedSessionTeardown = testForcedSessionTeardown(NeverCalledSessionManager),
 ) {
     var nextOutcome: Outcome = Outcome.Failed
     var tryRefreshCallCount: Int = 0

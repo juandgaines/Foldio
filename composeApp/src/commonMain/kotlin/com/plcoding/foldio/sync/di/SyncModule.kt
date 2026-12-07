@@ -58,6 +58,7 @@ val syncModule = module {
             sessionManager = get(),
             sessionEventBus = get(),
             tokenRefresher = get(),
+            forcedSessionTeardown = get(),
             applicationScope = get(qualifier = ApplicationScopeQualifier),
             dispatchers = get(),
             logger = get(),
@@ -85,7 +86,7 @@ val syncModule = module {
             fileItemChecker = get(),
             syncPreferences = get(),
             fileRepository = get(),
-            sessionManager = get(),
+            forcedSessionTeardown = get(),
             conflictRepository = get(),
             downloadsAligner = get(),
             // ADR-026 §7 — warm-cache item-lifecycle alignment (drop on
