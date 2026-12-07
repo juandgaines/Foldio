@@ -98,8 +98,8 @@ import kotlin.uuid.Uuid
  *  4. Enqueue the platform Worker / BGTask via [BackgroundUploadScheduler].
  *  5. Return `Result.Success(uploadId)` IMMEDIATELY.
  *
- * The Worker then calls [resumeUpload] with the master key it pulls from
- * [WorkerMasterKeyProvider] (ADR-011). Foreground observers watch terminal
+ * The Worker then calls [resumeUpload] (no key needed: the chunks are already
+ * encrypted). Foreground observers watch terminal
  * state via WorkInfo. The Worker reads ciphertext from
  * `PendingUploadEntity.temporaryCipherFilePath` — no plaintext bytes ever
  * reach the Worker.
@@ -501,22 +501,10 @@ internal class UploadRepositoryImpl(
     }
 
     override suspend fun resume(uploadId: String): Result<Item, UploadError> =
-        withContext(dispatchers.default) {
-            val masterKey = masterKeyVault.get()
-                ?: return@withContext Result.Failure(UploadError.VaultLocked)
-            streamResume(uploadId, masterKey)
-        }
+        withContext(dispatchers.default) { streamResume(uploadId) }
 
-    override suspend fun resumeUpload(
-        uploadId: String,
-        masterKey: MasterKey,
-    ): Result<Item, UploadError> = withContext(dispatchers.default) {
-        // Worker-driven path: master key arrives as a parameter from
-        // WorkerMasterKeyProvider so we never touch MasterKeyVault (the
-        // foreground in-memory vault is empty after process death, which is
-        // exactly when the Worker runs). See ADR-011.
-        streamResume(uploadId, masterKey)
-    }
+    override suspend fun resumeUpload(uploadId: String): Result<Item, UploadError> =
+        withContext(dispatchers.default) { streamResume(uploadId) }
 
     override suspend fun reinitiate(uploadId: String): Result<String, UploadError> =
         withContext(dispatchers.default) {
@@ -684,7 +672,7 @@ internal class UploadRepositoryImpl(
         }
 
     override suspend fun cancelAllUploads() {
-        // Called by session-loss sites BEFORE MasterKeyStore.clearWorkerKey().
+        // Called by session-loss sites BEFORE the master key is cleared.
         // Best-effort by contract — never propagate failures into the logout
         // flow. CancellationException is rethrown so structured concurrency
         // works (the calling coroutine may be tearing down).
@@ -703,19 +691,11 @@ internal class UploadRepositoryImpl(
      * Shared resume entry point used by both [resume] (foreground) and
      * [resumeUpload] (Worker). Reads `/uploads/{id}/status` for the
      * authoritative cursor, streams the missing chunks from the temp cipher
-     * blob, then finalizes.
-     *
-     * [masterKey] is required for symmetry with the foreground / Worker call
-     * sites — both must be able to prove they hold an unwrapped key — but
-     * the chunk loop itself does NOT re-encrypt. The temp cipher blob is the
-     * canonical ciphertext (re-deriving a nonce would produce different
-     * bytes; see class-level §Resume semantics).
+     * blob, then finalizes. Takes no key: the chunk loop never re-encrypts —
+     * the temp cipher blob is the canonical ciphertext (re-deriving a nonce
+     * would produce different bytes; see class-level §Resume semantics).
      */
-    @Suppress("UNUSED_PARAMETER")
-    private suspend fun streamResume(
-        uploadId: String,
-        masterKey: MasterKey,
-    ): Result<Item, UploadError> {
+    private suspend fun streamResume(uploadId: String): Result<Item, UploadError> {
         val record = pendingUploadDao.findById(uploadId)
             ?: return Result.Failure(
                 UploadError.SourceUnreadable(detail = "no pending_uploads row for $uploadId")

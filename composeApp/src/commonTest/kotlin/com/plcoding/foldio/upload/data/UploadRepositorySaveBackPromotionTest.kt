@@ -163,7 +163,7 @@ class UploadRepositorySaveBackPromotionTest {
         )
         val uploadId = (enqueue as Result.Success).data
         val wrappedDek = dao.findById(uploadId)!!.wrappedDek
-        val result = repo.resumeUpload(uploadId, masterKey)
+        val result = repo.resumeUpload(uploadId)
         return result to wrappedDek
     }
 

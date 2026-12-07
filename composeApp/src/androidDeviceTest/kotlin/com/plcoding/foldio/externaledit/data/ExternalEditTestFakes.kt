@@ -401,7 +401,7 @@ internal class RecordingUploadRepository : UploadRepository {
     override suspend fun resume(uploadId: String) =
         Result.Failure(UploadError.SourceUnreadable())
 
-    override suspend fun resumeUpload(uploadId: String, masterKey: MasterKey) =
+    override suspend fun resumeUpload(uploadId: String) =
         Result.Failure(UploadError.SourceUnreadable())
 
     override suspend fun uploadExternalEdit(

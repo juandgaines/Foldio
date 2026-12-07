@@ -80,7 +80,6 @@ import com.plcoding.foldio.upload.data.IosUploadEngine
 import com.plcoding.foldio.upload.data.IosUploadHandoffCoordinator
 import com.plcoding.foldio.upload.data.UploadHandoffCoordinator
 import com.plcoding.foldio.upload.data.IosUploadUrlSession
-import com.plcoding.foldio.upload.data.WorkerMasterKeyProvider
 import com.plcoding.foldio.upload.data.IosSourceFileFactory
 import com.plcoding.foldio.upload.data.IosUploadProgressSource
 import com.plcoding.foldio.upload.data.TempCipherStore
@@ -456,7 +455,6 @@ actual val platformModule: Module = module {
             pendingUploadDao = get(),
             tempCipherStore = get(),
             uploadRepository = get<UploadRepository>(),
-            workerMasterKeyProvider = get<WorkerMasterKeyProvider>(),
             uploadTransfer = get<IosUploadUrlSession>().also { it.ensureSession() },
             chunkRequestFactory = get(),
             handoffCoordinator = get(),

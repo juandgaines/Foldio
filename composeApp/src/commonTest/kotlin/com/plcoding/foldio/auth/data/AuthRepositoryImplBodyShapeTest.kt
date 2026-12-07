@@ -478,10 +478,7 @@ class AuthRepositoryImplBodyShapeTest {
             com.plcoding.foldio.core.domain.util.Result.Failure(
                 com.plcoding.foldio.upload.domain.UploadError.SessionExpired,
             )
-        override suspend fun resumeUpload(
-            uploadId: String,
-            masterKey: com.plcoding.foldio.core.domain.crypto.MasterKey,
-        ) = com.plcoding.foldio.core.domain.util.Result.Failure(
+        override suspend fun resumeUpload(uploadId: String) = com.plcoding.foldio.core.domain.util.Result.Failure(
             com.plcoding.foldio.upload.domain.UploadError.SessionExpired,
         )
         override suspend fun uploadExternalEdit(

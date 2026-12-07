@@ -14,8 +14,6 @@ import androidx.work.WorkManager
 import androidx.work.testing.SynchronousExecutor
 import androidx.work.testing.WorkManagerTestInitHelper
 import androidx.work.workDataOf
-import com.plcoding.foldio.core.domain.crypto.MasterKey
-import com.plcoding.foldio.core.domain.crypto.MasterKeyStore
 import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.Result as DomainResult
 import com.plcoding.foldio.upload.domain.UploadError
@@ -35,14 +33,14 @@ import kotlin.test.assertEquals
 /**
  * Instrumented tests for [UploadWorker]. Copies the WorkManager test harness
  * from [WorkManagerInfrastructureInstrumentedTest] and stands up a minimal
- * Koin graph with fakes for [UploadRepository] and [MasterKeyStore] so the
- * Worker resolves them via `KoinComponent`.
+ * Koin graph with fake [UploadRepository] so the
+ * Worker resolves it via `KoinComponent`.
  *
  * Constraints (`NetworkType.CONNECTED`, `setRequiresStorageNotLow(true)`)
  * are bypassed via `TestDriver.setAllConstraintsMet(id)` so the Worker
  * runs even when the emulator is offline.
  *
- * Fakes (`FakeUploadRepository`, `FakeMasterKeyStore`, `stubItem()`) live
+ * Fakes (`FakeUploadRepository`, `stubItem()`) live
  * in [UploadWorkerTestFakes] per PR #105 review feedback.
  */
 @RunWith(AndroidJUnit4::class)
@@ -63,7 +61,6 @@ class UploadWorkerInstrumentedTest {
 
     private lateinit var context: Context
     private lateinit var fakeRepository: FakeUploadRepository
-    private lateinit var fakeStore: FakeMasterKeyStore
 
     @Before
     fun setUp() {
@@ -72,13 +69,10 @@ class UploadWorkerInstrumentedTest {
         if (KoinPlatformTools.defaultContext().getOrNull() != null) stopKoin()
 
         fakeRepository = FakeUploadRepository()
-        fakeStore = FakeMasterKeyStore()
         startKoin {
             modules(
                 module {
                     single<UploadRepository> { fakeRepository }
-                    single<MasterKeyStore> { fakeStore }
-                    single { WorkerMasterKeyProvider(get()) }
                 }
             )
         }
@@ -96,8 +90,7 @@ class UploadWorkerInstrumentedTest {
     }
 
     @Test
-    fun worker_with_valid_master_key_succeeds() = runTest {
-        fakeStore.workerKey = MasterKey(ByteArray(MasterKey.BYTES))
+    fun worker_succeeds_when_resume_succeeds() = runTest {
         fakeRepository.resumeResult = DomainResult.Success(stubItem())
 
         val request = OneTimeWorkRequestBuilder<UploadWorker>()
@@ -115,25 +108,7 @@ class UploadWorkerInstrumentedTest {
     }
 
     @Test
-    fun worker_returns_failure_when_master_key_missing() = runTest {
-        fakeStore.workerKey = null
-
-        val request = OneTimeWorkRequestBuilder<UploadWorker>()
-            .setInputData(workDataOf(UploadWorker.KEY_UPLOAD_ID to "upload-no-key"))
-            .addTag(UploadWorker.TAG)
-            .build()
-        val workManager = WorkManager.getInstance(context)
-        workManager.enqueue(request).result.get()
-        WorkManagerTestInitHelper.getTestDriver(context)!!.setAllConstraintsMet(request.id)
-
-        val info = workManager.getWorkInfoById(request.id).get() ?: error("WorkInfo missing")
-        assertEquals(WorkInfo.State.FAILED, info.state)
-    }
-
-    @Test
     fun worker_returns_failure_when_uploadId_missing() = runTest {
-        fakeStore.workerKey = MasterKey(ByteArray(MasterKey.BYTES))
-
         val request = OneTimeWorkRequestBuilder<UploadWorker>()
             // No KEY_UPLOAD_ID in inputData on purpose.
             .addTag(UploadWorker.TAG)
@@ -148,7 +123,6 @@ class UploadWorkerInstrumentedTest {
 
     @Test
     fun worker_returns_retry_on_network_error() = runTest {
-        fakeStore.workerKey = MasterKey(ByteArray(MasterKey.BYTES))
         fakeRepository.resumeResult =
             DomainResult.Failure(UploadError.Network(DataError.Remote.NO_INTERNET))
 
@@ -168,7 +142,6 @@ class UploadWorkerInstrumentedTest {
 
     @Test
     fun worker_returns_failure_on_permanent_error() = runTest {
-        fakeStore.workerKey = MasterKey(ByteArray(MasterKey.BYTES))
         // CiphertextDigestMismatch is non-network — permanent failure path.
         fakeRepository.resumeResult =
             DomainResult.Failure(UploadError.FatalUploadProtocol)
@@ -187,7 +160,6 @@ class UploadWorkerInstrumentedTest {
 
     @Test
     fun cancelAllUploads_via_scheduler_cancels_in_flight_worker() = runTest {
-        fakeStore.workerKey = MasterKey(ByteArray(MasterKey.BYTES))
         fakeRepository.resumeResult = DomainResult.Success(stubItem())
 
         val scheduler = AndroidBackgroundUploadScheduler(

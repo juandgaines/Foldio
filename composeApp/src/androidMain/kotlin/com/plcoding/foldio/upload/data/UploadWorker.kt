@@ -30,11 +30,6 @@ import org.koin.core.component.inject
  * because [CoroutineWorker] requires a `(Context, WorkerParameters)`
  * constructor.
  *
- * Reads the master key from [WorkerMasterKeyProvider] (R5.2b Worker slot —
- * see ADR-011). A `null` key is a permanent failure: the user is logged out
- * or the device has not yet unlocked since boot, and retrying without a key
- * would spin forever.
- *
  * Maps [UploadError] to WorkManager's three-state result:
  *  - [UploadError.Network] → [Result.retry] (transient transport)
  *  - everything else (auth, ciphertext mismatch, malformed session) → [Result.failure]
@@ -44,7 +39,6 @@ internal class UploadWorker(
     params: WorkerParameters,
 ) : CoroutineWorker(appContext, params), KoinComponent {
 
-    private val workerMasterKeyProvider: WorkerMasterKeyProvider by inject()
     private val uploadRepository: UploadRepository by inject()
     private val pendingUploadDao: com.plcoding.foldio.core.database.PendingUploadDao by inject()
 
@@ -52,9 +46,6 @@ internal class UploadWorker(
 
     override suspend fun doWork(): Result = coroutineScope {
         val uploadId = inputData.getString(KEY_UPLOAD_ID)?.takeIf { it.isNotBlank() }
-            ?: return@coroutineScope Result.failure()
-
-        val masterKey = workerMasterKeyProvider.unwrapWorkerKey()
             ?: return@coroutineScope Result.failure()
 
         // ADR-025 — early-exit if this row was quarantined for user
@@ -91,7 +82,7 @@ internal class UploadWorker(
         }
 
         try {
-            when (val r = uploadRepository.resumeUpload(uploadId, masterKey)) {
+            when (val r = uploadRepository.resumeUpload(uploadId)) {
                 is DomainResult.Success -> Result.success()
                 is DomainResult.Failure -> when (r.error) {
                     is UploadError.Network -> Result.retry()

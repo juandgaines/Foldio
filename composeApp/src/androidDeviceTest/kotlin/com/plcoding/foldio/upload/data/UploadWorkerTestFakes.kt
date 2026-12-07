@@ -55,10 +55,7 @@ internal class FakeUploadRepository : UploadRepository {
     override suspend fun resume(uploadId: String): DomainResult<Item, UploadError> =
         DomainResult.Failure(UploadError.SourceUnreadable())
 
-    override suspend fun resumeUpload(
-        uploadId: String,
-        masterKey: MasterKey,
-    ): DomainResult<Item, UploadError> {
+    override suspend fun resumeUpload(uploadId: String): DomainResult<Item, UploadError> {
         lastUploadId = uploadId
         return resumeResult
     }

@@ -12,7 +12,6 @@ import com.plcoding.foldio.core.domain.session.SessionCleanupParticipant
 import com.plcoding.foldio.upload.data.UploadSessionCleanup
 import com.plcoding.foldio.upload.data.UploadRepositoryImpl
 import com.plcoding.foldio.upload.data.UploadTempCipherSweeper
-import com.plcoding.foldio.upload.data.WorkerMasterKeyProvider
 import com.plcoding.foldio.upload.data.PreservedTempDecryptor
 import com.plcoding.foldio.upload.domain.PendingUploadQuery
 import com.plcoding.foldio.upload.domain.PreservedTempDecoder
@@ -41,9 +40,6 @@ import org.koin.dsl.module
  *    (Android in `PlatformModule.android.kt` → `AndroidBackgroundUploadScheduler`;
  *    iOS in `PlatformModule.ios.kt` → `IosBackgroundUploadScheduler`).
  *  - `PendingUploadDao` — surfaced from the shared `FoldioDatabase`.
- *  - [WorkerMasterKeyProvider] — read-side handle on the
- *    `MasterKeyStore.unwrapWorkerKey()` slot, consumed by the Worker /
- *    BGTask handler (ADR-011).
  */
 val uploadModule = module {
     single<ChunkCipher> { defaultChunkCipher() }
@@ -92,7 +88,6 @@ val uploadModule = module {
     // pending-upload lookup. Conflicts + Sync depend on the domain interface;
     // the DAO stays internal to the upload data layer.
     singleOf(::PendingUploadQueryImpl) bind PendingUploadQuery::class
-    singleOf(::WorkerMasterKeyProvider)
     // ADR-025 — helper that reverses the chunk-wire format of a preserved
     // temp blob back to plaintext. Consumed by ConflictRepositoryImpl's
     // Keep Mine / Save As New paths via the [PreservedTempDecoder] domain

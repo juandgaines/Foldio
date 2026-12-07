@@ -4,7 +4,6 @@ import com.plcoding.foldio.upload.domain.UploadTerminalEvent
 
 import com.plcoding.foldio.upload.domain.BackgroundUploadScheduler
 
-import com.plcoding.foldio.core.domain.crypto.MasterKey
 import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.Result
 import com.plcoding.foldio.filemanagement.domain.Item
@@ -30,9 +29,8 @@ import kotlinx.coroutines.flow.flowOf
  *    remainder. Used by R5.1-style foreground retry; preserved unchanged.
  *
  * 3. [resumeUpload] is the Worker-driven resume entry point added in R5.2c.
- *    Accepts the master key as a parameter (read by the Worker from
- *    [com.plcoding.foldio.upload.data.WorkerMasterKeyProvider]) so the
- *    Worker NEVER touches the in-memory foreground vault — see ADR-011.
+ *    Needs no key (chunks are already encrypted), so it runs after process
+ *    death with the vault empty — see ADR-038.
  *
  * 4. [cancel] calls `DELETE /uploads/{id}` and clears the `pending_uploads`
  *    row for a single in-flight session.
@@ -156,18 +154,16 @@ interface UploadRepository {
      * Legacy foreground resume. The associated `pending_uploads` row supplies
      * `(fileId, versionId, plaintextSize, chunkSize, chunkCount, sourceRef)`;
      * the implementation re-opens the source from the temp cipher store, skips
-     * to `lastSuccessfulChunk + 1`, and streams the remainder. Reads the
-     * master key from `MasterKeyVault`. Used by foreground retry; Worker
-     * code paths MUST use [resumeUpload] instead.
+     * to `lastSuccessfulChunk + 1`, and streams the remainder. Needs no
+     * key (chunks are already encrypted). Used by foreground retry; Worker
+     * code paths use [resumeUpload].
      */
     suspend fun resume(uploadId: String): Result<Item, UploadError>
 
     /**
-     * R5.2c Worker-driven chunk loop. Accepts an externally-provided
-     * [masterKey] (sourced from
-     * [com.plcoding.foldio.upload.data.WorkerMasterKeyProvider]) so the
-     * Worker NEVER reads `MasterKeyVault` — the in-memory vault is empty
-     * after process death, which is exactly when the Worker is running.
+     * R5.2c Worker-driven chunk loop. Takes no key: the chunks were
+     * encrypted before the Worker ran, and the in-memory vault is empty after
+     * process death, which is exactly when the Worker is running (ADR-038).
      *
      * Resume semantics mirror [resume]: `GET /uploads/{id}/status` first,
      * then re-stream `lastSuccessfulChunk + 1..chunkCount-1` from the temp
@@ -176,10 +172,7 @@ interface UploadRepository {
      * canonical record of "what the server is expecting" (per
      * [com.plcoding.foldio.upload.data.UploadRepositoryImpl] §Resume semantics).
      */
-    suspend fun resumeUpload(
-        uploadId: String,
-        masterKey: MasterKey,
-    ): Result<Item, UploadError>
+    suspend fun resumeUpload(uploadId: String): Result<Item, UploadError>
 
     /**
      * Edit save-back Worker entry point (#10): performs the encrypt → initiate

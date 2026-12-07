@@ -2811,12 +2811,8 @@ class FileBrowserViewModel(
         // AC-R5-2d-046: Retry re-runs the existing `PendingUploadEntity` row
         // — its temp cipher blob is the canonical encrypted payload, so no
         // re-encryption happens. We use [UploadRepository.resume] which
-        // reads the master key from the foreground [MasterKeyVault] and
-        // streams the remaining chunks. The Worker-driven [resumeUpload]
-        // is the wrong fit here because it requires the master key as a
-        // parameter (sourced from [WorkerMasterKeyProvider]) and lives in
-        // the Worker process — neither is available from a foreground
-        // user-tap handler.
+        // streams the remaining chunks in the foreground; the Worker-driven
+        // [resumeUpload] is the same loop but runs in the Worker process.
         //
         // If the underlying row was already deleted (e.g. earlier explicit
         // Cancel cleared `pending_uploads`), [resume] returns

@@ -53,16 +53,15 @@ import kotlin.test.assertTrue
  *  - AC-R5-1-040 — `keepBothToken` forwarding
  *  - AC-R5-1-041 — CompleteUploadDto field mapping
  *  - AC-R5-2c-028 — `upload()` is enqueue-and-return
- *  - AC-R5-2c-026..031 — `resumeUpload(uploadId, masterKey)` Worker path
+ *  - AC-R5-2c-026..031 — `resumeUpload(uploadId)` Worker path
  *
  * ## R5.2c test pattern
  *
  * `upload()` no longer awaits the chunk loop — it stops after
  * `enqueueUpload(uploadId)`. The previous "happy path" tests that drove the
  * full pipeline now run as `upload()` → drive Worker manually via
- * `runUploadEndToEnd(...)` which calls `resumeUpload(uploadId, masterKey)`
- * with the master key the production Worker would unwrap from
- * [WorkerMasterKeyProvider]. This keeps the chunk PUT / retry / complete
+ * `runUploadEndToEnd(...)` which calls `resumeUpload(uploadId)`
+ * exactly as the production Worker does. This keeps the chunk PUT / retry / complete
  * assertions intact while exercising the new contract.
  */
 class UploadRepositoryImplTest {
@@ -116,7 +115,7 @@ class UploadRepositoryImplTest {
     /**
      * Helper: runs the equivalent of the production Worker flow inline so
      * tests can assert end-to-end behaviour even after R5.2c split the
-     * pipeline between `upload()` (enqueue) and `resumeUpload(masterKey)`
+     * pipeline between `upload()` (enqueue) and `resumeUpload(uploadId)`
      * (Worker-driven chunk loop).
      */
     private suspend fun runUploadEndToEnd(
@@ -133,7 +132,7 @@ class UploadRepositoryImplTest {
         )
         return when (enqueueResult) {
             is Result.Failure -> enqueueResult
-            is Result.Success -> repo.resumeUpload(enqueueResult.data, masterKey)
+            is Result.Success -> repo.resumeUpload(enqueueResult.data)
         }
     }
 
@@ -243,7 +242,7 @@ class UploadRepositoryImplTest {
 
         val enqueue = localRepo.upload(InMemorySourceFile(payload), parentId = null)
         assertIs<Result.Success<*>>(enqueue)
-        val resume = localRepo.resumeUpload((enqueue as Result.Success).data, masterKey)
+        val resume = localRepo.resumeUpload((enqueue as Result.Success).data)
         assertIs<Result.Success<*>>(resume)
 
         val complete = api.completeRequests.single()
@@ -286,7 +285,7 @@ class UploadRepositoryImplTest {
     }
 
     @Test
-    fun `resumeUpload accepts an externally provided masterKey and drives the chunk loop per AC-R5-2c-026`() = runTest {
+    fun `resumeUpload needs no key and drives the chunk loop per AC-R5-2c-026`() = runTest {
         val payload = "worker driven".encodeToByteArray()
         api.initiateResponse = Result.Success(
             InitiateUploadResponse(
@@ -309,7 +308,7 @@ class UploadRepositoryImplTest {
         // Clear the in-memory vault — proves the Worker path never reads it.
         vault.clear()
 
-        val result = repo.resumeUpload("upload-worker", masterKey)
+        val result = repo.resumeUpload("upload-worker")
         assertIs<Result.Success<*>>(result)
         assertEquals(1, api.chunkUploads.size)
         assertNull(dao.findById("upload-worker"))
@@ -464,7 +463,7 @@ class UploadRepositoryImplTest {
             wrappedDek = "prepared-wrapped-dek",
         )
         assertIs<Result.Success<String>>(enqueued)
-        repo.resumeUpload("u-edit", masterKey)
+        repo.resumeUpload("u-edit")
 
         assertEquals("prepared-wrapped-dek", api.initiateRequests.single().wrappedDek)
         val wire = api.chunkUploads.single().second
@@ -881,9 +880,9 @@ class UploadRepositoryImplTest {
             completeStub(plaintextSize = payload.size.toLong(), chunkCount = 3),
         )
 
-        // Worker-driven resume — passes masterKey directly, never touches vault.
+        // Worker-driven resume — takes no key.
         vault.clear()
-        val resumeResult = repo.resumeUpload(uploadId, masterKey)
+        val resumeResult = repo.resumeUpload(uploadId)
         assertIs<Result.Success<*>>(resumeResult)
         assertEquals(listOf(1, 2), api.chunkUploads.map { it.first })
         assertNull(dao.findById(uploadId))
@@ -962,7 +961,7 @@ class UploadRepositoryImplTest {
 
         val enqueueResult = repo.upload(InMemorySourceFile(payload), parentId = null)
         val uploadId = (enqueueResult as Result.Success).data
-        val driveResult = repo.resumeUpload(uploadId, masterKey)
+        val driveResult = repo.resumeUpload(uploadId)
         assertIs<Result.Failure<*>>(driveResult)
 
         // Two chunks were PUT before chunk 1 failed; capture chunk 0's wire body.

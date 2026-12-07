@@ -15,11 +15,9 @@ package com.plcoding.foldio.upload.domain
  * `PendingUploadEntity` row is the canonical source of truth for "what
  * should be running".
  *
- * The Worker / BGTask handler reads the master key from
- * [WorkerMasterKeyProvider] (R5.2b) and runs the chunk loop via
- * [UploadRepository.resumeUpload] — the Worker NEVER touches
- * [com.plcoding.foldio.core.domain.crypto.MasterKeyVault] because the
- * in-memory vault is empty after process death (ADR-011).
+ * The Worker / BGTask handler runs the chunk loop via
+ * [UploadRepository.resumeUpload], which needs no key: the chunks are already
+ * encrypted and the in-memory vault is empty after process death (ADR-038).
  *
  * Modelled as an interface (rather than `expect class`) so platform DI
  * modules bind their own concrete implementation and test fakes are trivial.
@@ -73,8 +71,7 @@ interface BackgroundUploadScheduler {
      *  - displayName / mimeType / parentId from
      *    [com.plcoding.foldio.filemanagement.domain.FileRepository.getCachedItem]
      *    keyed on [existingFileId];
-     *  - the master key from
-     *    [com.plcoding.foldio.upload.data.WorkerMasterKeyProvider] (ADR-011);
+     *  - the per-session `localDek` from the external-edit key row (ADR-038);
      *  - the OCC base via [baseVersionId] which is the open-time versionId
      *    pinned by the coordinator at decrypt-to-temp time (spec 007).
      *

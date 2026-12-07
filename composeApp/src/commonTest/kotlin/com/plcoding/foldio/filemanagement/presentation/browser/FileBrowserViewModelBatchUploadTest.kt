@@ -430,10 +430,7 @@ internal class BatchAwareFakeUploadRepository :
         return Result.Failure(UploadError.SessionExpired)
     }
 
-    override suspend fun resumeUpload(
-        uploadId: String,
-        masterKey: com.plcoding.foldio.core.domain.crypto.MasterKey,
-    ): Result<com.plcoding.foldio.filemanagement.domain.Item, UploadError> =
+    override suspend fun resumeUpload(uploadId: String): Result<com.plcoding.foldio.filemanagement.domain.Item, UploadError> =
         Result.Failure(UploadError.SessionExpired)
 
     override suspend fun uploadExternalEdit(

@@ -40,13 +40,10 @@ class IosUploadEngineTest {
         scope: CoroutineScope = CoroutineScope(dispatcher),
         dispatchers: TestDispatcherProvider = TestDispatcherProvider(dispatcher),
         wifiAllowed: Boolean = true,
-        workerMasterKeyProvider: WorkerMasterKeyProvider = fakeWorkerMasterKeyProvider(),
     ) = IosUploadEngine(
         pendingUploadDao = dao,
         tempCipherStore = temp,
         uploadRepository = repo,
-        // Real WorkerMasterKeyProvider over fake store/vault (ADR-011), not a suspend lambda.
-        workerMasterKeyProvider = workerMasterKeyProvider,
         uploadTransfer = transfer,
         chunkRequestFactory = factory,
         handoffCoordinator = coordinator,
@@ -95,6 +92,21 @@ class IosUploadEngineTest {
         assertEquals(listOf(0, 1, 2), transfer.created.map { it.chunkIndex }) // strict order
         assertEquals(listOf(id), repo.resumeUploadCalls)                      // finalize hand-off
         assertEquals(2, dao.rows[id]!!.lastSuccessfulChunk)                   // durable cursor advanced
+    }
+
+    @Test
+    fun `finalize runs with no worker key anywhere - engine needs no key`() = runTest(dispatcher) {
+        // ADR-038: the engine has no key collaborator; the last chunk finalizes unconditionally
+        // (replaces the old "worker key absent -> defer finalize" behaviour).
+        val dao = InMemoryPendingUploadDao(); val temp = FakeTempCipherStore()
+        val repo = FakeUploadRepository()
+        val id = seed(dao, temp, chunkCount = 1)
+        val engine = engine(dao, temp, repo = repo)
+
+        engine.enqueueUpload(id)
+        engine.onChunkCompleted(id, 0, httpStatus = 201)
+
+        assertEquals(listOf(id), repo.resumeUploadCalls)
     }
 
     @Test

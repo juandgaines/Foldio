@@ -83,8 +83,7 @@ interface FileDecryptor {
      * Keyed overload for **background** callers (Android `CoroutineWorker` /
      * iOS `BGTask` handler) that run AFTER the foreground process has died, when
      * the in-memory [MasterKeyVault] is empty (ADR-011). The caller supplies the
-     * master key it read from the Worker-accessible secure-storage slot via
-     * [com.plcoding.foldio.upload.data.WorkerMasterKeyProvider].
+     * master key it obtained itself.
      *
      * Identical crypto to the no-key [decrypt]; the ONLY difference is where the
      * master key comes from. Foreground / iOS in-process callers keep using the
