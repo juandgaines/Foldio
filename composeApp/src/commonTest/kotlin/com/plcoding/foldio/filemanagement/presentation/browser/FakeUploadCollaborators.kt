@@ -4,7 +4,6 @@ import com.plcoding.foldio.upload.domain.UploadActivity
 
 import com.plcoding.foldio.upload.domain.UploadRunningProgress
 
-import com.plcoding.foldio.core.domain.crypto.MasterKey
 import com.plcoding.foldio.core.domain.util.Result
 import com.plcoding.foldio.core.presentation.filepicker.PickedFile
 import com.plcoding.foldio.filemanagement.domain.FileType
@@ -101,10 +100,7 @@ internal class FakeUploadRepository : UploadRepository {
     override suspend fun resume(uploadId: String): Result<Item, UploadError> =
         Result.Failure(UploadError.SessionExpired)
 
-    override suspend fun resumeUpload(
-        uploadId: String,
-        masterKey: MasterKey,
-    ): Result<Item, UploadError> = Result.Failure(UploadError.SessionExpired)
+    override suspend fun resumeUpload(uploadId: String): Result<Item, UploadError> = Result.Failure(UploadError.SessionExpired)
 
     data class ExternalEditCall(
         val displayName: String,
@@ -120,7 +116,8 @@ internal class FakeUploadRepository : UploadRepository {
         parentId: String?,
         baseVersionId: String,
         existingFileId: String,
-        masterKey: MasterKey,
+        dek: ByteArray,
+        wrappedDek: String,
     ): Result<String, UploadError> {
         externalEditCalls += ExternalEditCall(source.displayName, parentId, baseVersionId, existingFileId)
         return nextExternalEditResult

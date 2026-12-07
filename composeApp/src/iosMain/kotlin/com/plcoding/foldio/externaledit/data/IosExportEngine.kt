@@ -5,10 +5,10 @@ import com.plcoding.foldio.core.database.ExportJobDao
 import com.plcoding.foldio.core.database.ExportJobEntity
 import com.plcoding.foldio.core.data.IosAppDirectories
 import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
+import com.plcoding.foldio.core.domain.crypto.BackgroundDekPreparer
 import com.plcoding.foldio.core.domain.crypto.DecryptionException
 import com.plcoding.foldio.core.domain.crypto.FileDecryptor
-import com.plcoding.foldio.core.domain.crypto.MasterKey
-import com.plcoding.foldio.core.domain.crypto.MasterKeyStore
+import com.plcoding.foldio.core.domain.crypto.LocalDekSealer
 import com.plcoding.foldio.core.domain.util.Result as DomainResult
 import com.plcoding.foldio.core.logging.FoldioLogger
 import com.plcoding.foldio.downloads.data.DownloadApiService
@@ -55,9 +55,8 @@ import kotlin.time.Clock
  * The delegate only moves the temp synchronously (the OS deletes it on return) + flips to
  * AWAITING_DECRYPT; the CPU-bound, suspendable decrypt runs here via
  * [FileDecryptor.decryptStream] (streamed, so a multi-GB export never buffers whole) with
- * the ADR-011 worker key ([MasterKeyStore.unwrapWorkerKey] — the foreground vault is empty
- * after process death; a null key leaves the row AWAITING_DECRYPT for a later attempt).
- * Never logs plaintext.
+ * the row's `localDek` (ADR-038): sealed at enqueue while the vault is unlocked, opened here
+ * with the device key, so the background never needs the master key. Never logs plaintext.
  */
 @OptIn(ExperimentalForeignApi::class)
 internal class IosExportEngine(
@@ -66,7 +65,9 @@ internal class IosExportEngine(
     private val downloadCacheStore: DownloadCacheStore,
     private val apiService: DownloadApiService,
     private val fileDecryptor: FileDecryptor,
-    private val masterKeyStore: MasterKeyStore,
+    private val dekPreparer: BackgroundDekPreparer,
+    private val sealer: LocalDekSealer,
+    private val protectedData: ProtectedDataAvailability,
     private val downloadsFolderWriter: ExportPlaintextSink,
     private val notifier: ExportNotifications,
     private val urlSession: ExportTransfer,
@@ -96,7 +97,9 @@ internal class IosExportEngine(
      * export dir and decrypt directly (no network). Else resolve the presigned
      * URL + wrappedDek, persist an AWAITING_BYTES row, and start a background
      * download task whose finished bytes the delegate routes back to
-     * [onBytesLanded].
+     * [onBytesLanded]. Both rows carry a `localDek` sealed here.
+     *
+     * @throws IllegalStateException when the vault is locked (no `localDek` can be sealed).
      */
     suspend fun enqueueExport(
         fileId: String,
@@ -112,13 +115,14 @@ internal class IosExportEngine(
         val cacheHit = cacheHit(fileId, versionId)
         if (cacheHit != null) {
             val (cachePath, wrappedDek) = cacheHit
+            val localDek = sealLocalDek(fileId, wrappedDek)
             val cipherPath = stageCipherFromCache(jobId, cachePath)
             if (cipherPath == null) {
                 logger.warn(tag = TAG, message = "export $jobId: cache stage failed — falling back to network")
             } else {
                 exportJobDao.upsert(
                     newRow(
-                        jobId, fileId, versionId, displayName, mimeType, wrappedDek,
+                        jobId, fileId, versionId, displayName, mimeType, wrappedDek, localDek,
                         urlSessionTaskId = NO_TASK,
                         cipherPath = cipherPath,
                         state = ExportJobState.AWAITING_DECRYPT,
@@ -143,9 +147,10 @@ internal class IosExportEngine(
                 return@withContext
             }
         }
+        val localDek = sealLocalDek(fileId, urlInfo.wrappedDek)
         exportJobDao.upsert(
             newRow(
-                jobId, fileId, versionId, displayName, mimeType, urlInfo.wrappedDek,
+                jobId, fileId, versionId, displayName, mimeType, urlInfo.wrappedDek, localDek,
                 urlSessionTaskId = NO_TASK,
                 cipherPath = null,
                 state = ExportJobState.AWAITING_BYTES,
@@ -233,12 +238,15 @@ internal class IosExportEngine(
     // ─────────────────────── decrypt + write ────────────────────────────────
 
     /**
-     * Stream-decrypts the staged ciphertext for [jobId] with the ADR-011 worker
-     * key and streams the plaintext into `Documents/Downloads/`. Idempotent +
-     * serialised per job. NEVER flips to DONE until the plaintext is fully
-     * written. One wire chunk + its plaintext in RAM at a time.
+     * Stream-decrypts the staged ciphertext for [jobId] with the DEK in the row's
+     * `localDek` (ADR-038) and streams the plaintext into `Documents/Downloads/`.
+     * Idempotent + serialised per job. NEVER flips to DONE until the plaintext is
+     * fully written. One wire chunk + its plaintext in RAM at a time.
      *
-     *  - null worker key (logged out) → leave AWAITING_DECRYPT, retry next foreground.
+     *  - `localDek` won't open while protected data is unavailable (before first
+     *    unlock) → leave AWAITING_DECRYPT, retry next foreground.
+     *  - `localDek` empty (queued before v19) or dead (logout cleared the device key)
+     *    → FAILED `LOCAL_DEK_UNAVAILABLE`.
      *  - decrypt integrity / write failure → FAILED.
      */
     suspend fun decryptAndFinish(jobId: String) {
@@ -252,77 +260,87 @@ internal class IosExportEngine(
                 return
             }
 
-            val masterKey: MasterKey = masterKeyStore.unwrapWorkerKey()
-                ?: run {
-                    // Logged out / pre-first-unlock — keep the row, retry later.
+            val dek = row.localDek.takeIf { it.isNotEmpty() }?.let { sealer.open(it) }
+            if (dek == null) {
+                if (row.localDek.isNotEmpty() && !protectedData.isAvailable()) {
                     logger.info(
                         tag = TAG,
-                        message = "export $jobId: no worker key yet — staying AWAITING_DECRYPT",
+                        message = "export $jobId: protected data unavailable — staying AWAITING_DECRYPT",
                     )
                     return
                 }
+                markFailed(jobId, row.displayName, "LOCAL_DEK_UNAVAILABLE")
+                return
+            }
+            try {
+                decryptWith(row, cipherPath, dek)
+            } finally {
+                dek.fill(0)
+            }
+        }
+    }
 
-            val cipherSize = fileSize(cipherPath)
-            if (cipherSize == null) {
-                logger.warn(tag = TAG, message = "export $jobId: cipher temp gone — FAILED")
+    private suspend fun decryptWith(row: ExportJobEntity, cipherPath: String, dek: ByteArray) {
+        val jobId = row.jobId
+        val cipherSize = fileSize(cipherPath)
+        if (cipherSize == null) {
+            logger.warn(tag = TAG, message = "export $jobId: cipher temp gone — FAILED")
+            markFailed(jobId, row.displayName, "MISSING_CIPHER")
+            return
+        }
+
+        // Open the staged cipher once; decryptStream pulls it front-to-back.
+        val cipherFile: CPointer<FILE> = fopen(cipherPath, "rb")
+            ?: run {
+                logger.warn(tag = TAG, message = "export $jobId: cipher temp unreadable — FAILED")
                 markFailed(jobId, row.displayName, "MISSING_CIPHER")
                 return
             }
 
-            // Open the staged cipher once; decryptStream pulls it front-to-back.
-            val cipherFile: CPointer<FILE> = fopen(cipherPath, "rb")
-                ?: run {
-                    logger.warn(tag = TAG, message = "export $jobId: cipher temp unreadable — FAILED")
-                    markFailed(jobId, row.displayName, "MISSING_CIPHER")
-                    return
-                }
-
-            val finalPath: String? = try {
-                downloadsFolderWriter.writeStreaming(row.displayName) { appendPlaintext ->
-                    fileDecryptor.decryptStream(
-                        fileId = row.fileId,
-                        versionId = row.versionId,
-                        wrappedDek = row.wrappedDek,
-                        masterKey = masterKey,
-                        cipherSize = cipherSize,
-                        readFully = { buf, len -> readFully(cipherFile, buf, len) },
-                        write = { buf, len -> appendPlaintext(buf, len) },
-                    )
-                }
-            } catch (e: CancellationException) {
-                fclose(cipherFile)
-                throw e
-            } catch (e: DecryptionException) {
-                fclose(cipherFile)
-                logger.warn(
-                    tag = TAG,
-                    message = "export $jobId: decrypt failed reason=${e.reason}",
-                    throwable = e,
+        val finalPath: String? = try {
+            downloadsFolderWriter.writeStreaming(row.displayName) { appendPlaintext ->
+                fileDecryptor.decryptStream(
+                    fileId = row.fileId,
+                    versionId = row.versionId,
+                    dek = dek,
+                    cipherSize = cipherSize,
+                    readFully = { buf, len -> readFully(cipherFile, buf, len) },
+                    write = { buf, len -> appendPlaintext(buf, len) },
                 )
-                removeFile(cipherPath)
-                markFailed(jobId, row.displayName, "DECRYPT_${e.reason.name}")
-                return
-            } catch (e: Exception) {
-                fclose(cipherFile)
-                logger.warn(tag = TAG, message = "export $jobId: write failed", throwable = e)
-                removeFile(cipherPath)
-                markFailed(jobId, row.displayName, "WRITE_FAILED")
-                return
             }
+        } catch (e: CancellationException) {
             fclose(cipherFile)
-
-            if (finalPath == null) {
-                removeFile(cipherPath)
-                markFailed(jobId, row.displayName, "WRITE_FAILED")
-                return
-            }
-
-            // Plaintext fully on disk → DONE. Wipe the encrypted temp.
+            throw e
+        } catch (e: DecryptionException) {
+            fclose(cipherFile)
+            logger.warn(
+                tag = TAG,
+                message = "export $jobId: decrypt failed reason=${e.reason}",
+                throwable = e,
+            )
             removeFile(cipherPath)
-            exportJobDao.upsert(row.copy(state = ExportJobState.DONE.name, cipherPath = null))
-            notifier.postCompletion(jobId, row.displayName)
-            logger.info(tag = TAG, message = "export $jobId: DONE → Documents/Downloads")
+            markFailed(jobId, row.displayName, "DECRYPT_${e.reason.name}")
+            return
+        } catch (e: Exception) {
+            fclose(cipherFile)
+            logger.warn(tag = TAG, message = "export $jobId: write failed", throwable = e)
+            removeFile(cipherPath)
+            markFailed(jobId, row.displayName, "WRITE_FAILED")
+            return
         }
+        fclose(cipherFile)
+
+        if (finalPath == null) {
+            removeFile(cipherPath)
+            markFailed(jobId, row.displayName, "WRITE_FAILED")
+            return
+        }
+
+        // Plaintext fully on disk → DONE. Wipe the encrypted temp and the localDek.
+        removeFile(cipherPath)
+        exportJobDao.upsert(row.copy(state = ExportJobState.DONE.name, cipherPath = null, localDek = ""))
+        notifier.postCompletion(jobId, row.displayName)
+        logger.info(tag = TAG, message = "export $jobId: DONE → Documents/Downloads")
     }
 
     // ─────────────────────── foreground resume scan ─────────────────────────
@@ -426,10 +444,17 @@ internal class IosExportEngine(
         val row = exportJobDao.byJobId(jobId) ?: return
         row.cipherPath?.let { removeFile(it) }
         IosExportRunningProgressBus.clear(jobId) // settle the pill's active signal
-        exportJobDao.upsert(row.copy(state = ExportJobState.FAILED.name, errorReason = reason, cipherPath = null))
+        exportJobDao.upsert(
+            row.copy(state = ExportJobState.FAILED.name, errorReason = reason, cipherPath = null, localDek = ""),
+        )
         notifier.postFailure(jobId, displayName)
         logger.warn(tag = TAG, message = "export $jobId: FAILED ($reason)")
     }
+
+    /** Seals the DEK inside [wrappedDek] for the background decrypt; throws when the vault is locked. */
+    private suspend fun sealLocalDek(fileId: String, wrappedDek: String): String =
+        dekPreparer.prepareExisting(wrappedDek)?.localDek
+            ?: error("export $fileId: vault locked, cannot seal localDek")
 
     private fun newRow(
         jobId: String,
@@ -438,6 +463,7 @@ internal class IosExportEngine(
         displayName: String,
         mimeType: String,
         wrappedDek: String,
+        localDek: String,
         urlSessionTaskId: Long,
         cipherPath: String?,
         state: ExportJobState,
@@ -448,6 +474,7 @@ internal class IosExportEngine(
         displayName = displayName,
         mimeType = mimeType,
         wrappedDek = wrappedDek,
+        localDek = localDek,
         urlSessionTaskId = urlSessionTaskId,
         cipherPath = cipherPath,
         state = state.name,

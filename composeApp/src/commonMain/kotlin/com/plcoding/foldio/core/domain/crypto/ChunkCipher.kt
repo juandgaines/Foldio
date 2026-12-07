@@ -37,8 +37,8 @@ package com.plcoding.foldio.core.domain.crypto
  * the canonical record of "what the server is expecting" for an in-flight
  * upload. Resume reads it back verbatim and re-PUTs the missing chunks; it
  * never re-encrypts, because the wire nonces are random and would not match.
- * The DEK itself is recovered by unwrapping `pending_uploads.wrappedDek`
- * under the worker-accessible masterKey slot (ADR-011).
+ * Resume needs no key: the DEK was used once at encryption time and the
+ * persisted `pending_uploads.wrappedDek` is only re-sent (ADR-038).
  *
  * ## Thread safety
  *

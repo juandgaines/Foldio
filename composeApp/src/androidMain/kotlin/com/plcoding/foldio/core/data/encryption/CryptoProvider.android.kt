@@ -14,9 +14,9 @@ import javax.crypto.spec.IvParameterSpec
  *
  * Naming note (FIX-LOOP-7 plan item 2a): the Keystore alias is
  * [TOKEN_DATA_KEY_ALIAS] = `"foldio_token_data_aes"`, NOT the master key.
- * The actual master key is wrapped under separate Keystore aliases inside
+ * The master key is wrapped under a separate Keystore alias inside
  * [com.plcoding.foldio.core.domain.crypto.AndroidMasterKeyStore]
- * (`foldio_master_key_biometric` / `foldio_master_key_device`). The
+ * (`foldio_master_key_biometric`). The
  * previous alias `foldio_master_key` was misnamed and never shipped to
  * production, so there is no fallback read path — a fresh install / app
  * reopen after this change derives a new key under the canonical alias.

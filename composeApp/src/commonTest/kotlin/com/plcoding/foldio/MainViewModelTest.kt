@@ -4,7 +4,10 @@ import com.plcoding.foldio.auth.test.FakeMasterKeyStore
 import com.plcoding.foldio.auth.test.FakeMasterKeyVault
 import com.plcoding.foldio.auth.test.FakeOnboardingPreferences
 import com.plcoding.foldio.auth.test.FakeSessionManager
+import com.plcoding.foldio.core.data.crypto.ThrowingClearSealer
 import com.plcoding.foldio.core.domain.crypto.EnrolmentKind
+import com.plcoding.foldio.core.domain.crypto.FakeLocalDekSealer
+import com.plcoding.foldio.core.domain.crypto.LocalDekSealer
 import com.plcoding.foldio.core.domain.crypto.MasterKey
 import com.plcoding.foldio.core.logging.FoldioLogger
 import kotlinx.coroutines.Dispatchers
@@ -20,6 +23,8 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
@@ -52,10 +57,12 @@ class MainViewModelTest {
         vault: FakeMasterKeyVault = FakeMasterKeyVault(),
         store: FakeMasterKeyStore = FakeMasterKeyStore(),
         prefs: FakeOnboardingPreferences = FakeOnboardingPreferences(initialValue = true),
+        sealer: LocalDekSealer = FakeLocalDekSealer(),
     ): MainViewModel = MainViewModel(
         sessionManager = sessionManager,
         masterKeyVault = vault,
         masterKeyStore = store,
+        localDekSealer = sealer,
         onboardingPreferences = prefs,
         logger = NoOpFoldioLogger,
     )
@@ -170,65 +177,83 @@ class MainViewModelTest {
     }
 
     @Test
-    fun `device-credential cold start locks the foreground but refreshes the worker slot`() =
-        runTest {
-            // Issue 3 (lock on cold start): a user with tokens persisted AND a
-            // DEVICE_CREDENTIAL enrolment must NO LONGER land directly on Home —
-            // the gate resolves to LoggedInLocked and requires an explicit unlock
-            // (password; biometric CTA hidden as hasBiometricEnrolment is false).
-            // The FOREGROUND vault stays empty. BUT the gate still refreshes the
-            // background Worker-key slot (silent unwrap → enrollWorkerKey) so
-            // background uploads / external-edit save-back keep working after a
-            // kill — regression fix: removing this left the slot "empty" and
-            // save-back failed (device-tested).
-            val vault = FakeMasterKeyVault()
-            val store = FakeMasterKeyStore(
-                enrolled = MasterKey(ByteArray(MasterKey.BYTES) { 1 }),
-                enrolledKindValue = EnrolmentKind.DEVICE_CREDENTIAL,
-            )
-            val vm = viewModel(
-                sessionManager = FakeSessionManager(
-                    initialAccessToken = "access-token",
-                    initialIsHydrated = true,
-                ),
-                vault = vault,
-                store = store,
-            )
+    fun `cold start purges the legacy silent master-key slots without unwrapping`() = runTest {
+        // ADR-038: the DEVICE_CREDENTIAL blob and Worker slot are gone; every
+        // launch deletes any copy an older build left behind.
+        val vault = FakeMasterKeyVault()
+        val store = FakeMasterKeyStore()
+        val vm = viewModel(
+            sessionManager = FakeSessionManager(
+                initialAccessToken = "access-token",
+                initialIsHydrated = true,
+            ),
+            vault = vault,
+            store = store,
+        )
 
-            val state = vm.uiState.first { it is MainUiState.LoggedInLocked }
+        val state = vm.uiState.first { it is MainUiState.LoggedInLocked }
 
-            assertIs<MainUiState.LoggedInLocked>(state)
-            assertEquals(false, state.hasBiometricEnrolment)
-            // The lock: foreground vault stays empty → unlock required.
-            assertFalse(vault.isUnlocked.value)
-            // The fix: unwrap ran ONCE to feed the Worker slot (not the vault).
-            assertEquals(1, store.unwrapCallCount)
-            assertEquals(1, store.enrollWorkerKeyCallCount)
-        }
+        assertIs<MainUiState.LoggedInLocked>(state)
+        assertFalse(state.hasBiometricEnrolment)
+        assertEquals(1, store.purgeLegacySlotsCallCount)
+        assertEquals(0, store.unwrapCallCount)
+        assertFalse(vault.isUnlocked.value)
+    }
 
     @Test
-    fun `device-credential blob with no session is cleaned up on cold start`() = runTest {
-        // Issue 3 (review NOTE-003) — defensive cleanup: a DEVICE_CREDENTIAL blob
-        // left behind with no live session (a logout that failed to clear it, or
-        // uninstall+reinstall) must be wiped so it can't offer an unlock for a dead
-        // session. Both the foreground blob and the Worker slot are cleared (ADR-011),
-        // and the master key is never unwrapped.
-        val store = FakeMasterKeyStore(
-            enrolled = MasterKey(ByteArray(MasterKey.BYTES) { 1 }),
-            enrolledKindValue = EnrolmentKind.DEVICE_CREDENTIAL,
+    fun `logged-in cold start keeps the localDek sealer key so queued jobs survive`() = runTest {
+        val sealer = FakeLocalDekSealer()
+        val localDek = sealer.seal(ByteArray(32) { 3 })
+        val vm = viewModel(
+            sessionManager = FakeSessionManager(
+                initialAccessToken = "access-token",
+                initialIsHydrated = true,
+            ),
+            sealer = sealer,
         )
+
+        vm.uiState.first { it is MainUiState.LoggedInLocked }
+
+        assertNotNull(sealer.open(localDek))
+    }
+
+    @Test
+    fun `no session on cold start clears the sealer key and any stale biometric blob`() = runTest {
+        // iOS Keychain survives uninstall: a reinstall must not inherit the previous
+        // install's sealer key or biometric master-key blob.
+        val sealer = FakeLocalDekSealer()
+        val localDek = sealer.seal(ByteArray(32) { 3 })
+        val store = FakeMasterKeyStore(enrolled = MasterKey(ByteArray(MasterKey.BYTES) { 1 }))
         val vm = viewModel(
             // hydrated but no access token → not logged in.
             sessionManager = FakeSessionManager(initialIsHydrated = true),
             store = store,
+            sealer = sealer,
         )
 
         val state = vm.uiState.first { it is MainUiState.NotLoggedIn }
 
         assertIs<MainUiState.NotLoggedIn>(state)
+        assertNull(sealer.open(localDek))
         assertEquals(1, store.clearCallCount)
-        assertEquals(1, store.clearWorkerKeyCallCount)
         assertEquals(0, store.unwrapCallCount)
+    }
+
+    @Test
+    fun `purge and sealer-clear failures are non-fatal`() = runTest {
+        val store = FakeMasterKeyStore(purgeThrows = true)
+        val sealer = ThrowingClearSealer()
+        val vm = viewModel(
+            sessionManager = FakeSessionManager(initialIsHydrated = true),
+            store = store,
+            sealer = sealer,
+        )
+
+        val state = vm.uiState.first { it !is MainUiState.Loading }
+
+        assertIs<MainUiState.NotLoggedIn>(state)
+        assertEquals(1, store.purgeLegacySlotsCallCount)
+        assertEquals(1, sealer.clearCallCount)
     }
 
     @Test

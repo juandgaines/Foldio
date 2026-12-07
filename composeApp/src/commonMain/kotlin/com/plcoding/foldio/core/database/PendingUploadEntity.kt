@@ -71,10 +71,8 @@ data class PendingUploadEntity(
     val lastErrorCode: String? = null,
     /**
      * Base64-encoded wrapped DEK for this upload session (ADR-023). The
-     * unwrapped DEK is what `streamChunksFrom` and any resume path use to
-     * AEAD-seal / AEAD-open chunks; the wrapped form is what the worker
-     * unwraps under the worker-accessible masterKey slot after process death
-     * (ADR-011).
+     * unwrapped DEK is what `streamChunksFrom` uses to AEAD-seal chunks. A
+     * resume never needs the key: it re-sends existing ciphertext (ADR-038).
      *
      * Always present — greenfield rollout, no nullable migration path
      * (per ADR-023).

@@ -36,7 +36,7 @@ import kotlin.io.encoding.ExperimentalEncodingApi
  * - On upload: caller generates 32 random bytes via [generateDek], wraps with
  *   [wrapDek], holds the unwrapped bytes locally for the chunk-encryption pass,
  *   then drops the reference. The wrapped blob is persisted on the
- *   `pending_uploads` row so a Worker resume can re-derive it.
+ *   `pending_uploads` row so a Worker resume can re-send it (no key needed, ADR-038).
  * - On download: caller obtains `wrappedDek` from the API response, calls
  *   [unwrapDek] once per file-open, holds the bytes for the decrypt pass, then
  *   drops the reference.

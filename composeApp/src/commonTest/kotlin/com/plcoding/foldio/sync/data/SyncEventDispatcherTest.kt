@@ -1,5 +1,12 @@
 package com.plcoding.foldio.sync.data
 
+import com.plcoding.foldio.auth.data.token.ForcedSessionTeardown
+import com.plcoding.foldio.auth.data.token.ThrowingClearMasterKeyStore
+import com.plcoding.foldio.auth.data.token.testForcedSessionTeardown
+import com.plcoding.foldio.core.data.crypto.LocalDekSessionCleanup
+import com.plcoding.foldio.core.database.ExternalEditKeyEntity
+import com.plcoding.foldio.core.domain.crypto.FakeLocalDekSealer
+import com.plcoding.foldio.externaledit.data.FakeExternalEditKeyDao
 import androidx.paging.PagingData
 import com.plcoding.foldio.conflicts.domain.ConflictKind
 import com.plcoding.foldio.conflicts.domain.ConflictRecord
@@ -39,6 +46,7 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
@@ -105,6 +113,37 @@ class SyncEventDispatcherTest {
             "ItemUpdated must NOT call invalidateItem — that's the pre-fix flicker path",
         )
     }
+
+    // --- ADR-038: server-side revocation kills every localDek -----------------
+
+    @Test
+    fun `SessionRevoked invalidates localDeks and clears the session even if an earlier step throws`() =
+        runTest {
+            val sealer = FakeLocalDekSealer()
+            val localDek = sealer.seal(ByteArray(32) { 3 })
+            val keyDao = FakeExternalEditKeyDao().apply {
+                upsert(ExternalEditKeyEntity("doc-1", "wrapped", localDek, createdAt = 0L))
+            }
+            val sessionManager = FakeSessionManager(loggedIn = true)
+            val events = MutableSharedFlow<SyncEvent>(extraBufferCapacity = 8)
+            buildDispatcher(
+                events = events,
+                conflictRepository = FakeConflictRepository(),
+                // Biometric-blob clear and upload cancel both throw; neither may skip the rest.
+                forcedSessionTeardown = testForcedSessionTeardown(
+                    sessionManager = sessionManager,
+                    masterKeyStore = ThrowingClearMasterKeyStore(),
+                    localDekCleanup = LocalDekSessionCleanup(sealer, keyDao, NoOpLogger),
+                ),
+                scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler)),
+            )
+
+            events.emit(SyncEvent.SessionRevoked(eventId = "1"))
+
+            assertNull(sealer.open(localDek), "revocation must kill the device sealing key")
+            assertTrue(keyDao.rows.isEmpty(), "revocation must drop the save-back key rows")
+            assertEquals(1, sessionManager.clearSessionCallCount)
+        }
 
     // --- #299 UPLOAD_CANCELLED (REL-Q001 / AC-Q047) -------------------------
 
@@ -545,6 +584,8 @@ class SyncEventDispatcherTest {
             NoOpPendingUploadQuery,
         backgroundUploadScheduler: com.plcoding.foldio.upload.domain.BackgroundUploadScheduler =
             RecordingBackgroundUploadScheduler(),
+        forcedSessionTeardown: ForcedSessionTeardown =
+            testForcedSessionTeardown(FakeSessionManager(loggedIn = true)),
         scope: CoroutineScope,
     ): SyncEventDispatcher = SyncEventDispatcher(
         syncRepository = FakeSyncRepository(events),
@@ -564,7 +605,7 @@ class SyncEventDispatcherTest {
         fileItemChecker = newAlwaysGoneFileItemChecker(),
         syncPreferences = FakeSyncPreferences(),
         fileRepository = fileRepository,
-        sessionManager = FakeSessionManager(loggedIn = true),
+        forcedSessionTeardown = forcedSessionTeardown,
         conflictRepository = conflictRepository,
         downloadsAligner = downloadsAligner,
         editEnvelopeAligner = com.plcoding.foldio.externaledit.data.noopEditEnvelopeAligner(NoOpLogger),

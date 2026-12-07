@@ -313,8 +313,8 @@ class SyncViewModel(
      * [SyncEvent.ShowError] is emitted so the failure is visible (REL-W5a-3-004)
      * rather than silently swallowed.
      *
-     * The master key is NOT touched here — the Worker reads it independently via
-     * `WorkerMasterKeyProvider` (ADR-011 / SEC-W5a-3-003). Per-id failures do not
+     * No key is needed here — resume only streams already-encrypted
+     * chunks (ADR-038). Per-id failures do not
      * abort the loop (AC-W5a-3-016); `CancellationException` is rethrown so VM
      * teardown cancels in-flight retries cleanly (ERR-W5a-3-008). For "Retry all"
      * a single aggregate error is surfaced if at least one retry failed (one

@@ -21,12 +21,11 @@ import kotlin.test.assertTrue
  *
  * The iOS [UploadBGTaskHandler] is a thin orchestrator: per pending row,
  * it calls [com.plcoding.foldio.upload.domain.UploadRepository.resumeUpload]
- * with the Worker-slot master key and forwards the terminal outcome to
+ * (no key argument) and forwards the terminal outcome to
  * [IosUploadTerminalEventBus]. All chunk encryption happens in the
  * `internalUpload` pipeline at original-upload time; resume reads the
- * pre-sealed temp blob byte-for-byte and never re-seals. shared-dev's
- * Phase 3a commit (5e6ae7f) locks this in by marking the `masterKey`
- * parameter on `streamResume` as `@Suppress("UNUSED_PARAMETER")`.
+ * pre-sealed temp blob byte-for-byte and never re-seals, so `resumeUpload`
+ * takes no key (ADR-038).
  *
  * Consequently, the iOS handler needs **no** code change for AC-DEK-UPLOAD-005
  * / REG-018 / REG-024 — it already delegates correctly. The cryptographic

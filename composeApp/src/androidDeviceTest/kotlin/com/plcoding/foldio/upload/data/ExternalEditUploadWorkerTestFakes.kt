@@ -1,7 +1,6 @@
 package com.plcoding.foldio.upload.data
 
 import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
-import com.plcoding.foldio.core.domain.crypto.MasterKey
 import com.plcoding.foldio.core.domain.util.Result as DomainResult
 import com.plcoding.foldio.filemanagement.domain.FileRepository
 import com.plcoding.foldio.filemanagement.domain.FileType
@@ -84,10 +83,7 @@ internal class FakeExternalEditUploadRepository : UploadRepository {
     override suspend fun resume(uploadId: String): DomainResult<Item, UploadError> =
         DomainResult.Failure(UploadError.SourceUnreadable())
 
-    override suspend fun resumeUpload(
-        uploadId: String,
-        masterKey: MasterKey,
-    ): DomainResult<Item, UploadError> =
+    override suspend fun resumeUpload(uploadId: String): DomainResult<Item, UploadError> =
         DomainResult.Failure(UploadError.SourceUnreadable())
 
     override suspend fun uploadExternalEdit(
@@ -95,7 +91,8 @@ internal class FakeExternalEditUploadRepository : UploadRepository {
         parentId: String?,
         baseVersionId: String,
         existingFileId: String,
-        masterKey: MasterKey,
+        dek: ByteArray,
+        wrappedDek: String,
     ): DomainResult<String, UploadError> {
         externalEditCallCount++
         lastBaseVersionId = baseVersionId

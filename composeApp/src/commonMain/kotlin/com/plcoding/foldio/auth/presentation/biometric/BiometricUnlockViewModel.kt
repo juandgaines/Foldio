@@ -8,7 +8,6 @@ import com.plcoding.foldio.auth.domain.SessionManager
 import com.plcoding.foldio.auth.presentation.toAuthUiText
 import com.plcoding.foldio.core.domain.crypto.BiometricUnwrapException
 import com.plcoding.foldio.core.domain.crypto.EnrolmentKind
-import com.plcoding.foldio.core.domain.crypto.MasterKey
 import com.plcoding.foldio.core.domain.crypto.MasterKeyStore
 import com.plcoding.foldio.core.domain.crypto.MasterKeyVault
 import com.plcoding.foldio.core.domain.util.onFailure
@@ -71,7 +70,7 @@ class BiometricUnlockViewModel(
                     // Account switch == logout: reuse the canonical teardown so it
                     // matches Sign Out exactly — session-first ordering (ADR-006),
                     // cancels all session Workers (uploads/downloads/refresh), clears
-                    // vault/store/Worker key, and revokes the refresh token server-side.
+                    // vault/store/localDeks, and revokes the refresh token server-side.
                     authRepository.logout()
                     eventChannel.send(BiometricUnlockEvent.NavigateToLogin)
                 }
@@ -130,10 +129,8 @@ class BiometricUnlockViewModel(
                     errorBanner = null,
                 )
             }
-            val masterKey: MasterKey = try {
-                val unwrapped = masterKeyStore.unwrap()
-                masterKeyVault.set(unwrapped)
-                unwrapped
+            try {
+                masterKeyVault.set(masterKeyStore.unwrap())
             } catch (cancellation: CancellationException) {
                 throw cancellation
             } catch (_: BiometricUnwrapException) {
@@ -152,20 +149,6 @@ class BiometricUnlockViewModel(
                     )
                 }
                 return@launch
-            }
-
-            // R5.2b: Worker slot refresh is best-effort. The foreground unlock already
-            // succeeded — populated MasterKeyVault, navigating to Home — so a hardware
-            // transient here must NOT lie about failure. R5.2c Worker reads the slot
-            // lazily, so worst case the next background upload re-derives via the
-            // foreground path. Matches the pattern at AuthRepositoryImpl.login and
-            // unlockWithPassword. ADR-011 §Lifecycle.
-            try {
-                masterKeyStore.enrollWorkerKey(masterKey)
-            } catch (cancellation: CancellationException) {
-                throw cancellation
-            } catch (_: Throwable) {
-                // Intentionally swallowed — see comment above.
             }
 
             _state.update { it.copy(stage = BiometricUnlockState.Stage.Unlocked) }

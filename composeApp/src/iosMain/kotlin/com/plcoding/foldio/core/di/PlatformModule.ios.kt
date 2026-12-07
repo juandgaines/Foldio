@@ -19,7 +19,10 @@ import com.plcoding.foldio.core.data.network.NetworkObserverImpl
 import com.plcoding.foldio.core.database.DatabaseFactory
 import com.plcoding.foldio.core.database.DatabasePassphraseProvider
 import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
+import com.plcoding.foldio.core.domain.crypto.IosLocalDekSealer
 import com.plcoding.foldio.core.domain.crypto.IosMasterKeyStore
+import com.plcoding.foldio.core.domain.crypto.KeychainLocalDekKeyBackend
+import com.plcoding.foldio.core.domain.crypto.LocalDekSealer
 import com.plcoding.foldio.core.domain.crypto.MasterKeyStore
 import com.plcoding.foldio.deviceinfo.domain.DeviceInfoProvider
 import com.plcoding.foldio.deviceinfo.domain.IosDeviceInfoProvider
@@ -58,6 +61,7 @@ import com.plcoding.foldio.externaledit.data.IosBackgroundExportScheduler
 import com.plcoding.foldio.externaledit.data.IosDownloadsFolderWriter
 import com.plcoding.foldio.externaledit.data.IosExportCipherStore
 import com.plcoding.foldio.externaledit.data.IosExportEngine
+import com.plcoding.foldio.externaledit.data.IosProtectedDataAvailability
 import com.plcoding.foldio.externaledit.data.IosExportNotifier
 import com.plcoding.foldio.externaledit.data.IosExportUrlSession
 import com.plcoding.foldio.externaledit.domain.ExportCipherStore
@@ -76,7 +80,6 @@ import com.plcoding.foldio.upload.data.IosUploadEngine
 import com.plcoding.foldio.upload.data.IosUploadHandoffCoordinator
 import com.plcoding.foldio.upload.data.UploadHandoffCoordinator
 import com.plcoding.foldio.upload.data.IosUploadUrlSession
-import com.plcoding.foldio.upload.data.WorkerMasterKeyProvider
 import com.plcoding.foldio.upload.data.IosSourceFileFactory
 import com.plcoding.foldio.upload.data.IosUploadProgressSource
 import com.plcoding.foldio.upload.data.TempCipherStore
@@ -127,6 +130,8 @@ actual val platformModule: Module = module {
     // MasterKeyStore IS bound here because the iOS actual takes no constructor args
     // but needs platform-specific selection (IosMasterKeyStore vs AndroidMasterKeyStore).
     single<MasterKeyStore> { IosMasterKeyStore(get(), get()) }
+    // ADR-038: device key (Secure Enclave when present) that seals per-file DEKs for background tasks.
+    single<LocalDekSealer> { IosLocalDekSealer(KeychainLocalDekKeyBackend(get()), get(), get()) }
 
     // iOS SecureTokenStorage uses Keychain directly — no DataStore or CryptoProvider
     // needed, since Keychain entries are already encrypted at rest by the OS.
@@ -361,7 +366,7 @@ actual val platformModule: Module = module {
     // ─── #298 — background-URLSession Files-Downloads export ──────────────────
     // iOS parity for Android's DownloadExportWorker. A background NSURLSession
     // downloads the ciphertext out of process (survives suspend/terminate/
-    // relaunch); the engine stream-decrypts with the ADR-011 worker key and
+    // relaunch); the engine stream-decrypts with the row's localDek (ADR-038) and
     // writes the plaintext to Documents/Downloads (Files → On My iPhone →
     // Foldio → Downloads, via UIFileSharingEnabled + LSSupportsOpeningDocumentsInPlace).
 
@@ -382,8 +387,8 @@ actual val platformModule: Module = module {
 
     // The engine: durable export_jobs state machine + stream-decrypt-and-write +
     // the foreground resume scan; also the URLSession delegate's target (resolved
-    // lazily from Koin to break the engine ⇄ session cycle). Injects MasterKeyStore
-    // from core (ADR-011 worker key), not the upload feature. createdAtStart so its
+    // lazily from Koin to break the engine ⇄ session cycle). Decrypts with the row's
+    // localDek (ADR-038), never the master key. createdAtStart so its
     // construction eagerly builds IosExportUrlSession (session recreation).
     single(createdAtStart = true) {
         IosExportEngine(
@@ -392,7 +397,9 @@ actual val platformModule: Module = module {
             downloadCacheStore = get(),
             apiService = get(),
             fileDecryptor = get(),
-            masterKeyStore = get(),
+            dekPreparer = get(),
+            sealer = get(),
+            protectedData = IosProtectedDataAvailability(dispatchers = get()),
             downloadsFolderWriter = get<IosDownloadsFolderWriter>(),
             notifier = get<IosExportNotifier>(),
             urlSession = get<IosExportUrlSession>().also { it.ensureSession() },
@@ -448,7 +455,6 @@ actual val platformModule: Module = module {
             pendingUploadDao = get(),
             tempCipherStore = get(),
             uploadRepository = get<UploadRepository>(),
-            workerMasterKeyProvider = get<WorkerMasterKeyProvider>(),
             uploadTransfer = get<IosUploadUrlSession>().also { it.ensureSession() },
             chunkRequestFactory = get(),
             handoffCoordinator = get(),

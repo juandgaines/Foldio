@@ -59,8 +59,7 @@ import org.jetbrains.compose.resources.stringResource
  *    + Sign in to a different account.
  *
  * The biometric secondary CTA is rendered only when a BIOMETRIC enrolment is
- * on file. With DEVICE_CREDENTIAL only, the cold-start gate auto-unwraps
- * silently and this screen is never reached.
+ * on file; otherwise the screen is password-only.
  */
 @Composable
 fun BiometricUnlockScreenRoot(

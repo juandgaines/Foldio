@@ -70,6 +70,9 @@ internal class ExternalEditCoordinator(
     // #323 review — raise the global "couldn't open for editing" snackbar when an
     // open fails on the SAF binder thread (Foldio backgrounded → no VM collecting).
     private val editErrorSignal: ExternalEditErrorSignal,
+    // ADR-038 §4 — each served edit session gets a save-back key while the vault is
+    // unlocked, so the save-back Worker never needs the master key.
+    private val editKeyStore: ExternalEditKeyStore,
     private val applicationScope: CoroutineScope,
     private val dispatchers: DispatcherProvider,
     private val logger: FoldioLogger,
@@ -392,6 +395,7 @@ internal class ExternalEditCoordinator(
             } catch (e: Exception) {
                 logger.warn(tag = TAG, message = "edit open: writing edit temp failed for $docId", throwable = e)
                 editTempStore.wipe(temp)
+                editKeyStore.delete(docId)
                 return@withLock null
             }
             // Pin the open-time versionId so [captureNewVersion] can supply it as
@@ -419,6 +423,7 @@ internal class ExternalEditCoordinator(
             synchronized(sessionMonitor) {
                 openFdCounts[docId] = (openFdCounts[docId] ?: 0) + 1
             }
+            editKeyStore.ensureKey(docId)
             temp
         }
     }
@@ -497,6 +502,7 @@ internal class ExternalEditCoordinator(
                     throwable = e,
                 )
                 editTempStore.wipe(temp)
+                editKeyStore.delete(docId)
                 return@withLock null
             }
             // Pin so a re-save conflicts against the ORIGINAL base: the pending
@@ -510,6 +516,7 @@ internal class ExternalEditCoordinator(
             synchronized(sessionMonitor) {
                 openFdCounts[docId] = (openFdCounts[docId] ?: 0) + 1
             }
+            editKeyStore.ensureKey(docId)
             temp
         }
     }
@@ -555,6 +562,8 @@ internal class ExternalEditCoordinator(
                 openFdCounts[docId] = (openFdCounts[docId] ?: 0) + 1
                 unsyncedOfflineServe[docId] = true
             }
+            // A save-back queued with no (or a dead) key is waiting for exactly this.
+            editKeyStore.ensureKey(docId)
             temp
         }
     }
@@ -831,6 +840,7 @@ internal class ExternalEditCoordinator(
                 // Item resolution failed before any Worker enqueue — wipe
                 // locally so the plaintext doesn't linger past the session.
                 editTempStore.wipe(temp)
+                editKeyStore.delete(docId)
                 return@withLock
             }
             // OCC baseVersionId is the version we DECRYPTED at edit-open
@@ -875,6 +885,7 @@ internal class ExternalEditCoordinator(
                 // Cancellation BEFORE the enqueue lands means no Worker will
                 // own the wipe — clean up here to avoid leaving plaintext.
                 editTempStore.wipe(temp)
+                withContext(NonCancellable) { editKeyStore.delete(docId) }
                 throw e
             } catch (e: Throwable) {
                 logger.warn(
@@ -883,6 +894,7 @@ internal class ExternalEditCoordinator(
                     throwable = e,
                 )
                 editTempStore.wipe(temp)
+                editKeyStore.delete(docId)
             }
         }
     }
@@ -925,6 +937,7 @@ internal class ExternalEditCoordinator(
      */
     fun discard(docId: String) {
         editTempStore.wipe(editTempStore.tempFileFor(docId))
+        deleteKeyUnlessReopened(docId)
         // Clear the OCC pin at session end too — symmetric with the
         // `pinnedVersionIds.remove(docId)` on the capture path (~line 675).
         // Without this, a close WITHOUT a clean write (view-only open, or an
@@ -938,6 +951,20 @@ internal class ExternalEditCoordinator(
         // last-descriptor, no-capture close (see [onFdClose]), so the session is
         // genuinely over and a later re-open re-pins via `putIfAbsent`.
         pinnedVersionIds.remove(docId)
+    }
+
+    /**
+     * Drops [docId]'s save-back key after a no-capture close. Async because [discard]
+     * runs on the SAF close thread; skipped if a new session already re-opened the doc
+     * (its serve path holds the same lock and would otherwise lose its key).
+     */
+    private fun deleteKeyUnlessReopened(docId: String) {
+        applicationScope.launch(dispatchers.io) {
+            lockFor(docId).withLock {
+                val reopened = synchronized(sessionMonitor) { (openFdCounts[docId] ?: 0) > 0 }
+                if (!reopened) editKeyStore.delete(docId)
+            }
+        }
     }
 
     /**

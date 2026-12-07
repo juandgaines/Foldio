@@ -78,7 +78,7 @@ class ExternalEditInstrumentedTest {
         decryptor = RecordingFileDecryptor()
         downloadDao = FakeDownloadDao()
         val dispatchers = TestDispatchers()
-        val editTempStore = EditTempStore(context, RecordingBackgroundUploadScheduler(), silentLogger)
+        val editTempStore = EditTempStore(context, RecordingBackgroundUploadScheduler(), testEditKeyStore(silentLogger), silentLogger)
         fakeFiles = FakeFileRepository(mutableMapOf("doc-1" to item))
         // Past-version metadata for the W5' preview pivot (#165 / #172). The
         // current Item's plaintext size is the encrypted envelope on S3; for a
@@ -122,6 +122,7 @@ class ExternalEditInstrumentedTest {
                 logger = silentLogger,
             ),
             editErrorSignal = ExternalEditErrorSignal(),
+            editKeyStore = testEditKeyStore(silentLogger),
             applicationScope = applicationScope,
             dispatchers = dispatchers,
             logger = silentLogger,
@@ -220,7 +221,7 @@ class ExternalEditInstrumentedTest {
             scheduler.lastExternalEditFileId,
             "Worker must reuse the existing file id (doc-1), not a fresh uuid",
         )
-        val temp = EditTempStore(context, RecordingBackgroundUploadScheduler(), silentLogger).tempFileFor("doc-1")
+        val temp = EditTempStore(context, RecordingBackgroundUploadScheduler(), testEditKeyStore(silentLogger), silentLogger).tempFileFor("doc-1")
         assertTrue(
             temp.exists(),
             "edit temp must SURVIVE the coordinator's captureNewVersion — the Worker " +
@@ -228,7 +229,7 @@ class ExternalEditInstrumentedTest {
         )
         // Clean up so subsequent tests start clean. The real Worker does this
         // in its finally block; we're skipping the real Worker here.
-        EditTempStore(context, RecordingBackgroundUploadScheduler(), silentLogger).wipe(temp)
+        EditTempStore(context, RecordingBackgroundUploadScheduler(), testEditKeyStore(silentLogger), silentLogger).wipe(temp)
     }
 
     @Test
@@ -264,8 +265,8 @@ class ExternalEditInstrumentedTest {
                 "overwrite the other device's version.",
         )
         // Wipe the surviving temp so the test directory is clean for the next case.
-        val temp = EditTempStore(context, RecordingBackgroundUploadScheduler(), silentLogger).tempFileFor("doc-1")
-        EditTempStore(context, RecordingBackgroundUploadScheduler(), silentLogger).wipe(temp)
+        val temp = EditTempStore(context, RecordingBackgroundUploadScheduler(), testEditKeyStore(silentLogger), silentLogger).tempFileFor("doc-1")
+        EditTempStore(context, RecordingBackgroundUploadScheduler(), testEditKeyStore(silentLogger), silentLogger).wipe(temp)
     }
 
     @Test
@@ -307,8 +308,8 @@ class ExternalEditInstrumentedTest {
         )
 
         // Wipe the surviving temp so the test directory is clean for the next case.
-        val temp = EditTempStore(context, RecordingBackgroundUploadScheduler(), silentLogger).tempFileFor("doc-1")
-        EditTempStore(context, RecordingBackgroundUploadScheduler(), silentLogger).wipe(temp)
+        val temp = EditTempStore(context, RecordingBackgroundUploadScheduler(), testEditKeyStore(silentLogger), silentLogger).tempFileFor("doc-1")
+        EditTempStore(context, RecordingBackgroundUploadScheduler(), testEditKeyStore(silentLogger), silentLogger).wipe(temp)
     }
 
     @Test
@@ -346,7 +347,7 @@ class ExternalEditInstrumentedTest {
         )
 
         // Wipe both temps (one per captureNewVersion call).
-        EditTempStore(context, RecordingBackgroundUploadScheduler(), silentLogger).wipe(EditTempStore(context, RecordingBackgroundUploadScheduler(), silentLogger).tempFileFor("doc-1"))
+        EditTempStore(context, RecordingBackgroundUploadScheduler(), testEditKeyStore(silentLogger), silentLogger).wipe(EditTempStore(context, RecordingBackgroundUploadScheduler(), testEditKeyStore(silentLogger), silentLogger).tempFileFor("doc-1"))
     }
 
     @Test
@@ -396,7 +397,7 @@ class ExternalEditInstrumentedTest {
                 "and silent overwrites are back.",
         )
 
-        EditTempStore(context, RecordingBackgroundUploadScheduler(), silentLogger).wipe(EditTempStore(context, RecordingBackgroundUploadScheduler(), silentLogger).tempFileFor("doc-1"))
+        EditTempStore(context, RecordingBackgroundUploadScheduler(), testEditKeyStore(silentLogger), silentLogger).wipe(EditTempStore(context, RecordingBackgroundUploadScheduler(), testEditKeyStore(silentLogger), silentLogger).tempFileFor("doc-1"))
     }
 
     @Test
@@ -502,11 +503,11 @@ class ExternalEditInstrumentedTest {
         )
         // Per-version temp file path so a concurrent Edit of the current
         // version doesn't share storage with the View of v-past.
-        val pastTemp = EditTempStore(context, RecordingBackgroundUploadScheduler(), silentLogger)
+        val pastTemp = EditTempStore(context, RecordingBackgroundUploadScheduler(), testEditKeyStore(silentLogger), silentLogger)
             .tempFileFor(composeDocId("doc-1", "v-past"))
         assertEquals(pastTemp.absolutePath, temp.absolutePath)
         // Clean up.
-        EditTempStore(context, RecordingBackgroundUploadScheduler(), silentLogger).wipe(temp)
+        EditTempStore(context, RecordingBackgroundUploadScheduler(), testEditKeyStore(silentLogger), silentLogger).wipe(temp)
     }
 
     @Test
@@ -573,7 +574,7 @@ class ExternalEditInstrumentedTest {
 
         // No past-version-shaped temp file path. The Edit current-version
         // path uses the bare fileId, never the composite docId.
-        val currentVersionTemp = EditTempStore(context, RecordingBackgroundUploadScheduler(), silentLogger).tempFileFor(fileId)
+        val currentVersionTemp = EditTempStore(context, RecordingBackgroundUploadScheduler(), testEditKeyStore(silentLogger), silentLogger).tempFileFor(fileId)
         assertEquals(
             currentVersionTemp.absolutePath,
             temp.absolutePath,
@@ -581,6 +582,6 @@ class ExternalEditInstrumentedTest {
                 "composite past-version temp",
         )
         // Cleanup.
-        EditTempStore(context, RecordingBackgroundUploadScheduler(), silentLogger).wipe(temp)
+        EditTempStore(context, RecordingBackgroundUploadScheduler(), testEditKeyStore(silentLogger), silentLogger).wipe(temp)
     }
 }

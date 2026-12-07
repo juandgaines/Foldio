@@ -33,9 +33,8 @@ sealed interface SettingsEvent {
     data object RequestBiometricEnrolment : SettingsEvent
 
     /**
-     * Biometric unlock turned off — the host re-enrols the master key as
-     * `DEVICE_CREDENTIAL` (silent "remember me", no prompt) so cold start still
-     * auto-unlocks, then nudges the VM via `refreshBiometricState()`.
+     * Biometric unlock turned off — the host deletes the biometric blob
+     * (`MasterKeyStore.clear()`), then nudges the VM via `refreshBiometricState()`.
      */
     data object RequestBiometricDisable : SettingsEvent
 

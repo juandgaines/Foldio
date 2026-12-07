@@ -10,7 +10,8 @@ import kotlinx.coroutines.flow.Flow
  * Implemented by `SyncEventDispatcher` in `sync.data`, bound in `syncModule`.
  *
  * Current consumers:
- * - [SyncDispatcherEvent.SessionRevoked] is handled implicitly via
+ * - [SyncDispatcherEvent.SessionRevoked] is handled implicitly: the dispatcher runs the
+ *   forced-logout teardown (which also invalidates every `localDek`, ADR-038), whose
  *   `SessionManager.clearSession()` → `MainViewModel.uiState` → `App.kt` navigation.
  *   No direct presentation observer is needed today.
  * - [SyncDispatcherEvent.FullSync] with `success=false` is a future consumer (Wave 6

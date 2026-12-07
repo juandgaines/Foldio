@@ -220,17 +220,15 @@ internal class RecordingUploadRepository : UploadRepository {
     override suspend fun resume(uploadId: String): Result<Item, UploadError> =
         Result.Failure(UploadError.SessionExpired)
 
-    override suspend fun resumeUpload(
-        uploadId: String,
-        masterKey: MasterKey,
-    ): Result<Item, UploadError> = Result.Failure(UploadError.SessionExpired)
+    override suspend fun resumeUpload(uploadId: String): Result<Item, UploadError> = Result.Failure(UploadError.SessionExpired)
 
     override suspend fun uploadExternalEdit(
         source: SourceFile,
         parentId: String?,
         baseVersionId: String,
         existingFileId: String,
-        masterKey: MasterKey,
+        dek: ByteArray,
+        wrappedDek: String,
     ): Result<String, UploadError> = Result.Success("ext-edit")
 
     override suspend fun reinitiate(uploadId: String): Result<String, UploadError> =

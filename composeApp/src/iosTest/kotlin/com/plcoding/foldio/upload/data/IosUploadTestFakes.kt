@@ -6,7 +6,6 @@ import com.plcoding.foldio.core.data.network.NetworkObserver
 import com.plcoding.foldio.core.database.PendingUploadDao
 import com.plcoding.foldio.core.database.PendingUploadEntity
 import com.plcoding.foldio.core.domain.crypto.ChunkCipher
-import com.plcoding.foldio.core.domain.crypto.MasterKey
 import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.Result
 import com.plcoding.foldio.filemanagement.domain.Item
@@ -139,7 +138,7 @@ internal class FakeUploadRepository : UploadRepository {
     val resumeUploadCalls = mutableListOf<String>()
     var nextResumeResult: Result<Item, UploadError> = Result.Success(SAMPLE_ITEM)
 
-    override suspend fun resumeUpload(uploadId: String, masterKey: MasterKey): Result<Item, UploadError> {
+    override suspend fun resumeUpload(uploadId: String): Result<Item, UploadError> {
         resumeUploadCalls += uploadId
         return nextResumeResult
     }
@@ -166,7 +165,8 @@ internal class FakeUploadRepository : UploadRepository {
         parentId: String?,
         baseVersionId: String,
         existingFileId: String,
-        masterKey: MasterKey,
+        dek: ByteArray,
+        wrappedDek: String,
     ): Result<String, UploadError> = Result.Success("noop")
 
     override suspend fun reinitiate(uploadId: String): Result<String, UploadError> = Result.Success(uploadId)
@@ -254,18 +254,6 @@ internal fun envelopeFor(chunkCount: Int, chunkSize: Int = 8): ByteArray {
     val perChunk = chunkSize + ChunkCipher.OVERHEAD_BYTES
     return ByteArray(perChunk * chunkCount) { (it % 251).toByte() }
 }
-
-/**
- * Real [WorkerMasterKeyProvider] over public [FakeMasterKeyStore] / [FakeMasterKeyVault] — the same
- * ADR-011 dependency the engine holds in production, seeded with a slot [key] so finalize proceeds.
- * Pass `key = null` to model the true-background-after-death case (both slot + vault empty).
- */
-internal fun fakeWorkerMasterKeyProvider(
-    key: MasterKey? = MasterKey(ByteArray(32)),
-): WorkerMasterKeyProvider = WorkerMasterKeyProvider(
-    masterKeyStore = FakeMasterKeyStore(initialWorkerSlot = key),
-    masterKeyVault = FakeMasterKeyVault(),
-)
 
 /**
  * Real [WifiOnlySyncGate] over trivial [SyncPreferences] / [NetworkObserver] doubles. [allowed]=true

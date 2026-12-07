@@ -23,7 +23,9 @@ import com.plcoding.foldio.core.data.network.NetworkObserverImpl
 import com.plcoding.foldio.core.database.DatabaseFactory
 import com.plcoding.foldio.core.database.DatabasePassphraseProvider
 import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
+import com.plcoding.foldio.core.domain.crypto.AndroidLocalDekSealer
 import com.plcoding.foldio.core.domain.crypto.AndroidMasterKeyStore
+import com.plcoding.foldio.core.domain.crypto.LocalDekSealer
 import com.plcoding.foldio.core.domain.crypto.MasterKeyStore
 import com.plcoding.foldio.deviceinfo.domain.AndroidDeviceInfoProvider
 import com.plcoding.foldio.deviceinfo.domain.DeviceInfoProvider
@@ -46,6 +48,7 @@ import com.plcoding.foldio.downloads.domain.OpenEditGuard
 import com.plcoding.foldio.downloads.domain.DownloadCacheStore
 import com.plcoding.foldio.core.domain.BackgroundExportScheduler
 import com.plcoding.foldio.downloads.data.AndroidBackgroundExportScheduler
+import com.plcoding.foldio.downloads.data.ExportDekPreparer
 import com.plcoding.foldio.downloads.data.AndroidExportCipherStore
 import com.plcoding.foldio.downloads.data.DownloadsFolderWriter
 import com.plcoding.foldio.externaledit.domain.ExportCipherStore
@@ -138,7 +141,9 @@ actual val platformModule: Module = module {
     // constructor resolves to the Android actual via expect/actual at runtime, so
     // this platform module does NOT bind it (would be a duplicate definition).
     // MasterKeyStore IS bound here because the Android actual takes (Context, CryptoProvider).
-    single<MasterKeyStore> { AndroidMasterKeyStore(androidContext(), get(), get()) }
+    single<MasterKeyStore> { AndroidMasterKeyStore(androidContext(), get(), get(), get()) }
+    // ADR-038: device key that seals per-file DEKs for Workers.
+    single<LocalDekSealer> { AndroidLocalDekSealer(get()) }
 
     single<DataStore<Preferences>> { provideOnboardingDataStore(androidContext()) }
     single { provideSessionDataStore(androidContext(), get()) }
@@ -178,8 +183,8 @@ actual val platformModule: Module = module {
     }
 
     // R5.2c — TempCipherStore Android binding. File-backed, replaces R5.1's
-    // InMemoryTempCipherStore. Required for resume-after-process-death per
-    // ADR-011: in-memory chunks vanish on `am force-stop`, surfacing as
+    // InMemoryTempCipherStore. Required for resume-after-process-death:
+    // in-memory chunks vanish on `am force-stop`, surfacing as
     // `unknown handle: mem://...` and `Result.failure()` on Worker resume
     // (observed in PR #105 user testing).
     single<TempCipherStore> { AndroidFileTempCipherStore(androidContext(), get()) }
@@ -288,7 +293,14 @@ actual val platformModule: Module = module {
     // and pulls these from the global Koin context; the ExternalEditor impl
     // takes the Context + the shared BiometricActivityHolder to reach the
     // foreground Activity.
-    single { EditTempStore(androidContext(), get<BackgroundUploadScheduler>(), get()) }
+    single {
+        EditTempStore(
+            context = androidContext(),
+            backgroundUploadScheduler = get<BackgroundUploadScheduler>(),
+            editKeyStore = get(),
+            logger = get(),
+        )
+    }
     // Narrow seam for Settings "Clear cache" (constitution §II — no settings/data
     // → externaledit/data dependency); same singleton instance, interface key.
     single<EditTempCleaner> { get<EditTempStore>() }
@@ -323,6 +335,7 @@ actual val platformModule: Module = module {
             editEnvelopeDao = get(),
             editEnvelopeSweeper = get(),
             editErrorSignal = get(),
+            editKeyStore = get(),
             applicationScope = get(qualifier = ApplicationScopeQualifier),
             dispatchers = get<DispatcherProvider>(),
             logger = get(),
@@ -340,6 +353,11 @@ actual val platformModule: Module = module {
             context = androidContext(),
             dispatchers = get(),
             syncPreferences = get(),
+            exportDekPreparer = ExportDekPreparer(
+                downloadDao = get(),
+                apiService = get(),
+                dekPreparer = get(),
+            ),
         )
     }
     single<ExternalEditor> {

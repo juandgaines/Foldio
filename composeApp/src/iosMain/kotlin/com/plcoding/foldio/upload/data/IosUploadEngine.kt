@@ -60,8 +60,6 @@ internal class IosUploadEngine(
     private val pendingUploadDao: PendingUploadDao,
     private val tempCipherStore: TempCipherStore,
     private val uploadRepository: UploadRepository,
-    // ADR-011 Worker-slot key source (prefers the hardware slot, falls back to the unlocked vault).
-    private val workerMasterKeyProvider: WorkerMasterKeyProvider,
     private val uploadTransfer: UploadTransfer,
     private val chunkRequestFactory: ChunkRequestFactory,
     // Guards the delegate -> chunk-N+1 handoff so the app can't re-suspend before N+1 reaches nsurlsessiond.
@@ -351,13 +349,8 @@ internal class IosUploadEngine(
     /** All chunks server-side — reuse [UploadRepository.resumeUpload] for `/complete` + Phase-E
      *  promotion + terminal mapping, then bridge the terminal onto the buses. Must run under [lockFor]. */
     private suspend fun finalize(uploadId: String, displayName: String) {
-        val masterKey = workerMasterKeyProvider.unwrapWorkerKey()
-        if (masterKey == null) {
-            logger.info(tag = TAG, message = "worker key absent — deferring finalize of $uploadId")
-            return
-        }
         val outcome = try {
-            uploadRepository.resumeUpload(uploadId, masterKey)
+            uploadRepository.resumeUpload(uploadId)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {

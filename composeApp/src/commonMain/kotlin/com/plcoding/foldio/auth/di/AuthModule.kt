@@ -23,6 +23,7 @@ import com.plcoding.foldio.auth.presentation.passwordchangeconfirm.PasswordChang
 import com.plcoding.foldio.auth.presentation.register.RegisterViewModel
 import com.plcoding.foldio.notifications.DataStoreNotificationsRationalePreferences
 import com.plcoding.foldio.notifications.NotificationsRationalePreferences
+import com.plcoding.foldio.core.data.crypto.LocalDekSessionCleanup
 import com.plcoding.foldio.core.domain.crypto.InMemoryMasterKeyVault
 import com.plcoding.foldio.core.domain.crypto.MasterKeyVault
 import com.plcoding.foldio.core.domain.crypto.PasswordKdf
@@ -121,6 +122,8 @@ val authModule = module {
             applicationScope = get(qualifier = ApplicationScopeQualifier),
             httpClient = get(),
             sessionCleanupParticipants = getAll(),
+            localDekCleanup = get<LocalDekSessionCleanup>(),
+            logger = get(),
         )
     }
 

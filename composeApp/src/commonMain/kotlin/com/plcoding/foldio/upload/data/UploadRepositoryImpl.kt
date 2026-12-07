@@ -98,8 +98,8 @@ import kotlin.uuid.Uuid
  *  4. Enqueue the platform Worker / BGTask via [BackgroundUploadScheduler].
  *  5. Return `Result.Success(uploadId)` IMMEDIATELY.
  *
- * The Worker then calls [resumeUpload] with the master key it pulls from
- * [WorkerMasterKeyProvider] (ADR-011). Foreground observers watch terminal
+ * The Worker then calls [resumeUpload] (no key needed: the chunks are already
+ * encrypted). Foreground observers watch terminal
  * state via WorkInfo. The Worker reads ciphertext from
  * `PendingUploadEntity.temporaryCipherFilePath` — no plaintext bytes ever
  * reach the Worker.
@@ -109,9 +109,8 @@ import kotlin.uuid.Uuid
  * [cancel] calls `DELETE /uploads/{id}`, removes the `pending_uploads` row,
  * and tells the [TempCipherStore] to delete the underlying temp blob.
  * [cancelAllUploads] additionally cancels every in-flight Worker / BGTask
- * BEFORE the master-key Worker slot is wiped at logout sites — ordering
- * matters so a Worker mid-chunk-read terminates cooperatively rather than
- * having the key vanish on its next read (ADR-011 §Consequences).
+ * BEFORE localDeks are invalidated at logout sites, so Workers terminate
+ * cooperatively rather than having their key vanish mid-job (ADR-038).
  */
 @OptIn(ExperimentalUuidApi::class)
 internal class UploadRepositoryImpl(
@@ -196,7 +195,7 @@ internal class UploadRepositoryImpl(
             keepBothToken = keepBothToken,
             existingFileId = existingFileId,
             overwrite = overwrite,
-            masterKey = masterKey,
+            uploadDek = UploadDek.Fresh(masterKey),
         )
     }
 
@@ -205,11 +204,10 @@ internal class UploadRepositoryImpl(
         parentId: String?,
         baseVersionId: String,
         existingFileId: String,
-        masterKey: MasterKey,
+        dek: ByteArray,
+        wrappedDek: String,
     ): Result<String, UploadError> = withContext(dispatchers.default) {
-        // Worker-driven entry point — never reads MasterKeyVault. The Worker
-        // unwraps its slot via WorkerMasterKeyProvider and hands the key in
-        // by parameter, mirroring the [resumeUpload] contract. See ADR-011.
+        // Worker-driven entry point: the DEK was prepared at edit-open (ADR-038 §4).
         internalUpload(
             source = source,
             parentId = parentId,
@@ -217,8 +215,17 @@ internal class UploadRepositoryImpl(
             keepBothToken = null,
             existingFileId = existingFileId,
             overwrite = false,
-            masterKey = masterKey,
+            uploadDek = UploadDek.Prepared(dek = dek, wrappedDek = wrappedDek),
         )
+    }
+
+    /** Where [internalUpload] gets the per-version DEK (ADR-038). */
+    private sealed interface UploadDek {
+        /** Mint a fresh DEK and wrap it under [masterKey]. */
+        class Fresh(val masterKey: MasterKey) : UploadDek
+
+        /** A DEK prepared elsewhere; [internalUpload] zeroes [dek] after the encrypt pass. */
+        class Prepared(val dek: ByteArray, val wrappedDek: String) : UploadDek
     }
 
     private suspend fun internalUpload(
@@ -228,7 +235,7 @@ internal class UploadRepositoryImpl(
         keepBothToken: String?,
         existingFileId: String?,
         overwrite: Boolean,
-        masterKey: MasterKey,
+        uploadDek: UploadDek,
     ): Result<String, UploadError> {
         // Pre-flight validation: don't open a session if the encrypted
         // envelope would already overflow the 1 GB server limit. The server
@@ -250,21 +257,32 @@ internal class UploadRepositoryImpl(
         // ADR-023: the upload path generates a brand-new fileId/versionId per
         // upload. `existingFileId` is non-null only on the edit/new-version
         // path; a fresh upload generates a brand-new file id. Each version
-        // gets its own random 32-byte DEK; the DEK is wrapped under the
-        // user's masterKey and sent on /uploads/initiate. Chunks are then
-        // sealed under the DEK with a random per-chunk nonce.
+        // gets its own random 32-byte DEK (or, for edit save-back, the
+        // session's prepared one); the DEK is wrapped under the user's
+        // masterKey and sent on /uploads/initiate. Chunks are then sealed
+        // under the DEK with a random per-chunk nonce.
         val fileId = existingFileId ?: uuidFactory()
         val versionId = uuidFactory()
 
-        // Generate the per-version DEK BEFORE the encrypt pass so chunks are
+        // Resolve the per-version DEK BEFORE the encrypt pass so chunks are
         // sealed under it. Held in a local val (never in a class field, never
         // written to disk in the clear) for the duration of this call.
-        val dek = generateDek()
-        val masterKeyBytes = masterKey.copyBytes()
-        val wrappedDek = try {
-            wrapDek(dek = dek, masterKey = masterKeyBytes, chunkCipher = chunkCipher)
-        } finally {
-            masterKeyBytes.fill(0)
+        val dek: ByteArray
+        val wrappedDek: String
+        when (uploadDek) {
+            is UploadDek.Fresh -> {
+                dek = generateDek()
+                val masterKeyBytes = uploadDek.masterKey.copyBytes()
+                wrappedDek = try {
+                    wrapDek(dek = dek, masterKey = masterKeyBytes, chunkCipher = chunkCipher)
+                } finally {
+                    masterKeyBytes.fill(0)
+                }
+            }
+            is UploadDek.Prepared -> {
+                dek = uploadDek.dek
+                wrappedDek = uploadDek.wrappedDek
+            }
         }
 
         // --- Pass 1: encrypt every chunk to the temp store, accumulating SHA-256 ---
@@ -297,9 +315,9 @@ internal class UploadRepositoryImpl(
 
         val ciphertextSha256 = digest.final()
 
-        // Drop the DEK reference — the temp ciphertext is the canonical record
-        // of "what to PUT", the wrapped DEK is on the row, and the worker
-        // unwraps it again from there on resume.
+        // Drop the DEK — the temp ciphertext is the canonical record of
+        // "what to PUT" and the wrapped DEK is on the row; resume re-sends
+        // that ciphertext and needs no key (ADR-038).
         dek.fill(0)
 
         // --- /uploads/initiate ---
@@ -482,22 +500,10 @@ internal class UploadRepositoryImpl(
     }
 
     override suspend fun resume(uploadId: String): Result<Item, UploadError> =
-        withContext(dispatchers.default) {
-            val masterKey = masterKeyVault.get()
-                ?: return@withContext Result.Failure(UploadError.VaultLocked)
-            streamResume(uploadId, masterKey)
-        }
+        withContext(dispatchers.default) { streamResume(uploadId) }
 
-    override suspend fun resumeUpload(
-        uploadId: String,
-        masterKey: MasterKey,
-    ): Result<Item, UploadError> = withContext(dispatchers.default) {
-        // Worker-driven path: master key arrives as a parameter from
-        // WorkerMasterKeyProvider so we never touch MasterKeyVault (the
-        // foreground in-memory vault is empty after process death, which is
-        // exactly when the Worker runs). See ADR-011.
-        streamResume(uploadId, masterKey)
-    }
+    override suspend fun resumeUpload(uploadId: String): Result<Item, UploadError> =
+        withContext(dispatchers.default) { streamResume(uploadId) }
 
     override suspend fun reinitiate(uploadId: String): Result<String, UploadError> =
         withContext(dispatchers.default) {
@@ -665,8 +671,8 @@ internal class UploadRepositoryImpl(
         }
 
     override suspend fun cancelAllUploads() {
-        // Called by session-loss sites BEFORE MasterKeyStore.clearWorkerKey().
-        // Best-effort by contract — never propagate failures into the logout
+        // Called by session-loss sites after the biometric blob is cleared and
+        // BEFORE localDeks are invalidated. Best-effort by contract — never propagate failures into the logout
         // flow. CancellationException is rethrown so structured concurrency
         // works (the calling coroutine may be tearing down).
         try {
@@ -684,19 +690,11 @@ internal class UploadRepositoryImpl(
      * Shared resume entry point used by both [resume] (foreground) and
      * [resumeUpload] (Worker). Reads `/uploads/{id}/status` for the
      * authoritative cursor, streams the missing chunks from the temp cipher
-     * blob, then finalizes.
-     *
-     * [masterKey] is required for symmetry with the foreground / Worker call
-     * sites — both must be able to prove they hold an unwrapped key — but
-     * the chunk loop itself does NOT re-encrypt. The temp cipher blob is the
-     * canonical ciphertext (re-deriving a nonce would produce different
-     * bytes; see class-level §Resume semantics).
+     * blob, then finalizes. Takes no key: the chunk loop never re-encrypts —
+     * the temp cipher blob is the canonical ciphertext (re-deriving a nonce
+     * would produce different bytes; see class-level §Resume semantics).
      */
-    @Suppress("UNUSED_PARAMETER")
-    private suspend fun streamResume(
-        uploadId: String,
-        masterKey: MasterKey,
-    ): Result<Item, UploadError> {
+    private suspend fun streamResume(uploadId: String): Result<Item, UploadError> {
         val record = pendingUploadDao.findById(uploadId)
             ?: return Result.Failure(
                 UploadError.SourceUnreadable(detail = "no pending_uploads row for $uploadId")

@@ -5,26 +5,38 @@ import com.plcoding.foldio.core.database.DownloadEntity
 import com.plcoding.foldio.core.database.ExportJobDao
 import com.plcoding.foldio.core.database.ExportJobEntity
 import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
+import com.plcoding.foldio.core.domain.crypto.BackgroundDekPreparer
+import com.plcoding.foldio.core.domain.crypto.FakeLocalDekSealer
 import com.plcoding.foldio.core.domain.crypto.FileDecryptor
+import com.plcoding.foldio.core.domain.crypto.InMemoryMasterKeyVault
 import com.plcoding.foldio.core.domain.crypto.MasterKey
+import com.plcoding.foldio.core.domain.crypto.defaultChunkCipher
+import com.plcoding.foldio.core.domain.crypto.generateDek
+import com.plcoding.foldio.core.domain.crypto.wrapDek
 import com.plcoding.foldio.core.domain.download.DownloadUrlInfo
 import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.Result
 import com.plcoding.foldio.core.logging.FoldioLogger
 import com.plcoding.foldio.downloads.data.DownloadApiService
+import com.plcoding.foldio.downloads.data.InMemoryDownloadDao
+import com.plcoding.foldio.downloads.data.IosFileDownloadCacheStore
 import com.plcoding.foldio.downloads.domain.DownloadCacheStore
+import com.plcoding.foldio.downloads.domain.DownloadState
+import com.plcoding.foldio.core.database.DownloadEntity as CacheRow
 import com.plcoding.foldio.externaledit.domain.ExportJobState
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
-import com.plcoding.foldio.auth.test.FakeMasterKeyStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Clock
@@ -43,6 +55,11 @@ import kotlin.time.Clock
 class IosExportEngineTest {
 
     private val key = MasterKey(ByteArray(MasterKey.BYTES) { 7 })
+    private val cipher = defaultChunkCipher()
+    private val vault = InMemoryMasterKeyVault().apply { set(key) }
+    private val sealer = FakeLocalDekSealer(cipher)
+    private val dek = generateDek()
+    private val wrappedDek = wrapDek(dek.copyOf(), key.copyBytes(), cipher)
 
     @Test
     fun network_enqueue_persists_AWAITING_BYTES_and_starts_transfer() = runTest {
@@ -50,7 +67,7 @@ class IosExportEngineTest {
         val transfer = RecordingTransfer(nextTaskId = 42L)
         val engine = engine(
             exportJobDao = dao,
-            apiService = StubApi(urlResult = Result.Success(urlInfo("dek-1"))),
+            apiService = StubApi(urlResult = Result.Success(urlInfo(wrappedDek))),
             transfer = transfer,
         )
 
@@ -60,8 +77,59 @@ class IosExportEngineTest {
         assertEquals(1, dao.rows.size)
         val row = dao.rows.values.single()
         assertEquals(ExportJobState.AWAITING_BYTES.name, row.state)
-        assertEquals("dek-1", row.wrappedDek)
+        assertEquals(wrappedDek, row.wrappedDek)
         assertEquals(42L, row.urlSessionTaskId)
+        assertContentEquals(dek, assertNotNull(sealer.open(row.localDek)))
+    }
+
+    @Test
+    fun enqueue_with_locked_vault_throws_and_persists_nothing() = runTest {
+        vault.clear()
+        val dao = FakeExportJobDao()
+        val transfer = RecordingTransfer()
+        val engine = engine(
+            exportJobDao = dao,
+            apiService = StubApi(urlResult = Result.Success(urlInfo(wrappedDek))),
+            transfer = transfer,
+        )
+
+        assertFailsWith<IllegalStateException> { engine.enqueueExport("file-1", "v1", "doc.txt", "text/plain") }
+
+        assertTrue(dao.rows.isEmpty())
+        assertTrue(transfer.startedUrls.isEmpty())
+    }
+
+    @Test
+    fun cache_hit_seals_localDek_and_decrypts_with_it() = runTest {
+        val fileId = "export-cachehit-${Clock.System.now().toEpochMilliseconds()}"
+        val cacheStore = IosFileDownloadCacheStore(ImmediateDispatchers)
+        cacheStore.write(fileId, "v1", ByteArray(16) { 9 })
+        val downloadDao = InMemoryDownloadDao().apply {
+            upsert(cacheRow(fileId = fileId, versionId = "v1", wrappedDek = wrappedDek))
+        }
+        val dao = FakeExportJobDao()
+        val decryptor = RecordingDekDecryptor()
+        val notifier = RecordingNotifier()
+        val engine = engine(
+            exportJobDao = dao,
+            downloadDao = downloadDao,
+            downloadCacheStore = cacheStore,
+            fileDecryptor = decryptor,
+            notifier = notifier,
+        )
+
+        try {
+            engine.enqueueExport(fileId, "v1", "doc.txt", "text/plain")
+        } finally {
+            cacheStore.delete(fileId, "v1")
+        }
+
+        val row = dao.rows.values.single()
+        assertEquals(ExportJobState.DONE.name, row.state)
+        assertEquals("", row.localDek, "localDek is dropped once the job ends")
+        assertContentEquals(dek, decryptor.seenDek)
+        assertTrue(decryptor.passedDek!!.all { it == 0.toByte() }, "engine must zero the opened DEK")
+        assertEquals(1, notifier.completions.size)
     }
 
     @Test
@@ -81,28 +149,60 @@ class IosExportEngineTest {
     }
 
     @Test
-    fun decrypt_with_no_worker_key_keeps_row_AWAITING_DECRYPT() = runTest {
+    fun decrypt_with_unopenable_localDek_and_protected_data_available_marks_FAILED() = runTest {
         val dao = FakeExportJobDao()
-        dao.upsert(awaitingDecryptRow(jobId = "j1", cipherPath = "/tmp/none.bin"))
-        val sink = RecordingSink(nextResult = "/Documents/Downloads/doc.txt")
-        val engine = engine(
-            exportJobDao = dao,
-            workerKey = null, // logged out
-            sink = sink,
-        )
+        dao.upsert(awaitingDecryptRow(jobId = "j1", cipherPath = "/tmp/none.bin").copy(localDek = deadLocalDek()))
+        val sink = RecordingSink()
+        val notifier = RecordingNotifier()
+        val engine = engine(exportJobDao = dao, sink = sink, notifier = notifier, protectedDataAvailable = true)
 
-        // cipherPath points at a non-existent file, but the no-key guard returns
-        // BEFORE any file read, so the row must stay AWAITING_DECRYPT untouched.
+        engine.decryptAndFinish("j1")
+
+        val row = dao.byJobId("j1")!!
+        assertEquals(ExportJobState.FAILED.name, row.state)
+        assertEquals("LOCAL_DEK_UNAVAILABLE", row.errorReason)
+        assertTrue(sink.writes.isEmpty())
+        assertEquals(1, notifier.failures.size)
+    }
+
+    @Test
+    fun decrypt_with_unopenable_localDek_before_first_unlock_keeps_row_AWAITING_DECRYPT() = runTest {
+        val dao = FakeExportJobDao()
+        dao.upsert(awaitingDecryptRow(jobId = "j1", cipherPath = "/tmp/none.bin").copy(localDek = deadLocalDek()))
+        val sink = RecordingSink()
+        val notifier = RecordingNotifier()
+        val engine = engine(exportJobDao = dao, sink = sink, notifier = notifier, protectedDataAvailable = false)
+
+        // The key guard returns before any file read, so the bogus cipherPath is never touched.
         engine.decryptAndFinish("j1")
 
         assertEquals(ExportJobState.AWAITING_DECRYPT.name, dao.byJobId("j1")!!.state)
         assertTrue(sink.writes.isEmpty())
+        assertTrue(notifier.failures.isEmpty())
+    }
+
+    @Test
+    fun decrypt_of_pre_upgrade_row_without_localDek_marks_FAILED() = runTest {
+        val dao = FakeExportJobDao()
+        dao.upsert(awaitingDecryptRow(jobId = "j1", cipherPath = "/tmp/none.bin").copy(localDek = ""))
+        val notifier = RecordingNotifier()
+        val engine = engine(exportJobDao = dao, notifier = notifier, protectedDataAvailable = false)
+
+        engine.decryptAndFinish("j1")
+
+        val row = dao.byJobId("j1")!!
+        assertEquals(ExportJobState.FAILED.name, row.state)
+        assertEquals("LOCAL_DEK_UNAVAILABLE", row.errorReason)
+        assertEquals(1, notifier.failures.size)
     }
 
     @Test
     fun decrypt_marks_FAILED_when_cipher_temp_missing() = runTest {
         val dao = FakeExportJobDao()
-        dao.upsert(awaitingDecryptRow(jobId = "j2", cipherPath = "/tmp/does-not-exist-${Clock.System.now().toEpochMilliseconds()}.bin"))
+        dao.upsert(
+            awaitingDecryptRow(jobId = "j2", cipherPath = "/tmp/does-not-exist-${Clock.System.now().toEpochMilliseconds()}.bin")
+                .copy(localDek = sealer.seal(dek.copyOf())),
+        )
         val notifier = RecordingNotifier()
         val engine = engine(exportJobDao = dao, notifier = notifier)
 
@@ -132,7 +232,7 @@ class IosExportEngineTest {
         dao.upsert(
             ExportJobEntity(
                 jobId = "bytes", fileId = "f", versionId = "v", displayName = "d.txt",
-                mimeType = "text/plain", wrappedDek = "old-dek", urlSessionTaskId = -1L,
+                mimeType = "text/plain", wrappedDek = "old-dek", localDek = "sealed", urlSessionTaskId = -1L,
                 cipherPath = null, state = ExportJobState.AWAITING_BYTES.name,
                 createdAt = 1L, errorReason = null,
             ),
@@ -163,7 +263,7 @@ class IosExportEngineTest {
         dao.upsert(
             ExportJobEntity(
                 jobId = "live", fileId = "f", versionId = "v", displayName = "d.txt",
-                mimeType = "text/plain", wrappedDek = "dek", urlSessionTaskId = 77L,
+                mimeType = "text/plain", wrappedDek = "dek", localDek = "sealed", urlSessionTaskId = 77L,
                 cipherPath = null, state = ExportJobState.AWAITING_BYTES.name,
                 createdAt = 1L, errorReason = null,
             ),
@@ -191,7 +291,7 @@ class IosExportEngineTest {
         dao.upsert(
             ExportJobEntity(
                 jobId = "dead", fileId = "f", versionId = "v", displayName = "d.txt",
-                mimeType = "text/plain", wrappedDek = "old-dek", urlSessionTaskId = 77L,
+                mimeType = "text/plain", wrappedDek = "old-dek", localDek = "sealed", urlSessionTaskId = 77L,
                 cipherPath = null, state = ExportJobState.AWAITING_BYTES.name,
                 createdAt = 1L, errorReason = null,
             ),
@@ -217,7 +317,7 @@ class IosExportEngineTest {
         dao.upsert(
             ExportJobEntity(
                 jobId = "prog", fileId = "f", versionId = "v", displayName = "big.pdf",
-                mimeType = "application/pdf", wrappedDek = "dek", urlSessionTaskId = 55L,
+                mimeType = "application/pdf", wrappedDek = "dek", localDek = "sealed", urlSessionTaskId = 55L,
                 cipherPath = null, state = ExportJobState.AWAITING_BYTES.name,
                 createdAt = 1L, errorReason = null,
             ),
@@ -256,17 +356,19 @@ class IosExportEngineTest {
         downloadCacheStore: DownloadCacheStore = NullCacheStore,
         apiService: DownloadApiService = StubApi(),
         fileDecryptor: FileDecryptor = NeverCalledDecryptor,
-        workerKey: MasterKey? = key,
         sink: ExportPlaintextSink = RecordingSink(),
         notifier: ExportNotifications = RecordingNotifier(),
         transfer: ExportTransfer = RecordingTransfer(),
+        protectedDataAvailable: Boolean = true,
     ): IosExportEngine = IosExportEngine(
         exportJobDao = exportJobDao,
         downloadDao = downloadDao,
         downloadCacheStore = downloadCacheStore,
         apiService = apiService,
         fileDecryptor = fileDecryptor,
-        masterKeyStore = FakeMasterKeyStore(initialWorkerSlot = workerKey),
+        dekPreparer = BackgroundDekPreparer(vault, sealer, cipher),
+        sealer = sealer,
+        protectedData = FixedProtectedData(protectedDataAvailable),
         downloadsFolderWriter = sink,
         notifier = notifier,
         urlSession = transfer,
@@ -285,10 +387,68 @@ class IosExportEngineTest {
 
     private fun awaitingDecryptRow(jobId: String, cipherPath: String) = ExportJobEntity(
         jobId = jobId, fileId = "f", versionId = "v", displayName = "doc.txt",
-        mimeType = "text/plain", wrappedDek = "dek", urlSessionTaskId = 1L,
+        mimeType = "text/plain", wrappedDek = "dek", localDek = "sealed", urlSessionTaskId = 1L,
         cipherPath = cipherPath, state = ExportJobState.AWAITING_DECRYPT.name,
         createdAt = 1L, errorReason = null,
     )
+
+    /** A localDek sealed under a device key that has since been cleared (logout / key loss). */
+    private suspend fun deadLocalDek(): String {
+        val orphanSealer = FakeLocalDekSealer(cipher)
+        return orphanSealer.seal(generateDek()).also { orphanSealer.clear() }
+    }
+
+    private fun cacheRow(fileId: String, versionId: String, wrappedDek: String) = CacheRow(
+        downloadId = "d-$fileId",
+        fileId = fileId,
+        versionId = versionId,
+        displayName = "doc.txt",
+        state = DownloadState.COMPLETED.name,
+        bytesDownloaded = 16L,
+        totalBytes = 16L,
+        localCiphertextPath = null,
+        sizeBytes = 16L,
+        createdAt = 1L,
+        lastAccessedAt = null,
+        errorReason = null,
+        wrappedDek = wrappedDek,
+    )
+
+    private class FixedProtectedData(private val available: Boolean) : ProtectedDataAvailability {
+        override suspend fun isAvailable(): Boolean = available
+    }
+
+    /** Captures the raw DEK the engine hands to the DEK overload and emits one plaintext chunk. */
+    private class RecordingDekDecryptor : FileDecryptor {
+        var seenDek: ByteArray? = null
+        var passedDek: ByteArray? = null
+        override suspend fun decrypt(fileId: String, versionId: String, wrappedDek: String, ciphertext: ByteArray): ByteArray =
+            error("not expected")
+        override suspend fun decrypt(fileId: String, versionId: String, wrappedDek: String, ciphertext: ByteArray, masterKey: MasterKey): ByteArray =
+            error("not expected")
+        override suspend fun decryptStream(
+            fileId: String,
+            versionId: String,
+            wrappedDek: String,
+            masterKey: MasterKey,
+            cipherSize: Long,
+            readFully: suspend (buf: ByteArray, len: Int) -> Unit,
+            write: suspend (buf: ByteArray, len: Int) -> Unit,
+        ): Unit = error("master-key overload must not be used (ADR-038)")
+        override suspend fun decryptStream(
+            fileId: String,
+            versionId: String,
+            dek: ByteArray,
+            cipherSize: Long,
+            readFully: suspend (buf: ByteArray, len: Int) -> Unit,
+            write: suspend (buf: ByteArray, len: Int) -> Unit,
+        ) {
+            seenDek = dek.copyOf()
+            passedDek = dek
+            val plaintext = "hello".encodeToByteArray()
+            write(plaintext, plaintext.size)
+        }
+    }
 
     private class FakeExportJobDao : ExportJobDao {
         val rows = mutableMapOf<String, ExportJobEntity>()
@@ -385,6 +545,14 @@ class IosExportEngineTest {
             versionId: String,
             wrappedDek: String,
             masterKey: MasterKey,
+            cipherSize: Long,
+            readFully: suspend (buf: ByteArray, len: Int) -> Unit,
+            write: suspend (buf: ByteArray, len: Int) -> Unit,
+        ): Unit = error("not expected")
+        override suspend fun decryptStream(
+            fileId: String,
+            versionId: String,
+            dek: ByteArray,
             cipherSize: Long,
             readFully: suspend (buf: ByteArray, len: Int) -> Unit,
             write: suspend (buf: ByteArray, len: Int) -> Unit,

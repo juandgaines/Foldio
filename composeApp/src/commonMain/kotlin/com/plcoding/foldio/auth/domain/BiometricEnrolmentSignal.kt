@@ -27,12 +27,11 @@ import kotlinx.coroutines.flow.asStateFlow
  * overlays whatever screen the user has just landed on. This signal is the
  * plumbing: `LoginViewModel` calls [requestOffer] when an offer is warranted,
  * `App.kt` collects [pending], and either [confirm] (user enables biometric)
- * or [dismiss] (user keeps the silent DEVICE_CREDENTIAL fallback) clears it.
+ * or [dismiss] (user stays password-only) clears it.
  *
  * Ownership of the master key bytes stays in [MasterKeyVault]. This signal
  * never holds the key — [confirm] reads it from the vault at invocation time
- * and enrols it under [EnrolmentKind.BIOMETRIC], replacing the
- * DEVICE_CREDENTIAL blob `AuthRepositoryImpl.login()` already wrote.
+ * and enrols it under [EnrolmentKind.BIOMETRIC].
  */
 class BiometricEnrolmentSignal(
     private val masterKeyVault: MasterKeyVault,
@@ -61,9 +60,8 @@ class BiometricEnrolmentSignal(
 
     /**
      * User accepted the prompt. Reads the master key from the vault and
-     * enrols it under BIOMETRIC, replacing whatever (DEVICE_CREDENTIAL) entry
-     * `login()` wrote. Failure is non-fatal — the existing DEVICE_CREDENTIAL
-     * fallback remains so cold-start auto-unwrap still works.
+     * enrols it under BIOMETRIC. Failure is non-fatal — the user stays on
+     * password unlock and can retry from Settings.
      */
     suspend fun confirm() {
         try {
@@ -77,8 +75,7 @@ class BiometricEnrolmentSignal(
             throw cancellation
         } catch (e: BiometricUnwrapException) {
             logger.warn(LOG_TAG, "Biometric enrolment cancelled / failed: ${e.reason}")
-            // Non-fatal — DEVICE_CREDENTIAL stays in place so the user can
-            // retry from Settings later.
+            // Non-fatal — the user can retry from Settings later.
         } catch (t: Throwable) {
             // CancellationException would already be caught above, but keep the
             // explicit re-throw defensive against future subclasses that bypass
@@ -90,11 +87,7 @@ class BiometricEnrolmentSignal(
         }
     }
 
-    /**
-     * User declined the prompt. Just clears the signal. The
-     * DEVICE_CREDENTIAL enrolment that `AuthRepositoryImpl.login()` wrote
-     * earlier remains, so cold-start unlock still works silently.
-     */
+    /** User declined the prompt. Just clears the signal; unlock stays password-only. */
     fun dismiss() {
         _pending.value = false
     }

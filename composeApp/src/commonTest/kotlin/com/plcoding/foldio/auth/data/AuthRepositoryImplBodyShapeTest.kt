@@ -449,6 +449,8 @@ class AuthRepositoryImplBodyShapeTest {
             respond(content = "", status = HttpStatusCode.OK, headers = headersOf())
         }),
         sessionCleanupParticipants = emptyList(),
+        localDekCleanup = { },
+        logger = com.plcoding.foldio.sync.data.fakes.NoOpLogger,
     )
 
     /**
@@ -478,10 +480,7 @@ class AuthRepositoryImplBodyShapeTest {
             com.plcoding.foldio.core.domain.util.Result.Failure(
                 com.plcoding.foldio.upload.domain.UploadError.SessionExpired,
             )
-        override suspend fun resumeUpload(
-            uploadId: String,
-            masterKey: com.plcoding.foldio.core.domain.crypto.MasterKey,
-        ) = com.plcoding.foldio.core.domain.util.Result.Failure(
+        override suspend fun resumeUpload(uploadId: String) = com.plcoding.foldio.core.domain.util.Result.Failure(
             com.plcoding.foldio.upload.domain.UploadError.SessionExpired,
         )
         override suspend fun uploadExternalEdit(
@@ -489,7 +488,8 @@ class AuthRepositoryImplBodyShapeTest {
             parentId: String?,
             baseVersionId: String,
             existingFileId: String,
-            masterKey: com.plcoding.foldio.core.domain.crypto.MasterKey,
+            dek: ByteArray,
+            wrappedDek: String,
         ) = com.plcoding.foldio.core.domain.util.Result.Success("upload-external-edit-1")
         override suspend fun reinitiate(uploadId: String) =
             com.plcoding.foldio.core.domain.util.Result.Failure(

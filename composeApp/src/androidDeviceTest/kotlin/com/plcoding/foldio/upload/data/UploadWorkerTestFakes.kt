@@ -1,8 +1,5 @@
 package com.plcoding.foldio.upload.data
 
-import com.plcoding.foldio.core.domain.crypto.EnrolmentKind
-import com.plcoding.foldio.core.domain.crypto.MasterKey
-import com.plcoding.foldio.core.domain.crypto.MasterKeyStore
 import com.plcoding.foldio.core.domain.util.Result as DomainResult
 import com.plcoding.foldio.filemanagement.domain.FileType
 import com.plcoding.foldio.filemanagement.domain.Item
@@ -23,9 +20,6 @@ import kotlinx.coroutines.flow.emptyFlow
  *
  * - [FakeUploadRepository] — `UploadRepository` that records
  *   `resumeUpload` invocations and returns a caller-set [resumeResult].
- * - [FakeMasterKeyStore] — `MasterKeyStore` that exposes only the
- *   `workerKey` slot (the only one [UploadWorker] reads); all other
- *   ops throw to fail loudly if a test accidentally exercises them.
  * - [stubItem] — provider function for the canonical [Item] returned
  *   from a successful [FakeUploadRepository.resumeUpload].
  */
@@ -55,10 +49,7 @@ internal class FakeUploadRepository : UploadRepository {
     override suspend fun resume(uploadId: String): DomainResult<Item, UploadError> =
         DomainResult.Failure(UploadError.SourceUnreadable())
 
-    override suspend fun resumeUpload(
-        uploadId: String,
-        masterKey: MasterKey,
-    ): DomainResult<Item, UploadError> {
+    override suspend fun resumeUpload(uploadId: String): DomainResult<Item, UploadError> {
         lastUploadId = uploadId
         return resumeResult
     }
@@ -68,7 +59,8 @@ internal class FakeUploadRepository : UploadRepository {
         parentId: String?,
         baseVersionId: String,
         existingFileId: String,
-        masterKey: MasterKey,
+        dek: ByteArray,
+        wrappedDek: String,
     ): DomainResult<String, UploadError> =
         DomainResult.Failure(UploadError.SourceUnreadable())
 
@@ -90,25 +82,6 @@ internal class FakeUploadRepository : UploadRepository {
     override suspend fun cancelAllUploads() = Unit
 
     override fun observeProgress(correlationId: String): Flow<UploadProgress> = emptyFlow()
-}
-
-internal class FakeMasterKeyStore : MasterKeyStore {
-
-    var workerKey: MasterKey? = null
-
-    override suspend fun isBiometricAvailable(): Boolean = false
-    override suspend fun enrolledKind(): EnrolmentKind? = null
-    override suspend fun enroll(masterKey: MasterKey, kind: EnrolmentKind) = Unit
-    override suspend fun unwrap(): MasterKey =
-        error("unwrap() not used in UploadWorker tests")
-    override suspend fun clear() = Unit
-    override suspend fun enrollWorkerKey(masterKey: MasterKey) {
-        workerKey = masterKey
-    }
-    override suspend fun unwrapWorkerKey(): MasterKey? = workerKey
-    override suspend fun clearWorkerKey() {
-        workerKey = null
-    }
 }
 
 internal fun stubItem(): Item = Item(

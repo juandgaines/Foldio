@@ -79,6 +79,7 @@ class ExportCipherSweeperTest {
                 displayName = "doc.pdf",
                 mimeType = "application/pdf",
                 wrappedDek = "wrap",
+                localDek = "sealed",
                 urlSessionTaskId = -1L,
                 cipherPath = handle,
                 state = state.name,

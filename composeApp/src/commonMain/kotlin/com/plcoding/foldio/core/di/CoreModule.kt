@@ -1,6 +1,7 @@
 package com.plcoding.foldio.core.di
 
 import com.plcoding.foldio.auth.data.AuthApiService
+import com.plcoding.foldio.auth.data.token.ForcedSessionTeardown
 import com.plcoding.foldio.auth.data.token.TokenRefresher
 import com.plcoding.foldio.auth.data.token.installTokenInterceptor
 import com.plcoding.foldio.auth.domain.SessionEventBus
@@ -14,6 +15,7 @@ import com.plcoding.foldio.core.database.migrations.MIGRATION_14_15
 import com.plcoding.foldio.core.database.migrations.MIGRATION_15_16
 import com.plcoding.foldio.core.database.migrations.MIGRATION_16_17
 import com.plcoding.foldio.core.database.migrations.MIGRATION_17_18
+import com.plcoding.foldio.core.database.migrations.MIGRATION_18_19
 import com.plcoding.foldio.core.database.migrations.MIGRATION_9_10
 import com.plcoding.foldio.core.database.migrations.MIGRATION_2_3
 import com.plcoding.foldio.core.database.migrations.MIGRATION_3_4
@@ -22,8 +24,10 @@ import com.plcoding.foldio.core.database.migrations.MIGRATION_7_8
 import com.plcoding.foldio.core.database.migrations.MIGRATION_5_6
 import com.plcoding.foldio.core.database.migrations.MIGRATION_8_9
 import com.plcoding.foldio.core.database.migrations.MIGRATION_6_7
+import com.plcoding.foldio.core.domain.crypto.BackgroundDekPreparer
 import com.plcoding.foldio.core.domain.crypto.MasterKeyStore
 import com.plcoding.foldio.core.data.coroutines.StandardDispatcherProvider
+import com.plcoding.foldio.core.data.crypto.LocalDekSessionCleanup
 import com.plcoding.foldio.core.data.network.createHttpClient
 import com.plcoding.foldio.core.database.DatabaseFactory
 import com.plcoding.foldio.core.database.FoldioDatabase
@@ -71,13 +75,22 @@ val coreModule = module {
         TokenRefresher(
             sessionManager = get<SessionManager>(),
             sessionEventBus = get<SessionEventBus>(),
-            masterKeyStore = get<MasterKeyStore>(),
             authApiServiceProvider = { get<AuthApiService>() },
-            // Lazy lookup breaks the TokenRefresher ↔ HttpClient ↔
-            // UploadApiService ↔ UploadRepository cycle. Only invoked from
-            // clear-paths (TokenReuse / InactivityExpired / etc.), so the
-            // resolution cost is amortised across rare events.
-            uploadRepositoryProvider = { get<UploadRepository>() },
+            forcedSessionTeardown = get(),
+        )
+    }
+
+    // ADR-038 — shared by the forced-logout routes (TokenRefresher, SSE SESSION_REVOKED,
+    // terminal SSE 401/403) so every one of them invalidates localDeks.
+    single {
+        ForcedSessionTeardown(
+            sessionManager = get<SessionManager>(),
+            masterKeyStore = get<MasterKeyStore>(),
+            // Lazy: breaks the HttpClient ↔ UploadApiService ↔ UploadRepository cycle;
+            // resolved only on the rare forced-logout path.
+            uploadRepository = lazy { get<UploadRepository>() },
+            localDekCleanup = get<LocalDekSessionCleanup>(),
+            logger = get(),
         )
     }
 
@@ -119,6 +132,7 @@ val coreModule = module {
                 MIGRATION_15_16,
                 MIGRATION_16_17,
                 MIGRATION_17_18,
+                MIGRATION_18_19,
             )
             // NB: do NOT add `.fallbackToDestructiveMigration(...)` here. With
             // `items` and `conflicts` populated post-Wave 2/3, `recent_searches`
@@ -133,6 +147,12 @@ val coreModule = module {
     }
 
     single { get<FoldioDatabase>().remoteKeysDao() }
+
+    // ADR-038: foreground half of export / save-back; LocalDekSealer is bound per platform.
+    single { BackgroundDekPreparer(vault = get(), sealer = get(), chunkCipher = get()) }
+    // Injected into AuthRepositoryImpl and ForcedSessionTeardown (not bound as a participant)
+    // so it runs after Workers are cancelled.
+    single { LocalDekSessionCleanup(sealer = get(), externalEditKeyDao = get(), logger = get()) }
 
     // Shared core storage API (Phase 6c, PR #125): single Ktor client for
     // GET /storage/usage used by Settings + Home + File Management. Replaces

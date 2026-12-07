@@ -4,7 +4,6 @@ import com.plcoding.foldio.upload.domain.UploadTerminalEvent
 
 import com.plcoding.foldio.upload.domain.BackgroundUploadScheduler
 
-import com.plcoding.foldio.core.domain.crypto.MasterKey
 import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.Result
 import com.plcoding.foldio.filemanagement.domain.Item
@@ -30,17 +29,15 @@ import kotlinx.coroutines.flow.flowOf
  *    remainder. Used by R5.1-style foreground retry; preserved unchanged.
  *
  * 3. [resumeUpload] is the Worker-driven resume entry point added in R5.2c.
- *    Accepts the master key as a parameter (read by the Worker from
- *    [com.plcoding.foldio.upload.data.WorkerMasterKeyProvider]) so the
- *    Worker NEVER touches the in-memory foreground vault — see ADR-011.
+ *    Needs no key (chunks are already encrypted), so it runs after process
+ *    death with the vault empty — see ADR-038.
  *
  * 4. [cancel] calls `DELETE /uploads/{id}` and clears the `pending_uploads`
  *    row for a single in-flight session.
  *
  * 5. [cancelAllUploads] is the R5.2c session-loss cleanup hook. Cancels every
- *    in-flight Worker / BGTask before the master-key Worker slot is wiped at
- *    logout / token-reuse / password-change so a Worker cannot read a
- *    half-erased key mid-chunk. See ADR-011 §Consequences.
+ *    in-flight Worker / BGTask before localDeks are invalidated at
+ *    logout / token-reuse / password-change so Workers stop cooperatively (ADR-038).
  *
  * 6. [observeProgress] emits [UploadProgress] snapshots while a foreground
  *    upload is in flight. Worker-driven uploads do NOT emit on this flow —
@@ -156,18 +153,16 @@ interface UploadRepository {
      * Legacy foreground resume. The associated `pending_uploads` row supplies
      * `(fileId, versionId, plaintextSize, chunkSize, chunkCount, sourceRef)`;
      * the implementation re-opens the source from the temp cipher store, skips
-     * to `lastSuccessfulChunk + 1`, and streams the remainder. Reads the
-     * master key from `MasterKeyVault`. Used by foreground retry; Worker
-     * code paths MUST use [resumeUpload] instead.
+     * to `lastSuccessfulChunk + 1`, and streams the remainder. Needs no
+     * key (chunks are already encrypted). Used by foreground retry; Worker
+     * code paths use [resumeUpload].
      */
     suspend fun resume(uploadId: String): Result<Item, UploadError>
 
     /**
-     * R5.2c Worker-driven chunk loop. Accepts an externally-provided
-     * [masterKey] (sourced from
-     * [com.plcoding.foldio.upload.data.WorkerMasterKeyProvider]) so the
-     * Worker NEVER reads `MasterKeyVault` — the in-memory vault is empty
-     * after process death, which is exactly when the Worker is running.
+     * R5.2c Worker-driven chunk loop. Takes no key: the chunks were
+     * encrypted before the Worker ran, and the in-memory vault is empty after
+     * process death, which is exactly when the Worker is running (ADR-038).
      *
      * Resume semantics mirror [resume]: `GET /uploads/{id}/status` first,
      * then re-stream `lastSuccessfulChunk + 1..chunkCount-1` from the temp
@@ -176,19 +171,16 @@ interface UploadRepository {
      * canonical record of "what the server is expecting" (per
      * [com.plcoding.foldio.upload.data.UploadRepositoryImpl] §Resume semantics).
      */
-    suspend fun resumeUpload(
-        uploadId: String,
-        masterKey: MasterKey,
-    ): Result<Item, UploadError>
+    suspend fun resumeUpload(uploadId: String): Result<Item, UploadError>
 
     /**
      * Edit save-back Worker entry point (#10): performs the encrypt → initiate
-     * → persist → enqueue-chunk-Worker pipeline of [upload] but accepts the
-     * master key as a parameter so the Worker NEVER reads `MasterKeyVault`.
+     * → persist → enqueue-chunk-Worker pipeline of [upload] under a DEK prepared
+     * at edit-open, so it needs neither `MasterKeyVault` nor the master key
+     * (ADR-038 §4).
      *
      * Used by `ExternalEditUploadWorker` (Android only — External Edit is
-     * Android-only per ADR-020). The Worker calls this with the key it
-     * unwraps from [com.plcoding.foldio.upload.data.WorkerMasterKeyProvider].
+     * Android-only per ADR-020), which opens the session's `localDek` to get [dek].
      *
      * Returns the server-issued `uploadId` once initiate lands (the same
      * contract as [upload]). The chunk PUT loop runs in the regular
@@ -203,15 +195,17 @@ interface UploadRepository {
      *                      (OCC base — spec 007).
      * @param existingFileId the file's existing id; ZK §10 requires sealing
      *                       the new version against it.
-     * @param masterKey externally-provided master key (Worker reads from
-     *                  `WorkerMasterKeyProvider`).
+     * @param dek the raw per-version DEK the chunks are sealed under. Zeroed by
+     *            this method after the encrypt pass, so pass a fresh copy per call.
+     * @param wrappedDek [dek] wrapped under the master key; sent on `/uploads/initiate`.
      */
     suspend fun uploadExternalEdit(
         source: SourceFile,
         parentId: String?,
         baseVersionId: String,
         existingFileId: String,
-        masterKey: MasterKey,
+        dek: ByteArray,
+        wrappedDek: String,
     ): Result<String, UploadError>
 
     /**
@@ -238,8 +232,8 @@ interface UploadRepository {
      *     `expiresAt`; delete the dead row.
      *  4. Enqueue the Worker / BGTask on the new id. The Worker's resume reads
      *     the existing temp blob from chunk 0 and completes against the same
-     *     `expectedCiphertextSha256` — no master key needed in this method
-     *     (the Worker pulls its own per ADR-011).
+     *     `expectedCiphertextSha256` — no master key needed anywhere on
+     *     this path (ADR-038).
      *
      * If the temp blob is gone, no upfront check is made — the Worker's resume
      * fails naturally with [UploadError.SourceUnreadable].
@@ -296,10 +290,10 @@ interface UploadRepository {
     /**
      * Cancel every in-flight upload Worker / BGTask. Called by session-loss
      * sites ([com.plcoding.foldio.auth.data.AuthRepositoryImpl.logout],
-     * `confirmPasswordChange`, and the
-     * [com.plcoding.foldio.auth.data.token.TokenRefresher] clear paths)
-     * BEFORE `MasterKeyStore.clearWorkerKey()` so any Worker mid-chunk-read
-     * terminates cooperatively before the key vanishes. Best-effort — does
+     * `confirmPasswordChange`, and every forced logout via
+     * `ForcedSessionTeardown`: refresh failure, SSE revocation)
+     * BEFORE `LocalDekSessionCleanup` so any Worker terminates cooperatively
+     * before its key vanishes. Best-effort — does
      * NOT block the calling logout flow on failure.
      */
     suspend fun cancelAllUploads()

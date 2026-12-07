@@ -11,6 +11,7 @@ import kotlinx.cinterop.ptr
 import kotlinx.cinterop.reinterpret
 import kotlinx.cinterop.usePinned
 import kotlinx.cinterop.value
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import platform.CoreFoundation.CFDictionaryCreateMutable
@@ -47,8 +48,6 @@ import platform.Security.errSecItemNotFound
 import platform.Security.errSecSuccess
 import platform.Security.kSecAccessControlBiometryCurrentSet
 import platform.Security.kSecAttrAccessControl
-import platform.Security.kSecAttrAccessible
-import platform.Security.kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
 import platform.Security.kSecAttrAccessibleWhenUnlockedThisDeviceOnly
 import platform.Security.kSecAttrAccount
 import platform.Security.kSecAttrService
@@ -63,32 +62,18 @@ import platform.Security.kSecValueData
 import kotlin.coroutines.resume
 
 /**
- * iOS actual: master-key bytes are stored in Keychain items — one per
- * [EnrolmentKind] (foreground) plus a parallel Worker slot for background access.
- *
- * Foreground items (BIOMETRIC, DEVICE_CREDENTIAL) use
- * `kSecAttrAccessibleWhenUnlockedThisDeviceOnly` and `kSecAttrSynchronizable = false`,
- * so they're encrypted at rest by the Secure Enclave's class key and excluded from
- * iCloud Keychain / device backups (UPG-001-033). The BIOMETRIC item additionally
- * carries `kSecAttrAccessControl = .biometryCurrentSet` so `SecItemCopyMatching`
- * triggers a Face ID / Touch ID prompt; the DEVICE_CREDENTIAL item omits the access
- * control so the bytes are returned silently after first unlock.
- *
- * The Worker slot (account [WORKER_ACCOUNT]) uses the looser
- * `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly` so that `BGTaskScheduler`
- * handlers can read it while the screen is locked after the first unlock since boot
- * — `WhenUnlocked` would block background uploads. `kSecAttrSynchronizable` is still
- * `false` (never iCloud-synced). See ADR-011.
+ * iOS actual: the master key in one Keychain item with `.biometryCurrentSet`,
+ * `kSecAttrAccessibleWhenUnlockedThisDeviceOnly` and `kSecAttrSynchronizable = false`, so
+ * every read prompts Face ID / Touch ID and the bytes never reach iCloud or backups
+ * (UPG-001-033).
  */
 @OptIn(ExperimentalForeignApi::class, BetaInteropApi::class)
 class IosMasterKeyStore(
     private val dispatchers: DispatcherProvider,
     private val logger: FoldioLogger,
-    // Worker-slot Keychain ops go through this seam so the enroll/unwrap/clear
-    // logic is unit-testable against an in-memory double (the real Security
-    // framework can't be written from a bare simulator test binary). Defaults to
-    // the real implementation so production DI / callers are unchanged.
-    private val workerKeychain: KeychainAccess = RealKeychainAccess(
+    // Seam so the legacy purge is unit-testable: a bare simulator test binary can't write
+    // the real Keychain.
+    private val legacyKeychain: KeychainAccess = RealKeychainAccess(
         service = KEYCHAIN_SERVICE,
         dispatchers = dispatchers,
         logger = logger,
@@ -107,17 +92,10 @@ class IosMasterKeyStore(
     }
 
     override suspend fun enrolledKind(): EnrolmentKind? = withContext(dispatchers.default) {
-        // DEVICE_CREDENTIAL first because it's the more common case (default
-        // "remember me" path). enroll() wipes the other kind so only one is ever
-        // present at a time.
-        when {
-            isPresent(EnrolmentKind.DEVICE_CREDENTIAL) -> EnrolmentKind.DEVICE_CREDENTIAL
-            isPresent(EnrolmentKind.BIOMETRIC) -> EnrolmentKind.BIOMETRIC
-            else -> null
-        }
+        if (isEnrolled()) EnrolmentKind.BIOMETRIC else null
     }
 
-    private fun isPresent(kind: EnrolmentKind): Boolean {
+    private fun isEnrolled(): Boolean {
         // Query without authenticating: pass an LAContext that forbids interaction
         // so the lookup returns "exists" without triggering a biometric prompt.
         val ctx = LAContext().apply { interactionNotAllowed = true }
@@ -128,7 +106,7 @@ class IosMasterKeyStore(
                 kCFTypeDictionaryValueCallBacks.ptr,
             )
             val serviceRef = CFBridgingRetain(NSString.create(string = KEYCHAIN_SERVICE))
-            val accountRef = CFBridgingRetain(NSString.create(string = accountFor(kind)))
+            val accountRef = CFBridgingRetain(NSString.create(string = BIOMETRIC_ACCOUNT))
             val ctxRef = CFBridgingRetain(ctx)
             try {
                 CFDictionarySetValue(query, kSecClass, kSecClassGenericPassword)
@@ -137,8 +115,7 @@ class IosMasterKeyStore(
                 CFDictionarySetValue(query, kSecUseAuthenticationContext, ctxRef)
                 val status = SecItemCopyMatching(query, null)
                 // errSecSuccess: present (we didn't request data, so no auth needed).
-                // errSecInteractionNotAllowed (-25308): present but UI required —
-                // still counts as "enrolled" for the BIOMETRIC kind.
+                // errSecInteractionNotAllowed (-25308): present but UI required.
                 status == errSecSuccess || status == INTERACTION_NOT_ALLOWED
             } finally {
                 CFBridgingRelease(serviceRef)
@@ -150,25 +127,21 @@ class IosMasterKeyStore(
     }
 
     override suspend fun enroll(masterKey: MasterKey, kind: EnrolmentKind) {
-        if (kind == EnrolmentKind.BIOMETRIC && !isBiometricAvailable()) {
+        if (!isBiometricAvailable()) {
             throw BiometricUnwrapException(BiometricUnwrapFailure.UNAVAILABLE)
         }
-        // Re-enrolment supersedes any prior entry of either kind.
+        // Re-enrolment supersedes any prior entry.
         clearInternal()
         val keyBytes = masterKey.copyBytes()
         try {
             withContext(dispatchers.default) {
                 memScoped {
-                    val accessControl = if (kind == EnrolmentKind.BIOMETRIC) {
-                        SecAccessControlCreateWithFlags(
-                            kCFAllocatorDefault,
-                            kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
-                            kSecAccessControlBiometryCurrentSet,
-                            null,
-                        ) ?: throw BiometricUnwrapException(BiometricUnwrapFailure.UNAVAILABLE)
-                    } else {
-                        null
-                    }
+                    val accessControl = SecAccessControlCreateWithFlags(
+                        kCFAllocatorDefault,
+                        kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
+                        kSecAccessControlBiometryCurrentSet,
+                        null,
+                    ) ?: throw BiometricUnwrapException(BiometricUnwrapFailure.UNAVAILABLE)
 
                     val data = keyBytes.usePinned { pinned ->
                         NSData.dataWithBytes(pinned.addressOf(0), keyBytes.size.toULong())
@@ -179,28 +152,18 @@ class IosMasterKeyStore(
                         kCFTypeDictionaryValueCallBacks.ptr,
                     )
                     val serviceRef = CFBridgingRetain(NSString.create(string = KEYCHAIN_SERVICE))
-                    val accountRef = CFBridgingRetain(NSString.create(string = accountFor(kind)))
+                    val accountRef = CFBridgingRetain(NSString.create(string = BIOMETRIC_ACCOUNT))
                     val dataRef = CFBridgingRetain(data)
                     try {
                         CFDictionarySetValue(query, kSecClass, kSecClassGenericPassword)
                         CFDictionarySetValue(query, kSecAttrService, serviceRef)
                         CFDictionarySetValue(query, kSecAttrAccount, accountRef)
                         CFDictionarySetValue(query, kSecValueData, dataRef)
-                        if (accessControl != null) {
-                            CFDictionarySetValue(query, kSecAttrAccessControl, accessControl)
-                        } else {
-                            // DEVICE_CREDENTIAL: WhenUnlockedThisDeviceOnly is set via
-                            // kSecAttrAccessible directly (no access-control object).
-                            CFDictionarySetValue(
-                                query,
-                                kSecAttrAccessible,
-                                kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
-                            )
-                        }
+                        CFDictionarySetValue(query, kSecAttrAccessControl, accessControl)
                         CFDictionarySetValue(query, kSecAttrSynchronizable, kCFBooleanFalse)
                         val status = SecItemAdd(query, null)
                         if (status != errSecSuccess) {
-                            logger.error(LOG_TAG, "SecItemAdd failed for master key (OSStatus=$status, kind=$kind)")
+                            logger.error(LOG_TAG, "SecItemAdd failed for master key (OSStatus=$status)")
                             throw BiometricUnwrapException(
                                 BiometricUnwrapFailure.UNKNOWN,
                             )
@@ -210,7 +173,7 @@ class IosMasterKeyStore(
                         CFBridgingRelease(accountRef)
                         CFBridgingRelease(dataRef)
                         CFRelease(query)
-                        if (accessControl != null) CFRelease(accessControl)
+                        CFRelease(accessControl)
                     }
                 }
             }
@@ -220,15 +183,12 @@ class IosMasterKeyStore(
     }
 
     override suspend fun unwrap(): MasterKey {
-        val kind = enrolledKind()
-            ?: throw BiometricUnwrapException(BiometricUnwrapFailure.KEY_INVALIDATED)
-        val context = LAContext()
-        if (kind == EnrolmentKind.BIOMETRIC) {
-            // Drive the prompt ourselves so we get a deterministic auth before
-            // SecItemCopyMatching. DEVICE_CREDENTIAL skips this — the Keychain
-            // returns the bytes without UI.
-            evaluateBiometric(context)
+        if (enrolledKind() == null) {
+            throw BiometricUnwrapException(BiometricUnwrapFailure.KEY_INVALIDATED)
         }
+        val context = LAContext()
+        // Drive the prompt ourselves so the auth is deterministic before SecItemCopyMatching.
+        evaluateBiometric(context)
 
         return withContext(dispatchers.default) {
             memScoped {
@@ -238,7 +198,7 @@ class IosMasterKeyStore(
                     kCFTypeDictionaryValueCallBacks.ptr,
                 )
                 val serviceRef = CFBridgingRetain(NSString.create(string = KEYCHAIN_SERVICE))
-                val accountRef = CFBridgingRetain(NSString.create(string = accountFor(kind)))
+                val accountRef = CFBridgingRetain(NSString.create(string = BIOMETRIC_ACCOUNT))
                 val ctxRef = CFBridgingRetain(context)
                 try {
                     CFDictionarySetValue(query, kSecClass, kSecClassGenericPassword)
@@ -258,7 +218,7 @@ class IosMasterKeyStore(
                             )
                         }
                         else -> {
-                            logger.error(LOG_TAG, "SecItemCopyMatching failed (OSStatus=$status, kind=$kind)")
+                            logger.error(LOG_TAG, "SecItemCopyMatching failed (OSStatus=$status)")
                             throw BiometricUnwrapException(BiometricUnwrapFailure.UNKNOWN)
                         }
                     }
@@ -296,57 +256,39 @@ class IosMasterKeyStore(
         clearInternal()
     }
 
-    override suspend fun enrollWorkerKey(masterKey: MasterKey) {
-        val keyBytes = masterKey.copyBytes()
-        try {
-            // The seam does the idempotent delete-then-add under
-            // AfterFirstUnlockThisDeviceOnly + Synchronizable=false (ADR-011 §iOS).
-            workerKeychain.put(WORKER_ACCOUNT, keyBytes)
-        } finally {
-            keyBytes.fill(0)
+    override suspend fun purgeLegacySlots() {
+        LEGACY_ACCOUNTS.forEach { account ->
+            try {
+                legacyKeychain.remove(account)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                logger.warn(LOG_TAG, "Legacy Keychain item $account not purged (continuing)", e)
+            }
         }
-    }
-
-    override suspend fun unwrapWorkerKey(): MasterKey? {
-        val bytes = workerKeychain.read(WORKER_ACCOUNT) ?: return null
-        if (bytes.size != MasterKey.BYTES) {
-            bytes.fill(0)
-            return null
-        }
-        return try {
-            MasterKey(bytes)
-        } finally {
-            bytes.fill(0)
-        }
-    }
-
-    override suspend fun clearWorkerKey() {
-        workerKeychain.remove(WORKER_ACCOUNT)
     }
 
     private fun clearInternal() {
-        EnrolmentKind.entries.forEach { kind ->
-            memScoped {
-                val query = CFDictionaryCreateMutable(
-                    kCFAllocatorDefault, 3,
-                    kCFTypeDictionaryKeyCallBacks.ptr,
-                    kCFTypeDictionaryValueCallBacks.ptr,
-                )
-                val serviceRef = CFBridgingRetain(NSString.create(string = KEYCHAIN_SERVICE))
-                val accountRef = CFBridgingRetain(NSString.create(string = accountFor(kind)))
-                try {
-                    CFDictionarySetValue(query, kSecClass, kSecClassGenericPassword)
-                    CFDictionarySetValue(query, kSecAttrService, serviceRef)
-                    CFDictionarySetValue(query, kSecAttrAccount, accountRef)
-                    val status = SecItemDelete(query)
-                    if (status != errSecSuccess && status != errSecItemNotFound) {
-                        logger.warn(LOG_TAG, "SecItemDelete returned OSStatus=$status for kind=$kind (continuing)")
-                    }
-                } finally {
-                    CFBridgingRelease(serviceRef)
-                    CFBridgingRelease(accountRef)
-                    CFRelease(query)
+        memScoped {
+            val query = CFDictionaryCreateMutable(
+                kCFAllocatorDefault, 3,
+                kCFTypeDictionaryKeyCallBacks.ptr,
+                kCFTypeDictionaryValueCallBacks.ptr,
+            )
+            val serviceRef = CFBridgingRetain(NSString.create(string = KEYCHAIN_SERVICE))
+            val accountRef = CFBridgingRetain(NSString.create(string = BIOMETRIC_ACCOUNT))
+            try {
+                CFDictionarySetValue(query, kSecClass, kSecClassGenericPassword)
+                CFDictionarySetValue(query, kSecAttrService, serviceRef)
+                CFDictionarySetValue(query, kSecAttrAccount, accountRef)
+                val status = SecItemDelete(query)
+                if (status != errSecSuccess && status != errSecItemNotFound) {
+                    logger.warn(LOG_TAG, "SecItemDelete returned OSStatus=$status (continuing)")
                 }
+            } finally {
+                CFBridgingRelease(serviceRef)
+                CFBridgingRelease(accountRef)
+                CFRelease(query)
             }
         }
     }
@@ -391,11 +333,9 @@ class IosMasterKeyStore(
         // bindings, so we hardcode the OSStatus value.
         const val INTERACTION_NOT_ALLOWED: Int = -25308
 
-        const val WORKER_ACCOUNT = "worker.masterKey"
+        const val BIOMETRIC_ACCOUNT = "session.masterKey"
 
-        fun accountFor(kind: EnrolmentKind): String = when (kind) {
-            EnrolmentKind.BIOMETRIC -> "session.masterKey"
-            EnrolmentKind.DEVICE_CREDENTIAL -> "session.masterKey.device"
-        }
+        // Pre-ADR-038 raw master-key copies; only purgeLegacySlots names them.
+        val LEGACY_ACCOUNTS = listOf("session.masterKey.device", "worker.masterKey")
     }
 }

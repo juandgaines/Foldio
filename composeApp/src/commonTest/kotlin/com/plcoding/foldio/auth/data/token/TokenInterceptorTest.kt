@@ -476,9 +476,6 @@ class TokenInterceptorTest {
         // Master-key store cleared so the biometric-wrapped key cannot be used
         // to silently continue the session under the new token. UPG-001-024..026.
         assertEquals(1, masterKeyStore.clearCallCount)
-        // R5.2b / ADR-011 — Worker slot also wiped synchronously so background
-        // uploads cannot continue under a now-orphaned master key.
-        assertEquals(1, masterKeyStore.clearWorkerKeyCallCount)
         // Exactly one event emitted, of the expected variant.
         assertEquals(1, received.size, "expected one SessionEvent, got $received")
         assertEquals(expected, received.first())
@@ -519,13 +516,11 @@ class TokenInterceptorTest {
         installTokenInterceptor(
             sessionManager = sessionManager,
             sessionEventBus = sessionEventBus,
-            masterKeyStore = masterKeyStore,
             authApiServiceProvider = apiProvider,
-            // R5.2c: tests in this file never trigger the clear-paths that
-            // call cancelAllUploads(); fail loudly if a future change does.
-            uploadRepositoryProvider = {
-                error("UploadRepository must not be resolved by TokenInterceptorTest")
-            },
+            forcedSessionTeardown = testForcedSessionTeardown(
+                sessionManager = sessionManager,
+                masterKeyStore = masterKeyStore,
+            ),
         )
     }
 
