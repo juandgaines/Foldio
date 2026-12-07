@@ -267,6 +267,52 @@ class FileDecryptorTest {
         assertEquals(DecryptionException.Reason.INTEGRITY, e.reason)
     }
 
+    /** Drives the raw-DEK [DefaultFileDecryptor.decryptStream] overload (ADR-038). */
+    private suspend fun streamDecryptWithDek(envelope: ByteArray, key: ByteArray): ByteArray {
+        var readOffset = 0
+        val out = ArrayList<Byte>()
+        decryptor.decryptStream(
+            fileId = fileId,
+            versionId = versionId,
+            dek = key,
+            cipherSize = envelope.size.toLong(),
+            readFully = { buf, len ->
+                envelope.copyInto(buf, 0, readOffset, readOffset + len)
+                readOffset += len
+            },
+            write = { buf, len ->
+                for (i in 0 until len) out.add(buf[i])
+            },
+        )
+        return out.toByteArray()
+    }
+
+    @Test
+    fun `decryptStream dek overload matches master-key overload`() = runTest {
+        val plaintext = ByteArray(ChunkCipher.CHUNK_SIZE_BYTES + 4321) { (it * 13 % 256).toByte() }
+        val envelope = seal(plaintext)
+        val viaMasterKey = streamDecrypt(envelope)
+        val viaDek = streamDecryptWithDek(envelope, dek.copyOf())
+        assertContentEquals(plaintext, viaDek)
+        assertContentEquals(viaMasterKey, viaDek)
+    }
+
+    @Test
+    fun `decryptStream dek overload does not zero the caller's dek`() = runTest {
+        val callerDek = dek.copyOf()
+        streamDecryptWithDek(seal(ByteArray(4096) { it.toByte() }), callerDek)
+        assertContentEquals(dek, callerDek)
+    }
+
+    @Test
+    fun `decryptStream dek overload surfaces tampered chunk as integrity`() = runTest {
+        val envelope = seal(ByteArray(8192) { it.toByte() })
+        envelope[ChunkCipher.NONCE_BYTES + 5] =
+            (envelope[ChunkCipher.NONCE_BYTES + 5].toInt() xor 0xFF).toByte()
+        val e = assertFailsWith<DecryptionException> { streamDecryptWithDek(envelope, dek.copyOf()) }
+        assertEquals(DecryptionException.Reason.INTEGRITY, e.reason)
+    }
+
     @Test
     fun `wrong masterKey fails wrappedDek unwrap as integrity`() = runTest {
         // A wrappedDek minted under masterKey-A presented for unwrap under

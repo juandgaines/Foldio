@@ -146,6 +146,24 @@ interface FileDecryptor {
         readFully: suspend (buf: ByteArray, len: Int) -> Unit,
         write: suspend (buf: ByteArray, len: Int) -> Unit,
     )
+
+    /**
+     * Streaming decrypt with an already-open per-file [dek] (ADR-038), for
+     * background Workers that recovered it from a `localDek` and never hold the
+     * master key. Same crypto, wire layout and errors as the master-key overload,
+     * minus the unwrap.
+     *
+     * The caller owns [dek] and must zero it; this method never does. (The
+     * master-key overload zeroes the DEK it unwrapped itself.)
+     */
+    suspend fun decryptStream(
+        fileId: String,
+        versionId: String,
+        dek: ByteArray,
+        cipherSize: Long,
+        readFully: suspend (buf: ByteArray, len: Int) -> Unit,
+        write: suspend (buf: ByteArray, len: Int) -> Unit,
+    )
 }
 
 /**

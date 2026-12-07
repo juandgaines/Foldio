@@ -160,9 +160,10 @@ internal class DefaultFileDecryptor(
         cipherSize: Long,
         readFully: suspend (buf: ByteArray, len: Int) -> Unit,
         write: suspend (buf: ByteArray, len: Int) -> Unit,
-    ) = withContext(dispatchers.default) {
+    ) {
         // Same DEK lifecycle as the whole-buffer overload: unwrap once, zero the
-        // master-key copy immediately, hold the DEK only for the chunk loop.
+        // master-key copy immediately. This path owns the unwrapped DEK, so it
+        // zeroes it after the shared chunk loop.
         val masterKeyBytes = masterKey.copyBytes()
         val dek = try {
             unwrapDek(wrappedDek, masterKeyBytes, chunkCipher)
@@ -181,15 +182,27 @@ internal class DefaultFileDecryptor(
         } finally {
             masterKeyBytes.fill(0)
         }
+        try {
+            decryptStream(fileId, versionId, dek, cipherSize, readFully, write)
+        } finally {
+            dek.fill(0)
+        }
+    }
 
+    // The caller owns [dek] and zeroes it; this chunk loop never does.
+    override suspend fun decryptStream(
+        fileId: String,
+        versionId: String,
+        dek: ByteArray,
+        cipherSize: Long,
+        readFully: suspend (buf: ByteArray, len: Int) -> Unit,
+        write: suspend (buf: ByteArray, len: Int) -> Unit,
+    ) = withContext(dispatchers.default) {
         val chunkSize = ChunkCipher.CHUNK_SIZE_BYTES
         val overhead = ChunkCipher.OVERHEAD_BYTES
 
         // Empty envelope → empty file. Nothing to read, nothing to write.
-        if (cipherSize == 0L) {
-            dek.fill(0)
-            return@withContext
-        }
+        if (cipherSize == 0L) return@withContext
 
         // chunkCount + plaintextSize derived from cipherSize exactly as the
         // whole-buffer overload derives them from ciphertext.size (see KDoc).
@@ -197,7 +210,6 @@ internal class DefaultFileDecryptor(
         val chunkCount = ((cipherSize + wireChunkMax - 1) / wireChunkMax).toInt()
         val plaintextSize = cipherSize - chunkCount.toLong() * overhead
         if (plaintextSize < 0) {
-            dek.fill(0)
             throw DecryptionException(
                 DecryptionException.Reason.MALFORMED_ENVELOPE,
                 "envelope $cipherSize too small for $chunkCount chunk(s) of $overhead-byte overhead",
@@ -208,54 +220,50 @@ internal class DefaultFileDecryptor(
         // single largest allocation, ~5 MiB + 28 B, regardless of file size.
         val wireBuf = ByteArray(chunkSize + overhead)
 
-        try {
-            for (index in 0 until chunkCount) {
-                // Let a cancel (screen left, Worker stop) be observed per chunk.
-                currentCoroutineContext().ensureActive()
+        for (index in 0 until chunkCount) {
+            // Let a cancel (screen left, Worker stop) be observed per chunk.
+            currentCoroutineContext().ensureActive()
 
-                val plainLen = if (index == chunkCount - 1) {
-                    (plaintextSize - index.toLong() * chunkSize).toInt()
-                } else {
-                    chunkSize
-                }
-                val wireChunkSize = plainLen + overhead
-
-                // Pull EXACTLY this chunk's wire bytes into the front of wireBuf;
-                // the caller's readFully guarantees the full count or throws.
-                readFully(wireBuf, wireChunkSize)
-
-                // Split the in-buffer wire chunk into nonce ‖ ciphertext ‖ tag
-                // (copies are bounded by one chunk; the wire layout is unchanged
-                // from the whole-buffer path).
-                val nonce = wireBuf.copyOfRange(0, ChunkCipher.NONCE_BYTES)
-                val ctEnd = wireChunkSize - ChunkCipher.TAG_BYTES
-                val ct = wireBuf.copyOfRange(ChunkCipher.NONCE_BYTES, ctEnd)
-                val tag = wireBuf.copyOfRange(ctEnd, wireChunkSize)
-
-                val aad = chunkAadPosition(index, chunkCount)
-
-                val chunkPlain = try {
-                    chunkCipher.open(dek, nonce, aad, ct, tag)
-                } catch (e: AeadIntegrityException) {
-                    throw DecryptionException(
-                        DecryptionException.Reason.INTEGRITY,
-                        "AEAD tag failed at chunk $index",
-                        e,
-                    )
-                }
-                if (chunkPlain.size != plainLen) {
-                    throw DecryptionException(
-                        DecryptionException.Reason.MALFORMED_ENVELOPE,
-                        "chunk $index decrypted to ${chunkPlain.size}, expected $plainLen",
-                    )
-                }
-
-                // Hand the plaintext chunk to the sink; the callback consumes it
-                // before returning (it is never retained / logged here).
-                write(chunkPlain, chunkPlain.size)
+            val plainLen = if (index == chunkCount - 1) {
+                (plaintextSize - index.toLong() * chunkSize).toInt()
+            } else {
+                chunkSize
             }
-        } finally {
-            dek.fill(0)
+            val wireChunkSize = plainLen + overhead
+
+            // Pull EXACTLY this chunk's wire bytes into the front of wireBuf;
+            // the caller's readFully guarantees the full count or throws.
+            readFully(wireBuf, wireChunkSize)
+
+            // Split the in-buffer wire chunk into nonce ‖ ciphertext ‖ tag
+            // (copies are bounded by one chunk; the wire layout is unchanged
+            // from the whole-buffer path).
+            val nonce = wireBuf.copyOfRange(0, ChunkCipher.NONCE_BYTES)
+            val ctEnd = wireChunkSize - ChunkCipher.TAG_BYTES
+            val ct = wireBuf.copyOfRange(ChunkCipher.NONCE_BYTES, ctEnd)
+            val tag = wireBuf.copyOfRange(ctEnd, wireChunkSize)
+
+            val aad = chunkAadPosition(index, chunkCount)
+
+            val chunkPlain = try {
+                chunkCipher.open(dek, nonce, aad, ct, tag)
+            } catch (e: AeadIntegrityException) {
+                throw DecryptionException(
+                    DecryptionException.Reason.INTEGRITY,
+                    "AEAD tag failed at chunk $index",
+                    e,
+                )
+            }
+            if (chunkPlain.size != plainLen) {
+                throw DecryptionException(
+                    DecryptionException.Reason.MALFORMED_ENVELOPE,
+                    "chunk $index decrypted to ${chunkPlain.size}, expected $plainLen",
+                )
+            }
+
+            // Hand the plaintext chunk to the sink; the callback consumes it
+            // before returning (it is never retained / logged here).
+            write(chunkPlain, chunkPlain.size)
         }
     }
 }

@@ -389,6 +389,14 @@ class IosExportEngineTest {
             readFully: suspend (buf: ByteArray, len: Int) -> Unit,
             write: suspend (buf: ByteArray, len: Int) -> Unit,
         ): Unit = error("not expected")
+        override suspend fun decryptStream(
+            fileId: String,
+            versionId: String,
+            dek: ByteArray,
+            cipherSize: Long,
+            readFully: suspend (buf: ByteArray, len: Int) -> Unit,
+            write: suspend (buf: ByteArray, len: Int) -> Unit,
+        ): Unit = error("not expected")
     }
 
     private object ImmediateDispatchers : DispatcherProvider {

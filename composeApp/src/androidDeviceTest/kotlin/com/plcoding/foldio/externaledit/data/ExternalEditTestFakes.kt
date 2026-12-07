@@ -293,6 +293,27 @@ internal class RecordingFileDecryptor(
         }
         write(plaintext, plaintext.size)
     }
+
+    // Raw-DEK overload (ADR-038) — same fixed-plaintext behaviour as the keyed one.
+    override suspend fun decryptStream(
+        fileId: String,
+        versionId: String,
+        dek: ByteArray,
+        cipherSize: Long,
+        readFully: suspend (buf: ByteArray, len: Int) -> Unit,
+        write: suspend (buf: ByteArray, len: Int) -> Unit,
+    ) {
+        decryptCount++
+        lastVersionId = versionId
+        nextThrow?.let {
+            nextThrow = null
+            throw it
+        }
+        if (cipherSize > 0) {
+            readFully(ByteArray(cipherSize.toInt()), cipherSize.toInt())
+        }
+        write(plaintext, plaintext.size)
+    }
 }
 
 /**
