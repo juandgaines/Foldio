@@ -26,6 +26,8 @@ internal class EditTempStore(
     // Issue 1 — consulted by [sweepOrphans] so a pending offline save-back's temp
     // is never reaped as an orphan (it's a queued local edit, not a leak).
     private val backgroundUploadScheduler: BackgroundUploadScheduler,
+    // ADR-038 — a swept or cleared temp takes its save-back key with it.
+    private val editKeyStore: ExternalEditKeyStore,
     private val logger: FoldioLogger,
 ) : EditTempCleaner {
 
@@ -96,7 +98,10 @@ internal class EditTempStore(
                     preserved++
                     continue
                 }
-                if (runCatching { child.delete() }.getOrDefault(false)) swept++
+                if (runCatching { child.delete() }.getOrDefault(false)) {
+                    editKeyStore.delete(child.name)
+                    swept++
+                }
             }
         }
         if (swept > 0) {
@@ -111,20 +116,21 @@ internal class EditTempStore(
     }
 
     /**
-     * Unconditional clear — deletes every edit temp regardless of age. Backs the
+     * Unconditional clear — deletes every edit temp (and save-back key) regardless of age. Backs the
      * Settings → "Clear cache" affordance (U5-FUNC-007): the transient decrypted
      * plaintext temp is part of the clearable cache set
      * [com.plcoding.foldio.core.data.AndroidDeviceStorageProvider] counts, so a
      * clear must reach it too. Best-effort plain delete (same rationale as
      * [sweepOrphans]) — never throws into the caller.
      */
-    override fun deleteAll() {
+    override suspend fun deleteAll() {
         val dir = editTempDir
         val children = dir.listFiles() ?: return
         var deleted = 0
         for (child in children) {
             if (runCatching { child.delete() }.getOrDefault(false)) deleted++
         }
+        editKeyStore.clearAll()
         if (deleted > 0) {
             logger.info(tag = TAG, message = "cleared $deleted edit temp(s) on cache clear")
         }

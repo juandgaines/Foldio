@@ -196,7 +196,7 @@ internal class UploadRepositoryImpl(
             keepBothToken = keepBothToken,
             existingFileId = existingFileId,
             overwrite = overwrite,
-            masterKey = masterKey,
+            uploadDek = UploadDek.Fresh(masterKey),
         )
     }
 
@@ -205,11 +205,10 @@ internal class UploadRepositoryImpl(
         parentId: String?,
         baseVersionId: String,
         existingFileId: String,
-        masterKey: MasterKey,
+        dek: ByteArray,
+        wrappedDek: String,
     ): Result<String, UploadError> = withContext(dispatchers.default) {
-        // Worker-driven entry point — never reads MasterKeyVault. The Worker
-        // unwraps its slot via WorkerMasterKeyProvider and hands the key in
-        // by parameter, mirroring the [resumeUpload] contract. See ADR-011.
+        // Worker-driven entry point: the DEK was prepared at edit-open (ADR-038 §4).
         internalUpload(
             source = source,
             parentId = parentId,
@@ -217,8 +216,17 @@ internal class UploadRepositoryImpl(
             keepBothToken = null,
             existingFileId = existingFileId,
             overwrite = false,
-            masterKey = masterKey,
+            uploadDek = UploadDek.Prepared(dek = dek, wrappedDek = wrappedDek),
         )
+    }
+
+    /** Where [internalUpload] gets the per-version DEK (ADR-038). */
+    private sealed interface UploadDek {
+        /** Mint a fresh DEK and wrap it under [masterKey]. */
+        class Fresh(val masterKey: MasterKey) : UploadDek
+
+        /** A DEK prepared elsewhere; [internalUpload] zeroes [dek] after the encrypt pass. */
+        class Prepared(val dek: ByteArray, val wrappedDek: String) : UploadDek
     }
 
     private suspend fun internalUpload(
@@ -228,7 +236,7 @@ internal class UploadRepositoryImpl(
         keepBothToken: String?,
         existingFileId: String?,
         overwrite: Boolean,
-        masterKey: MasterKey,
+        uploadDek: UploadDek,
     ): Result<String, UploadError> {
         // Pre-flight validation: don't open a session if the encrypted
         // envelope would already overflow the 1 GB server limit. The server
@@ -250,21 +258,32 @@ internal class UploadRepositoryImpl(
         // ADR-023: the upload path generates a brand-new fileId/versionId per
         // upload. `existingFileId` is non-null only on the edit/new-version
         // path; a fresh upload generates a brand-new file id. Each version
-        // gets its own random 32-byte DEK; the DEK is wrapped under the
-        // user's masterKey and sent on /uploads/initiate. Chunks are then
-        // sealed under the DEK with a random per-chunk nonce.
+        // gets its own random 32-byte DEK (or, for edit save-back, the
+        // session's prepared one); the DEK is wrapped under the user's
+        // masterKey and sent on /uploads/initiate. Chunks are then sealed
+        // under the DEK with a random per-chunk nonce.
         val fileId = existingFileId ?: uuidFactory()
         val versionId = uuidFactory()
 
-        // Generate the per-version DEK BEFORE the encrypt pass so chunks are
+        // Resolve the per-version DEK BEFORE the encrypt pass so chunks are
         // sealed under it. Held in a local val (never in a class field, never
         // written to disk in the clear) for the duration of this call.
-        val dek = generateDek()
-        val masterKeyBytes = masterKey.copyBytes()
-        val wrappedDek = try {
-            wrapDek(dek = dek, masterKey = masterKeyBytes, chunkCipher = chunkCipher)
-        } finally {
-            masterKeyBytes.fill(0)
+        val dek: ByteArray
+        val wrappedDek: String
+        when (uploadDek) {
+            is UploadDek.Fresh -> {
+                dek = generateDek()
+                val masterKeyBytes = uploadDek.masterKey.copyBytes()
+                wrappedDek = try {
+                    wrapDek(dek = dek, masterKey = masterKeyBytes, chunkCipher = chunkCipher)
+                } finally {
+                    masterKeyBytes.fill(0)
+                }
+            }
+            is UploadDek.Prepared -> {
+                dek = uploadDek.dek
+                wrappedDek = uploadDek.wrappedDek
+            }
         }
 
         // --- Pass 1: encrypt every chunk to the temp store, accumulating SHA-256 ---

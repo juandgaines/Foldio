@@ -183,12 +183,12 @@ interface UploadRepository {
 
     /**
      * Edit save-back Worker entry point (#10): performs the encrypt → initiate
-     * → persist → enqueue-chunk-Worker pipeline of [upload] but accepts the
-     * master key as a parameter so the Worker NEVER reads `MasterKeyVault`.
+     * → persist → enqueue-chunk-Worker pipeline of [upload] under a DEK prepared
+     * at edit-open, so it needs neither `MasterKeyVault` nor the master key
+     * (ADR-038 §4).
      *
      * Used by `ExternalEditUploadWorker` (Android only — External Edit is
-     * Android-only per ADR-020). The Worker calls this with the key it
-     * unwraps from [com.plcoding.foldio.upload.data.WorkerMasterKeyProvider].
+     * Android-only per ADR-020), which opens the session's `localDek` to get [dek].
      *
      * Returns the server-issued `uploadId` once initiate lands (the same
      * contract as [upload]). The chunk PUT loop runs in the regular
@@ -203,15 +203,17 @@ interface UploadRepository {
      *                      (OCC base — spec 007).
      * @param existingFileId the file's existing id; ZK §10 requires sealing
      *                       the new version against it.
-     * @param masterKey externally-provided master key (Worker reads from
-     *                  `WorkerMasterKeyProvider`).
+     * @param dek the raw per-version DEK the chunks are sealed under. Zeroed by
+     *            this method after the encrypt pass, so pass a fresh copy per call.
+     * @param wrappedDek [dek] wrapped under the master key; sent on `/uploads/initiate`.
      */
     suspend fun uploadExternalEdit(
         source: SourceFile,
         parentId: String?,
         baseVersionId: String,
         existingFileId: String,
-        masterKey: MasterKey,
+        dek: ByteArray,
+        wrappedDek: String,
     ): Result<String, UploadError>
 
     /**

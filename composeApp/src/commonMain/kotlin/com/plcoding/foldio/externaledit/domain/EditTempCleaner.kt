@@ -8,6 +8,6 @@ package com.plcoding.foldio.externaledit.domain
  * edit-temp store.
  */
 interface EditTempCleaner {
-    /** Deletes all edit-temp plaintext. Idempotent, best-effort, never throws. */
-    fun deleteAll()
+    /** Deletes all edit-temp plaintext and its save-back keys. Idempotent, best-effort, never throws. */
+    suspend fun deleteAll()
 }

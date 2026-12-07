@@ -176,8 +176,8 @@ class FileBrowserViewModel(
      * Rename-collision "Replace" migrates the renamed file's content as a NEW
      * VERSION of the colliding file (preserving its history) instead of deleting
      * it: [fileContentResolver] decrypts the renamed file's plaintext and
-     * [masterKeyVault] supplies the key for the new-version upload
-     * ([UploadRepository.uploadExternalEdit]).
+     * [masterKeyVault] gates the new-version upload ([UploadRepository.upload]
+     * with `existingFileId`).
      */
     private val fileContentResolver: FileContentResolver,
     // Bug C — tap-path visibility: log swallowed download-queue failures so a
@@ -1425,7 +1425,7 @@ class FileBrowserViewModel(
      * renamed file's content as a NEW VERSION of the colliding file (preserving
      * its version history), then remove the now-redundant renamed file. Decrypt
      * the renamed file's plaintext → upload it as a new version of the existing
-     * file (`uploadExternalEdit`, sealed under the existing fileId) → delete the
+     * file (`upload` with `existingFileId`, sealed under it) → delete the
      * renamed file ONLY after that upload reports terminal success (so a failed
      * migration never loses data; worst case is an orphan renamed file).
      *
@@ -1449,8 +1449,7 @@ class FileBrowserViewModel(
                 )
                 return@launch
             }
-            val masterKey = masterKeyVault.get()
-            if (masterKey == null) {
+            if (masterKeyVault.get() == null) {
                 UploadError.VaultLocked.toUploadUiText()?.let {
                     eventChannel.send(FileBrowserEvent.ShowError(it))
                 }
@@ -1473,12 +1472,11 @@ class FileBrowserViewModel(
             )
             // Upload as a NEW VERSION of the existing colliding file.
             uploadEventChannel.send(FileBrowserUploadEvent.UploadStarted(pending.desiredName))
-            uploadRepository.uploadExternalEdit(
+            uploadRepository.upload(
                 source = source,
                 parentId = pending.parentId,
                 baseVersionId = existingBaseVersionId,
                 existingFileId = existingId,
-                masterKey = masterKey,
             ).onSuccess { uploadId ->
                 // Delete the renamed file only when this migration upload completes
                 // (handled in observeUploadTerminalEvents).

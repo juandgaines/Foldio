@@ -5,6 +5,7 @@ import com.plcoding.foldio.upload.domain.BackgroundUploadScheduler
 import com.plcoding.foldio.core.domain.crypto.ChunkCipher
 import com.plcoding.foldio.core.domain.crypto.MasterKey
 import com.plcoding.foldio.core.domain.crypto.MasterKeyVault
+import com.plcoding.foldio.core.domain.crypto.chunkAadPosition
 import com.plcoding.foldio.core.domain.crypto.defaultChunkCipher
 import com.plcoding.foldio.core.domain.crypto.sha256Hex
 import com.plcoding.foldio.core.domain.util.DataError
@@ -437,6 +438,66 @@ class UploadRepositoryImplTest {
         assertIs<UploadError.SourceUnreadable>(result.error)
         assertEquals(emptyList(), api.initiateRequests)
         assertEquals(emptyList<String>(), scheduler.enqueueCalls)
+    }
+
+    // ---------- ADR-038 — save-back encrypts under a prepared DEK ----------
+
+    @Test
+    fun `uploadExternalEdit sends the prepared wrappedDek and seals chunks under the prepared dek`() = runTest {
+        val payload = "edited bytes".encodeToByteArray()
+        val source = InMemorySourceFile(payload, displayName = "e.txt", mimeType = "text/plain")
+        api.initiateResponse = Result.Success(
+            InitiateUploadResponse("u-edit", ChunkCipher.CHUNK_SIZE_BYTES, 1, "2026-12-31T00:00:00Z"),
+        )
+        api.statusResponse = Result.Success(
+            UploadStatusDto("u-edit", "IN_PROGRESS", -1, 1, "2026-12-31T00:00:00Z"),
+        )
+        val dek = ByteArray(32) { (it + 7).toByte() }
+        val expectedDek = dek.copyOf()
+
+        val enqueued = repo.uploadExternalEdit(
+            source = source,
+            parentId = "parent-1",
+            baseVersionId = "base-v",
+            existingFileId = "file-existing",
+            dek = dek,
+            wrappedDek = "prepared-wrapped-dek",
+        )
+        assertIs<Result.Success<String>>(enqueued)
+        repo.resumeUpload("u-edit", masterKey)
+
+        assertEquals("prepared-wrapped-dek", api.initiateRequests.single().wrappedDek)
+        val wire = api.chunkUploads.single().second
+        val tagStart = wire.size - ChunkCipher.TAG_BYTES
+        val plaintext = cipher.open(
+            key = expectedDek,
+            nonce = wire.copyOfRange(0, ChunkCipher.NONCE_BYTES),
+            aad = chunkAadPosition(0, 1),
+            ciphertext = wire.copyOfRange(ChunkCipher.NONCE_BYTES, tagStart),
+            tag = wire.copyOfRange(tagStart, wire.size),
+        )
+        assertEquals(payload.decodeToString(), plaintext.decodeToString())
+        // The repository zeroes its copy after the encrypt pass; the caller re-opens per save.
+        assertTrue(dek.all { it == 0.toByte() }, "prepared dek must be zeroed after the encrypt pass")
+    }
+
+    @Test
+    fun `uploadExternalEdit never reads the vault`() = runTest {
+        vault.clear()
+        api.initiateResponse = Result.Success(
+            InitiateUploadResponse("u-locked", ChunkCipher.CHUNK_SIZE_BYTES, 1, "2026-12-31T00:00:00Z"),
+        )
+
+        val result = repo.uploadExternalEdit(
+            source = InMemorySourceFile("x".encodeToByteArray(), displayName = "x", mimeType = "text/plain"),
+            parentId = null,
+            baseVersionId = "base-v",
+            existingFileId = "file-existing",
+            dek = ByteArray(32) { 1 },
+            wrappedDek = "w",
+        )
+
+        assertIs<Result.Success<String>>(result)
     }
 
     // ---------- Wire-format invariants (AC-R5-1-017..024) ----------

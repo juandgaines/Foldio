@@ -166,7 +166,8 @@ internal class FakeUploadRepository : UploadRepository {
         parentId: String?,
         baseVersionId: String,
         existingFileId: String,
-        masterKey: MasterKey,
+        dek: ByteArray,
+        wrappedDek: String,
     ): Result<String, UploadError> = Result.Success("noop")
 
     override suspend fun reinitiate(uploadId: String): Result<String, UploadError> = Result.Success(uploadId)

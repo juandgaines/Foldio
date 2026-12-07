@@ -13,12 +13,18 @@ import androidx.work.testing.SynchronousExecutor
 import androidx.work.testing.WorkManagerTestInitHelper
 import androidx.work.workDataOf
 import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
+import com.plcoding.foldio.core.domain.crypto.AndroidLocalDekSealer
+import com.plcoding.foldio.core.domain.crypto.InMemoryMasterKeyVault
 import com.plcoding.foldio.core.domain.crypto.MasterKey
-import com.plcoding.foldio.core.domain.crypto.MasterKeyStore
 import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.Result as DomainResult
 import com.plcoding.foldio.core.logging.FoldioLogger
 import com.plcoding.foldio.externaledit.data.EditTempStore
+import com.plcoding.foldio.externaledit.data.ExternalEditKeyStore
+import com.plcoding.foldio.externaledit.data.ExternalEditSaveBack
+import com.plcoding.foldio.externaledit.data.InMemoryExternalEditKeyDao
+import com.plcoding.foldio.externaledit.data.TestDispatchers
+import com.plcoding.foldio.externaledit.data.testEditKeyStore
 import com.plcoding.foldio.filemanagement.domain.FileRepository
 import com.plcoding.foldio.upload.domain.UploadError
 import com.plcoding.foldio.upload.domain.UploadRepository
@@ -35,15 +41,18 @@ import org.koin.mp.KoinPlatformTools
 import java.io.File
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
  * Instrumented tests for [ExternalEditUploadWorker]. Pins the fix-loop 1p
  * (transient-network → retry + temp preserved) and fix-loop 1r
  * (FatalUploadProtocol → failed + temp wiped) invariants the production
- * Worker grew under ADR-026 §6, plus the default-failure-on-missing-input
- * characterization tests for every other early-return path inside
- * `doWork`.
+ * Worker grew under ADR-026 §6, the ADR-038 save-back key lifecycle (no key →
+ * retry + temp kept; every wipe drops the key row), plus the
+ * default-failure-on-missing-input characterization tests for every other
+ * early-return path inside `doWork`.
  *
  * Harness mirrors [UploadWorkerInstrumentedTest] exactly:
  *  - [WorkManagerTestInitHelper.initializeTestWorkManager] with
@@ -55,8 +64,9 @@ import kotlin.test.assertTrue
  *  - [GrantPermissionRule.grant] for POST_NOTIFICATIONS so a regression in
  *    foreground-promoted notifications wouldn't slip past (no-op on
  *    API ≤ 32).
- *  - Minimal Koin graph standing up [WorkerMasterKeyProvider] +
- *    [UploadRepository] + [FileRepository] + [EditTempStore] +
+ *  - Minimal Koin graph standing up a real [ExternalEditSaveBack] (real
+ *    AndroidKeyStore sealer, in-memory key rows) + [UploadRepository] +
+ *    [FileRepository] + [EditTempStore] +
  *    [DispatcherProvider] + [FoldioLogger] — the Worker resolves them via
  *    `KoinComponent.by inject()`.
  *
@@ -80,7 +90,10 @@ class ExternalEditUploadWorkerInstrumentedTest {
     private lateinit var context: Context
     private lateinit var fakeUploadRepo: FakeExternalEditUploadRepository
     private lateinit var fakeFileRepo: FakeFileRepositoryForEdit
-    private lateinit var fakeStore: FakeMasterKeyStore
+    private lateinit var vault: InMemoryMasterKeyVault
+    private lateinit var keyDao: InMemoryExternalEditKeyDao
+    private lateinit var sealer: AndroidLocalDekSealer
+    private lateinit var keyStore: ExternalEditKeyStore
     private lateinit var editTempStore: EditTempStore
 
     /**
@@ -100,8 +113,16 @@ class ExternalEditUploadWorkerInstrumentedTest {
 
         fakeUploadRepo = FakeExternalEditUploadRepository()
         fakeFileRepo = FakeFileRepositoryForEdit()
-        fakeStore = FakeMasterKeyStore()
-        editTempStore = EditTempStore(context, com.plcoding.foldio.externaledit.data.RecordingBackgroundUploadScheduler(), silentLoggerForEditTest)
+        vault = InMemoryMasterKeyVault().apply { set(MasterKey(ByteArray(MasterKey.BYTES) { 7 })) }
+        keyDao = InMemoryExternalEditKeyDao()
+        sealer = AndroidLocalDekSealer(TestDispatchers())
+        keyStore = testEditKeyStore(silentLoggerForEditTest, vault, keyDao, sealer)
+        editTempStore = EditTempStore(
+            context,
+            com.plcoding.foldio.externaledit.data.RecordingBackgroundUploadScheduler(),
+            keyStore,
+            silentLoggerForEditTest,
+        )
 
         // Each test starts with a populated temp file in the canonical
         // edit-temp dir (`noBackupFilesDir/edit_temp/<docId>`). Putting it
@@ -117,8 +138,7 @@ class ExternalEditUploadWorkerInstrumentedTest {
                 module {
                     single<UploadRepository> { fakeUploadRepo }
                     single<FileRepository> { fakeFileRepo }
-                    single<MasterKeyStore> { fakeStore }
-                    single { WorkerMasterKeyProvider(get()) }
+                    single { ExternalEditSaveBack(keyStore, fakeUploadRepo) }
                     single { editTempStore }
                     single<DispatcherProvider> { FakeDispatcherProvider() }
                     single<FoldioLogger> { silentLoggerForEditTest }
@@ -145,7 +165,7 @@ class ExternalEditUploadWorkerInstrumentedTest {
 
     @Test
     fun happy_path_returns_SUCCEEDED_and_wipes_temp() = runTest {
-        fakeStore.workerKey = MasterKey(ByteArray(MasterKey.BYTES))
+        prepareKey()
         fakeUploadRepo.nextExternalEditResult = DomainResult.Success("server-upload-id")
 
         val info = enqueueAndRun(buildDefaultInputData())
@@ -154,6 +174,18 @@ class ExternalEditUploadWorkerInstrumentedTest {
         assertEquals(BASE_VERSION_ID, fakeUploadRepo.lastBaseVersionId)
         assertEquals(DEFAULT_DOC_ID, fakeUploadRepo.lastExistingFileId)
         assertFalse(tempFile.exists(), "Worker must wipe the temp on a successful save-back")
+        assertNull(keyDao.rows[DEFAULT_DOC_ID], "Worker must drop the key row with the temp")
+    }
+
+    @Test
+    fun happy_path_does_not_need_the_vault() = runTest {
+        prepareKey()
+        vault.clear()
+        fakeUploadRepo.nextExternalEditResult = DomainResult.Success("server-upload-id")
+
+        val info = enqueueAndRun(buildDefaultInputData())
+
+        assertEquals(WorkInfo.State.SUCCEEDED, info.state)
     }
 
     // endregion
@@ -162,7 +194,7 @@ class ExternalEditUploadWorkerInstrumentedTest {
 
     @Test
     fun missing_docId_returns_FAILED() = runTest {
-        fakeStore.workerKey = MasterKey(ByteArray(MasterKey.BYTES))
+        prepareKey()
         val data = workDataOf(
             // No KEY_DOC_ID.
             ExternalEditUploadWorker.KEY_TEMP_FILE_PATH to tempFile.absolutePath,
@@ -188,7 +220,7 @@ class ExternalEditUploadWorkerInstrumentedTest {
 
     @Test
     fun missing_tempFilePath_returns_FAILED() = runTest {
-        fakeStore.workerKey = MasterKey(ByteArray(MasterKey.BYTES))
+        prepareKey()
         val data = workDataOf(
             ExternalEditUploadWorker.KEY_DOC_ID to DEFAULT_DOC_ID,
             // No KEY_TEMP_FILE_PATH.
@@ -202,7 +234,7 @@ class ExternalEditUploadWorkerInstrumentedTest {
 
     @Test
     fun missing_baseVersionId_returns_FAILED() = runTest {
-        fakeStore.workerKey = MasterKey(ByteArray(MasterKey.BYTES))
+        prepareKey()
         val data = workDataOf(
             ExternalEditUploadWorker.KEY_DOC_ID to DEFAULT_DOC_ID,
             ExternalEditUploadWorker.KEY_TEMP_FILE_PATH to tempFile.absolutePath,
@@ -214,29 +246,33 @@ class ExternalEditUploadWorkerInstrumentedTest {
         assertEquals(0, fakeUploadRepo.externalEditCallCount)
     }
 
+    /** ADR-038 + ADR-026 §6: a save-back queued with no key (e.g. pre-upgrade) must not lose the edit. */
     @Test
-    fun missing_master_key_returns_FAILED_and_wipes_temp() = runTest {
-        fakeStore.workerKey = null
+    fun missing_key_returns_ENQUEUED_for_retry_and_preserves_temp() = runTest {
+        val info = enqueueAndRun(buildDefaultInputData())
+
+        assertEquals(WorkInfo.State.ENQUEUED, info.state, "no key → Result.retry(), never failure")
+        assertEquals(0, fakeUploadRepo.externalEditCallCount)
+        assertTrue(tempFile.exists(), "Worker must keep the temp so the next edit-open re-serves it")
+    }
+
+    /** Logout cleared the device key: keep the temp, drop the dead row so the next open re-prepares. */
+    @Test
+    fun dead_key_returns_ENQUEUED_preserves_temp_and_drops_row() = runTest {
+        prepareKey()
+        sealer.clear()
 
         val info = enqueueAndRun(buildDefaultInputData())
-        assertEquals(WorkInfo.State.FAILED, info.state)
-        assertEquals(
-            0,
-            fakeUploadRepo.externalEditCallCount,
-            "Worker must NOT call uploadExternalEdit with a null master key",
-        )
-        // Master-key-missing exits inside the `try` block AFTER
-        // `shouldWipeTemp = true` declaration → outer finally runs → temp
-        // wiped. Plaintext must not linger on a terminal key-gone failure.
-        assertFalse(
-            tempFile.exists(),
-            "Worker must wipe temp on terminal master-key-missing failure",
-        )
+
+        assertEquals(WorkInfo.State.ENQUEUED, info.state)
+        assertEquals(0, fakeUploadRepo.externalEditCallCount)
+        assertTrue(tempFile.exists())
+        assertNull(keyDao.rows[DEFAULT_DOC_ID], "dead row must go so ensureKey can mint a fresh one")
     }
 
     @Test
     fun temp_file_missing_returns_FAILED() = runTest {
-        fakeStore.workerKey = MasterKey(ByteArray(MasterKey.BYTES))
+        prepareKey()
         // Point KEY_TEMP_FILE_PATH at a nonexistent file. The Worker's
         // tempFile.exists() precheck must return Result.failure() before
         // reaching uploadExternalEdit.
@@ -267,7 +303,7 @@ class ExternalEditUploadWorkerInstrumentedTest {
      */
     @Test
     fun network_error_returns_ENQUEUED_for_retry_and_preserves_temp() = runTest {
-        fakeStore.workerKey = MasterKey(ByteArray(MasterKey.BYTES))
+        prepareKey()
         fakeUploadRepo.nextExternalEditResult =
             DomainResult.Failure(UploadError.Network(DataError.Remote.NO_INTERNET))
 
@@ -286,6 +322,7 @@ class ExternalEditUploadWorkerInstrumentedTest {
             tempFile.exists(),
             "Worker MUST NOT wipe the temp on a transient network failure (fix-loop 1p)",
         )
+        assertNotNull(keyDao.rows[DEFAULT_DOC_ID], "the retry needs the key row")
     }
 
     // endregion
@@ -302,7 +339,7 @@ class ExternalEditUploadWorkerInstrumentedTest {
      */
     @Test
     fun fatal_upload_protocol_returns_FAILED_and_wipes_temp() = runTest {
-        fakeStore.workerKey = MasterKey(ByteArray(MasterKey.BYTES))
+        prepareKey()
         fakeUploadRepo.nextExternalEditResult =
             DomainResult.Failure(UploadError.FatalUploadProtocol)
 
@@ -318,11 +355,16 @@ class ExternalEditUploadWorkerInstrumentedTest {
             tempFile.exists(),
             "Worker must wipe temp on terminal upload failure (FatalUploadProtocol)",
         )
+        assertNull(keyDao.rows[DEFAULT_DOC_ID], "Worker must drop the key row with the temp")
     }
 
     // endregion
 
     // region Helpers
+
+    private suspend fun prepareKey() {
+        check(keyStore.ensureKey(DEFAULT_DOC_ID)) { "test precondition: key must be prepared" }
+    }
 
     private fun buildDefaultInputData() = workDataOf(
         ExternalEditUploadWorker.KEY_DOC_ID to DEFAULT_DOC_ID,

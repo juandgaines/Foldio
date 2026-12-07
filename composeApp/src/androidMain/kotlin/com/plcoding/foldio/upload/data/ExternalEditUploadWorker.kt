@@ -4,14 +4,15 @@ import android.content.Context
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
-import com.plcoding.foldio.core.domain.util.Result as DomainResult
 import com.plcoding.foldio.core.logging.FoldioLogger
 import com.plcoding.foldio.externaledit.data.EditTempStore
+import com.plcoding.foldio.externaledit.data.ExternalEditSaveBack
 import com.plcoding.foldio.externaledit.data.FileSourceFile
+import com.plcoding.foldio.externaledit.data.SaveBackOutcome
 import com.plcoding.foldio.filemanagement.domain.FileRepository
-import com.plcoding.foldio.upload.domain.UploadError
-import com.plcoding.foldio.upload.domain.UploadRepository
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
 import java.io.File
@@ -32,14 +33,15 @@ import java.io.File
  *  - The pipeline survives the SAF host process dying.
  *  - As soon as initiate lands, the row appears in the Sync feed.
  *  - The follow-on chunk PUT loop runs in the regular [UploadWorker] enqueued
- *    by [UploadRepository.uploadExternalEdit] (so we reuse all the existing
+ *    by [com.plcoding.foldio.upload.domain.UploadRepository.uploadExternalEdit] (so we reuse all the existing
  *    progress / retry / OCC / terminal-error wiring).
  *
- * ## Master key
+ * ## Key (ADR-038 §4)
  *
- * Reads from [WorkerMasterKeyProvider] (ADR-011). The Worker never touches
- * `MasterKeyVault` — the foreground vault is empty after process death, which
- * is precisely when the Worker is most likely to run.
+ * Encrypts under the session DEK prepared at edit-open and stored as an
+ * `external_edit_keys` row ([ExternalEditSaveBack] opens its `localDek`). The
+ * Worker never touches the master key or `MasterKeyVault`, so the same path
+ * runs whether or not the app process (and its vault) survived.
  *
  * ## Temp file lifecycle (ADR-026 §6 — offline-edit conflict trigger)
  *
@@ -51,15 +53,19 @@ import java.io.File
  * → on reconnect the retry resolves to either a clean upload OR a 409 →
  * conflict row, never to "your edit is gone".
  *
- * Wipe rules:
- *  - **Success / terminal failure / cancellation / unexpected throw** → wipe.
- *    The edit is either applied server-side OR the failure is non-recoverable
- *    (vault locked, item vanished, terminal upload error) so further retries
- *    are pointless.
+ * Wipe rules ([SaveBackOutcome.keepsTemp]):
+ *  - **Success / terminal failure / cancellation / unexpected throw** → wipe
+ *    the temp AND delete its key row. The edit is either applied server-side
+ *    OR the failure is non-recoverable (item vanished, terminal upload error)
+ *    so further retries are pointless.
  *  - **Transient network failure** → KEEP the temp + return `Result.retry()`.
  *    `WorkManager` will back off + retry on the next network availability
  *    transition. The temp lives in the app-private no-backup edit-temp dir;
  *    storage-pressure reclaim is the only way it disappears between retries.
+ *  - **No openable key** (save-back queued before the upgrade, or the key died
+ *    at logout) → KEEP the temp + return `Result.retry()`. The work stays
+ *    unfinished, so the sweeper preserves the temp and the next edit-open
+ *    re-serves it and prepares a fresh key that a later retry picks up.
  *
  * Pre-ADR-026 the Worker wiped on every exit ("user can re-edit") which
  * destroyed offline edits — the original conflict-trigger device test
@@ -79,8 +85,7 @@ internal class ExternalEditUploadWorker(
     params: WorkerParameters,
 ) : CoroutineWorker(appContext, params), KoinComponent {
 
-    private val workerMasterKeyProvider: WorkerMasterKeyProvider by inject()
-    private val uploadRepository: UploadRepository by inject()
+    private val saveBack: ExternalEditSaveBack by inject()
     private val fileRepository: FileRepository by inject()
     private val editTempStore: EditTempStore by inject()
     private val dispatchers: DispatcherProvider by inject()
@@ -95,12 +100,9 @@ internal class ExternalEditUploadWorker(
             ?: return Result.failure()
 
         val tempFile = File(tempFilePath)
-        // Wipe gate (ADR-026 §6): default is "wipe on Worker exit". The single
-        // retry path that needs to KEEP the temp for a re-encrypt window flips
-        // this to false right before returning Result.retry(). The decision is
-        // local to each branch so a future code path can't accidentally
-        // suppress the wipe by adding an early return that doesn't touch the
-        // flag.
+        // Wipe gate (ADR-026 §6): default is "wipe on Worker exit". Only an
+        // outcome that keeps the temp for a retry ([SaveBackOutcome.keepsTemp])
+        // clears it, so a future early return can't accidentally suppress the wipe.
         var shouldWipeTemp = true
         try {
             if (!tempFile.exists()) {
@@ -120,81 +122,71 @@ internal class ExternalEditUploadWorker(
                 return Result.failure()
             }
 
-            val masterKey = workerMasterKeyProvider.unwrapWorkerKey()
-            if (masterKey == null) {
-                logger.warn(
-                    tag = TAG,
-                    message = "edit save-back: master key slot empty for $docId — terminal",
-                )
-                return Result.failure()
-            }
-
             val source = FileSourceFile(
                 file = tempFile,
                 displayName = item.name,
                 mimeType = item.mimeType ?: DEFAULT_MIME,
                 dispatchers = dispatchers,
             )
-            try {
-                when (
-                    val r = uploadRepository.uploadExternalEdit(
-                        source = source,
-                        parentId = item.parentId,
-                        baseVersionId = baseVersionId,
-                        existingFileId = item.id,
-                        masterKey = masterKey,
-                    )
-                ) {
-                    is DomainResult.Success -> {
-                        logger.info(
-                            tag = TAG,
-                            message = "edit save-back: enqueued new version for $docId (uploadId=${r.data})",
-                        )
-                        return Result.success()
-                    }
-                    is DomainResult.Failure -> {
-                        return when (r.error) {
-                            // Transient — KEEP the plaintext temp + let
-                            // WorkManager back off and retry. This is the
-                            // load-bearing offline-edit invariant per
-                            // ADR-026 §6: airplane-mode + Edit + save MUST
-                            // produce a Queued upload that survives the
-                            // offline window, NOT "your edit is wiped". On
-                            // reconnect WorkManager re-fires this Worker and
-                            // the retry either succeeds OR hits a 409 →
-                            // conflict surfaces correctly.
-                            //
-                            // The constraint at enqueue time
-                            // (NetworkType.CONNECTED in
-                            // AndroidBackgroundUploadScheduler) is the FIRST
-                            // line of defense against this — but in practice
-                            // WorkManager 2.10's NetworkRequestConstraint
-                            // sometimes reports a usable network (Wi-Fi
-                            // connected, captive portal, stale validation)
-                            // when the actual `/uploads/initiate` HTTP call
-                            // still hits UnknownHostException at DNS resolve.
-                            // This Result.retry() arm is the SECOND line.
-                            is UploadError.Network -> {
-                                logger.warn(
-                                    tag = TAG,
-                                    message = "edit save-back: transient network failure for $docId — " +
-                                        "preserving temp + scheduling retry (ADR-026 §6)",
-                                )
-                                shouldWipeTemp = false
-                                Result.retry()
-                            }
-                            else -> {
-                                logger.warn(
-                                    tag = TAG,
-                                    message = "edit save-back: terminal failure for $docId (${r.error})",
-                                )
-                                Result.failure()
-                            }
-                        }
-                    }
-                }
+            val outcome = try {
+                saveBack.upload(
+                    docId = docId,
+                    source = source,
+                    parentId = item.parentId,
+                    baseVersionId = baseVersionId,
+                    existingFileId = item.id,
+                )
             } finally {
                 source.close()
+            }
+            shouldWipeTemp = !outcome.keepsTemp
+            return when (outcome) {
+                is SaveBackOutcome.Enqueued -> {
+                    logger.info(
+                        tag = TAG,
+                        message = "edit save-back: enqueued new version for $docId (uploadId=${outcome.uploadId})",
+                    )
+                    Result.success()
+                }
+                // Transient — KEEP the plaintext temp + let WorkManager back
+                // off and retry. This is the load-bearing offline-edit
+                // invariant per ADR-026 §6: airplane-mode + Edit + save MUST
+                // produce a Queued upload that survives the offline window,
+                // NOT "your edit is wiped". On reconnect WorkManager re-fires
+                // this Worker and the retry either succeeds OR hits a 409 →
+                // conflict surfaces correctly.
+                //
+                // The constraint at enqueue time (NetworkType.CONNECTED in
+                // AndroidBackgroundUploadScheduler) is the FIRST line of
+                // defense — but WorkManager 2.10's NetworkRequestConstraint
+                // sometimes reports a usable network (captive portal, stale
+                // validation) when `/uploads/initiate` still hits
+                // UnknownHostException. This Result.retry() arm is the SECOND line.
+                SaveBackOutcome.Transient -> {
+                    logger.warn(
+                        tag = TAG,
+                        message = "edit save-back: transient network failure for $docId — " +
+                            "preserving temp + scheduling retry (ADR-026 §6)",
+                    )
+                    Result.retry()
+                }
+                // Retry, not failure: a FAILED work would let the next open
+                // re-decrypt over the temp and the boot sweep reap it.
+                SaveBackOutcome.KeyUnavailable -> {
+                    logger.warn(
+                        tag = TAG,
+                        message = "edit save-back: no save-back key for $docId — " +
+                            "preserving temp until the next edit-open prepares one (ADR-038)",
+                    )
+                    Result.retry()
+                }
+                is SaveBackOutcome.Terminal -> {
+                    logger.warn(
+                        tag = TAG,
+                        message = "edit save-back: terminal failure for $docId (${outcome.error})",
+                    )
+                    Result.failure()
+                }
             }
         } catch (e: CancellationException) {
             throw e
@@ -206,14 +198,12 @@ internal class ExternalEditUploadWorker(
             )
             return Result.failure()
         } finally {
-            // Worker OWNS the wipe on every exit EXCEPT the
-            // UploadError.Network retry branch (which flipped the gate to
-            // false above). Plaintext never lingers past a successful
-            // save-back OR a terminal failure; only a transient retry
-            // window keeps it on disk in the app-private no-backup
-            // edit-temp dir.
+            // Worker OWNS the wipe (temp + key row) on every exit EXCEPT the
+            // retry outcomes that cleared the gate. Plaintext never lingers past
+            // a successful save-back OR a terminal failure.
             if (shouldWipeTemp) {
                 editTempStore.wipe(tempFile)
+                withContext(NonCancellable) { saveBack.discardKey(docId) }
             }
         }
     }

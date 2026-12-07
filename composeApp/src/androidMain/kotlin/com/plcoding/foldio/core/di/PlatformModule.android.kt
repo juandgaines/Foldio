@@ -293,7 +293,14 @@ actual val platformModule: Module = module {
     // and pulls these from the global Koin context; the ExternalEditor impl
     // takes the Context + the shared BiometricActivityHolder to reach the
     // foreground Activity.
-    single { EditTempStore(androidContext(), get<BackgroundUploadScheduler>(), get()) }
+    single {
+        EditTempStore(
+            context = androidContext(),
+            backgroundUploadScheduler = get<BackgroundUploadScheduler>(),
+            editKeyStore = get(),
+            logger = get(),
+        )
+    }
     // Narrow seam for Settings "Clear cache" (constitution §II — no settings/data
     // → externaledit/data dependency); same singleton instance, interface key.
     single<EditTempCleaner> { get<EditTempStore>() }
@@ -328,6 +335,7 @@ actual val platformModule: Module = module {
             editEnvelopeDao = get(),
             editEnvelopeSweeper = get(),
             editErrorSignal = get(),
+            editKeyStore = get(),
             applicationScope = get(qualifier = ApplicationScopeQualifier),
             dispatchers = get<DispatcherProvider>(),
             logger = get(),

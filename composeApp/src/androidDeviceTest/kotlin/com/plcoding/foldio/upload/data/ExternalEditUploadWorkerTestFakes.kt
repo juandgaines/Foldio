@@ -95,7 +95,8 @@ internal class FakeExternalEditUploadRepository : UploadRepository {
         parentId: String?,
         baseVersionId: String,
         existingFileId: String,
-        masterKey: MasterKey,
+        dek: ByteArray,
+        wrappedDek: String,
     ): DomainResult<String, UploadError> {
         externalEditCallCount++
         lastBaseVersionId = baseVersionId

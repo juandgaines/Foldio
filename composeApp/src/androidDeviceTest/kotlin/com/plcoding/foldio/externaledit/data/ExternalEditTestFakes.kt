@@ -5,7 +5,13 @@ import com.plcoding.foldio.core.data.network.NetworkObserver
 import com.plcoding.foldio.core.domain.coroutines.DispatcherProvider
 import com.plcoding.foldio.core.domain.util.DataError
 import com.plcoding.foldio.core.domain.util.EmptyResult
+import com.plcoding.foldio.core.domain.crypto.AndroidLocalDekSealer
+import com.plcoding.foldio.core.domain.crypto.BackgroundDekPreparer
 import com.plcoding.foldio.core.domain.crypto.FileDecryptor
+import com.plcoding.foldio.core.domain.crypto.InMemoryMasterKeyVault
+import com.plcoding.foldio.core.domain.crypto.LocalDekSealer
+import com.plcoding.foldio.core.domain.crypto.MasterKeyVault
+import com.plcoding.foldio.core.domain.crypto.defaultChunkCipher
 import com.plcoding.foldio.core.domain.util.Result
 import com.plcoding.foldio.core.logging.FoldioLogger
 import com.plcoding.foldio.core.database.DownloadDao
@@ -17,6 +23,8 @@ import com.plcoding.foldio.downloads.domain.FileContentResolver
 import com.plcoding.foldio.core.database.DownloadEntity
 import com.plcoding.foldio.core.database.EditEnvelopeDao
 import com.plcoding.foldio.core.database.EditEnvelopeEntity
+import com.plcoding.foldio.core.database.ExternalEditKeyDao
+import com.plcoding.foldio.core.database.ExternalEditKeyEntity
 import com.plcoding.foldio.externaledit.domain.EditEnvelopeCacheStore
 import com.plcoding.foldio.externaledit.domain.EnvelopeKey
 import kotlinx.coroutines.CoroutineScope
@@ -401,7 +409,8 @@ internal class RecordingUploadRepository : UploadRepository {
         parentId: String?,
         baseVersionId: String,
         existingFileId: String,
-        masterKey: MasterKey,
+        dek: ByteArray,
+        wrappedDek: String,
     ): Result<String, UploadError> {
         // Mirrors the upload(...) recorder so the same OCC assertions work
         // when a future test drives the Worker entry point directly.
@@ -691,3 +700,25 @@ internal fun noopEditEnvelopeSweeper(
 )
 
 // endregion
+
+/** In-memory [ExternalEditKeyDao] (ADR-038 save-back keys). */
+internal class InMemoryExternalEditKeyDao : ExternalEditKeyDao {
+    val rows = java.util.concurrent.ConcurrentHashMap<String, ExternalEditKeyEntity>()
+    override suspend fun upsert(entity: ExternalEditKeyEntity) { rows[entity.docId] = entity }
+    override suspend fun get(docId: String): ExternalEditKeyEntity? = rows[docId]
+    override suspend fun delete(docId: String) { rows.remove(docId) }
+    override suspend fun clearAll() = rows.clear()
+}
+
+/** A real [ExternalEditKeyStore] over the AndroidKeyStore sealer; [vault] must be unlocked to prepare keys. */
+internal fun testEditKeyStore(
+    logger: FoldioLogger,
+    vault: MasterKeyVault = InMemoryMasterKeyVault(),
+    dao: ExternalEditKeyDao = InMemoryExternalEditKeyDao(),
+    sealer: LocalDekSealer = AndroidLocalDekSealer(TestDispatchers()),
+): ExternalEditKeyStore = ExternalEditKeyStore(
+    dao = dao,
+    preparer = BackgroundDekPreparer(vault, sealer, defaultChunkCipher()),
+    sealer = sealer,
+    logger = logger,
+)

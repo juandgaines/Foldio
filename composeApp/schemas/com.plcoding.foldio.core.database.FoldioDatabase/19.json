@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 19,
-    "identityHash": "0d5f4c6a71d522baed9fe9dcbd0111a3",
+    "identityHash": "e3bc23f8e2ed8225cd8568ba99116d6b",
     "entities": [
       {
         "tableName": "db_metadata",
@@ -780,11 +780,47 @@
             "createSql": "CREATE INDEX IF NOT EXISTS `index_export_jobs_urlSessionTaskId` ON `${TABLE_NAME}` (`urlSessionTaskId`)"
           }
         ]
+      },
+      {
+        "tableName": "external_edit_keys",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`docId` TEXT NOT NULL, `wrappedDek` TEXT NOT NULL, `localDek` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, PRIMARY KEY(`docId`))",
+        "fields": [
+          {
+            "fieldPath": "docId",
+            "columnName": "docId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "wrappedDek",
+            "columnName": "wrappedDek",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "localDek",
+            "columnName": "localDek",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "createdAt",
+            "columnName": "createdAt",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "docId"
+          ]
+        }
       }
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '0d5f4c6a71d522baed9fe9dcbd0111a3')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'e3bc23f8e2ed8225cd8568ba99116d6b')"
     ]
   }
 }

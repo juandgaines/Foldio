@@ -441,7 +441,8 @@ internal class BatchAwareFakeUploadRepository :
         parentId: String?,
         baseVersionId: String,
         existingFileId: String,
-        masterKey: com.plcoding.foldio.core.domain.crypto.MasterKey,
+        dek: ByteArray,
+        wrappedDek: String,
     ): Result<String, UploadError> = Result.Success("upload-external-edit-1")
 
     override suspend fun reinitiate(uploadId: String): Result<String, UploadError> =

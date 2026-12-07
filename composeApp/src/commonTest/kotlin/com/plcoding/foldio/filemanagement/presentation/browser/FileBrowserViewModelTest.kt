@@ -1675,15 +1675,16 @@ class FileBrowserViewModelTest {
         viewModel.onAction(FileBrowserAction.OnReplaceRenameCollision)
         runCurrent()
 
-        // Migrated as a NEW VERSION of the existing file (not delete-then-rename).
-        assertEquals(1, upload.externalEditCalls.size, "uploads as a new version of the existing file")
-        val call = upload.externalEditCalls.single()
-        assertEquals("existing-1", call.existingFileId)
+        // Migrated as a NEW VERSION of the existing file (not delete-then-rename), via the
+        // foreground upload (ADR-038: uploadExternalEdit is the background save-back only).
+        assertTrue(upload.externalEditCalls.isEmpty(), "foreground migration must not use the save-back entry point")
+        val call = upload.uploadCalls.single()
+        assertEquals("existing-1", call.existingFileId, "uploads as a new version of the existing file")
         assertEquals("b-v1", call.baseVersionId, "OCC base = existing file's head version")
         assertTrue("item-0" !in repo.deletedIds, "renamed file is NOT deleted until migration completes")
 
         // Once the migration upload completes, the renamed file is removed.
-        progress.emitCompleted(uploadId = "upload-external-edit-1", displayName = "taken.txt")
+        progress.emitCompleted(uploadId = "uploaded-item-id", displayName = "taken.txt")
         runCurrent()
         assertTrue("item-0" in repo.deletedIds, "renamed file deleted after migration completes")
         assertNull(viewModel.state.value.renameCollision)

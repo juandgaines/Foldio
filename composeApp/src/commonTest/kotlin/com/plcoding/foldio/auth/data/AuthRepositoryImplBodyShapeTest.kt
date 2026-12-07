@@ -489,7 +489,8 @@ class AuthRepositoryImplBodyShapeTest {
             parentId: String?,
             baseVersionId: String,
             existingFileId: String,
-            masterKey: com.plcoding.foldio.core.domain.crypto.MasterKey,
+            dek: ByteArray,
+            wrappedDek: String,
         ) = com.plcoding.foldio.core.domain.util.Result.Success("upload-external-edit-1")
         override suspend fun reinitiate(uploadId: String) =
             com.plcoding.foldio.core.domain.util.Result.Failure(

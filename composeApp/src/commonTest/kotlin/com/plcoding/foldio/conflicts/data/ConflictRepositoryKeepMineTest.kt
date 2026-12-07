@@ -230,7 +230,8 @@ internal class RecordingUploadRepository : UploadRepository {
         parentId: String?,
         baseVersionId: String,
         existingFileId: String,
-        masterKey: MasterKey,
+        dek: ByteArray,
+        wrappedDek: String,
     ): Result<String, UploadError> = Result.Success("ext-edit")
 
     override suspend fun reinitiate(uploadId: String): Result<String, UploadError> =
